@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 /**
- * The one local layout Stitchwire installs, on macOS and Linux alike: configuration under
+ * The one local layout StitchWire installs, on macOS and Linux alike: configuration under
  * `<home>/.config/stitchwire`, the agent's door and journals under `<home>/.local/state/stitchwire`.
  * A system unit runs the same layout under its own user's home; there is no second, system-wide one.
  */

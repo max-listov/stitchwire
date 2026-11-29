@@ -13,12 +13,17 @@ export const DoctorReportSchema = z.object({
   capturedAt: z.iso.datetime(),
   verdict: z.enum(['ok', 'warn', 'fail', 'unknown']),
   exitCode: z.number().int().min(0).max(3),
+  brokerVersion: z.string().min(1).max(64).optional(),
   checks: z.array(DiagnosticCheckSchema),
 });
 export type DiagnosticCheck = z.infer<typeof DiagnosticCheckSchema>;
 type DoctorReport = z.infer<typeof DoctorReportSchema>;
 
-export function doctorReport(scope: DoctorReport['scope'], checks: DiagnosticCheck[]): DoctorReport {
+export function doctorReport(
+  scope: DoctorReport['scope'],
+  checks: DiagnosticCheck[],
+  options?: { brokerVersion?: string },
+): DoctorReport {
   const verdict = checks.some((check) => check.level === 'fail')
     ? 'fail'
     : checks.length === 0 || checks.some((check) => check.level === 'unknown')
@@ -32,6 +37,7 @@ export function doctorReport(scope: DoctorReport['scope'], checks: DiagnosticChe
     capturedAt: nowIso(),
     verdict,
     exitCode: { ok: 0, warn: 1, fail: 2, unknown: 3 }[verdict],
+    ...(options?.brokerVersion === undefined ? {} : { brokerVersion: options.brokerVersion }),
     checks,
   });
 }

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { runBounded } from './bounded-command.ts';
-import { publishedAssets, verifyCandidate } from './candidate-manifest.ts';
+import { INSTALLER_ASSET, publishedAssets, verifyCandidate } from './candidate-manifest.ts';
 import { SIGNATURE_FILE } from './release-signature.ts';
 import { certifyNpmPublication } from './workflow-publication.ts';
 import { publishPackages, registryHasArchive, releasePackages } from './npm-release.ts';
@@ -229,6 +229,8 @@ expected.set('SHA256SUMS', sha256(await Bun.file(sumsPath).bytes()));
 if (manifest.schema === 4)
   expected.set(SIGNATURE_FILE, sha256(await Bun.file(join(dir, SIGNATURE_FILE)).bytes()));
 if (!verifyOnly && manifest.schema !== 4) throw new Error('a new release needs a signed checksum manifest');
+if (!verifyOnly && !listed.has(INSTALLER_ASSET))
+  throw new Error(`a new release must seal ${INSTALLER_ASSET}`);
 const packages = manifest.schema >= 3 ? await releasePackages(packet.release) : [];
 if (!verifyOnly && packages.length !== 2) throw new Error('a new release must seal both npm packages');
 const existing = catalog.find((release) => release.tag_name === tag);

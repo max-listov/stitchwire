@@ -5,12 +5,12 @@ synthetic catalog, two local brokers, two agents and a typed client, performs a 
 four no-dispatch refusals, reports what happened, then shuts down all resources. `test/service-example.test.ts`
 holds the expected report. No installed fleet state is read.
 
-The catalog uses Stitchkit `defineContract`, `implement` and `createClient`. Its schemas and data
+The catalog uses StitchKit `defineContract`, `implement` and `createClient`. Its schemas and data
 stay with the owner. The descriptor declares `lookup`; operator policy separately grants the
 reader access and binds the worker to its Unix endpoint. `createServiceFetch` connects the owner
 client to Wire; it does not rewrite owner request IDs or inspect domain values.
 
-The owner listens through Stitchkit's `bindUnixSocket` (`stitchkit/files`), so its socket is `0600` from the
+The owner listens through StitchKit's `bindUnixSocket` (`stitchkit/files`), so its socket is `0600` from the
 moment it exists. A socket takes the process umask at bind, and a `chmod` after `listen` leaves it on disk with
 the wider mode until the `chmod` runs: the node agent and release checks refuse a socket they find in that state.
 The example's socket sits in a fresh `mkdtemp` directory (`0700`); a persistent one needs a directory no other
@@ -26,7 +26,7 @@ Operator sequence for persistent deployment:
 1. Generate node configs with `stitchwire init node --id <id> --broker <tls-url> <new-file>`.
    Keep tokens private; transfer only the printed digest into the broker registry.
 2. Generate a default-deny broker config using `stitchwire init broker --node <id>=<digest> <new-file>`.
-3. Generate the Wire descriptor from the owner Stitchkit contract, then add `descriptorPath`,
+3. Generate the Wire descriptor from the owner StitchKit contract, then add `descriptorPath`,
    private socket bindings, service-read scopes and exact action grants using the
    [activation utility](../../scripts/activate-service-policy.ts). Inspect its dry-run and preserve
    backups before an authorized activation. A descriptor alone does not grant access.

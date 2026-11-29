@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { CANDIDATE_LAYOUT, publishedAssets, verifyCandidate } from '../scripts/candidate-manifest.ts';
 import { createCandidate } from '../scripts/create-candidate.ts';
-import { DARWIN_ARCHITECTURES, nativeSidecar } from '../scripts/runtime-assets.ts';
+import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from '../scripts/runtime-assets.ts';
 
 /** An executable that answers `--version` the way a runtime does, with native sidecars beside it. */
 function runtime(path: string, version: string, natives: boolean): void {
@@ -37,7 +37,7 @@ function stand() {
     writeFileSync(join(inputs, name), `${name} text`);
   const target = join(work, 'candidates', 'v1.2.3');
   const signer = generateSigningKey();
-  const create = () =>
+  const create = (extra: { macosAppDir?: string } = {}) =>
     createCandidate(
       {
         candidate: join(inputs, 'stitchwire'),
@@ -50,6 +50,7 @@ function stand() {
           localDoor: 7,
         },
         notice: (entry) => join(inputs, entry.file),
+        ...extra,
         target,
         expectedVersion: '1.2.3',
         signingKey: signer.privateKeyPem,
@@ -94,6 +95,7 @@ test('a candidate seals the release set and the rollback packet apart, and publi
         'SHA256SUMS.sig',
         'THIRD_PARTY_NOTICES.txt',
         'dependency-inventory.json',
+        'install.sh',
         'manifest.json',
         'stitchwire-1.2.3',
         'stitchwire-1.2.3.tgz',
@@ -117,6 +119,11 @@ test('a candidate seals the release set and the rollback packet apart, and publi
       version: '1.2.3',
       manifestSha256: packet.release.digest,
     });
+    expect(packet.release.manifest.flagDay).toBe(true);
+    expect(packet.release.manifest.runtimeContract).toBe('exact release; operator acceptance is separate');
+    expect(packet.release.manifest.files).toContainEqual(
+      expect.objectContaining({ role: 'installer', file: 'install.sh' }),
+    );
 
     // Immutable output: a second run refuses and leaves the sealed packet as it was.
     await expect(s.create()).rejects.toThrow('immutable output is never overwritten');
@@ -148,6 +155,28 @@ test('a baseline without native modules is packed as it was released; a refused 
     } finally {
       t.cleanup();
     }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('macosAppDir seals both darwin app archives into SHA256SUMS and refuses a partial pair', async () => {
+  const s = stand();
+  try {
+    const appDir = join(s.inputs, 'macos-app');
+    mkdirSync(appDir);
+    writeFileSync(join(appDir, macosAppArchive('1.2.3', 'arm64')), 'synthetic arm64 app tar.gz');
+    await expect(s.create({ macosAppDir: appDir })).rejects.toThrow(
+      'Missing macOS app archive: stitchwire-app-1.2.3.darwin-x64.tar.gz',
+    );
+    writeFileSync(join(appDir, macosAppArchive('1.2.3', 'x64')), 'synthetic x64 app tar.gz');
+    await s.create({ macosAppDir: appDir });
+    const packet = verifyCandidate(s.target, s.signer.publicKey);
+    const names = publishedAssets(packet).map((path) => basename(path));
+    expect(names).toContain('install.sh');
+    expect(names).toContain('stitchwire-app-1.2.3.darwin-arm64.tar.gz');
+    expect(names).toContain('stitchwire-app-1.2.3.darwin-x64.tar.gz');
+    expect(packet.release.manifest.files.filter((file) => file.role === 'macos-app')).toHaveLength(2);
   } finally {
     s.cleanup();
   }

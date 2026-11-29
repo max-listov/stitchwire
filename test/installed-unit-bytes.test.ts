@@ -31,7 +31,7 @@ const layout = {
 const service = (wantedBy: string) =>
   [
     '[Unit]',
-    'Description=Stitchwire agent',
+    'Description=StitchWire agent',
     'After=network-online.target',
     'Wants=network-online.target',
     '',
@@ -56,8 +56,8 @@ test('an installation unit renders exactly these bytes, whose digest installed n
   expect(system).toBe(service('multi-user.target'));
   expect(user).toBe(service('default.target'));
   expect([sha256(system), sha256(user)]).toEqual([
-    'ad0dfdf21c186de510bf438efed76d82b8c0931ea2ad3e7ff751079d0a1a09f1',
-    'a2e54d3c0fb5eaf7e6b18ec068f843acec54c2bd1d4dfdc4298dd77b055e3e9a',
+    '3efe770fc3c629803c5d2b2720cca4a9a4e2e24b168ce69215dfec3b9fc25670',
+    'd2dca77cf4b8a7b39c1d8e958d61834a62c79c22f77162129bce0815630ad21e',
   ]);
 });
 

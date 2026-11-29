@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Standalone JavaScript runtime plus architecture-specific Stitchkit native sidecars.
+ * Standalone JavaScript runtime plus architecture-specific StitchKit native sidecars.
  *
  * Socket.IO is bundled rather than left external: it is the transport, not an optional feature, and
  * a node that discovers a missing peer dependency at connect time is a node that fails silently at
@@ -57,7 +57,7 @@ const loader = inspectNativeArtifact(await Bun.file(path).bytes());
 if (loader !== 'packaged') throw new Error(`Runtime bundle is not natively packaged (${loader})`);
 await assertArtifactPrivacy(path);
 for (const asset of native.assets) {
-  // Stitchkit has already compared these bytes with the digest its package published.
+  // StitchKit has already compared these bytes with the digest its package published.
   const target = nativeSidecar(path, asset.architecture);
   await Bun.write(target, asset.bytes);
   await assertArtifactPrivacy(target);

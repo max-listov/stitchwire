@@ -10,7 +10,7 @@
 #   systemctl --user enable --now stitchwire-agent
 
 [Unit]
-Description=Stitchwire agent
+Description=StitchWire agent
 After=network-online.target
 Wants=network-online.target
 

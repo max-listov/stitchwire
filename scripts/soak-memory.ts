@@ -7,7 +7,7 @@
  *
  * Both take `--stitchkit <dir>`: another installation (a directory whose `node_modules` holds a
  * different `stitchkit`) to run the same stand on, so two versions can be compared on the same traffic.
- * The first line of the report names the Stitchkit that was measured.
+ * The first line of the report names the StitchKit that was measured.
  *
  * One broker and two agents run in this process on isolated sockets. After each phase the garbage
  * collector runs twice and the live JavaScript heap is read, because the process's resident size is
@@ -48,7 +48,7 @@ const { positionals, values, tokens } = parseArgs({
 const mode = positionals[0];
 if (mode !== 'fan-in' && mode !== 'failures') throw new Error('usage: soak-memory.ts fan-in|failures');
 
-/** Set in the re-run under `--stitchkit`: the installation whose Stitchkit this run is measuring. */
+/** Set in the re-run under `--stitchkit`: the installation whose StitchKit this run is measuring. */
 const ALTERNATIVE_VARIABLE = 'SOAK_STITCHKIT_FROM';
 
 /**
@@ -87,7 +87,7 @@ function count(name: keyof typeof values): number {
  */
 const KEPT_PER_CALL = { constant: 3_000, perUnit: 0.2 };
 /**
- * Measured on Stitchkit 0.111.1 (2026-10-17): the first calls fill a bounded store (`string` and
+ * Measured on StitchKit 0.111.1 (2026-10-17): the first calls fill a bounded store (`string` and
  * `Object` grow with the warm-up: +5 103 strings after 1 200 calls, +7 689 after 2 400) and the
  * count is flat once it is full (+56 objects over the 21 600 calls after a 2 400-call warm-up).
  */
@@ -99,7 +99,7 @@ const KEPT_PER_RESTART = { constant: 1_000, perUnit: 20 };
  * events delivered across the snapshots after the warm-up and bounds the steepest slope: a leak keeps
  * at least one object per event, the fixed stand none.
  *
- * Measured on Stitchkit 0.111.1 (2026-10-17, this stand at 200 events/s): `Object` grows by one per
+ * Measured on StitchKit 0.111.1 (2026-10-17, this stand at 200 events/s): `Object` grows by one per
  * event until about 12 000 events and is flat after that (211 244 → 211 187 objects from 12 400 to
  * 24 000 events), so the warm-up is counted in events, not in time, and ends past that fill.
  */

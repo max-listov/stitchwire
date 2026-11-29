@@ -43,6 +43,7 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     try {
       const health = await readBrokerHealth(`ws://127.0.0.1:${port}`);
       expect(health.ok).toBe(true);
+      expect(health.brokerVersion).toBe(health.fleet.latest);
       expect(health.application?.ready).toBe(true);
       expect(Array.isArray(health.nodes)).toBe(true);
 

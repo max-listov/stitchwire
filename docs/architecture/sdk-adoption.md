@@ -4,13 +4,13 @@ description: Package identity, exact door contract and artifact installation wit
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-27 16:16 +08:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 ## Release inputs
 
-The release-ready runtime and SDK versions, the exact Stitchkit the workspaces build on and the
-Stitchkit range the SDK accepts are read from the root and package manifests; this document does not
+The release-ready runtime and SDK versions, the exact StitchKit the workspaces build on and the
+StitchKit range the SDK accepts are read from the root and package manifests; this document does not
 copy their changing values.
 Source or locally packed bytes are not a replacement for an immutable published archive.
 Local package checks do not authorize consumer installation.
@@ -40,16 +40,16 @@ their declared types. No broker/agent internals or domain SDKs are exported.
    on macOS, `sha256sum` on Linux) after authenticating the checksum list with the Ed25519 public key
    in the standalone installer. npm installations can verify registry signatures and provenance with
    `npm audit signatures` in the installed project.
-3. The SDK declares Stitchkit and Zod as peer dependencies: the consumer owns those versions and needs
-   no override to keep a single copy of each (the SDK hands its schemas to Stitchkit, which needs them
-   from the consumer's one Zod). A consumer without its own Stitchkit or Zod gets the newest one in the
+3. The SDK declares StitchKit and Zod as peer dependencies: the consumer owns those versions and needs
+   no override to keep a single copy of each (the SDK hands its schemas to StitchKit, which needs them
+   from the consumer's one Zod). A consumer without its own StitchKit or Zod gets the newest one in the
    declared range, so it declares them itself.
 4. Adopt one shared configured Wire client, dispose it at shutdown, preserve owner exceptions
    and remove duplicate Wire parsers/sequence validators after conformance passes.
 
 The declared range is a promise that Bun does not enforce; the packed SDK gate installs the SDK next to
 a consumer on the lowest version of the range and on the one the workspaces build on, proves that
-exactly one Stitchkit and one Zod are installed each time and runs every fixture there. The floor moves only when
+exactly one StitchKit and one Zod are installed each time and runs every fixture there. The floor moves only when
 the SDK starts to need a newer API.
 
 ESM only. Supported floors: Node 22.3.0 and Bun 1.4.4. Packed NodeNext and Bundler typechecks do not

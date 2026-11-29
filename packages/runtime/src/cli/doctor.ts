@@ -59,6 +59,7 @@ function selectedConfig(path: string): NodeConfig {
 export async function runDoctor(argv: string[]): Promise<number> {
   const checks: DiagnosticCheck[] = [];
   let broker: string | undefined;
+  let brokerVersion: string | undefined;
   let config: string | undefined;
   let json = false;
   try {
@@ -74,7 +75,9 @@ export async function runDoctor(argv: string[]): Promise<number> {
       const refusal = laneUrlRefusal(broker);
       if (refusal !== null)
         throw new DiagnosticReadError('diagnostic.input', `Refused broker endpoint: ${refusal}`);
-      checks.push(...brokerChecks(await readBrokerObservation(broker)));
+      const health = await readBrokerObservation(broker);
+      brokerVersion = health.brokerVersion;
+      checks.push(...brokerChecks(health));
     } else {
       const socket = config ? selectedConfig(config).agentSocket : agentSocketPath();
       try {
@@ -102,7 +105,11 @@ export async function runDoctor(argv: string[]): Promise<number> {
           : 'Invalid diagnostic arguments, endpoint policy or selected configuration',
     });
   }
-  const report = doctorReport(broker ? 'broker' : 'node', checks);
+  const report = doctorReport(
+    broker ? 'broker' : 'node',
+    checks,
+    brokerVersion === undefined ? undefined : { brokerVersion },
+  );
   if (argv.includes('--json')) await out(`${JSON.stringify(report)}\n`);
   else
     await out(

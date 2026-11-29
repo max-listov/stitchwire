@@ -70,7 +70,7 @@ The broker service audit contains traceId, requestId and its own terminal observ
 
 ### Journal recovery and reading
 
-Stitchkit owns startup recovery and the bounded `readDiagnosticJournal`. Corrupted bytes
+StitchKit owns startup recovery and the bounded `readDiagnosticJournal`. Corrupted bytes
 are kept; the reader returns valid frames and separate anomalies with file/offset/line,
 reason and skippedBytes. I/O errors and unsafe paths throw instead of becoming
 a successful empty read. Wire does not repair JSONL with its own parser or trim.

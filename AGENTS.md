@@ -17,7 +17,7 @@ commit messages, generated files and artifacts.
   An explicitly approved breaking cutover removes adapters outright, without migration layers,
   legacy aliases or fallback. Consumer readiness is not a removal gate for that cutover;
   local implementation does not authorize changing installed configurations or consumer code.
-- Reuse public Stitchkit primitives; upstream requests must be generic and supported by a concrete
+- Reuse public StitchKit primitives; upstream requests must be generic and supported by a concrete
   requirement. Do not move transport policy into the framework merely to reduce line count.
 - Public-ready does not authorize a visibility change, public package publication, history rewrite,
   force-push or movement of existing tags. Preserve current operator review buffers.

@@ -137,6 +137,12 @@ export const BrokerAdmissionHealthSchema = z.strictObject({
  */
 export const BrokerHealthContractSchema = z.strictObject({
   ok: z.boolean(),
+  /**
+   * The exact runtime release this broker executes. Under flag-day compatibility, agents must match
+   * this release, so callers inspecting `/health` can fail closed before upgrading a node ahead of
+   * its broker.
+   */
+  brokerVersion: z.string().min(1).max(64),
   nodes: z.array(PresenceSchema).max(MAX_NODES),
   /**
    * Since when this broker can answer "did that node leave, and how".

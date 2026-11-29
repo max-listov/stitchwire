@@ -1,6 +1,6 @@
 # @stitchwire/client
 
-Optional typed Node/Bun client for the current Stitchwire local Unix door. One agent per
+Optional typed Node/Bun client for the current StitchWire local Unix door. One agent per
 machine owns the broker connections. This package starts no daemon, opens no network
 listener, reads no token file and retries nothing automatically. Importing it does not start an
 agent: it talks to the one already running on the machine.
@@ -76,13 +76,13 @@ the operator.
   on `request.signal` are not under it. Create the ingress once per descriptor, not per request.
 - `serviceCaller(context)`: `{caller, operation, id, traceId}` of the request `createServiceIngress` built,
   `undefined` for any other request, including a copy or clone of one and a request carrying the same
-  headers. `context` is the Stitchkit endpoint context (a handler, `authorize`, `beforeHandle` or `onError`);
-  the value travels in Stitchkit's `defineRequestIngress` channel.
+  headers. `context` is the StitchKit endpoint context (a handler, `authorize`, `beforeHandle` or `onError`);
+  the value travels in StitchKit's `defineRequestIngress` channel.
 
 The node agent dispatches only to an owner socket that is `0600` in a directory no other user can enter. Bind
-it with Stitchkit's `bindUnixSocket` (`stitchkit/files`, 0.123.4 or later), which makes the socket `0600` from the
+it with StitchKit's `bindUnixSocket` (`stitchkit/files`, 0.123.4 or later), which makes the socket `0600` from the
 moment it exists: `bindUnixSocket({ path, mode: 0o600 }, (unix) => Bun.serve({ unix, fetch: ingress }))`, or
-`createServer({ unix: { path, mode: 0o600 }, … })` for a Stitchkit server. A socket takes the process umask at
+`createServer({ unix: { path, mode: 0o600 }, … })` for a StitchKit server. A socket takes the process umask at
 bind, so a `chmod` after `listen` leaves it on disk with the wider mode until the `chmod` runs, and the node agent
 or a release check that finds it then refuses it.
 
@@ -105,7 +105,7 @@ const result = await wire.invokeService({
 ```
 
 The source checkout's `examples/service/run.ts` includes the actual owner
-contract, Stitchkit typed client, two brokers, agents, binding and negative authorization gate.
+contract, StitchKit typed client, two brokers, agents, binding and negative authorization gate.
 Its owner client uses `createServiceFetch`; this lower-level snippet assumes that setup exists.
 
 An owner's installer checks the declaration file it is about to write with `parseServiceDeclaration(value)`,
@@ -126,7 +126,7 @@ or exact operations.
 Owner clients may wrap a `WireServiceError`; delivery certainty remains on the typed cause and
 must not trigger replay when it is `unknown`.
 
-The SDK takes Stitchkit and Zod from the consumer as peers (the supported ranges are in its package manifest): its schemas are handed to Stitchkit, so both must be the consumer's one copy. Stitchkit owns Unix I/O, contract stream
+The SDK takes StitchKit and Zod from the consumer as peers (the supported ranges are in its package manifest): its schemas are handed to StitchKit, so both must be the consumer's one copy. StitchKit owns Unix I/O, contract stream
 framing/terminal validation and pull-driven response bodies. Wire adds routing credit, cancellation
 and total transport budgets without parsing the owner's domain frames.
 Wire owns protocol decoding and failure mapping; it never starts a daemon. Internal framework
@@ -192,7 +192,7 @@ recipes and `docs/architecture/sdk-adoption.md` for the exact distribution proce
 - **Broker `/health` reader:** `brokerHealthUrl(laneUrl)` converts `ws://`/`wss://`/`http://`/`https://` lane URLs to `/health` under the one lane rule the agent and enrollment apply: no credentials, query or fragment, and plain `http:`/`ws:` only to loopback (`127.0.0.0/8`, `::1`, `localhost`), so `readBrokerHealth` does not read a remote broker over plain text. `readBrokerHealth(laneUrl, options?)` performs a bounded GET (`8s` default timeout, `8 MiB` default cap, `redirect: 'error'`, strict UTF-8) validated by `BrokerHealthSchema`; a body that is not JSON is `invalid-response` with the parse error as its cause. A broker of an earlier release that writes no `transport`, `application`, `bundle` or `admission` block is read without it: those fields are optional in `BrokerHealth`.
 - **Browser-safe contracts (`@stitchwire/client/contracts`):** zero `node:*`, `stitchkit`, `process` or `Buffer` dependencies — exports forward-compatible Zod readers of `/status` and `/health` (`StatusResultSchema`, `BrokerHealthSchema`, `AuditStatusSchema`, `LaneStatusSchema`, `FleetNodeStatusSchema`, `FleetEditionStatusSchema`, `FleetConfigStateSchema`), `PeerResultSchema` (it drops fields it does not know, while its values stay closed), authoring schemas (`ServiceDeclarationSchema`, `TopicDescriptorSchema`, `TopicProfileSchema`, `ServiceBindingSchema`, `ServiceDescriptorSchema`), failure code enums (`ClientErrorCodeSchema`, `ServiceFailureCodeSchema`) and pure helpers (`brokerHealthUrl`, `parseServiceDeclaration`, `parseTopicDescriptor`, `isTopicInNamespace`, `isTopicAuthorized`).
 - **Error chain inspection:** `extractWireServiceError(error)` and `extractWireClientError(error)` walk `.cause` safely — cycle-guarded, 16 links deep by default (the outermost error included; the optional second argument changes it), ignoring `AggregateError.errors`, matched by `instanceof`, so an error from a second copy of the package is not recognised, and never throwing: a link whose property or prototype traps throw ends the walk with no match; `wireErrorCode(error)` returns `{ source: 'service' | 'client', code }` of the nearest one — the two code spaces overlap (`timeout`, `cancelled`, `unavailable`, …), and `source` tells a service's refusal from a local failure.
-- **Local path discovery:** `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve the one layout Stitchwire installs on macOS and Linux — `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock`, a system unit included (pass its user's home as `homeDir`). There is no second, system-wide door such as `/run/stitchwire/wire.sock`: a unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths (a relative one is a `RangeError`: it would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
+- **Local path discovery:** `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve the one layout StitchWire installs on macOS and Linux — `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock`, a system unit included (pass its user's home as `homeDir`). There is no second, system-wide door such as `/run/stitchwire/wire.sock`: a unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths (a relative one is a `RangeError`: it would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
 - **Drop-in declarations without touching `node.json`:** `writeServiceDeclarationFile`, `removeServiceDeclarationFile`, `writeTopicDescriptorFile` and `removeTopicDescriptorFile` validate the owner's value against the agent's exact schemas and atomically write it as given (no defaults filled in) as a `0600` file in the `services.d/` or `events.d/` directory. A directory the SDK creates is `0700`; an existing one is used as it is and must be owned by the writer and not writable by group or others, or the write is refused; the agent reads it on its next poll, with no `node.json` edit and no restart. Requirements: an agent of runtime 0.57.0 or newer (an older one reads no drop-in directory); the writer runs as the agent's user (the agent reads only files owned by its own uid and writable by nobody else); a `node.json` that sets `services.dropInDir`/`events.dropInDir` must be matched by passing `dropInDir`; `dropInDir` and `configPath` must be absolute paths (a relative one is `invalid-request`). A written file is not yet a loaded declaration: confirm it in `status()` — `services.declarations.descriptors` / `events.declarations.descriptors` list each file by `path` with its `state`, and `refused` names one the node will not serve. Failures: `invalid-request` (bad name or value), `limit` (size), `permission` (access denied, or a directory/file the agent would refuse), `transport` (any other filesystem failure: no space, read-only filesystem, I/O).
 
 ## Node identity
@@ -286,7 +286,7 @@ publications and peer observations still refuse a value they do not know.
 - Maximum NDJSON line 512 KiB, stream payload total 256 MiB. Limits can be reduced through
   `maxResponseBytes` and `maxFrameBytes`. The parser is pull-driven.
 
-Typed item-framed streams use Stitchkit's strict newline and terminal completion policy.
+Typed item-framed streams use StitchKit's strict newline and terminal completion policy.
 Packed stalled-reader gates verify bounded backpressure plateaus (`2/512` and `6/512` frames) and
 multi-megabyte continuous subscriptions (600 frames across 26 MiB on one request without a lifetime
 cutoff) on both Bun and Node. No `node:http` streaming fallback, implicit replay or inactivity

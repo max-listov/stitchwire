@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { archCFlags, notarizeAndStapleBundle, packageSignedBundleArchive } from '../scripts/macos/archive.ts';
 import {
   buildInfoPlist,
   buildFingerprint,
@@ -118,7 +119,7 @@ describe('macOS bundle build inputs, fingerprint and currency', () => {
       // The value every bundle built from these inputs records. A change here rebuilds — and re-asks
       // Local Network permission on — every installed Mac, so it is a decision, never a side effect.
       expect(planBundle({ sourceFile: s.sourceFile, version: '1.0.0', iconPath: icon }).fingerprint).toBe(
-        '363b022ea07fc2a09ce04ee4cd6941bf8691bd0dcc0afcbe025b695d329c8ffd',
+        'fe4b74fb71c49c42b6505235b849e92fa06b1c45a74c2869b725cdf815019e5f',
       );
     } finally {
       s.cleanup();
@@ -236,6 +237,8 @@ describe('macOS bundle build inputs, fingerprint and currency', () => {
     const plist = buildInfoPlist({ version: '1.2.3' });
     expect(plist).toMatchObject({
       CFBundleIdentifier: DEFAULT_BUNDLE_ID,
+      CFBundleName: 'StitchWire',
+      CFBundleDisplayName: 'StitchWire',
       CFBundleExecutable: DEFAULT_EXECUTABLE,
       CFBundleIconFile: 'AppIcon',
       CFBundleShortVersionString: '1.2.3',
@@ -268,6 +271,8 @@ describe('macOS bundle build inputs, fingerprint and currency', () => {
 
   test('com.stitchwire.agent.plist template runs through Stitchwire.app with Umask 63 and --config', () => {
     const xml = readFileSync(PLIST_PATH, 'utf8');
+    expect(xml).toContain('<key>AssociatedBundleIdentifiers</key>');
+    expect(xml).toContain(`<string>${DEFAULT_BUNDLE_ID}</string>`);
     expect(xml).toContain(
       '<string>/Users/USERNAME/Applications/Stitchwire.app/Contents/MacOS/stitchwire-launcher</string>',
     );
@@ -464,6 +469,79 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       );
     } finally {
       s.cleanup();
+    }
+  });
+
+  test('packageSignedBundleArchive packs arm64/x64 archives, invokes notarytool + stapler when profiled, and verifies round-trip', async () => {
+    expect(archCFlags('arm64')).toEqual(['-arch', 'arm64']);
+    expect(archCFlags('x64')).toEqual(['-arch', 'x86_64']);
+    expect(() => notarizeAndStapleBundle('/tmp/Stitchwire.app', '   ')).toThrow(/non-empty keychain profile/);
+
+    const work = mkdtempSync(join(tmpdir(), 'stitchwire-archive-test-'));
+    try {
+      const sourceFile = join(work, 'launcher.c');
+      writeFileSync(sourceFile, 'int main(void) { return 0; }\n');
+      const outArchive = join(work, 'out/stitchwire-app-1.0.0.darwin-x64.tar.gz');
+      const calls: Array<{ argv: string[]; env?: Record<string, string | undefined> }> = [];
+      let seenHardened: { hardenedRuntime?: boolean; timestamp?: boolean } | undefined;
+      let seenCFlags: string[] = [];
+      let verifiedPath = '';
+      const result = await packageSignedBundleArchive(
+        {
+          arch: 'x64',
+          outArchive,
+          notarizeProfile: 'test-notary-profile',
+          sourceFile,
+          version: '1.0.0',
+        },
+        {
+          build: (dest, plan, _id, _team, opts) => {
+            seenHardened = opts;
+            seenCFlags = plan.cflags;
+            mkdirSync(join(dest, 'Contents/MacOS'), { recursive: true });
+            writeFileSync(join(dest, 'Contents/MacOS', plan.executable), 'stub');
+            return validDetails;
+          },
+          verify: (appPath, expectedId) => {
+            verifiedPath = appPath;
+            expect(expectedId).toBe(DEFAULT_BUNDLE_ID);
+            expect(existsSync(join(appPath, 'Contents/MacOS', DEFAULT_EXECUTABLE))).toBe(true);
+            return validDetails;
+          },
+          run: (argv, label, env) => {
+            calls.push({ argv, env });
+            if (argv[0] === 'tar') {
+              const res = Bun.spawnSync(argv, {
+                env: { ...process.env, ...env },
+                stdout: 'pipe',
+                stderr: 'pipe',
+              });
+              if (res.exitCode !== 0) throw new Error(`${label}: ${res.stderr.toString()}`);
+            }
+            return '';
+          },
+        },
+      );
+      expect(seenHardened).toEqual({ hardenedRuntime: true, timestamp: true });
+      expect(seenCFlags).toContain('-arch');
+      expect(seenCFlags).toContain('x86_64');
+      expect(result.notarized).toBe(true);
+      expect(result.arch).toBe('x64');
+      expect(existsSync(outArchive)).toBe(true);
+      expect(verifiedPath.endsWith('/Stitchwire.app')).toBe(true);
+      expect(calls.map((c) => c.argv.slice(0, 3))).toEqual([
+        ['ditto', '-c', '-k'],
+        ['xcrun', 'notarytool', 'submit'],
+        ['xcrun', 'stapler', 'staple'],
+        ['xcrun', 'stapler', 'validate'],
+        ['tar', '-czf', expect.any(String)],
+        ['tar', '-xzf', expect.any(String)],
+      ]);
+      expect(calls[1]?.argv).toContain('--keychain-profile');
+      expect(calls[1]?.argv).toContain('test-notary-profile');
+      expect(calls[4]?.env).toEqual({ COPYFILE_DISABLE: '1' });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
     }
   });
 });

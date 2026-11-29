@@ -4,7 +4,7 @@ description: How a command profile bounds a call's deadline, cancellation and cl
 type: architecture
 status: active
 created: 2026-10-03 08:57 +07:00
-updated: 2026-10-17 16:14 +07:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 # Declared command lifecycle
@@ -23,7 +23,7 @@ headers and body, so a quiet command is not cut short by the stream-opening time
 ## Cancellation authority
 
 Ordinary commands (`runNativeCommand`) and profile streams (`streamNativeCommand`) run under one
-Stitchkit owner and signal the process group with SIGTERM, then SIGKILL after 500 ms. This also
+StitchKit owner and signal the process group with SIGTERM, then SIGKILL after 500 ms. This also
 cleans up descendants whose leader has already exited.
 
 A command owner that coordinates a child transaction may declare:

@@ -1,7 +1,17 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { createPublicKey } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type InstallStand, installStand, isDarwin, release, resealed } from './install-stand.ts';
+import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
+import { macosAppArchive } from '../scripts/runtime-assets.ts';
+import {
+  type InstallStand,
+  installStand,
+  isDarwin,
+  release,
+  resealed,
+  signerPublicKeyPem,
+} from './install-stand.ts';
 
 /** Files the installer leaves beside what it installs: staged copies or kept previous files. */
 function leftovers(prefix: string): string[] {
@@ -232,4 +242,187 @@ describe('contrib/install.sh standalone installer', () => {
     expect(s.requests).toEqual([]);
     expect(existsSync(join(s.work, '.bun'))).toBe(false);
   });
+
+  test('--json emits structured summary on stdout across fresh install, idempotent repeat, upgrade and configured state', async () => {
+    const prefix = join(s.work, 'json-prefix');
+    const configDir = join(s.work, 'json-config');
+    s.published = release('0.99.1');
+    const first = await s.run(prefix, { STITCHWIRE_CONFIG_DIR: configDir }, ['--json']);
+    expect(first.exitCode).toBe(0);
+    const firstJson = JSON.parse(first.stdout.trim());
+    expect(firstJson).toEqual({
+      tool: 'stitchwire',
+      previousVersion: null,
+      installedVersion: '0.99.1',
+      changed: true,
+      path: join(prefix, 'bin/stitchwire'),
+      configured: false,
+      warnings: [`add ${join(prefix, 'bin')} to your PATH to invoke \`stitchwire\` directly`],
+    });
+    expect(first.stderr).toContain('ready: stitchwire 0.99.1');
+
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, 'node.json'), '{}');
+    const repeat = await s.run(
+      prefix,
+      {
+        STITCHWIRE_CONFIG_DIR: configDir,
+        PATH: `${join(prefix, 'bin')}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      },
+      ['--json'],
+    );
+    expect(repeat.exitCode).toBe(0);
+    expect(JSON.parse(repeat.stdout.trim())).toEqual({
+      tool: 'stitchwire',
+      previousVersion: '0.99.1',
+      installedVersion: '0.99.1',
+      changed: false,
+      path: join(prefix, 'bin/stitchwire'),
+      configured: true,
+      warnings: [],
+    });
+
+    s.published = release('0.99.2');
+    const upgraded = await s.run(
+      prefix,
+      {
+        STITCHWIRE_CONFIG_DIR: configDir,
+        PATH: `${join(prefix, 'bin')}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      },
+      ['--json'],
+    );
+    expect(upgraded.exitCode).toBe(0);
+    expect(JSON.parse(upgraded.stdout.trim())).toMatchObject({
+      tool: 'stitchwire',
+      previousVersion: '0.99.1',
+      installedVersion: '0.99.2',
+      changed: true,
+      configured: true,
+      warnings: [],
+    });
+  });
+
+  test('--pubkey verifies against an external SPKI PEM Ed25519 key and fails closed on mismatch or missing file', async () => {
+    const prefix = join(s.work, 'pubkey-prefix');
+    const goodPem = join(s.work, 'good.pub.pem');
+    const wrongPem = join(s.work, 'wrong.pub.pem');
+    const badPem = join(s.work, 'bad.pub.pem');
+    writeFileSync(goodPem, signerPublicKeyPem);
+    const other = generateSigningKey();
+    writeFileSync(
+      wrongPem,
+      createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: other.publicKey } })
+        .export({ type: 'spki', format: 'pem' })
+        .toString(),
+    );
+    writeFileSync(badPem, 'not a pem key\n');
+    s.published = release('0.99.1');
+
+    const missing = await s.run(prefix, {}, ['--pubkey', join(s.work, 'absent.pem')]);
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toContain('public key file not found');
+
+    const wrong = await s.run(prefix, {}, ['--pubkey', wrongPem]);
+    expect(wrong.exitCode).toBe(1);
+    expect(wrong.stderr).toContain('invalid release checksum signature');
+
+    const malformed = await s.run(prefix, {}, ['--pubkey', badPem]);
+    expect(malformed.exitCode).toBe(1);
+    expect(malformed.stderr).toContain('invalid release checksum signature');
+
+    const unknown = await s.run(prefix, {}, ['--bogus-flag']);
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toContain('unknown option: --bogus-flag');
+
+    const ok = await s.run(prefix, {}, ['--pubkey', goodPem, '--json']);
+    expect(ok.exitCode).toBe(0);
+    expect(JSON.parse(ok.stdout.trim())).toMatchObject({ installedVersion: '0.99.1', changed: true });
+  });
+
+  test.if(isDarwin)(
+    '--with-macos-app verifies checksum and codesign, installs Stitchwire.app idempotently and refuses missing archive',
+    async () => {
+      const prefix = join(s.work, 'macos-app-prefix');
+      const appDir = join(s.work, 'Applications');
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+      const archiveName = macosAppArchive('0.99.9', arch);
+
+      // Missing archive from SHA256SUMS refuses before touching installed files.
+      s.published = release('0.99.9');
+      const missingArchive = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
+      expect(missingArchive.exitCode).toBe(1);
+      expect(missingArchive.stderr).toContain(`SHA256SUMS does not list ${archiveName}`);
+      expect(existsSync(join(appDir, 'Stitchwire.app'))).toBe(false);
+
+      // Build a minimal signed Stitchwire.app bundle (ad-hoc for CI without Developer ID) and pack it.
+      const buildDir = join(s.work, 'fake-app.noindex');
+      const fakeApp = join(buildDir, 'Stitchwire.app');
+      mkdirSync(join(fakeApp, 'Contents/MacOS'), { recursive: true });
+      writeFileSync(join(fakeApp, 'Contents/MacOS/stitchwire-launcher'), '#!/bin/sh\nexec "$@"\n', {
+        mode: 0o755,
+      });
+      writeFileSync(
+        join(fakeApp, 'Contents/Info.plist'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.stitchwire.app</string>
+  <key>CFBundleExecutable</key><string>stitchwire-launcher</string>
+  <key>CFBundleName</key><string>StitchWire</string>
+  <key>StitchwireBuildFingerprint</key><string>test-fp-0999</string>
+</dict></plist>
+`,
+      );
+      const signed = Bun.spawnSync(['codesign', '--force', '--sign', '-', fakeApp], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect(signed.exitCode).toBe(0);
+      const tarPath = join(s.work, archiveName);
+      const packed = Bun.spawnSync(['tar', '-czf', tarPath, '-C', buildDir, 'Stitchwire.app'], {
+        env: { ...process.env, COPYFILE_DISABLE: '1' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect(packed.exitCode).toBe(0);
+
+      const goodPem = join(s.work, 'macos-app.pub.pem');
+      writeFileSync(goodPem, signerPublicKeyPem);
+      s.published = resealed(release('0.99.9'), (text) => text, {
+        [archiveName]: readFileSync(tarPath),
+      });
+
+      const installed = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
+        '--with-macos-app',
+        '--pubkey',
+        goodPem,
+        '--json',
+      ]);
+      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({ exitCode: 0 });
+      expect(JSON.parse(installed.stdout.trim())).toMatchObject({
+        tool: 'stitchwire',
+        installedVersion: '0.99.9',
+        changed: true,
+      });
+      expect(existsSync(join(appDir, 'Stitchwire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
+      const verified = Bun.spawnSync(
+        ['codesign', '--verify', '--deep', '--strict', join(appDir, 'Stitchwire.app')],
+        { stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(verified.exitCode).toBe(0);
+
+      // Idempotent repeat: fingerprint and signature match, so changed=false.
+      const repeat = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
+        '--with-macos-app',
+        '--pubkey',
+        goodPem,
+        '--json',
+      ]);
+      expect(repeat.exitCode).toBe(0);
+      expect(JSON.parse(repeat.stdout.trim())).toMatchObject({
+        installedVersion: '0.99.9',
+        changed: false,
+      });
+    },
+  );
 });

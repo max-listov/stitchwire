@@ -187,7 +187,7 @@ export async function execute(
    * A caller that withdrew stops the work, not just the waiting. Without this the plane leaked: the
    * command ran to its own deadline — up to an hour — doing work whose answer nobody would read. A
    * shutting-down agent aborts `force` as well, which ends any cooperative grace with KILL at once.
-   * What a stopping command prints is dropped by Stitchkit: a withdrawn call is not listening
+   * What a stopping command prints is dropped by StitchKit: a withdrawn call is not listening
    * (ADR 0013), so its owner records its outcome where it can be read later.
    */
   const ended = stopping.length === 0 ? undefined : AbortSignal.any(stopping);

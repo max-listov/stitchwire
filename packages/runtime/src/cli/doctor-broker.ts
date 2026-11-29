@@ -129,6 +129,9 @@ function topicChecks(topic: BrokerHealth['topics'][number]): DiagnosticCheck[] {
 export function brokerChecks(health: BrokerHealth): DiagnosticCheck[] {
   return [
     { code: 'broker.audit-health', level: health.ok ? 'ok' : 'fail', detail: `ok=${health.ok}` },
+    ...(health.brokerVersion === undefined
+      ? []
+      : [{ code: 'broker.version', level: 'ok' as const, detail: `version=${health.brokerVersion}` }]),
     applicationCheck(health.application),
     ...auditChecks(health.audit),
     ...transportChecks(health.transport),

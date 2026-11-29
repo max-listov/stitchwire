@@ -1,5 +1,6 @@
 import { implement } from 'stitchkit/server';
 import type { BrokerConfig } from '../config/broker.ts';
+import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import { healthContract } from './contracts.ts';
@@ -25,6 +26,7 @@ export function healthService(input: {
   return implement(healthContract, {
     get: () => ({
       ok: audit.status().writeFailures === 0 && audit.status().dropped === 0,
+      brokerVersion: RELEASE_VERSION,
       nodes: input.presence(),
       observingSince: registry.observingSince,
       transport: transportObservation.snapshot(),

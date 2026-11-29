@@ -4,7 +4,7 @@ description: Confirmed admission of a specific handle, independent of domain eve
 type: architecture
 status: active
 created: 2026-09-09 08:49 +07:00
-updated: 2026-10-17 14:43 +07:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 `subscribe({topic, lifecycle: true})` requests control frames in the same pull-driven
@@ -65,7 +65,7 @@ remains volatile: freshness and initial synchronisation are determined by the da
 A request with a non-null resume always gets its own upstream and broker answer, even if a reader
 with the same cursor exists nearby. There is no shared replay cache and no mixing of history/live.
 
-Each reader's queue is an ordered Stitchkit bounded channel with an item/byte ceiling. A slow
+Each reader's queue is an ordered StitchKit bounded channel with an item/byte ceiling. A slow
 reader receives, after the accepted data, one terminal `denied/capacity`; its admission is released
 immediately. The other readers keep receiving data, without waiting and without silent drop. The
 consumer decides on resume/reconciliation itself. Cancelling a reader does not cancel its neighbours;

@@ -182,6 +182,7 @@ const brokerTopic = BrokerHealthContractSchema.shape.topics.element;
  * one is still read, and a check that needs the block reports it unknown.
  */
 export const BrokerHealthSchema = BrokerHealthContractSchema.extend({
+  brokerVersion: BrokerHealthContractSchema.shape.brokerVersion.optional(),
   nodes: z.array(PresenceReaderSchema),
   transport: TransportObservationReaderSchema.optional(),
   audit: AuditStatusSchema,

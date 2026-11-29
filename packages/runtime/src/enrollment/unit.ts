@@ -1,5 +1,5 @@
 /**
- * The one shape of an installed Stitchwire process under systemd.
+ * The one shape of an installed StitchWire process under systemd.
  *
  * The example units and enrollment's installation are the same unit, so its text has one renderer:
  * a deployment that updates a node in place finds the runtime, config and unit where the example
@@ -49,7 +49,7 @@ export function renderUnit(layout: UnitLayout): string {
   ];
   return [
     '[Unit]',
-    `Description=Stitchwire ${layout.role}`,
+    `Description=StitchWire ${layout.role}`,
     'After=network-online.target',
     'Wants=network-online.target',
     '',

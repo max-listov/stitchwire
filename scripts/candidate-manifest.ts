@@ -17,11 +17,13 @@ import { parseJsonBytes } from 'stitchkit/files';
 import { z } from 'zod';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { assertSignedChecksums, SIGNATURE_FILE } from './release-signature.ts';
-import { DARWIN_ARCHITECTURES, nativeSidecar } from './runtime-assets.ts';
+import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from './runtime-assets.ts';
 
 const Name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 const Version = z.string().regex(/^\d+\.\d+\.\d+$/);
 const Sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const INSTALLER_ASSET = 'install.sh';
 
 export const CANDIDATE_NOTICES = [
   { role: 'license', file: 'LICENSE' },
@@ -42,6 +44,8 @@ const ReleaseFileSchema = z.strictObject({
     'client',
     'runtime-package',
     'candidate-native',
+    'installer',
+    'macos-app',
     ...CANDIDATE_NOTICES.map((entry) => entry.role),
   ]),
   file: Name,
@@ -224,12 +228,21 @@ function releaseRequired(manifest: CandidateManifest): Array<{ role: string; fil
   ];
 }
 
+function releaseRoleOf(manifest: CandidateManifest, file: string): string | undefined {
+  const required = releaseRequired(manifest).find((entry) => entry.file === file);
+  if (required !== undefined) return required.role;
+  if (file === INSTALLER_ASSET) return 'installer';
+  if (DARWIN_ARCHITECTURES.some((arch) => macosAppArchive(manifest.candidate.version, arch) === file))
+    return 'macos-app';
+  return undefined;
+}
+
 /** The public half alone: the files a release carries. A rollback file here is unexpected by construction. */
 export function verifyReleaseSet(directory: string, publicKey?: string): SealedSet<CandidateManifest> {
   return verifySet(
     directory,
     (value) => CandidateManifestSchema.parse(value),
-    (manifest, file) => releaseRequired(manifest).find((entry) => entry.file === file)?.role,
+    releaseRoleOf,
     releaseRequired,
     (manifest, sums) => {
       if (manifest.schema !== 4) return [];

@@ -27,6 +27,6 @@ macOS native sidecars. The release publisher checks both tarballs against the ca
 passes the signed release set to the tagged GitHub Actions workflow, and verifies both anonymous
 downloads and npm provenance before opening the GitHub Release.
 
-Use typed Stitchkit primitives where their semantics match. Do not replace network credit with a
+Use typed StitchKit primitives where their semantics match. Do not replace network credit with a
 local queue, domain identity with transport IDs, or unknown delivery with retries. Report exact
 upstream gaps with a standalone synthetic reproduction rather than a consumer-specific workaround.

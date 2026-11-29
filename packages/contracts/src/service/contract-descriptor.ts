@@ -4,7 +4,7 @@ import { SERVICE_MAX_TIMEOUT_MS } from './contracts.ts';
 import { type ServiceDescriptor, ServiceDescriptorSchema } from './policy-schema.ts';
 import { SERVICE_DEFAULT_REQUEST_BYTES } from './request-bounds.ts';
 
-/** Projects a Stitchkit owner contract into the policy facts Wire must route and bound. */
+/** Projects a StitchKit owner contract into the policy facts Wire must route and bound. */
 export function serviceDescriptorFromContract<T extends Record<string, EndpointDef>>(
   contract: ContractDef<T, string>,
   config: {
@@ -26,7 +26,7 @@ export function serviceDescriptorFromContract<T extends Record<string, EndpointD
     maxInflight: config.maxInflight,
     operations: endpointNames.map((id) => {
       const endpoint = contract.endpoints[id];
-      if (!endpoint) throw new TypeError(`Missing Stitchkit endpoint '${id}'`);
+      if (!endpoint) throw new TypeError(`Missing StitchKit endpoint '${id}'`);
       const path = endpoint.path.replace(/^\/+|\/+$/g, '');
       const exposedOnHttp = endpoint.expose === undefined || endpoint.expose.includes('HTTP');
       if (

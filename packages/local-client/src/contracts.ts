@@ -1,5 +1,5 @@
 /**
- * Browser-safe Stitchwire contracts, forward-compatible Zod readers and pure helpers.
+ * Browser-safe StitchWire contracts, forward-compatible Zod readers and pure helpers.
  *
  * Imports ONLY `zod` and pure contract modules (no `node:*`, no `stitchkit`, no `process`, no
  * `Buffer`), so browser/Tauri/React/Vite consumers can validate status, broker health, topic

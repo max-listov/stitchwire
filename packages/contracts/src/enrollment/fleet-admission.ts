@@ -19,7 +19,7 @@ import {
  * can run `enroll` without knowing the fleet's conventions. Membership in the signed manifest, the
  * operator's own records of its runtimes, and admission on every broker are the operator's; the
  * orchestrator keeps its reach to the target, file delivery and the node's own `enroll` operations.
- * Stitchwire defines the contract; a deployment implements it next to its manifest, signing key and
+ * StitchWire defines the contract; a deployment implements it next to its manifest, signing key and
  * inventory, so the product carries no remote shell and no fleet's names.
  */
 

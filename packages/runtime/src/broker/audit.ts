@@ -12,7 +12,7 @@ import { ServiceAuditBatchSchema } from '../service/audit-schema.ts';
 import { ServiceAuditBatcher, serviceAuditRecords } from './service-audit.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 
-/** Bounded append-only broker decisions. Stitchkit owns storage, queueing, rotation and locking. */
+/** Bounded append-only broker decisions. StitchKit owns storage, queueing, rotation and locking. */
 export interface Audit {
   write(event: AuditEvent): void;
   status(): AuditStatus;

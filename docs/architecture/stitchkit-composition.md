@@ -1,18 +1,18 @@
 ---
-title: Wire composition on published Stitchkit primitives
-description: Ownership, bounded mechanics and causal evidence on the manifest-pinned Stitchkit release.
+title: Wire composition on published StitchKit primitives
+description: Ownership, bounded mechanics and causal evidence on the manifest-pinned StitchKit release.
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-11-25 18:16 +08:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 ## Transport and ownership
 
 Wire owns authenticated node identity, ACL, lane selection, exact epoch/sequence/gap
-semantics and declared local service policy. Payload remains opaque. The exact Stitchkit release is
+semantics and declared local service policy. Payload remains opaque. The exact StitchKit release is
 pinned by each workspace manifest; the SDK package, which a consumer installs next to its own
-Stitchkit, declares it as a peer dependency and keeps the exact release for its own build and tests. Stitchkit owns Unix I/O, bounded regular-file reads, polled JSON caches, directory-appearance watches, atomic writes and exclusive locks (`stitchkit/files`), resource lifecycle, typed NDJSON framing,
+StitchKit, declares it as a peer dependency and keeps the exact release for its own build and tests. StitchKit owns Unix I/O, bounded regular-file reads, polled JSON caches, directory-appearance watches, atomic writes and exclusive locks (`stitchkit/files`), resource lifecycle, typed NDJSON framing,
 admission leases and bounded
 ordered/latest delivery channels. Domain contracts, explicit per-file byte ceilings, drop-in policy and declaration force order stay with Wire and its service packages.
 
@@ -53,17 +53,17 @@ remain the acceptance for this protocol state, not a parallel generic local cred
 
 ## Publication evidence
 
-Runtime stderr passes through Stitchkit `createBoundedLogger`. Errors remain structured;
+Runtime stderr passes through StitchKit `createBoundedLogger`. Errors remain structured;
 secret-named fields and configured URL credential/query patterns are redacted before bounds
 are applied. Default limits are 4000 characters per string, 100 members per collection,
 depth 6 and 65536 bytes per structured entry. Sink failures do not escape into transport work.
 CLI result rendering and the schema-bounded durable audit are separate channels.
 
-Stitchkit `repeatLimited` groups warnings and errors for one minute, retaining at most 256
+StitchKit `repeatLimited` groups warnings and errors for one minute, retaining at most 256
 kinds. It emits `repeatedSinceLastWrite` on expiry, a subsequent write or eviction. An
 unreferenced timer never holds the process open. Information entries are never held back.
 
-Descriptor projection requires a declared effect on every Stitchkit endpoint. Only response
+Descriptor projection requires a declared effect on every StitchKit endpoint. Only response
 budget overrides live in Wire; the browser-only descriptor reader still validates the closed
 effect vocabulary without loading the server toolkit.
 

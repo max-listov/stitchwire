@@ -2,7 +2,7 @@
 /**
  * Build, sign and atomically install the macOS background launcher bundle (`Stitchwire.app`).
  *
- * The bundle wraps Stitchwire LaunchAgents with a thin compiled supervisor (`stitchwire-launcher`)
+ * The bundle wraps StitchWire LaunchAgents with a thin compiled supervisor (`stitchwire-launcher`)
  * signed with a Developer ID Application certificate (fail-closed, no ad-hoc fallback). An installed
  * bundle is current only when its signature verifies and its recorded build fingerprint equals the one
  * the present inputs give, so a changed launcher, version or icon is rebuilt without `--force`.
@@ -31,6 +31,8 @@ import {
 } from './macos/codesign.ts';
 import { buildIcns } from './macos/icon.ts';
 import { errorText, replaceThroughStaging } from './macos/bundle-swap.ts';
+import { packageSignedBundleArchive } from './macos/archive.ts';
+import { DARWIN_ARCHITECTURES, type DarwinArchitecture } from './runtime-assets.ts';
 
 const LSREGISTER =
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
@@ -72,6 +74,7 @@ export function buildSignedBundle(
   plan: BundlePlan,
   identity?: string | null,
   installedTeam: string | null = null,
+  options: { hardenedRuntime?: boolean; timestamp?: boolean } = {},
 ): CodesignDetails {
   const signer = resolveSigningIdentity(identity, plan.bundleName, installedTeam);
   const contents = join(destinationApp, 'Contents');
@@ -94,7 +97,10 @@ export function buildSignedBundle(
 
   writeInfoPlist(contents, plan);
   buildIcns(resourcesDir, plan.icon);
-  runStrict(['codesign', '--force', '--sign', signer, '--timestamp=none', destinationApp], 'codesign');
+  const signArgs = ['codesign', '--force', '--sign', signer];
+  if (options.hardenedRuntime) signArgs.push('--options', 'runtime');
+  signArgs.push(options.timestamp ? '--timestamp' : '--timestamp=none', destinationApp);
+  runStrict(signArgs, 'codesign');
   return verifySignedBundle(destinationApp, plan.bundleId);
 }
 
@@ -221,6 +227,9 @@ if (import.meta.main) {
     args: Bun.argv.slice(2),
     options: {
       'install-dir': { type: 'string' },
+      'out-archive': { type: 'string' },
+      arch: { type: 'string' },
+      'notarize-profile': { type: 'string' },
       'bundle-id': { type: 'string' },
       'bundle-name': { type: 'string' },
       identity: { type: 'string' },
@@ -229,14 +238,35 @@ if (import.meta.main) {
       force: { type: 'boolean', default: false },
     },
   });
-  const result = ensureSignedBundle({
-    installDir: values['install-dir'],
-    bundleId: values['bundle-id'],
-    bundleName: values['bundle-name'],
-    identity: values.identity,
-    version: values.version,
-    iconPath: values.icon,
-    force: values.force,
-  });
-  console.log(JSON.stringify(result, null, 2));
+  if (values['out-archive'] !== undefined) {
+    const rawArch = values.arch ?? (process.arch === 'arm64' ? 'arm64' : 'x64');
+    if (!DARWIN_ARCHITECTURES.includes(rawArch as DarwinArchitecture)) {
+      throw new Error(`unsupported --arch '${rawArch}' (supported: ${DARWIN_ARCHITECTURES.join(', ')})`);
+    }
+    const packaged = await packageSignedBundleArchive(
+      {
+        outArchive: values['out-archive'],
+        arch: rawArch as DarwinArchitecture,
+        notarizeProfile: values['notarize-profile'],
+        bundleId: values['bundle-id'],
+        bundleName: values['bundle-name'],
+        identity: values.identity,
+        version: values.version,
+        iconPath: values.icon,
+      },
+      { build: buildSignedBundle },
+    );
+    console.log(JSON.stringify(packaged, null, 2));
+  } else {
+    const result = ensureSignedBundle({
+      installDir: values['install-dir'],
+      bundleId: values['bundle-id'],
+      bundleName: values['bundle-name'],
+      identity: values.identity,
+      version: values.version,
+      iconPath: values.icon,
+      force: values.force,
+    });
+    console.log(JSON.stringify(result, null, 2));
+  }
 }

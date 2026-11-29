@@ -41,21 +41,21 @@ describe('Developer ID discovery, fail-closed signing and verification inputs', 
   });
 
   test('with two teams in the keychain the installed bundle’s team is kept; without one the choice is refused', () => {
-    expect(resolveSigningIdentity(undefined, 'Stitchwire', B.team, () => [A, B])).toBe(B.sha1);
-    expect(resolveSigningIdentity(undefined, 'Stitchwire', A.team, () => [A, B])).toBe(A.sha1);
-    expect(() => resolveSigningIdentity(undefined, 'Stitchwire', null, () => [A, B])).toThrow(
-      `several Developer ID Application identities of different teams can sign Stitchwire: ${A.sha1} "${A.name}"; ${B.sha1} "${B.name}"; choose one with --identity <SHA-1>`,
+    expect(resolveSigningIdentity(undefined, 'StitchWire', B.team, () => [A, B])).toBe(B.sha1);
+    expect(resolveSigningIdentity(undefined, 'StitchWire', A.team, () => [A, B])).toBe(A.sha1);
+    expect(() => resolveSigningIdentity(undefined, 'StitchWire', null, () => [A, B])).toThrow(
+      `several Developer ID Application identities of different teams can sign StitchWire: ${A.sha1} "${A.name}"; ${B.sha1} "${B.name}"; choose one with --identity <SHA-1>`,
     );
-    expect(() => resolveSigningIdentity(undefined, 'Stitchwire', 'TEAMCCCCCC', () => [A, B])).toThrow(
+    expect(() => resolveSigningIdentity(undefined, 'StitchWire', 'TEAMCCCCCC', () => [A, B])).toThrow(
       /signed by team TEAMCCCCCC, and no Developer ID Application identity of that team/,
     );
     // One team, however many of its certificates, is no choice at all: the first is taken.
     const renewed = { ...A, sha1: 'E'.repeat(40) };
-    expect(resolveSigningIdentity(undefined, 'Stitchwire', null, () => [A, renewed])).toBe(A.sha1);
-    expect(resolveSigningIdentity(undefined, 'Stitchwire', null, () => [B])).toBe(B.sha1);
+    expect(resolveSigningIdentity(undefined, 'StitchWire', null, () => [A, renewed])).toBe(A.sha1);
+    expect(resolveSigningIdentity(undefined, 'StitchWire', null, () => [B])).toBe(B.sha1);
     // An explicit identity is used as given, and the keychain is not asked.
     expect(
-      resolveSigningIdentity(' Developer ID Application: Second Corp ', 'Stitchwire', null, () => {
+      resolveSigningIdentity(' Developer ID Application: Second Corp ', 'StitchWire', null, () => {
         throw new Error('the keychain was asked');
       }),
     ).toBe('Developer ID Application: Second Corp');
@@ -63,9 +63,9 @@ describe('Developer ID discovery, fail-closed signing and verification inputs', 
 
   test('resolveSigningIdentity and buildSignedBundle explicitly refuse ad-hoc ("-") and blank identities', () => {
     for (const rejected of [null, '', '   ', '-', ' - ']) {
-      expect(() => resolveSigningIdentity(rejected, 'Stitchwire', null, () => [A])).toThrow(/fail-closed/);
+      expect(() => resolveSigningIdentity(rejected, 'StitchWire', null, () => [A])).toThrow(/fail-closed/);
     }
-    expect(() => resolveSigningIdentity(undefined, 'Stitchwire', null, () => [])).toThrow(/fail-closed/);
+    expect(() => resolveSigningIdentity(undefined, 'StitchWire', null, () => [])).toThrow(/fail-closed/);
     const work = mkdtempSync(join(tmpdir(), 'stitchwire-unsigned-'));
     try {
       const plan = planBundle({ version: '1.0.0' });
@@ -119,7 +119,7 @@ describe('Developer ID discovery, fail-closed signing and verification inputs', 
   });
 });
 
-/** A minimal bundle with the Stitchwire identifier, unsigned. */
+/** A minimal bundle with the StitchWire identifier, unsigned. */
 function minimalBundle(work: string, name: string): string {
   const app = join(work, `${name}.app`);
   const source = join(work, `${name}.c`);

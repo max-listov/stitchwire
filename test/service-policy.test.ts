@@ -86,7 +86,7 @@ test('generic service requests still require one explicit JSON document', () => 
   expect(ServiceRequestPayloadSchema.safeParse('').success).toBe(false);
 });
 
-test('Stitchkit contract is the single operation catalogue for a Wire descriptor', () => {
+test('StitchKit contract is the single operation catalogue for a Wire descriptor', () => {
   const contract = defineContract(
     { prefix: '/catalog' },
     {

@@ -1,7 +1,7 @@
 /*
- * Stitchwire macOS launchd supervisor (`Stitchwire.app/Contents/MacOS/stitchwire-launcher`).
+ * StitchWire macOS launchd supervisor (`Stitchwire.app/Contents/MacOS/stitchwire-launcher`).
  *
- * Placed as the first entry in ProgramArguments of Stitchwire LaunchAgents so macOS attributes
+ * Placed as the first entry in ProgramArguments of StitchWire LaunchAgents so macOS attributes
  * background local-network and privacy identity to the signed Stitchwire.app bundle instead of
  * an unsigned or generic interpreter binary.
  *
@@ -13,7 +13,7 @@
  * Boundary: a production build refuses to run unless its parent is launchd (getppid() == 1), so a
  * command typed in a shell never runs under the bundle's identity. That is the whole guarantee.
  * Any launchd job of the same user, or a process orphaned before main, can start the launcher with
- * any program. An allowlist of programs would not narrow this: the programs Stitchwire runs are a
+ * any program. An allowlist of programs would not narrow this: the programs StitchWire runs are a
  * general interpreter (Bun) loading a user-writable script, and the job that starts it also
  * chooses the working directory (`bunfig.toml` preloads) and the environment. The bundle's
  * identity is exactly as trusted as the user account that installs it.

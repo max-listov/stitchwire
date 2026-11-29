@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/stitchwire-mark.jpg" width="180" alt="Stitchwire" />
+  <img src="docs/assets/stitchwire-mark.jpg" width="180" alt="StitchWire" />
 </p>
 
-<h1 align="center">Stitchwire</h1>
+<h1 align="center">StitchWire</h1>
 
 <p align="center">
   <strong>Broker-mediated typed RPC, bounded streams and volatile events between machines behind NAT.</strong><br/>
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/infographic-hero.jpg" alt="Stitchwire: Node A behind NAT connects outbound over TLS through a trusted broker to Node B behind NAT" width="100%" />
+  <img src="docs/assets/infographic-hero.jpg" alt="StitchWire: Node A behind NAT connects outbound over TLS through a trusted broker to Node B behind NAT" width="100%" />
 </p>
 
 <p align="center">
@@ -38,10 +38,10 @@ application → local Unix door → agent → trusted broker → agent → decla
 
 ### The problem it solves
 
-Connecting private machines usually turns into a tangle of reverse SSH tunnels, open firewall ports and fragile ad-hoc scripts. Stitchwire replaces that mesh with one outbound-only brokered transport for typed RPC, pull-driven bounded streams and volatile pub/sub events — while services keep full ownership of their schemas, data, durable journals and business rules.
+Connecting private machines usually turns into a tangle of reverse SSH tunnels, open firewall ports and fragile ad-hoc scripts. StitchWire replaces that mesh with one outbound-only brokered transport for typed RPC, pull-driven bounded streams and volatile pub/sub events — while services keep full ownership of their schemas, data, durable journals and business rules.
 
 <p align="center">
-  <img src="docs/assets/infographic-compare.jpg" alt="Without Stitchwire: reverse SSH, open ports and ad-hoc scripts. With Stitchwire: typed RPC, bounded streams and events over one clean wire." width="100%" />
+  <img src="docs/assets/infographic-compare.jpg" alt="Without StitchWire: reverse SSH, open ports and ad-hoc scripts. With StitchWire: typed RPC, bounded streams and events over one clean wire." width="100%" />
 </p>
 
 ## Install
@@ -62,7 +62,7 @@ Or install the standalone bundle from GitHub Releases. It needs Bun already inst
 curl -fsSL https://raw.githubusercontent.com/max-listov/stitchwire/main/contrib/install.sh | bash
 ```
 
-> **Platform note:** Stitchwire runtime supports **Linux** and **macOS** (Unix domain sockets `0600` + `systemd` / `launchd`). Windows runtime and browser transport are not supported.
+> **Platform note:** StitchWire runtime supports **Linux** and **macOS** (Unix domain sockets `0600` + `systemd` / `launchd`). Windows runtime and browser transport are not supported.
 
 ### Typed client SDK (Node ≥22 or Bun ≥1.4.4)
 
@@ -108,26 +108,27 @@ const result = await wire.invokeService({
 
 | Plane | Purpose | Key invariants |
 | --- | --- | --- |
-| **Declared services** | Typed HTTP-over-Unix RPC & contract streams projected from [Stitchkit](https://github.com/max-listov/stitchkit) contracts | Default-deny per caller/target/operation; opaque owner payloads; explicit byte & timeout ceilings |
+| **Declared services** | Typed HTTP-over-Unix RPC & contract streams projected from [StitchKit](https://github.com/max-listov/stitchkit) contracts | Default-deny per caller/target/operation; opaque owner payloads; explicit byte & timeout ceilings |
 | **Fixed command profiles** | Constrained execution of operator-declared binaries | Fixed executable path and argv rules; never a caller-selected shell |
 | **Bounded streams** | Live stdout/NDJSON/framed feeds across nodes | Pull-driven credit backpressure, explicit terminal reason, cooperative cancellation |
 | **Volatile events** | Pub/sub fan-out with sequence continuity checks | Bounded in-memory retention, explicit gap & boot-change frames — never silent data loss |
 
 Runnable examples: [service](examples/service/README.md) · [stream](examples/stream/README.md) · [events](examples/events/README.md).
 
-## StitchKit × Stitchwire
+## StitchKit × StitchWire
 
 <p align="center">
-  <img src="docs/assets/infographic-ecosystem.jpg" alt="StitchKit and Stitchwire: define contracts once and route them across every machine" width="100%" />
+  <img src="docs/assets/infographic-ecosystem.jpg" alt="StitchKit and StitchWire: define contracts once and route them across every machine" width="100%" />
 </p>
 
 <p align="center">
-  <em>Define a service contract once with <a href="https://github.com/max-listov/stitchkit">Stitchkit</a> — route it across every machine over Stitchwire.</em>
+  <em>Define a service contract once with <a href="https://github.com/max-listov/stitchkit">StitchKit</a> — route it across every machine over StitchWire.</em>
 </p>
 
-- **One contract, zero glue.** `serviceDescriptorFromContract()` derives operation IDs, exact static paths and stream framing directly from your Stitchkit contract.
-- **Owner ingress & caller fetch.** Mount `createServiceIngress()` on a `0600` Unix socket on the owner machine and hand `createServiceFetch()` to your existing typed Stitchkit client on the caller — preserving cancellation, byte ceilings and `serviceCaller()` identity end to end.
-- **Framework-optional.** The local door is plain HTTP-over-Unix, and `@stitchwire/client` works standalone without Stitchkit for raw `invokeService`, fixed command profiles, bounded streams and volatile events.
+- **One contract, zero glue.** `serviceDescriptorFromContract()` derives operation IDs, exact static paths and stream framing directly from your StitchKit contract.
+- **Owner ingress & caller fetch.** Mount `createServiceIngress()` on a `0600` Unix socket on the owner machine and hand `createServiceFetch()` to your existing typed StitchKit client on the caller — preserving cancellation, byte ceilings and `serviceCaller()` identity end to end.
+- **Framework-optional.** The local door is plain HTTP-over-Unix, and `@stitchwire/client` works standalone without StitchKit for raw `invokeService`, fixed command profiles, bounded streams and volatile events.
+- **Stitch family.** Pair [StitchKit](https://github.com/max-listov/stitchkit) contracts and StitchWire transport with [StitchMux](https://github.com/max-listov/stitchmux) for agent supervision and [StitchDevKit](https://github.com/max-listov/stitchdevkit) for typed project gates, task discipline and signed releases.
 
 ## Products and distribution
 
@@ -139,7 +140,7 @@ Runnable examples: [service](examples/service/README.md) · [stream](examples/st
 
 Service templates live in `contrib/`:
 - **Linux (`systemd`):** `contrib/systemd/stitchwire-agent.service`, `contrib/systemd/stitchwire-broker.service`
-- **macOS (`launchd`):** `contrib/launchd/com.stitchwire.agent.plist` starts the agent through a `Stitchwire.app` launcher (`contrib/launchd/stitchwire-launcher.c`), so macOS attributes local-network access to Stitchwire. `bun scripts/macos-bundle.ts` builds that bundle from a source checkout and signs it only with your own Apple **Developer ID Application** identity. Without one, delete the launcher line from `ProgramArguments` and launchd runs Bun directly; macOS then attributes the agent's network access to Bun.
+- **macOS (`launchd`):** `contrib/launchd/com.stitchwire.agent.plist` starts the agent through a `Stitchwire.app` launcher (`contrib/launchd/stitchwire-launcher.c`), so macOS attributes local-network access to StitchWire. `bun scripts/macos-bundle.ts` builds that bundle from a source checkout and signs it only with your own Apple **Developer ID Application** identity. Without one, delete the launcher line from `ProgramArguments` and launchd runs Bun directly; macOS then attributes the agent's network access to Bun.
 - **Broker TLS reverse proxy:** `contrib/nginx/stitchwire-broker.conf`
 
 ## Guarantees and deliberate limits

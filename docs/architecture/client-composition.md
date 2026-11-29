@@ -4,7 +4,7 @@ description: Fetch and invocation recipes preserve correlation, cancellation and
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-10-17 14:31 +07:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 ## Ownership
@@ -12,7 +12,7 @@ updated: 2026-10-17 14:31 +07:00
 The owner exports domain schemas, a typed client and non-authorizing composition metadata.
 The application supplies an operator-selected target and one shared local Wire client. Agent
 bindings and broker grants authorize service-wide reads or exact operations; a descriptor never
-grants permission. The descriptor is projected from the same Stitchkit contract rather than a
+grants permission. The descriptor is projected from the same StitchKit contract rather than a
 second manually maintained operation catalogue.
 Wire does not interpret the JSON payload or rewrite an owner request ID inside it.
 The descriptor carries each static JSON POST route derived from the contract. A binding therefore
@@ -29,11 +29,11 @@ const api = createOwnerClient({
 
 `createOwnerClient` and `ownerComposition` are supplied by the owner, not Wire exports.
 `createServiceFetch` reads request bodies only through the declared byte ceiling on virtual POST routes.
-A Stitchkit operation whose parsed input is an empty strict object produces no HTTP body; the adapter
+A StitchKit operation whose parsed input is an empty strict object produces no HTTP body; the adapter
 encodes that absence as the single JSON document `{}` for both unary and stream dispatch. An explicitly
 supplied empty string remains invalid at the generic Wire request boundary. Unary endpoints return
-buffered JSON responses; Stitchkit contract-stream endpoints receive a pull-driven Response
-over Wire's existing credit/cancel delivery machine. Stitchkit remains the only parser and owns
+buffered JSON responses; StitchKit contract-stream endpoints receive a pull-driven Response
+over Wire's existing credit/cancel delivery machine. StitchKit remains the only parser and owns
 data/error/end validation, explicit completion and truncated-EOF semantics.
 It rejects arbitrary origins, paths, query strings and oversized bodies before dispatch.
 Wire refusals throw `WireServiceError` with the original refusal, retry hint, transport cause,
@@ -66,7 +66,7 @@ The node delivers a call to the owner as one POST of the envelope `{v, id, calle
 operation, payload}` to the binding's `endpointPath`. `createServiceIngress({ descriptor, handler })`
 is the owner's single implementation of that door: it reads the envelope up to the widest request
 ceiling its descriptor declares, parses it with the same strict schema the node writes, and calls the
-owner's Stitchkit handler with `POST <operation path>` and the payload as the body.
+owner's StitchKit handler with `POST <operation path>` and the payload as the body.
 
 ```ts
 const ingress = createServiceIngress({ descriptor, handler: createHandler({ services }) });
@@ -80,7 +80,7 @@ is not JSON, a payload past the operation's `requestBytes`, an envelope past the
 The node still checks every call against the descriptor and grants it serves by; the helper repeats
 only what the owner needs to parse the envelope safely.
 
-The caller is not carried in a header. It is attached to the `Request` the helper builds through Stitchkit's
+The caller is not carried in a header. It is attached to the `Request` the helper builds through StitchKit's
 `defineRequestIngress` channel, and `serviceCaller(context)` reads it back from the endpoint context, so a header sent to the handler through another door, or a copy of a delivered
 request, carries no caller. The node's cancellation of the owner request is the `signal` of the forwarded
 one. The protocol of the door does not change, and an owner that parses the envelope itself keeps working.
@@ -108,13 +108,13 @@ identity for each call; the agent does not allocate a persistent publisher seque
 
 ## Executable evidence
 
-`test/fixtures/client-composition.mjs` runs the published SDK entrypoint and Stitchkit typed
+`test/fixtures/client-composition.mjs` runs the published SDK entrypoint and StitchKit typed
 client against a synthetic Unix door on both Bun and Node. It checks concurrent correlation,
 denied/capacity/offline/unknown, HTTP status, malformed owner output, bounds and cancellation.
 `test/fixtures/client-empty-service.mjs` proves that an installed package carries `{}` for actual
-empty-input Stitchkit unary and stream operations on both runtimes.
+empty-input StitchKit unary and stream operations on both runtimes.
 `test/fixtures/client-service-ingress.mjs` runs the packed `createServiceIngress` in front of a real
-Stitchkit handler on both runtimes: the caller arrives, a foreign envelope does not.
+StitchKit handler on both runtimes: the caller arrives, a foreign envelope does not.
 `examples/service/run.ts` separately executes a real owner handler through two brokers and
 agents, including policy no-dispatch. Both are required: injected composition alone is not
 proof of broker authorization or an installed application's acceptance.

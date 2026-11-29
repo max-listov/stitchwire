@@ -1,10 +1,10 @@
 ---
-title: Stitchwire
+title: StitchWire
 description: Generic broker-mediated transport for declared services, bounded streams and volatile events.
 type: vision
 status: active
 created: 2026-08-18
-updated: 2026-09-04 12:15 +07:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 # Typed transport between outbound-only nodes
@@ -15,13 +15,15 @@ one HTTP-over-Unix door, directly or through the optional typed client.
 
 Wire owns identity, routing, grants, bounds, cancellation and transport delivery certainty.
 Services own their schemas, collection, freshness, durable journals, cursors and business rules.
-A descriptor is projected from the owner's Stitchkit contract, states available operations and
+A descriptor is projected from the owner's StitchKit contract, states available operations and
 never grants a caller permission by itself. Service streams reuse the same bounded delivery machine
 as profile streams while leaving domain frames, terminal semantics and cursors with the owner.
 
 The product has two distribution artifacts: a Bun runtime bundle containing broker/agent/CLI,
 and an independently versioned Node/Bun client. Shared schemas are an internal source boundary.
 No private companion, neighboring repository or hosted control plane is needed to build or run it.
+In the public Stitch family it composes cleanly alongside [StitchKit](https://github.com/max-listov/stitchkit),
+[StitchMux](https://github.com/max-listov/stitchmux) and [StitchDevKit](https://github.com/max-listov/stitchdevkit).
 
 ## Deliberate limits
 

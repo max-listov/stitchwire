@@ -9,10 +9,11 @@ import { join, resolve } from 'node:path';
 import { type IconSource, resolveIconSource } from './icon.ts';
 
 export const DEFAULT_BUNDLE_NAME = 'Stitchwire';
+export const DEFAULT_DISPLAY_NAME = 'StitchWire';
 export const DEFAULT_BUNDLE_ID = 'com.stitchwire.app';
 export const DEFAULT_EXECUTABLE = 'stitchwire-launcher';
 export const DEFAULT_LOCAL_NETWORK_USAGE =
-  'Stitchwire runs background agent connections and local-network checks on macOS.';
+  'StitchWire runs background agent connections and local-network checks on macOS.';
 export const FINGERPRINT_KEY = 'StitchwireBuildFingerprint';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -21,6 +22,7 @@ const CFLAGS = ['-O2', '-Wall', '-Wextra', '-Werror'];
 
 export type BundleOptions = {
   bundleName?: string;
+  displayName?: string;
   bundleId?: string;
   executable?: string;
   version?: string;
@@ -52,12 +54,12 @@ export function packageVersion(root = ROOT): string {
 }
 
 export function buildInfoPlist(options: BundleOptions = {}): Record<string, unknown> {
-  const bundleName = options.bundleName ?? DEFAULT_BUNDLE_NAME;
+  const displayName = options.displayName ?? options.bundleName ?? DEFAULT_DISPLAY_NAME;
   const version = options.version ?? packageVersion();
   return {
     CFBundleIdentifier: options.bundleId ?? DEFAULT_BUNDLE_ID,
-    CFBundleName: bundleName,
-    CFBundleDisplayName: bundleName,
+    CFBundleName: displayName,
+    CFBundleDisplayName: displayName,
     CFBundleExecutable: options.executable ?? DEFAULT_EXECUTABLE,
     CFBundlePackageType: 'APPL',
     CFBundleShortVersionString: version,

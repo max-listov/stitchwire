@@ -4,7 +4,7 @@ description: Sources, artifacts, authorization and delivery semantics of the gen
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-24 00:32 +08:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 ## Source and artifact ownership
@@ -49,7 +49,7 @@ The command allowlist accepts only absolute executable paths and explicit comman
 There are no built-in domain readers, file-export bindings or alternate owner protocols.
 A service operation with the same name as an undeclared command remains independently callable;
 command requests receive the ordinary policy refusal, never a service redirect or fallback.
-Unsupported profile objects fail configuration validation. Consumers use the declared Stitchkit
+Unsupported profile objects fail configuration validation. Consumers use the declared StitchKit
 service contract directly. A Wire projection derives operation ids and stream facts from that
 contract; node configuration stores only its absolute descriptor path.
 
@@ -83,7 +83,7 @@ absent or zero, quiet intervals do not end a stream. Unary duration semantics ar
 
 Fixed stream profiles constrain executable, input, output, duration and concurrency. Declared
 service streams use the same sequence, credit, cancellation and terminal delivery machine, but
-their bytes come from the owner's existing Unix HTTP endpoint. Stitchkit owns the NDJSON envelope
+their bytes come from the owner's existing Unix HTTP endpoint. StitchKit owns the NDJSON envelope
 and explicit domain terminal; Wire treats it as opaque bounded bytes. Remote credit
 is permission to send bytes, not a local admission lease: an uncredited chunk is not buffered.
 Cancellation releases exact resources; consumer departure does not wait for a quiet source to speak.
@@ -140,7 +140,7 @@ competing process or provide scheduler/CPU isolation.
 
 ## Framework composition
 
-Stitchkit owns contracts, Unix HTTP transport, application resource lifecycle, bounded admission
+StitchKit owns contracts, Unix HTTP transport, application resource lifecycle, bounded admission
 and stream framing. Wire owns routing, protocol credit, transport result maps and authorization.
 Physical work retains admission until settlement even when a caller's wait is cancelled.
 
@@ -156,7 +156,7 @@ replacing Wire's transport error mapping.
 source and domain reducer. Wire's bounded frame queues, volatile retention and protocol credit
 do not define such a domain snapshot. Transport reconnect is not application resynchronization.
 
-Stitchkit request-scoped `onPhase` binds native phases to a snapshot of the transport tuple
+StitchKit request-scoped `onPhase` binds native phases to a snapshot of the transport tuple
 and lane. Only `producer/topic/bootId/seq`, lane, framework request ID and phase timings enter the
 existing bounded publication audit. No payload, cursor, credentials or private Socket.IO fields
 are retained by the hook. Direct agent users without a trace sink install no hook.
@@ -173,7 +173,7 @@ finite files, rotation and exclusive lock. Wire supplies only its versioned even
 the framework snapshot into broker health. `test/framework-journal-contract.test.ts` executes the
 published primitive's ordering, pressure, rotation and lock contract.
 
-Event-loop sampling is a managed Stitchkit schedule: the framework owns cadence, drift correction
+Event-loop sampling is a managed StitchKit schedule: the framework owns cadence, drift correction
 and shutdown, while Wire owns the measured high-water mark, the 250 ms warning threshold and the
 transport audit event.
 
@@ -185,7 +185,7 @@ reads raw and framed sources using the framework NDJSON parser. `stream-producer
 remote byte permission: zero initial credit, explicit grants, consumption after accepted chunks and
 cancellable waits. Local lease release cannot replenish remote credit.
 
-Bounded request/response consumption and reader cleanup are Stitchkit's `readBoundedBody`. Boundary
+Bounded request/response consumption and reader cleanup are StitchKit's `readBoundedBody`. Boundary
 adapters of the local client supply request/refusal or response/delivery error classifications; source cancellation cannot
 replace the original failure. Service requests without a body encode the empty JSON object.
 

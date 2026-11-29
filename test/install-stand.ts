@@ -1,3 +1,4 @@
+import { createPublicKey } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -16,6 +17,12 @@ import { releaseSetFiles } from './candidate-fixture.ts';
 
 const INSTALL_SCRIPT = resolve(import.meta.dir, '..', 'contrib/install.sh');
 const signer = generateSigningKey();
+export const signerPublicKeyPem = createPublicKey({
+  format: 'jwk',
+  key: { kty: 'OKP', crv: 'Ed25519', x: signer.publicKey },
+})
+  .export({ type: 'spki', format: 'pem' })
+  .toString();
 export const isDarwin = process.platform === 'darwin';
 
 export type Tamper = 'binary' | 'sidecar' | 'manifest' | null;
@@ -61,17 +68,18 @@ export function release(version: string, tamper: Tamper = null, reports = versio
 export function resealed(
   base: Release,
   change: (manifest: string) => string,
-  extra: Record<string, string> = {},
+  extra: Record<string, string | Buffer> = {},
 ): Release {
   const manifest = Buffer.from(change(String(base.files['/manifest.json'])));
   const sums = String(base.files['/SHA256SUMS'])
     .split('\n')
     .filter((line) => line !== '' && !line.endsWith('  manifest.json'));
   const files: Record<string, Buffer> = { ...base.files, '/manifest.json': manifest };
-  for (const [name, text] of Object.entries(extra)) {
-    sums.push(`${sha256(Buffer.from(text))}  ${name}`);
+  for (const [name, content] of Object.entries(extra)) {
+    const bytes = typeof content === 'string' ? Buffer.from(content) : content;
+    sums.push(`${sha256(bytes)}  ${name}`);
     // Served where an HTTP client normalises the name to, so a downloader that trusts it gets the bytes.
-    files[new URL(name, 'http://release/').pathname] = Buffer.from(text);
+    files[new URL(name, 'http://release/').pathname] = bytes;
   }
   sums.push(`${sha256(manifest)}  manifest.json`, '');
   files['/SHA256SUMS'] = Buffer.from(sums.join('\n'));
@@ -110,9 +118,9 @@ export function installStand() {
       published = value;
     },
     /** The macOS user's `curl … | bash` runs the system bash, so the script runs under /bin/bash. */
-    async run(prefix: string, env: Record<string, string> = {}) {
+    async run(prefix: string, env: Record<string, string> = {}, args: string[] = []) {
       requests.length = 0;
-      const child = Bun.spawn(['/bin/bash', installer], {
+      const child = Bun.spawn(['/bin/bash', installer, ...args], {
         env: {
           PATH: process.env.PATH ?? '/usr/bin:/bin',
           HOME: work,

@@ -20,7 +20,7 @@ export interface ServiceCaller {
 }
 
 /**
- * Stitchkit's request-ingress channel: only the code holding this key can attach or read a value. A
+ * StitchKit's request-ingress channel: only the code holding this key can attach or read a value. A
  * header, a cloned Request or a Request any other entrance constructs carries none, so a caller
  * identity cannot be forged by a request that did not pass the envelope check below.
  */
@@ -28,7 +28,7 @@ const delivered = defineRequestIngress<ServiceCaller>('stitchwire.service-caller
 
 /**
  * The node-authenticated caller of the request an endpoint received from `createServiceIngress`;
- * `undefined` for any other. The parameter is structural so that a Node consumer's declarations do not pull Stitchkit's server types (they need Bun's); `source` is the endpoint context (`authorize`, `beforeHandle`, a handler or `onError`).
+ * `undefined` for any other. The parameter is structural so that a Node consumer's declarations do not pull StitchKit's server types (they need Bun's); `source` is the endpoint context (`authorize`, `beforeHandle`, a handler or `onError`).
  */
 export function serviceCaller(source: { readonly req?: Request | undefined }): ServiceCaller | undefined {
   return delivered.from(source);
@@ -44,7 +44,7 @@ function refusal(detail: string): Response {
 }
 
 /**
- * Turns the node's envelope POST into the owner's own Stitchkit request.
+ * Turns the node's envelope POST into the owner's own StitchKit request.
  *
  * The returned fetch handler is the whole door of a service owner: it answers `invalid-request` (400)
  * without calling `handler` for anything the descriptor does not declare, and otherwise calls

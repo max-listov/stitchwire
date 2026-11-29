@@ -124,6 +124,7 @@ test('the broker states how far back a missing departure is worth anything', () 
   // unhealthy, it is merely unable to answer about anything older than itself.
   const health = BrokerHealthContractSchema.parse({
     ok: true,
+    brokerVersion: RELEASE_VERSION,
     nodes: [],
     observingSince: '2026-09-02T06:01:40.000Z',
     transport: {

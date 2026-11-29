@@ -4,24 +4,24 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-27 16:15 +08:00
+updated: 2026-11-29 16:24 +08:00
 ---
 
 ## Artifacts
 
 `dist/stitchwire` is JavaScript with a Bun shebang, not a native executable. Install Bun 1.4.4
 or a separately verified compatible version first. Runtime requires Linux or macOS Unix sockets.
-On macOS the runtime also needs Stitchkit's native module, which reads a process's boot and start
+On macOS the runtime also needs StitchKit's native module, which reads a process's boot and start
 identity for journal locks. The build writes it beside the artifact as
 `dist/stitchwire.darwin-arm64.node` and `dist/stitchwire.darwin-x64.node`; install the one for the
 machine's architecture at `../native/darwin-<arch>.node` relative to the binary (for
 `~/.local/bin/stitchwire`, that is `~/.local/native/`). Without it a macOS lock records no process
 identity and a reused PID cannot be told from the dead owner. Linux reads `/proc` and needs nothing.
-The build finds both Darwin modules through Stitchkit's build-only `stitchkit/files/packaging`
-API, which Stitchkit still marks as evolving: a change to its result is a build change here. One
+The build finds both Darwin modules through StitchKit's build-only `stitchkit/files/packaging`
+API, which StitchKit still marks as evolving: a change to its result is a build change here. One
 plugin points the runtime, built as `bin/stitchwire`, at `native/darwin-<arch>.node`, and the
 loader picks the module for the machine it runs on. The build must produce exactly one JavaScript
-file. Packaging compares each module with the size and SHA256 that the Stitchkit package published
+file. Packaging compares each module with the size and SHA256 that the StitchKit package published
 when it was built, and returns the verified bytes; the build writes those bytes and does not read
 the file again. A module substituted after installation fails the build with
 `NATIVE_ASSET_DIGEST_MISMATCH`. The digest proves the module is the one that package shipped, not
@@ -31,7 +31,7 @@ unavailable even when the other architecture's module is present. Running on arm
 the x64 module works.
 `dist/client/stitchwire-client-<version>.tgz` is the optional ESM SDK, packed from the publishable
 copy `dist/client-package/` that `bun run build:client` writes; its declared engine floor
-is Node 22.3.0 / Bun 1.4.4. It declares Stitchkit as a peer dependency, so an install holds the
+is Node 22.3.0 / Bun 1.4.4. It declares StitchKit as a peer dependency, so an install holds the
 consumer's copy and no second one. The local receipt must name which versions were actually tested.
 Contracts are bundled internally, not a third public package, and are also exposed through the
 browser-safe `@stitchwire/client/contracts` subpath (depending only on `zod`, with zero `node:*`,
@@ -87,8 +87,41 @@ runtime dependencies), or via the standalone installer (`contrib/install.sh`, wh
 `stitchwire-<version>` and, on macOS, its architecture sidecar into `~/.local/bin` and
 `~/.local/native`). The installer authenticates `SHA256SUMS.sig` with its embedded Ed25519
 public key before using any checksum. The signed list covers the runtime, native modules and
-`manifest.json`. Mirrors serve identical signed bytes. An explicit pin to the original unsigned
+`manifest.json`. Mirrors serve identical signed bytes. Every new release also seals `install.sh`
+into `manifest.json`, `SHA256SUMS` and `SHA256SUMS.sig`, and may seal prebuilt signed macOS
+launcher archives (`stitchwire-app-<version>.darwin-arm64.tar.gz` and
+`stitchwire-app-<version>.darwin-x64.tar.gz`). An explicit pin to the original unsigned
 public release uses its checksum-list digest embedded in the installer.
+
+Downstream updaters can invoke `install.sh` with `--pubkey <spki-pem-file>` (verifying `SHA256SUMS.sig`
+against an independently pinned Ed25519 SPKI PEM key and disabling the 0.58.0 unsigned exemption),
+`--json` (routing progress to stderr and emitting one JSON summary `{ tool, previousVersion,
+installedVersion, changed, path, configured, warnings }` on stdout), and `--with-macos-app` on macOS
+(downloading, checksum-verifying, `codesign`-verifying and atomically installing `Stitchwire.app`
+into `$STITCHWIRE_APP_DIR`, default `~/Applications`).
+
+Release checksum trust root for consumer pinning:
+
+- **Algorithm:** Ed25519 (`SHA256SUMS.sig` is a raw 64-byte signature over `SHA256SUMS`).
+- **Key ID (first 16 hex chars of SHA-256 over SPKI DER):** `694f66be3063a492`
+  (full SPKI DER SHA-256: `694f66be3063a4920cc76ccc04b6a2e67ab4456a2bd083f543e2e6da99da6294`).
+- **SPKI PEM:**
+  ```pem
+  -----BEGIN PUBLIC KEY-----
+  MCowBQYDK2VwAyEA0MFAOg326fFnUfZakiWAzOjZaTZn4iqby+r2mntzB2c=
+  -----END PUBLIC KEY-----
+  ```
+- **Rotation policy:** a key rotation introduces the new public key in `contrib/install.sh` and this
+  document before any release is signed with it; previously published releases remain signed under the
+  key that sealed them, and consumers pinning `--pubkey` update their pinned PEM before accepting
+  releases signed by the successor key.
+
+For flag-day safety, `manifest.json` declares `flagDay: true` and
+`runtimeContract: "exact release; operator acceptance is separate"`. Brokers expose their exact
+running release as top-level `brokerVersion` on `/health` (`BrokerHealthSchema`) and in
+`stitchwire doctor --broker <url> --json`, allowing callers to fail closed and refuse upgrading a
+node ahead of its broker.
+
 It downloads over https only (a `STITCHWIRE_RELEASE_BASE` of plain `http:` is accepted on loopback
 alone) and follows no redirect off https. The candidate file name is `stitchwire-<version>`, and a
 manifest that names any other file is refused before a download. The new runtime answers `--version`
@@ -116,7 +149,7 @@ Both systemd and launchd examples name Bun explicitly, because a service's minim
 The launchd example needs all `USERNAME` placeholders replaced before bootstrap.
 
 On macOS, `com.stitchwire.agent.plist` launches through `Stitchwire.app/Contents/MacOS/stitchwire-launcher`,
-so macOS attributes local-network permissions to Stitchwire instead of a bare interpreter. The bundle
+so macOS attributes local-network permissions to StitchWire instead of a bare interpreter. The bundle
 is built from a source checkout:
 
 - `bun scripts/macos-bundle.ts` compiles the launcher with `clang` (Xcode Command Line Tools), builds

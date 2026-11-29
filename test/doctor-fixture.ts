@@ -149,6 +149,7 @@ export async function cli(
 export function brokerHealth() {
   return {
     ok: true,
+    brokerVersion: RELEASE_VERSION,
     nodes: [],
     observingSince: '2026-09-02T06:01:40.000Z',
     transport: {

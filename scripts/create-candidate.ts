@@ -28,13 +28,14 @@ import {
   CANDIDATE_NOTICES,
   type CandidateFile,
   checksumList,
+  INSTALLER_ASSET,
   manifestText,
   type RollbackFile,
   releaseManifest,
   rollbackManifest,
   verifyCandidate,
 } from './candidate-manifest.ts';
-import { DARWIN_ARCHITECTURES, nativeSidecar } from './runtime-assets.ts';
+import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from './runtime-assets.ts';
 
 const VersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 
@@ -86,6 +87,10 @@ export type CandidateInputs = {
   client: { path: string; package: string; version: string; localDoor: number };
   /** Where each license evidence file is read from. */
   notice: (entry: (typeof CANDIDATE_NOTICES)[number]) => string;
+  /** Standalone installer script sealed into the release set; defaults to `contrib/install.sh`. */
+  installer?: string;
+  /** Optional directory containing signed `stitchwire-app-<version>.darwin-{arm64,x64}.tar.gz` archives. */
+  macosAppDir?: string;
   /** The candidate directory; it must not exist. */
   target: string;
   /** The version the source declares; the built runtime must report it. */
@@ -100,6 +105,8 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
   if (!existsSync(inputs.runtimePackage))
     throw new Error('runtime archive is missing; run bun run check:runtime-package first');
   if (!existsSync(inputs.baseline)) throw new Error('rollback baseline binary does not exist');
+  const installerSource = inputs.installer ?? resolve(import.meta.dir, '../contrib/install.sh');
+  if (!existsSync(installerSource)) throw new Error(`standalone installer is missing: ${installerSource}`);
   if (existsSync(inputs.target))
     throw new Error(`candidate already exists at ${inputs.target}; immutable output is never overwritten`);
 
@@ -152,6 +159,19 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
     }
     for (const entry of CANDIDATE_NOTICES)
       releaseFiles.push(await seal(inputs.notice(entry), join(releaseDir, entry.file), entry.role, 0o444));
+    const sealedInstaller = join(releaseDir, INSTALLER_ASSET);
+    releaseFiles.push(await seal(installerSource, sealedInstaller, 'installer', 0o555));
+    await assertArtifactPrivacy(sealedInstaller);
+    if (inputs.macosAppDir !== undefined) {
+      for (const arch of DARWIN_ARCHITECTURES) {
+        const archiveName = macosAppArchive(candidateVersion, arch);
+        const source = join(inputs.macosAppDir, archiveName);
+        if (!existsSync(source)) throw new Error(`Missing macOS app archive: ${archiveName}`);
+        const target = join(releaseDir, archiveName);
+        releaseFiles.push(await seal(source, target, 'macos-app', 0o444));
+        await assertArtifactPrivacy(target);
+      }
+    }
 
     const release = releaseManifest({
       candidate: { version: candidateVersion, file: candidateName },
@@ -209,9 +229,10 @@ if (import.meta.main) {
   };
   const baseline = argument('--baseline');
   const signingKey = argument('--signing-key');
+  const macosAppDir = argument('--macos-app-dir');
   if (baseline === undefined || signingKey === undefined)
     throw new Error(
-      'usage: bun scripts/create-candidate.ts --baseline <approved-prior-artifact> --signing-key <private-key-file> [--out <dir>]',
+      'usage: bun scripts/create-candidate.ts --baseline <approved-prior-artifact> --signing-key <private-key-file> [--macos-app-dir <dir>] [--out <dir>]',
     );
   const root = resolve(import.meta.dir, '..');
   const clientName = `stitchwire-client-${VersionSchema.parse(clientManifest.version)}.tgz`;
@@ -226,6 +247,8 @@ if (import.meta.main) {
       localDoor: LOCAL_API_VERSION,
     },
     notice: (entry) => (entry.role === 'license' ? join(root, entry.file) : join(root, 'dist', entry.file)),
+    installer: join(root, 'contrib', 'install.sh'),
+    ...(macosAppDir === undefined ? {} : { macosAppDir: resolve(macosAppDir) }),
     target: resolve(argument('--out') ?? join(root, 'dist', 'candidates', `v${RELEASE_VERSION}`)),
     expectedVersion: RELEASE_VERSION,
     signingKey: readSigningKey(signingKey),

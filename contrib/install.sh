@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Stitchwire standalone runtime installer — idempotent, integrity-checked, zero jq dependency:
-#   curl -fsSL https://raw.githubusercontent.com/max-listov/stitchwire/main/contrib/install.sh | bash
+# StitchWire standalone runtime installer — idempotent, integrity-checked, zero jq dependency:
+#   curl -fsSL https://github.com/max-listov/stitchwire/releases/latest/download/install.sh | bash
 #
 # Installs the standalone `stitchwire` runtime into $STITCHWIRE_PREFIX/bin/stitchwire
 # (default ~/.local/bin/stitchwire) and, on macOS, places its native lock-identity sidecar at
-# $STITCHWIRE_PREFIX/native/darwin-<arch>.node. Re-running on an up-to-date machine fetches only
+# $STITCHWIRE_PREFIX/native/darwin-<arch>.node. With `--with-macos-app` on macOS, also verifies and
+# installs the signed `Stitchwire.app` bundle into $STITCHWIRE_APP_DIR/Stitchwire.app
+# (default ~/Applications/Stitchwire.app). Re-running on an up-to-date machine fetches only
 # the signed checksum list and manifest and changes no files.
 #
 # The release signer authenticates SHA256SUMS with Ed25519. Its public key ships in this installer,
-# independently of the asset mirror. The checksum list covers manifest.json and every executable.
+# independently of the asset mirror; `--pubkey <file>` verifies against an external SPKI PEM Ed25519
+# public key instead. The checksum list covers manifest.json, install.sh and every published artifact.
 # Every file is downloaded and checked, and the new runtime answers `--version` from a
 # staged copy, before any installed file is replaced. Downloads are https only; a plain http:// base
 # is accepted for this machine alone (127.0.0.0/8, ::1, localhost), and no redirect leaves https.
@@ -18,17 +21,44 @@
 # Requires bash, curl, awk and sha256sum or shasum. Bun must already be installed
 # (https://bun.sh); this script never installs it.
 #
+# Options:
+#   --json                   Emit machine-readable JSON on stdout (progress messages go to stderr)
+#   --pubkey <file>          Verify SHA256SUMS.sig with an Ed25519 SPKI PEM public key file
+#   --with-macos-app         On macOS, install the signed Stitchwire.app archive to $STITCHWIRE_APP_DIR
+#   -h, --help               Print this usage summary
+#
 # Environment overrides:
 #   STITCHWIRE_REPO          GitHub owner/repo (default: max-listov/stitchwire)
-#   STITCHWIRE_VERSION       Pin a specific version, e.g. 0.57.0 or v0.57.0 (default: latest)
+#   STITCHWIRE_VERSION       Pin a specific version, e.g. 0.58.1 or v0.58.1 (default: latest)
 #   STITCHWIRE_RELEASE_BASE  Override release asset base URL (for mirrors or isolated tests)
 #   STITCHWIRE_PREFIX        Installation prefix (default: $HOME/.local)
+#   STITCHWIRE_APP_DIR       macOS .app install directory for --with-macos-app (default: $HOME/Applications)
+#   STITCHWIRE_CONFIG_DIR    Config directory checked for `configured` in --json (default: $HOME/.config/stitchwire)
 #   STITCHWIRE_BUN           Explicit path to bun executable (default: `bun` on PATH, then ~/.bun/bin/bun)
 set -euo pipefail
 RELEASE_PUBLIC_KEY='0MFAOg326fFnUfZakiWAzOjZaTZn4iqby-r2mntzB2c'
 
-say() { printf 'stitchwire-install: %s\n' "$1"; }
+JSON_MODE=0
+say() {
+  if [ "$JSON_MODE" = 1 ]; then
+    printf 'stitchwire-install: %s\n' "$1" >&2
+  else
+    printf 'stitchwire-install: %s\n' "$1"
+  fi
+}
 die() { printf 'stitchwire-install: error: %s\n' "$1" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh [--json] [--pubkey <spki-pem-file>] [--with-macos-app] [--help]
+
+Options:
+  --json            Emit one JSON summary line on stdout (progress goes to stderr)
+  --pubkey <file>   Verify SHA256SUMS.sig with an external Ed25519 SPKI PEM public key file
+  --with-macos-app  On macOS, install signed Stitchwire.app into $STITCHWIRE_APP_DIR
+  -h, --help        Show this help text
+EOF
+}
 
 sha_of() { # $1=file; prints nothing for a missing file
   [ -f "$1" ] || return 0
@@ -83,25 +113,42 @@ fetch() { # $1=url $2=output file
   curl -fsSL --proto "$PROTO" --proto-redir '=https' "$1" -o "$2"
 }
 
-# Phase 2 bookkeeping, read by the EXIT trap. While REPLACING is 1 the installed pair is between two
+bundle_fingerprint() { # $1=Stitchwire.app; prints fingerprint or empty
+  local plist="${1}/Contents/Info.plist"
+  [ -f "$plist" ] || return 0
+  plutil -extract StitchwireBuildFingerprint raw -o - "$plist" 2>/dev/null || true
+}
+
+# Phase 2 bookkeeping, read by the EXIT trap. While REPLACING is 1 the installed set is between two
 # states, so an exit for any reason — a failed mv, INT, TERM — puts the previous files back, or removes
 # the new ones where there were none.
 REPLACING=0
 SUFFIX="$$"
 DESTS=()
 REPLACED=()
+APP_DEST=""
+APP_STAGE_DIR=""
+APP_PREV=""
+APP_REPLACED=0
 
 restore_previous() {
   local i
   # bash 3.2, the macOS system shell, calls an empty array unbound under `set -u`.
-  [ "${#REPLACED[@]}" -gt 0 ] || return 0
-  for i in "${REPLACED[@]}"; do
-    if [ -f "${DESTS[$i]}.prev.${SUFFIX}" ]; then
-      mv -f "${DESTS[$i]}.prev.${SUFFIX}" "${DESTS[$i]}" || true
-    else
-      rm -f "${DESTS[$i]}"
+  if [ "${#REPLACED[@]}" -gt 0 ]; then
+    for i in "${REPLACED[@]}"; do
+      if [ -f "${DESTS[$i]}.prev.${SUFFIX}" ]; then
+        mv -f "${DESTS[$i]}.prev.${SUFFIX}" "${DESTS[$i]}" || true
+      else
+        rm -f "${DESTS[$i]}"
+      fi
+    done
+  fi
+  if [ "$APP_REPLACED" = 1 ] && [ -n "$APP_DEST" ]; then
+    rm -rf "$APP_DEST" || true
+    if [ -n "$APP_PREV" ] && [ -d "$APP_PREV" ]; then
+      mv -f "$APP_PREV" "$APP_DEST" || true
     fi
-  done
+  fi
 }
 
 cleanup() {
@@ -114,16 +161,59 @@ cleanup() {
   [ "${#DESTS[@]}" -eq 0 ] || for i in "${!DESTS[@]}"; do
     rm -f "${DESTS[$i]}.install.${SUFFIX}" "${DESTS[$i]}.prev.${SUFFIX}"
   done
+  [ -z "$APP_STAGE_DIR" ] || rm -rf "$APP_STAGE_DIR"
+  [ -z "$APP_PREV" ] || rm -rf "$APP_PREV"
   [ -z "${TMP:-}" ] || rm -rf "$TMP"
   exit "$status"
 }
 
 # The whole script is one function called on its last line, so a download cut short runs nothing.
 main() {
+  local pubkey_file=""
+  local with_macos_app=0
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --json)
+        JSON_MODE=1
+        shift
+        ;;
+      --pubkey)
+        [ "$#" -ge 2 ] || die "--pubkey requires a path to an Ed25519 SPKI PEM public key file"
+        [ -n "$2" ] || die "--pubkey requires a non-empty file path"
+        pubkey_file="$2"
+        shift 2
+        ;;
+      --pubkey=*)
+        pubkey_file="${1#--pubkey=}"
+        [ -n "$pubkey_file" ] || die "--pubkey requires a non-empty file path"
+        shift
+        ;;
+      --with-macos-app)
+        with_macos_app=1
+        shift
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        die "unknown option: $1"
+        ;;
+    esac
+  done
+
+  if [ -n "$pubkey_file" ]; then
+    [ -f "$pubkey_file" ] || die "public key file not found: ${pubkey_file}"
+    [ -r "$pubkey_file" ] || die "public key file is not readable: ${pubkey_file}"
+  fi
+
   local repo="${STITCHWIRE_REPO:-max-listov/stitchwire}"
   local prefix="${STITCHWIRE_PREFIX:-${HOME}/.local}"
   local bin_dir="${prefix}/bin"
   local native_dir="${prefix}/native"
+  local app_dir="${STITCHWIRE_APP_DIR:-${HOME}/Applications}"
+  local config_dir="${STITCHWIRE_CONFIG_DIR:-${HOME}/.config/stitchwire}"
   local os raw_arch platform arch base
 
   os="$(uname -s)"
@@ -131,13 +221,16 @@ main() {
   case "$os" in
     Darwin) platform="darwin" ;;
     Linux)  platform="linux" ;;
-    *)      die "unsupported OS '${os}' (Stitchwire runtime supports Linux and macOS only)" ;;
+    *)      die "unsupported OS '${os}' (StitchWire runtime supports Linux and macOS only)" ;;
   esac
   case "$raw_arch" in
     arm64|aarch64) arch="arm64" ;;
     x86_64|amd64)  arch="x64" ;;
     *)             die "unsupported architecture '${raw_arch}' (supported: arm64, x64)" ;;
   esac
+  if [ "$with_macos_app" = 1 ] && [ "$platform" != "darwin" ]; then
+    die "--with-macos-app is supported on macOS (darwin) only"
+  fi
 
   if [ -n "${STITCHWIRE_RELEASE_BASE:-}" ]; then
     base="${STITCHWIRE_RELEASE_BASE%/}"
@@ -158,6 +251,10 @@ main() {
   else
     die "sha256sum or shasum is required to verify the downloads; install one and run again"
   fi
+  if [ "$with_macos_app" = 1 ]; then
+    command -v tar >/dev/null 2>&1 || die "tar is required for --with-macos-app"
+    command -v codesign >/dev/null 2>&1 || die "codesign is required for --with-macos-app"
+  fi
 
   local bun="${STITCHWIRE_BUN:-$(command -v bun || true)}"
   if [ -z "$bun" ] && [ -x "${HOME}/.bun/bin/bun" ]; then
@@ -165,6 +262,12 @@ main() {
   fi
   [ -n "$bun" ] || die "bun not found: install it first (https://bun.sh) or set STITCHWIRE_BUN"
   [ -x "$bun" ] || die "bun executable not found or not executable: ${bun}"
+
+  # Record currently installed version before any modification (for --json output).
+  local previous_version=""
+  if [ -f "${bin_dir}/stitchwire" ]; then
+    previous_version="$("$bun" "${bin_dir}/stitchwire" --version 2>/dev/null | tr -d '\r\n' || true)"
+  fi
 
   trap cleanup EXIT
   trap 'exit 130' INT
@@ -176,19 +279,29 @@ main() {
   fetch "${base}/SHA256SUMS" "${TMP}/SHA256SUMS" || die "cannot fetch ${base}/SHA256SUMS"
 
   # The first public release predates signatures. Only an explicit pin to its exact published
-  # checksum list can select it; unsigned bytes from a mirror never become a new latest release.
-  if [[ "${STITCHWIRE_VERSION:-}" =~ ^v?0\.58\.0$ ]] && [ "$(sha_of "${TMP}/SHA256SUMS")" = '6a421ba23c4c3dff000f0a91dec7cda5fa0a348eba78d2f1528d2c0b45b69a7c' ]; then
+  # checksum list without --pubkey can select it; unsigned bytes never become a new latest release.
+  if [ -z "$pubkey_file" ] && [[ "${STITCHWIRE_VERSION:-}" =~ ^v?0\.58\.0$ ]] && [ "$(sha_of "${TMP}/SHA256SUMS")" = '6a421ba23c4c3dff000f0a91dec7cda5fa0a348eba78d2f1528d2c0b45b69a7c' ]; then
     say 'verified pinned 0.58.0 checksum list'
   else
     fetch "${base}/SHA256SUMS.sig" "${TMP}/SHA256SUMS.sig" || die 'cannot fetch release checksum signature'
     "$bun" --no-install -e '
       const {createPublicKey, verify} = require("node:crypto");
       const {readFileSync} = require("node:fs");
-      const [x, sums, sig] = process.argv.slice(1);
-      const key = createPublicKey({format:"jwk", key:{kty:"OKP", crv:"Ed25519", x}});
+      const [mode, keyArg, sums, sig] = process.argv.slice(1);
+      let key;
+      try {
+        key = mode === "pem"
+          ? createPublicKey(readFileSync(keyArg, "utf8"))
+          : createPublicKey({format:"jwk", key:{kty:"OKP", crv:"Ed25519", x: keyArg}});
+      } catch {
+        process.exit(2);
+      }
+      if (key.asymmetricKeyType !== "ed25519") process.exit(2);
       const signature = readFileSync(sig);
       process.exit(signature.length === 64 && verify(null, readFileSync(sums), key, signature) ? 0 : 1);
-    ' "$RELEASE_PUBLIC_KEY" "${TMP}/SHA256SUMS" "${TMP}/SHA256SUMS.sig" || die 'invalid release checksum signature'
+    ' "$([ -n "$pubkey_file" ] && printf pem || printf jwk)" \
+      "$([ -n "$pubkey_file" ] && printf '%s' "$pubkey_file" || printf '%s' "$RELEASE_PUBLIC_KEY")" \
+      "${TMP}/SHA256SUMS" "${TMP}/SHA256SUMS.sig" || die 'invalid release checksum signature'
   fi
 
   # Check manifest.json itself against SHA256SUMS before trusting its fields.
@@ -236,6 +349,36 @@ main() {
     pending="${pending} ${i}"
   done
 
+  # Optional macOS Stitchwire.app staging (all verification before touching installed files).
+  local app_pending=0 staged_app=""
+  if [ "$with_macos_app" = 1 ]; then
+    local app_archive="stitchwire-app-${version}.darwin-${arch}.tar.gz"
+    local want_app got_app app_tar="${TMP}/${app_archive}"
+    want_app="$(expected_sha "${TMP}/SHA256SUMS" "$app_archive")"
+    [ -n "$want_app" ] || die "SHA256SUMS does not list ${app_archive}"
+    say "downloading ${app_archive}…"
+    fetch "${base}/${app_archive}" "$app_tar" || die "cannot fetch ${base}/${app_archive}"
+    got_app="$(sha_of "$app_tar")"
+    [ "$got_app" = "$want_app" ] || die "${app_archive} checksum mismatch (expected ${want_app}, got ${got_app}); existing installation untouched"
+    local app_extract="${TMP}/app-extract.noindex"
+    mkdir -p "$app_extract"
+    tar -xzf "$app_tar" -C "$app_extract" || die "cannot extract ${app_archive}"
+    staged_app="${app_extract}/Stitchwire.app"
+    [ -d "$staged_app" ] || die "${app_archive} does not contain Stitchwire.app"
+    [ -x "${staged_app}/Contents/MacOS/stitchwire-launcher" ] || die "extracted Stitchwire.app lacks executable stitchwire-launcher"
+    codesign --verify --deep --strict "$staged_app" >/dev/null 2>&1 || die "extracted Stitchwire.app failed codesign verification"
+
+    APP_DEST="${app_dir}/Stitchwire.app"
+    local want_fp got_fp
+    want_fp="$(bundle_fingerprint "$staged_app")"
+    got_fp="$(bundle_fingerprint "$APP_DEST")"
+    if [ -n "$want_fp" ] && [ "$got_fp" = "$want_fp" ] && codesign --verify --deep --strict "$APP_DEST" >/dev/null 2>&1; then
+      say "${APP_DEST}: already ${version} (unchanged)"
+    else
+      app_pending=1
+    fi
+  fi
+
   # The staged runtime, with its staged native module beside it, must be the version the manifest names.
   local staged_version
   staged_version="$("$bun" "${staged[0]}" --version 2>/dev/null | tr -d '\r\n' || true)"
@@ -250,21 +393,78 @@ main() {
     chmod "${modes[$i]}" "${DESTS[$i]}.install.${SUFFIX}"
     [ ! -f "${DESTS[$i]}" ] || cp -p "${DESTS[$i]}" "${DESTS[$i]}.prev.${SUFFIX}"
   done
+  if [ "$app_pending" = 1 ]; then
+    mkdir -p "$app_dir"
+    APP_STAGE_DIR="${app_dir}/Stitchwire.app.install.noindex.${SUFFIX}"
+    mkdir -p "$APP_STAGE_DIR"
+    cp -Rp "$staged_app" "${APP_STAGE_DIR}/Stitchwire.app"
+    codesign --verify --deep --strict "${APP_STAGE_DIR}/Stitchwire.app" >/dev/null 2>&1 \
+      || die "staged Stitchwire.app failed codesign verification"
+    if [ -d "$APP_DEST" ]; then
+      APP_PREV="${app_dir}/Stitchwire.app.prev.noindex.${SUFFIX}"
+    fi
+  fi
+
   REPLACING=1
   for i in $pending; do
     REPLACED+=("$i")
     mv -f "${DESTS[$i]}.install.${SUFFIX}" "${DESTS[$i]}"
   done
+  if [ "$app_pending" = 1 ]; then
+    if [ -d "$APP_DEST" ]; then
+      mv -f "$APP_DEST" "$APP_PREV"
+    fi
+    APP_REPLACED=1
+    mv -f "${APP_STAGE_DIR}/Stitchwire.app" "$APP_DEST"
+    codesign --verify --deep --strict "$APP_DEST" >/dev/null 2>&1 \
+      || die "installed Stitchwire.app failed post-swap codesign verification"
+  fi
   REPLACING=0
+
+  if [ "$app_pending" = 1 ]; then
+    local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if [ -x "$lsregister" ]; then
+      "$lsregister" -f "$APP_DEST" >/dev/null 2>&1 || true
+    fi
+    say "${APP_DEST}: installed ${version} (checksum and codesign verified)"
+  fi
   for i in $pending; do
     say "${DESTS[$i]}: installed ${version} (checksum matches SHA256SUMS)"
   done
   say "ready: stitchwire ${version} (${platform}-${arch})"
 
+  local path_warning=""
   case ":${PATH}:" in
     *":${bin_dir}:"*) ;;
-    *) say "note: add ${bin_dir} to your PATH to invoke \`stitchwire\` directly" ;;
+    *)
+      path_warning="add ${bin_dir} to your PATH to invoke \`stitchwire\` directly"
+      say "note: ${path_warning}"
+      ;;
   esac
+
+  if [ "$JSON_MODE" = 1 ]; then
+    local changed="false"
+    if [ -n "$pending" ] || [ "$app_pending" = 1 ]; then
+      changed="true"
+    fi
+    local configured="false"
+    if [ -f "${config_dir}/node.json" ] || [ -f "${config_dir}/broker.json" ]; then
+      configured="true"
+    fi
+    "$bun" --no-install -e '
+      const [prev, installed, changed, binPath, configured, warning] = process.argv.slice(1);
+      const out = {
+        tool: "stitchwire",
+        previousVersion: prev || null,
+        installedVersion: installed,
+        changed: changed === "true",
+        path: binPath,
+        configured: configured === "true",
+        warnings: warning ? [warning] : [],
+      };
+      console.log(JSON.stringify(out));
+    ' "$previous_version" "$version" "$changed" "${bin_dir}/stitchwire" "$configured" "$path_warning"
+  fi
 }
 
 main "$@"

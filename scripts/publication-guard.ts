@@ -16,15 +16,15 @@ const PublishableManifest = z
   .refine((manifest) => !('private' in manifest), 'a publishable manifest carries no private field');
 
 const versionedClientArchive = /stitchwire-client-\d+\.\d+\.\d+\.tgz/i;
-const volatileDependencyClaim = /\b(?:Stitchkit|SDK)\s*\d+\.\d+\.\d+\b/i;
+const volatileDependencyClaim = /\b(?:StitchKit|SDK)\s*\d+\.\d+\.\d+\b/i;
 
 /** Packed instructions must survive the next release without naming yesterday's artifact. */
 export async function assertClientDocumentationCurrent(root: string): Promise<void> {
   const readme = await Bun.file(resolve(root, 'packages/client/README.md')).text();
   if (versionedClientArchive.test(readme))
-    throw new Error('Client README must not pin a versioned Stitchwire archive filename');
+    throw new Error('Client README must not pin a versioned StitchWire archive filename');
   if (volatileDependencyClaim.test(readme))
-    throw new Error('Client README must derive SDK and Stitchkit versions from package metadata');
+    throw new Error('Client README must derive SDK and StitchKit versions from package metadata');
   if (!readme.includes('bun add @stitchwire/client'))
     throw new Error('Client README must include the public package install recipe');
 }

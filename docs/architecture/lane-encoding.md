@@ -4,11 +4,11 @@ description: MessagePack and bounded zstd for packets between agents and brokers
 type: architecture
 status: active
 created: 2026-09-26 15:59 +07:00
-updated: 2026-10-17 14:43 +07:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 A data packet uses the standard Socket.IO header and one binary attachment.
-The header keeps the event name and ACK id for regular Stitchkit tracing; MessagePack keeps the
+The header keeps the event name and ACK id for regular StitchKit tracing; MessagePack keeps the
 service's JSON document as a string without re-escaping. For `event:publish`, `event:event`
 and `stream:chunk` the `data` field travels as MessagePack binary; the base64 representation is
 restored for the existing internal contracts and the Unix door. The transport neither parses nor
@@ -18,7 +18,7 @@ The codec is attached through the broker's regular `serverOptions.parser` and th
 peer loader. `socket.io-parser` parses the Socket.IO envelope and assembles the single attachment.
 CONNECT/DISCONNECT/CONNECT_ERROR remain standard Socket.IO control packets.
 The loader sets the Socket.IO parser; connection, reconnection, acknowledgements and contract
-validation are still performed by Stitchkit. WebSocket and polling carry identical packets.
+validation are still performed by StitchKit. WebSocket and polling carry identical packets.
 
 ## Format and bounds
 

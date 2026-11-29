@@ -4,7 +4,7 @@ description: A local, versioned enrollment for a trusted orchestrator, with sepa
 type: architecture
 status: active
 created: 2026-11-16 12:50 +07:00
-updated: 2026-11-25 12:18 +08:00
+updated: 2026-11-29 16:10 +08:00
 ---
 
 # Contract
@@ -249,7 +249,7 @@ executable and argv, and its descriptor on the node's own Unix door; another hea
 prove that the new unit started. In `ExecStart` a literal `$` is written as `$$`, separately from
 environment assignments, per the
 [systemd rules](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Command%20lines).
-Stitchkit `verifySupervisedProcess` checks the listening descriptor against the filesystem node
+StitchKit `verifySupervisedProcess` checks the listening descriptor against the filesystem node
 using procfs and iproute2 `ss`; enrollment re-reads systemd's MainPID after verification.
 Without `ss` the listener cannot be certified (`runtime-unavailable`).
 A listener that is missing or replaced during a configuration reload is a temporary

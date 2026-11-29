@@ -10,7 +10,7 @@
 #   systemctl --user enable --now stitchwire-broker
 
 [Unit]
-Description=Stitchwire broker
+Description=StitchWire broker
 After=network-online.target
 Wants=network-online.target
 

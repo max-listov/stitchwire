@@ -45,6 +45,20 @@ afterAll(() => server.stop(true));
 test('the broker writes /health strictly: an undeclared field fails its own answer', () => {
   expect(BrokerHealthContractSchema.safeParse(brokerHealth()).success).toBe(true);
   expect(BrokerHealthContractSchema.safeParse(fromNextRelease()).success).toBe(false);
+  const { brokerVersion: _omitted, ...withoutVersion } = brokerHealth();
+  expect(BrokerHealthContractSchema.safeParse(withoutVersion).success).toBe(false);
+});
+
+test('tolerant broker health reader accepts both explicit brokerVersion and pre-brokerVersion payloads', async () => {
+  answer = brokerHealth();
+  const current = await readBrokerHealth(lane);
+  expect(current.brokerVersion).toBe(RELEASE_VERSION);
+
+  const { brokerVersion: _omitted, ...olderBroker } = brokerHealth();
+  answer = olderBroker;
+  const legacy = await readBrokerHealth(lane);
+  expect(legacy.brokerVersion).toBeUndefined();
+  expect(legacy.fleet.latest).toBe(RELEASE_VERSION);
 });
 
 test('doctor and enrollment read a broker of the next release without refusing it', async () => {

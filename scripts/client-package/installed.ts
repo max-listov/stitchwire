@@ -32,19 +32,19 @@ export async function installPacked(
   if (installedManifest.name !== manifest.name || installedManifest.version !== manifest.version)
     throw new Error('Unexpected client package identity');
   if ('private' in installedManifest) throw new Error('The packed client must be publishable');
-  // The client carries nothing of its own to install: Stitchkit and Zod are the consumer's.
+  // The client carries nothing of its own to install: StitchKit and Zod are the consumer's.
   if (installedManifest.dependencies !== undefined) throw new Error('Unexpected client dependencies');
   if (!(await Bun.file(join(installed, 'LICENSE')).exists()))
     throw new Error('The client package carries no LICENSE');
   if (JSON.stringify(installedManifest.peerDependencies) !== JSON.stringify(manifest.peerDependencies))
     throw new Error('Unexpected client peer dependencies');
-  // A consumer that owns its Stitchkit must end up with that one copy, not a second one nested under
+  // A consumer that owns its StitchKit must end up with that one copy, not a second one nested under
   // the client: two copies are two implementations in one process.
   const copies = await installedCopies(scratch, 'stitchkit');
   const [only] = copies;
   if (copies.length !== 1 || only === undefined)
     throw new Error(`Expected one installed stitchkit, found ${copies.length}: ${copies.join(', ')}`);
-  // The same for Zod: the client's schemas go into Stitchkit, which needs them from one copy.
+  // The same for Zod: the client's schemas go into StitchKit, which needs them from one copy.
   const zodCopies = await installedCopies(scratch, 'zod');
   if (zodCopies.length !== 1)
     throw new Error(`Expected one installed zod, found ${zodCopies.length}: ${zodCopies.join(', ')}`);

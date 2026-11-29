@@ -87,7 +87,7 @@ test('packed client documentation rejects release literals and accepts the publi
 
     const staleArchive = ['stitchwire-client', '0.5.1'].join('-');
     writeFileSync(join(directory, 'README.md'), `bun add ./${staleArchive}.tgz\n`);
-    await expect(assertClientDocumentationCurrent(root)).rejects.toThrow('versioned Stitchwire archive');
+    await expect(assertClientDocumentationCurrent(root)).rejects.toThrow('versioned StitchWire archive');
 
     writeFileSync(
       join(directory, 'README.md'),

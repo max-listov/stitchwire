@@ -1,7 +1,8 @@
 import { expect } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { DoctorReportSchema } from '../packages/runtime/src/cli/doctor-report.ts';
-import { cli, doctorTest } from './doctor-fixture.ts';
+import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
+import { brokerHealth, cli, doctorTest } from './doctor-fixture.ts';
 
 doctorTest(
   'broker diagnostic refuses redirects, private error bodies and unsafe endpoint options',
@@ -64,6 +65,44 @@ doctorTest(
     } finally {
       origin.stop(true);
       destination.stop(true);
+      await rm(root, { recursive: true });
+    }
+  },
+);
+
+doctorTest(
+  'broker doctor --json exposes top-level brokerVersion when present and omits it for older brokers',
+  2,
+  async () => {
+    const root = await mkdtemp('/tmp/wire-doctor-version-');
+    let payload: unknown = brokerHealth();
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch() {
+        return Response.json(payload);
+      },
+    });
+    try {
+      const current = await cli(['--broker', server.url.href, '--json'], '/unused', root);
+      expect(current.code).toBe(0);
+      const currentReport = DoctorReportSchema.parse(JSON.parse(current.stdout));
+      expect(currentReport.brokerVersion).toBe(RELEASE_VERSION);
+      expect(currentReport.checks).toContainEqual({
+        code: 'broker.version',
+        level: 'ok',
+        detail: `version=${RELEASE_VERSION}`,
+      });
+
+      const { brokerVersion: _omitted, ...older } = brokerHealth();
+      payload = older;
+      const legacy = await cli(['--broker', server.url.href, '--json'], '/unused', root);
+      expect(legacy.code).toBe(0);
+      const legacyReport = DoctorReportSchema.parse(JSON.parse(legacy.stdout));
+      expect(legacyReport.brokerVersion).toBeUndefined();
+      expect(legacyReport.checks.some((check) => check.code === 'broker.version')).toBe(false);
+    } finally {
+      server.stop(true);
       await rm(root, { recursive: true });
     }
   },

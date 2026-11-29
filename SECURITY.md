@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Stitchwire is pre-1.0. Security fixes land on the latest `0.x` release only, and brokers and agents
+StitchWire is pre-1.0. Security fixes land on the latest `0.x` release only, and brokers and agents
 across a fleet must run the same runtime release.
 
 | Component | Supported |

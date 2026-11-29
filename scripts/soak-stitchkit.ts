@@ -3,12 +3,12 @@ import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 
 /**
- * Which Stitchkit a soak measures. By default it is the repository's own. `--stitchkit <dir>` names
+ * Which StitchKit a soak measures. By default it is the repository's own. `--stitchkit <dir>` names
  * another installation, a project directory whose `node_modules` holds a different `stitchkit` and
  * the peers it needs (`socket.io`, `@socket.io/bun-engine`, `zod`), so one stand can be run on two
  * versions and the reports compared: the memory fix of a release is only shown by running another
  * version on the same traffic. The tree must still run on that version: the runtime imports
- * `streamNativeCommand`, which Stitchkit versions before 0.111.2 do not have.
+ * `streamNativeCommand`, which StitchKit versions before 0.111.2 do not have.
  */
 
 const repository = resolve(import.meta.dir, '..');
@@ -35,7 +35,7 @@ function readStitchkit(from: string): {
   return { directory, version: found.version, exports: found.exports };
 }
 
-/** The version of the Stitchkit that `from` resolves, read from its own package. */
+/** The version of the StitchKit that `from` resolves, read from its own package. */
 export function stitchkitVersion(from: string = repository): string {
   return readStitchkit(from).version;
 }

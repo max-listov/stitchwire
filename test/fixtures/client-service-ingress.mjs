@@ -64,7 +64,7 @@ assert.equal(answered.status, 200);
 assert.deepEqual(await answered.json(), { key: 'example', caller: 'reader' });
 assert.equal(reached, 1);
 
-// The same Stitchkit handler reached by any other door sees no caller, even with the header the node does not set.
+// The same StitchKit handler reached by any other door sees no caller, even with the header the node does not set.
 const direct = await handler(
   new Request('http://owner.invalid/catalog/lookup', {
     method: 'POST',
