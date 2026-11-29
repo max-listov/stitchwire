@@ -1,8 +1,8 @@
 /*
- * StitchWire macOS launchd supervisor (`Stitchwire.app/Contents/MacOS/stitchwire-launcher`).
+ * StitchWire macOS launchd supervisor (`StitchWire.app/Contents/MacOS/stitchwire-launcher`).
  *
  * Placed as the first entry in ProgramArguments of StitchWire LaunchAgents so macOS attributes
- * background local-network and privacy identity to the signed Stitchwire.app bundle instead of
+ * background local-network and privacy identity to the signed StitchWire.app bundle instead of
  * an unsigned or generic interpreter binary.
  *
  * Stays the parent process (posix_spawnp without POSIX_SPAWN_SETEXEC and without responsibility

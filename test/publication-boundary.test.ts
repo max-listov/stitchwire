@@ -91,7 +91,7 @@ test('packed client documentation rejects release literals and accepts the publi
 
     writeFileSync(
       join(directory, 'README.md'),
-      'bun add @stitchwire/client\nStitchkit 0.80.0 is required.\n',
+      'bun add @stitchwire/client\nStitchKit 0.80.0 is required.\n',
     );
     await expect(assertClientDocumentationCurrent(root)).rejects.toThrow('package metadata');
   } finally {

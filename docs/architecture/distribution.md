@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 16:24 +08:00
+updated: 2026-11-29 19:15 +08:00
 ---
 
 ## Artifacts
@@ -97,7 +97,7 @@ Downstream updaters can invoke `install.sh` with `--pubkey <spki-pem-file>` (ver
 against an independently pinned Ed25519 SPKI PEM key and disabling the 0.58.0 unsigned exemption),
 `--json` (routing progress to stderr and emitting one JSON summary `{ tool, previousVersion,
 installedVersion, changed, path, configured, warnings }` on stdout), and `--with-macos-app` on macOS
-(downloading, checksum-verifying, `codesign`-verifying and atomically installing `Stitchwire.app`
+(downloading, checksum-verifying, `codesign`-verifying and atomically installing `StitchWire.app`
 into `$STITCHWIRE_APP_DIR`, default `~/Applications`).
 
 Release checksum trust root for consumer pinning:
@@ -148,13 +148,13 @@ Install Bun in `~/.bun` and the runtime in `~/.local/bin`, and create writable s
 Both systemd and launchd examples name Bun explicitly, because a service's minimal PATH may not find it.
 The launchd example needs all `USERNAME` placeholders replaced before bootstrap.
 
-On macOS, `com.stitchwire.agent.plist` launches through `Stitchwire.app/Contents/MacOS/stitchwire-launcher`,
+On macOS, `com.stitchwire.agent.plist` launches through `StitchWire.app/Contents/MacOS/stitchwire-launcher`,
 so macOS attributes local-network permissions to StitchWire instead of a bare interpreter. The bundle
 is built from a source checkout:
 
 - `bun scripts/macos-bundle.ts` compiles the launcher with `clang` (Xcode Command Line Tools), builds
   the icon with `rsvg-convert` (`brew install librsvg`), `sips` and `iconutil`, and installs
-  `~/Applications/Stitchwire.app`.
+  `~/Applications/StitchWire.app`.
 - It signs only with the operator's own Developer ID Application identity; there is no ad-hoc
   fallback. `--identity <SHA-1>` names one; otherwise a keychain with identities of several teams
   signs with the team the installed bundle is signed by, and with no installed bundle it refuses and

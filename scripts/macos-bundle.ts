@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Build, sign and atomically install the macOS background launcher bundle (`Stitchwire.app`).
+ * Build, sign and atomically install the macOS background launcher bundle (`StitchWire.app`).
  *
  * The bundle wraps StitchWire LaunchAgents with a thin compiled supervisor (`stitchwire-launcher`)
  * signed with a Developer ID Application certificate (fail-closed, no ad-hoc fallback). An installed
@@ -12,7 +12,7 @@
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   type BundleOptions,
@@ -30,8 +30,8 @@ import {
   verifySignedBundle,
 } from './macos/codesign.ts';
 import { buildIcns } from './macos/icon.ts';
-import { errorText, replaceThroughStaging } from './macos/bundle-swap.ts';
-import { packageSignedBundleArchive } from './macos/archive.ts';
+import { errorText, findInstalledEntryName, replaceThroughStaging } from './macos/bundle-swap.ts';
+import { notarizeAndStapleBundle, packageSignedBundleArchive } from './macos/archive.ts';
 import { DARWIN_ARCHITECTURES, type DarwinArchitecture } from './runtime-assets.ts';
 
 const LSREGISTER =
@@ -40,6 +40,8 @@ const LSREGISTER =
 export type InstallOptions = BundleOptions & {
   installDir?: string;
   force?: boolean;
+  /** Optional stored `xcrun notarytool` keychain profile for notarizing and stapling the installed bundle. */
+  notarizeProfile?: string;
   /** The team the installed bundle is signed by, or null without a verified one; a rebuild keeps it. */
   installedTeam?: string | null;
 };
@@ -142,15 +144,29 @@ export function installSignedBundle(
 ): InstalledBundle {
   const { installed, executablePath } = installedPaths(options, plan);
   const installedTeam = options.installedTeam ?? null;
+  const expectedEntry = basename(installed);
+  const priorEntry = findInstalledEntryName(installed);
+  const priorDifferentCase =
+    priorEntry !== null && priorEntry !== expectedEntry ? join(dirname(installed), priorEntry) : null;
+  const notarized = options.notarizeProfile !== undefined;
   mkdirSync(dirname(installed), { recursive: true });
   replaceThroughStaging(
     installed,
     (staged) => {
-      buildSignedBundle(staged, plan, options.identity, installedTeam);
+      buildSignedBundle(staged, plan, options.identity, installedTeam, {
+        hardenedRuntime: notarized,
+        timestamp: notarized,
+      });
+      if (options.notarizeProfile !== undefined) {
+        notarizeAndStapleBundle(staged, options.notarizeProfile);
+      }
     },
     (path) => checkBuiltBundle(path, plan, installedTeam),
   );
 
+  if (priorDifferentCase !== null) {
+    Bun.spawnSync([LSREGISTER, '-u', priorDifferentCase], { stdout: 'ignore', stderr: 'ignore' });
+  }
   runStrict([LSREGISTER, '-f', installed], 'lsregister -f');
   const details = verifySignedBundle(installed, plan.bundleId);
   return {
@@ -184,6 +200,8 @@ export function ensureSignedBundle(
 
   // The installed bundle is read first, `--force` included: the team it is signed by is the one a
   // rebuild must keep, whatever the reason for the rebuild.
+  const actualEntry = findInstalledEntryName(installed);
+  const expectedEntry = basename(installed);
   const present = existsSync(executablePath);
   let details: CodesignDetails | null = null;
   let unverified: string | null = null;
@@ -202,6 +220,9 @@ export function ensureSignedBundle(
   if (options.force) return rebuild('forced');
   if (!present) return rebuild(`${executablePath} does not exist`);
   if (details === null) return rebuild(`installed bundle failed verification: ${unverified}`);
+  if (actualEntry !== null && actualEntry !== expectedEntry) {
+    return rebuild(`bundle directory name is ${actualEntry}, expected ${expectedEntry}`);
+  }
   const recorded = readFingerprint(installed);
   if (recorded !== plan.fingerprint) {
     return rebuild(
@@ -260,6 +281,7 @@ if (import.meta.main) {
   } else {
     const result = ensureSignedBundle({
       installDir: values['install-dir'],
+      notarizeProfile: values['notarize-profile'],
       bundleId: values['bundle-id'],
       bundleName: values['bundle-name'],
       identity: values.identity,

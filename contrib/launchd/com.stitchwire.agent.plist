@@ -9,7 +9,7 @@
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.stitchwire.agent.plist
 
   Replace USERNAME below; launchd does not expand ~ inside these strings.
-  Run through the signed Stitchwire.app launcher so macOS attributes local-network access
+  Run through the signed StitchWire.app launcher so macOS attributes local-network access
   to StitchWire rather than a bare interpreter binary. Install Bun in ~/.bun and the
   runtime in ~/.local/bin so launch stays independent of launchd's minimal PATH.
 
@@ -28,7 +28,7 @@
   </array>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/USERNAME/Applications/Stitchwire.app/Contents/MacOS/stitchwire-launcher</string>
+    <string>/Users/USERNAME/Applications/StitchWire.app/Contents/MacOS/stitchwire-launcher</string>
     <string>/Users/USERNAME/.bun/bin/bun</string>
     <string>/Users/USERNAME/.local/bin/stitchwire</string>
     <string>agent</string>

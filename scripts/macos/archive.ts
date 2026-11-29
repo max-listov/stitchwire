@@ -1,5 +1,5 @@
 /**
- * Package a signed (and optionally Apple-notarized and stapled) `Stitchwire.app` bundle as a
+ * Package a signed (and optionally Apple-notarized and stapled) `StitchWire.app` bundle as a
  * portable `.tar.gz` archive for a target Darwin architecture (`arm64` or `x64`).
  */
 import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';

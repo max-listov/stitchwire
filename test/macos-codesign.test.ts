@@ -70,7 +70,7 @@ describe('Developer ID discovery, fail-closed signing and verification inputs', 
     try {
       const plan = planBundle({ version: '1.0.0' });
       for (const rejected of [null, '', '   ', '-']) {
-        expect(() => buildSignedBundle(join(work, 'Stitchwire.app'), plan, rejected)).toThrow(/fail-closed/);
+        expect(() => buildSignedBundle(join(work, 'StitchWire.app'), plan, rejected)).toThrow(/fail-closed/);
       }
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -80,7 +80,7 @@ describe('Developer ID discovery, fail-closed signing and verification inputs', 
   test('parseCodesignDetails reads identity fields; assertCodesignDetails requires the identifier and a real team', () => {
     const valid = parseCodesignDetails(
       [
-        'Executable=/Applications/Stitchwire.app/Contents/MacOS/stitchwire-launcher',
+        'Executable=/Applications/StitchWire.app/Contents/MacOS/stitchwire-launcher',
         'Identifier=com.stitchwire.app',
         'Format=app bundle with Mach-O thin (arm64)',
         'CDHash=deadbeef0123456789abcdef',

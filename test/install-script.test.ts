@@ -340,7 +340,7 @@ describe('contrib/install.sh standalone installer', () => {
   });
 
   test.if(isDarwin)(
-    '--with-macos-app verifies checksum and codesign, installs Stitchwire.app idempotently and refuses missing archive',
+    '--with-macos-app verifies checksum and codesign, installs StitchWire.app idempotently, normalizes APFS casing and refuses missing archive',
     async () => {
       const prefix = join(s.work, 'macos-app-prefix');
       const appDir = join(s.work, 'Applications');
@@ -352,11 +352,11 @@ describe('contrib/install.sh standalone installer', () => {
       const missingArchive = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
       expect(missingArchive.exitCode).toBe(1);
       expect(missingArchive.stderr).toContain(`SHA256SUMS does not list ${archiveName}`);
-      expect(existsSync(join(appDir, 'Stitchwire.app'))).toBe(false);
+      expect(existsSync(join(appDir, 'StitchWire.app'))).toBe(false);
 
-      // Build a minimal signed Stitchwire.app bundle (ad-hoc for CI without Developer ID) and pack it.
+      // Build a minimal signed StitchWire.app bundle (ad-hoc for CI without Developer ID) and pack it.
       const buildDir = join(s.work, 'fake-app.noindex');
-      const fakeApp = join(buildDir, 'Stitchwire.app');
+      const fakeApp = join(buildDir, 'StitchWire.app');
       mkdirSync(join(fakeApp, 'Contents/MacOS'), { recursive: true });
       writeFileSync(join(fakeApp, 'Contents/MacOS/stitchwire-launcher'), '#!/bin/sh\nexec "$@"\n', {
         mode: 0o755,
@@ -369,7 +369,7 @@ describe('contrib/install.sh standalone installer', () => {
   <key>CFBundleIdentifier</key><string>com.stitchwire.app</string>
   <key>CFBundleExecutable</key><string>stitchwire-launcher</string>
   <key>CFBundleName</key><string>StitchWire</string>
-  <key>StitchwireBuildFingerprint</key><string>test-fp-0999</string>
+  <key>StitchWireBuildFingerprint</key><string>test-fp-0999</string>
 </dict></plist>
 `,
       );
@@ -379,12 +379,19 @@ describe('contrib/install.sh standalone installer', () => {
       });
       expect(signed.exitCode).toBe(0);
       const tarPath = join(s.work, archiveName);
-      const packed = Bun.spawnSync(['tar', '-czf', tarPath, '-C', buildDir, 'Stitchwire.app'], {
+      const packed = Bun.spawnSync(['tar', '-czf', tarPath, '-C', buildDir, 'StitchWire.app'], {
         env: { ...process.env, COPYFILE_DISABLE: '1' },
         stdout: 'pipe',
         stderr: 'pipe',
       });
       expect(packed.exitCode).toBe(0);
+
+      // Seed a mismatched-case pre-existing bundle (`stitchwire.app`) with the same fingerprint so
+      // the installer must still replace it and produce exact on-disk casing `StitchWire.app`.
+      mkdirSync(appDir, { recursive: true });
+      const wrongCaseApp = join(appDir, 'stitchwire.app');
+      const seeded = Bun.spawnSync(['cp', '-Rp', fakeApp, wrongCaseApp], { stdout: 'pipe', stderr: 'pipe' });
+      expect(seeded.exitCode).toBe(0);
 
       const goodPem = join(s.work, 'macos-app.pub.pem');
       writeFileSync(goodPem, signerPublicKeyPem);
@@ -404,14 +411,16 @@ describe('contrib/install.sh standalone installer', () => {
         installedVersion: '0.99.9',
         changed: true,
       });
-      expect(existsSync(join(appDir, 'Stitchwire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
+      expect(readdirSync(appDir)).toContain('StitchWire.app');
+      expect(readdirSync(appDir)).not.toContain('stitchwire.app');
+      expect(existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
       const verified = Bun.spawnSync(
-        ['codesign', '--verify', '--deep', '--strict', join(appDir, 'Stitchwire.app')],
+        ['codesign', '--verify', '--deep', '--strict', join(appDir, 'StitchWire.app')],
         { stdout: 'pipe', stderr: 'pipe' },
       );
       expect(verified.exitCode).toBe(0);
 
-      // Idempotent repeat: fingerprint and signature match, so changed=false.
+      // Idempotent repeat: exact casing, fingerprint and signature match, so changed=false.
       const repeat = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
         '--with-macos-app',
         '--pubkey',

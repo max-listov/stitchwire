@@ -1,5 +1,5 @@
 /**
- * What `Stitchwire.app` is built from — launcher source, compiler flags, Info.plist and icon — and the
+ * What `StitchWire.app` is built from — launcher source, compiler flags, Info.plist and icon — and the
  * fingerprint of exactly those inputs, which the bundle records in its Info.plist. Info.plist is sealed by
  * the code signature, so a verified bundle's fingerprint is the one it was built with.
  */
@@ -8,13 +8,13 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type IconSource, resolveIconSource } from './icon.ts';
 
-export const DEFAULT_BUNDLE_NAME = 'Stitchwire';
+export const DEFAULT_BUNDLE_NAME = 'StitchWire';
 export const DEFAULT_DISPLAY_NAME = 'StitchWire';
 export const DEFAULT_BUNDLE_ID = 'com.stitchwire.app';
 export const DEFAULT_EXECUTABLE = 'stitchwire-launcher';
 export const DEFAULT_LOCAL_NETWORK_USAGE =
   'StitchWire runs background agent connections and local-network checks on macOS.';
-export const FINGERPRINT_KEY = 'StitchwireBuildFingerprint';
+export const FINGERPRINT_KEY = 'StitchWireBuildFingerprint';
 
 const ROOT = resolve(import.meta.dir, '../..');
 export const DEFAULT_LAUNCHER_SOURCE = join(ROOT, 'contrib/launchd/stitchwire-launcher.c');

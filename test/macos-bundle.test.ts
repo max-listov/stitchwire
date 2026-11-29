@@ -37,6 +37,7 @@ import {
 import {
   BundleRollbackFailed,
   exchangeBundles,
+  findInstalledEntryName,
   installVerifiedBundle,
   RECOVERY_MARKER,
   replaceThroughStaging,
@@ -58,7 +59,7 @@ function bundleStand() {
   const work = mkdtempSync(join(tmpdir(), 'stitchwire-ensure-'));
   const sourceFile = join(work, 'launcher.c');
   writeFileSync(sourceFile, 'int main(void) { return 0; }\n');
-  const app = join(work, 'Stitchwire.app');
+  const app = join(work, 'StitchWire.app');
   mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
   writeFileSync(join(app, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'stub');
   const installs: string[] = [];
@@ -269,12 +270,12 @@ describe('macOS bundle build inputs, fingerprint and currency', () => {
     }
   });
 
-  test('com.stitchwire.agent.plist template runs through Stitchwire.app with Umask 63 and --config', () => {
+  test('com.stitchwire.agent.plist template runs through StitchWire.app with Umask 63 and --config', () => {
     const xml = readFileSync(PLIST_PATH, 'utf8');
     expect(xml).toContain('<key>AssociatedBundleIdentifiers</key>');
     expect(xml).toContain(`<string>${DEFAULT_BUNDLE_ID}</string>`);
     expect(xml).toContain(
-      '<string>/Users/USERNAME/Applications/Stitchwire.app/Contents/MacOS/stitchwire-launcher</string>',
+      '<string>/Users/USERNAME/Applications/StitchWire.app/Contents/MacOS/stitchwire-launcher</string>',
     );
     expect(xml).toContain('<string>/Users/USERNAME/.bun/bin/bun</string>');
     expect(xml).toContain('<string>/Users/USERNAME/.local/bin/stitchwire</string>');
@@ -299,7 +300,7 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
     try {
       const sourceFile = join(work, 'launcher.c');
       writeFileSync(sourceFile, 'int main(void) { return 0; }\n');
-      const stagingRoot = join(work, 'Stitchwire.app.install.noindex');
+      const stagingRoot = join(work, 'StitchWire.app.install.noindex');
       const other = join(stagingRoot, 'candidate-other-run');
       mkdirSync(join(other, 'Candidate.app'), { recursive: true });
       expect(() =>
@@ -475,7 +476,7 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
   test('packageSignedBundleArchive packs arm64/x64 archives, invokes notarytool + stapler when profiled, and verifies round-trip', async () => {
     expect(archCFlags('arm64')).toEqual(['-arch', 'arm64']);
     expect(archCFlags('x64')).toEqual(['-arch', 'x86_64']);
-    expect(() => notarizeAndStapleBundle('/tmp/Stitchwire.app', '   ')).toThrow(/non-empty keychain profile/);
+    expect(() => notarizeAndStapleBundle('/tmp/StitchWire.app', '   ')).toThrow(/non-empty keychain profile/);
 
     const work = mkdtempSync(join(tmpdir(), 'stitchwire-archive-test-'));
     try {
@@ -528,7 +529,7 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       expect(result.notarized).toBe(true);
       expect(result.arch).toBe('x64');
       expect(existsSync(outArchive)).toBe(true);
-      expect(verifiedPath.endsWith('/Stitchwire.app')).toBe(true);
+      expect(verifiedPath.endsWith('/StitchWire.app')).toBe(true);
       expect(calls.map((c) => c.argv.slice(0, 3))).toEqual([
         ['ditto', '-c', '-k'],
         ['xcrun', 'notarytool', 'submit'],
@@ -540,6 +541,72 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       expect(calls[1]?.argv).toContain('--keychain-profile');
       expect(calls[1]?.argv).toContain('test-notary-profile');
       expect(calls[4]?.env).toEqual({ COPYFILE_DISABLE: '1' });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test('case-only bundle rename on APFS normalizes directory casing, preserves team and rolls back on failure', () => {
+    const work = mkdtempSync(join(tmpdir(), 'stitchwire-case-'));
+    try {
+      const sourceFile = join(work, 'launcher.c');
+      writeFileSync(sourceFile, 'int main(void) { return 0; }\n');
+      // Lowercase entry collides with StitchWire.app on case-insensitive APFS.
+      const wrongCase = join(work, 'stitchwire.app');
+      mkdirSync(join(wrongCase, 'Contents/MacOS'), { recursive: true });
+      writeFileSync(join(wrongCase, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'old-stub');
+      const expectedTarget = join(work, 'StitchWire.app');
+
+      // ensureSignedBundle detects the wrong on-disk casing even when fingerprint matches, and preserves team.
+      const options = { installDir: work, sourceFile, version: '1.0.0' };
+      const plan = planBundle(options);
+      const seenTeams: Array<string | null | undefined> = [];
+      const ensured = ensureSignedBundle(options, {
+        verify: () => validDetails,
+        readFingerprint: () => plan.fingerprint,
+        install: (opts) => {
+          seenTeams.push(opts.installedTeam);
+          return {
+            installed: expectedTarget,
+            bundleId: DEFAULT_BUNDLE_ID,
+            executablePath: join(expectedTarget, 'Contents/MacOS', DEFAULT_EXECUTABLE),
+            fingerprint: plan.fingerprint,
+            cdHash: validDetails.cdHash,
+            codesignSummary: 'ok',
+          };
+        },
+      });
+      expect(ensured.state).toBe('installed');
+      expect(ensured.state === 'installed' && ensured.reason).toContain('stitchwire.app');
+      expect(seenTeams).toEqual([validDetails.teamIdentifier]);
+
+      // Failed verification during case-normalizing install restores the original directory name and bytes.
+      const stageWork = join(work, 'stage.noindex');
+      mkdirSync(stageWork, { recursive: true });
+      const badStaged = join(stageWork, 'CandidateBad.app');
+      mkdirSync(join(badStaged, 'Contents/MacOS'), { recursive: true });
+      writeFileSync(join(badStaged, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'bad-stub');
+      let badCalls = 0;
+      expect(() =>
+        installVerifiedBundle(badStaged, expectedTarget, () => {
+          badCalls += 1;
+          if (badCalls === 2) throw new Error('post-swap verification refused');
+        }),
+      ).toThrow(/post-swap verification refused/);
+      expect(findInstalledEntryName(expectedTarget)).toBe('stitchwire.app');
+      expect(readFileSync(join(wrongCase, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'utf8')).toBe('old-stub');
+
+      // Successful case-normalizing install produces exact on-disk casing StitchWire.app.
+      const goodStaged = join(stageWork, 'CandidateGood.app');
+      mkdirSync(join(goodStaged, 'Contents/MacOS'), { recursive: true });
+      writeFileSync(join(goodStaged, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'new-stub');
+      installVerifiedBundle(goodStaged, expectedTarget, () => {});
+      expect(findInstalledEntryName(expectedTarget)).toBe('StitchWire.app');
+      expect(readdirSync(work)).toContain('StitchWire.app');
+      expect(readdirSync(work)).not.toContain('stitchwire.app');
+      expect(readFileSync(join(expectedTarget, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'utf8')).toBe(
+        'new-stub',
+      );
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

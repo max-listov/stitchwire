@@ -19,7 +19,7 @@ const PackageSchema = z.looseObject({
 });
 const EntrySchema = z.looseObject({ import: z.string().optional(), default: z.string().optional() });
 
-function readStitchkit(from: string): {
+function readStitchKit(from: string): {
   directory: string;
   version: string;
   exports: Record<string, unknown>;
@@ -37,7 +37,7 @@ function readStitchkit(from: string): {
 
 /** The version of the StitchKit that `from` resolves, read from its own package. */
 export function stitchkitVersion(from: string = repository): string {
-  return readStitchkit(from).version;
+  return readStitchKit(from).version;
 }
 
 /**
@@ -47,7 +47,7 @@ export function stitchkitVersion(from: string = repository): string {
  * from its package, so an entry point the version added or dropped follows it.
  */
 export function stitchkitOverride(from: string): string {
-  const { directory, exports } = readStitchkit(from);
+  const { directory, exports } = readStitchKit(from);
   const paths: Record<string, string[]> = {};
   for (const [subpath, target] of Object.entries(exports)) {
     const entry = EntrySchema.safeParse(target);

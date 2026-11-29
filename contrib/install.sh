@@ -5,8 +5,8 @@
 # Installs the standalone `stitchwire` runtime into $STITCHWIRE_PREFIX/bin/stitchwire
 # (default ~/.local/bin/stitchwire) and, on macOS, places its native lock-identity sidecar at
 # $STITCHWIRE_PREFIX/native/darwin-<arch>.node. With `--with-macos-app` on macOS, also verifies and
-# installs the signed `Stitchwire.app` bundle into $STITCHWIRE_APP_DIR/Stitchwire.app
-# (default ~/Applications/Stitchwire.app). Re-running on an up-to-date machine fetches only
+# installs the signed `StitchWire.app` bundle into $STITCHWIRE_APP_DIR/StitchWire.app
+# (default ~/Applications/StitchWire.app). Re-running on an up-to-date machine fetches only
 # the signed checksum list and manifest and changes no files.
 #
 # The release signer authenticates SHA256SUMS with Ed25519. Its public key ships in this installer,
@@ -24,7 +24,7 @@
 # Options:
 #   --json                   Emit machine-readable JSON on stdout (progress messages go to stderr)
 #   --pubkey <file>          Verify SHA256SUMS.sig with an Ed25519 SPKI PEM public key file
-#   --with-macos-app         On macOS, install the signed Stitchwire.app archive to $STITCHWIRE_APP_DIR
+#   --with-macos-app         On macOS, install the signed StitchWire.app archive to $STITCHWIRE_APP_DIR
 #   -h, --help               Print this usage summary
 #
 # Environment overrides:
@@ -55,7 +55,7 @@ Usage: install.sh [--json] [--pubkey <spki-pem-file>] [--with-macos-app] [--help
 Options:
   --json            Emit one JSON summary line on stdout (progress goes to stderr)
   --pubkey <file>   Verify SHA256SUMS.sig with an external Ed25519 SPKI PEM public key file
-  --with-macos-app  On macOS, install signed Stitchwire.app into $STITCHWIRE_APP_DIR
+  --with-macos-app  On macOS, install signed StitchWire.app into $STITCHWIRE_APP_DIR
   -h, --help        Show this help text
 EOF
 }
@@ -113,10 +113,23 @@ fetch() { # $1=url $2=output file
   curl -fsSL --proto "$PROTO" --proto-redir '=https' "$1" -o "$2"
 }
 
-bundle_fingerprint() { # $1=Stitchwire.app; prints fingerprint or empty
+bundle_fingerprint() { # $1=StitchWire.app; prints fingerprint or empty
   local plist="${1}/Contents/Info.plist"
   [ -f "$plist" ] || return 0
-  plutil -extract StitchwireBuildFingerprint raw -o - "$plist" 2>/dev/null || true
+  plutil -extract StitchWireBuildFingerprint raw -o - "$plist" 2>/dev/null || true
+}
+
+find_app_entry() { # $1=app_dir $2=expected_name; prints exact on-disk entry matching case-insensitively
+  [ -d "$1" ] || return 0
+  local entry expected_lower entry_lower
+  expected_lower="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+  while IFS= read -r entry; do
+    entry_lower="$(printf '%s' "$entry" | tr '[:upper:]' '[:lower:]')"
+    if [ "$entry_lower" = "$expected_lower" ]; then
+      printf '%s\n' "$entry"
+      return 0
+    fi
+  done < <(ls -1A "$1" 2>/dev/null)
 }
 
 # Phase 2 bookkeeping, read by the EXIT trap. While REPLACING is 1 the installed set is between two
@@ -127,6 +140,7 @@ SUFFIX="$$"
 DESTS=()
 REPLACED=()
 APP_DEST=""
+APP_ORIG_PATH=""
 APP_STAGE_DIR=""
 APP_PREV=""
 APP_REPLACED=0
@@ -146,7 +160,7 @@ restore_previous() {
   if [ "$APP_REPLACED" = 1 ] && [ -n "$APP_DEST" ]; then
     rm -rf "$APP_DEST" || true
     if [ -n "$APP_PREV" ] && [ -d "$APP_PREV" ]; then
-      mv -f "$APP_PREV" "$APP_DEST" || true
+      mv -f "$APP_PREV" "${APP_ORIG_PATH:-$APP_DEST}" || true
     fi
   fi
 }
@@ -349,8 +363,8 @@ main() {
     pending="${pending} ${i}"
   done
 
-  # Optional macOS Stitchwire.app staging (all verification before touching installed files).
-  local app_pending=0 staged_app=""
+  # Optional macOS StitchWire.app staging (all verification before touching installed files).
+  local app_pending=0 staged_app="" existing_app_name=""
   if [ "$with_macos_app" = 1 ]; then
     local app_archive="stitchwire-app-${version}.darwin-${arch}.tar.gz"
     local want_app got_app app_tar="${TMP}/${app_archive}"
@@ -363,16 +377,20 @@ main() {
     local app_extract="${TMP}/app-extract.noindex"
     mkdir -p "$app_extract"
     tar -xzf "$app_tar" -C "$app_extract" || die "cannot extract ${app_archive}"
-    staged_app="${app_extract}/Stitchwire.app"
-    [ -d "$staged_app" ] || die "${app_archive} does not contain Stitchwire.app"
-    [ -x "${staged_app}/Contents/MacOS/stitchwire-launcher" ] || die "extracted Stitchwire.app lacks executable stitchwire-launcher"
-    codesign --verify --deep --strict "$staged_app" >/dev/null 2>&1 || die "extracted Stitchwire.app failed codesign verification"
+    staged_app="${app_extract}/StitchWire.app"
+    [ -d "$staged_app" ] || die "${app_archive} does not contain StitchWire.app"
+    [ -x "${staged_app}/Contents/MacOS/stitchwire-launcher" ] || die "extracted StitchWire.app lacks executable stitchwire-launcher"
+    codesign --verify --deep --strict "$staged_app" >/dev/null 2>&1 || die "extracted StitchWire.app failed codesign verification"
 
-    APP_DEST="${app_dir}/Stitchwire.app"
+    APP_DEST="${app_dir}/StitchWire.app"
+    existing_app_name="$(find_app_entry "$app_dir" "StitchWire.app")"
+    if [ -n "$existing_app_name" ]; then
+      APP_ORIG_PATH="${app_dir}/${existing_app_name}"
+    fi
     local want_fp got_fp
     want_fp="$(bundle_fingerprint "$staged_app")"
     got_fp="$(bundle_fingerprint "$APP_DEST")"
-    if [ -n "$want_fp" ] && [ "$got_fp" = "$want_fp" ] && codesign --verify --deep --strict "$APP_DEST" >/dev/null 2>&1; then
+    if [ "$existing_app_name" = "StitchWire.app" ] && [ -n "$want_fp" ] && [ "$got_fp" = "$want_fp" ] && codesign --verify --deep --strict "$APP_DEST" >/dev/null 2>&1; then
       say "${APP_DEST}: already ${version} (unchanged)"
     else
       app_pending=1
@@ -395,13 +413,13 @@ main() {
   done
   if [ "$app_pending" = 1 ]; then
     mkdir -p "$app_dir"
-    APP_STAGE_DIR="${app_dir}/Stitchwire.app.install.noindex.${SUFFIX}"
+    APP_STAGE_DIR="${app_dir}/StitchWire.app.install.noindex.${SUFFIX}"
     mkdir -p "$APP_STAGE_DIR"
-    cp -Rp "$staged_app" "${APP_STAGE_DIR}/Stitchwire.app"
-    codesign --verify --deep --strict "${APP_STAGE_DIR}/Stitchwire.app" >/dev/null 2>&1 \
-      || die "staged Stitchwire.app failed codesign verification"
-    if [ -d "$APP_DEST" ]; then
-      APP_PREV="${app_dir}/Stitchwire.app.prev.noindex.${SUFFIX}"
+    cp -Rp "$staged_app" "${APP_STAGE_DIR}/StitchWire.app"
+    codesign --verify --deep --strict "${APP_STAGE_DIR}/StitchWire.app" >/dev/null 2>&1 \
+      || die "staged StitchWire.app failed codesign verification"
+    if [ -n "$APP_ORIG_PATH" ] && [ -d "$APP_ORIG_PATH" ]; then
+      APP_PREV="${app_dir}/StitchWire.app.prev.noindex.${SUFFIX}"
     fi
   fi
 
@@ -411,19 +429,24 @@ main() {
     mv -f "${DESTS[$i]}.install.${SUFFIX}" "${DESTS[$i]}"
   done
   if [ "$app_pending" = 1 ]; then
-    if [ -d "$APP_DEST" ]; then
-      mv -f "$APP_DEST" "$APP_PREV"
+    if [ -n "$APP_ORIG_PATH" ] && [ -d "$APP_ORIG_PATH" ]; then
+      mv -f "$APP_ORIG_PATH" "$APP_PREV"
     fi
     APP_REPLACED=1
-    mv -f "${APP_STAGE_DIR}/Stitchwire.app" "$APP_DEST"
+    mv -f "${APP_STAGE_DIR}/StitchWire.app" "$APP_DEST"
     codesign --verify --deep --strict "$APP_DEST" >/dev/null 2>&1 \
-      || die "installed Stitchwire.app failed post-swap codesign verification"
+      || die "installed StitchWire.app failed post-swap codesign verification"
+    [ "$(find_app_entry "$app_dir" "StitchWire.app")" = "StitchWire.app" ] \
+      || die "installed bundle directory casing is not StitchWire.app"
   fi
   REPLACING=0
 
   if [ "$app_pending" = 1 ]; then
     local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     if [ -x "$lsregister" ]; then
+      if [ -n "$existing_app_name" ] && [ "$existing_app_name" != "StitchWire.app" ]; then
+        "$lsregister" -u "${app_dir}/${existing_app_name}" >/dev/null 2>&1 || true
+      fi
       "$lsregister" -f "$APP_DEST" >/dev/null 2>&1 || true
     fi
     say "${APP_DEST}: installed ${version} (checksum and codesign verified)"

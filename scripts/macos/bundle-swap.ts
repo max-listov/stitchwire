@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { constants } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { errnoOf } from '../../packages/local-client/src/errno.ts';
 
 /** Left in a staging candidate whose rollback failed: that candidate may hold the only copy of the old bundle. */
@@ -64,6 +64,17 @@ export function exchangeBundles(staged: string, installed: string): void {
   }
 }
 
+/** Exact on-disk directory entry matching `installed` (including case-only matches on APFS), or null. */
+export function findInstalledEntryName(installed: string): string | null {
+  const parent = dirname(installed);
+  if (!existsSync(parent)) return null;
+  const expected = basename(installed);
+  const entries = readdirSync(parent);
+  if (entries.includes(expected)) return expected;
+  const lower = expected.toLowerCase();
+  return entries.find((entry) => entry.toLowerCase() === lower) ?? null;
+}
+
 export function installVerifiedBundle(
   staged: string,
   installed: string,
@@ -71,7 +82,55 @@ export function installVerifiedBundle(
   exchange = exchangeBundles,
 ): void {
   verify(staged);
-  const replacing = existsSync(installed);
+  const expectedName = basename(installed);
+  const actualName = findInstalledEntryName(installed);
+  if (actualName !== null && actualName !== expectedName) {
+    // On case-insensitive APFS, RENAME_SWAP keeps the existing directory entry's casing.
+    // Move the old-case entry aside inside the staging workspace, rename the verified candidate into
+    // place with exact casing, and roll back to the original entry if verification fails.
+    const existing = join(dirname(installed), actualName);
+    const backup = `${staged}.prev`;
+    renameSync(existing, backup);
+    try {
+      renameSync(staged, installed);
+    } catch (cause) {
+      try {
+        renameSync(backup, existing);
+      } catch (rollback) {
+        throw new BundleRollbackFailed(
+          [cause, rollback],
+          `Bundle installation and rollback failed; the previous bundle is at ${backup}`,
+          { cause },
+        );
+      }
+      throw cause;
+    }
+    try {
+      verify(installed);
+      const installedName = findInstalledEntryName(installed);
+      if (installedName !== expectedName) {
+        throw new Error(
+          `installed bundle directory is ${installedName ?? 'missing'}, expected ${expectedName}`,
+        );
+      }
+    } catch (cause) {
+      try {
+        renameSync(installed, staged);
+        renameSync(backup, existing);
+      } catch (rollback) {
+        throw new BundleRollbackFailed(
+          [cause, rollback],
+          `Bundle verification and rollback failed; the previous bundle is at ${backup}`,
+          { cause },
+        );
+      }
+      throw cause;
+    }
+    rmSync(backup, { recursive: true, force: true });
+    return;
+  }
+
+  const replacing = actualName !== null;
   if (replacing) exchange(staged, installed);
   else renameSync(staged, installed);
   try {
