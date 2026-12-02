@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.60.1 — DevKit npm trusted publication and StitchKit 0.136.1
+
+- Migrated npm trusted publication, GitHub OIDC context guards and post-publish provenance verification in `scripts/npm-release.ts`, `scripts/workflow-publication.ts` and `scripts/publish-release.ts` to `stitchdevkit/release/npm`, removing the local `scripts/npm-provenance.ts` copy.
+- Kept `stitchdevkit` restricted to root `devDependencies` with explicit publication-boundary checks (`scripts/publication-guard.ts`, `scripts/build-client.ts`) and runtime/workspace dependency-graph isolation (`scripts/dependency-graph.ts`).
+- Updated `stitchkit` to 0.136.1 across the runtime and workspace packages. `@stitchwire/client` stays at 0.32.1 with unchanged public contracts.
+
 ## 0.60.0 — Canonical StitchWire.app macOS bundle and Stitch family casing
 
 - Renamed the macOS background launcher bundle from its previous single-capital name to `StitchWire.app` and its `Info.plist` fingerprint key to `StitchWireBuildFingerprint` across the bundle builder, archive packer, standalone installer (`contrib/install.sh`), LaunchAgent template (`contrib/launchd/com.stitchwire.agent.plist`), docs and tests, with no compatibility aliases.

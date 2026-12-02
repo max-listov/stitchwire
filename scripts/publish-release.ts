@@ -22,7 +22,12 @@ import { runBounded } from './bounded-command.ts';
 import { INSTALLER_ASSET, publishedAssets, verifyCandidate } from './candidate-manifest.ts';
 import { SIGNATURE_FILE } from './release-signature.ts';
 import { certifyNpmPublication } from './workflow-publication.ts';
-import { publishPackages, registryHasArchive, releasePackages } from './npm-release.ts';
+import {
+  RELEASE_WORKFLOW_PATH,
+  registryHasArchive,
+  releasePackages,
+  verifyPublishedPackages,
+} from './npm-release.ts';
 import { assertPublishedSdkIdentity, publishedReleases } from './published-sdk.ts';
 
 function argument(name: string): string | undefined {
@@ -274,14 +279,14 @@ if (dryRun) {
       throw new Error('cannot resolve the release commit');
     await certifyNpmPublication(
       packages,
-      { slug, tag, sha: commit.out },
+      { repository: slug, tag, sha: commit.out, workflowPath: RELEASE_WORKFLOW_PATH },
       packet.release.digest,
       catalog,
       !verifyOnly && existing?.draft !== false,
     );
   } else {
     // Older receipts can be rechecked without originating a publication.
-    await publishPackages(packages, true);
+    await verifyPublishedPackages(packages);
   }
   if (!verifyOnly && (!existing || existing.draft)) await changeRelease(['edit', tag, '--draft=false']);
   const final = (await publishedReleases(slug)).find((release) => release.tag_name === tag);

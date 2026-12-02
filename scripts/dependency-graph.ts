@@ -25,7 +25,7 @@ function absent(error: unknown): boolean {
 }
 
 /** Resolve installed package directories without executing their entrypoints or bypassing exports. */
-async function resolvePackage(name: string, from: string): Promise<string | undefined> {
+export async function resolvePackage(name: string, from: string): Promise<string | undefined> {
   if (!/^(?:@[^/]+\/)?[^/]+$/.test(name) || name === '.' || name === '..') {
     throw new Error('Invalid dependency package name');
   }
@@ -46,10 +46,10 @@ async function resolvePackage(name: string, from: string): Promise<string | unde
   }
 }
 
-function edges(manifest: DependencyManifest, workspace: boolean): Map<string, boolean> {
+function edges(manifest: DependencyManifest, includeDev: boolean): Map<string, boolean> {
   const required = new Map<string, boolean>();
   for (const name of Object.keys(manifest.dependencies ?? {})) required.set(name, true);
-  if (workspace) for (const name of Object.keys(manifest.devDependencies ?? {})) required.set(name, true);
+  if (includeDev) for (const name of Object.keys(manifest.devDependencies ?? {})) required.set(name, true);
   for (const name of Object.keys(manifest.optionalDependencies ?? {})) required.set(name, false);
   for (const name of Object.keys(manifest.peerDependencies ?? {})) {
     if (!required.has(name)) required.set(name, manifest.peerDependenciesMeta?.[name]?.optional !== true);
@@ -59,7 +59,9 @@ function edges(manifest: DependencyManifest, workspace: boolean): Map<string, bo
 
 export async function installedDependencyGraph(
   root: string,
+  options: { readonly includeRootDevDependencies?: boolean } = {},
 ): Promise<Array<{ directory: string; manifest: InstalledPackage }>> {
+  const includeRootDevDependencies = options.includeRootDevDependencies ?? true;
   const rootFile = await realpath(join(root, 'package.json'));
   const rootManifest = DependencyManifestSchema.parse(JSON.parse(await readFile(rootFile, 'utf8')));
   const workspaces = new Set([rootFile]);
@@ -78,7 +80,8 @@ export async function installedDependencyGraph(
     const manifest = DependencyManifestSchema.parse(JSON.parse(await readFile(file, 'utf8')));
     const directory = dirname(file);
     if (!workspaces.has(file)) result.push({ directory, manifest: InstalledPackageSchema.parse(manifest) });
-    for (const [name, required] of edges(manifest, workspaces.has(file))) {
+    const includeDev = file === rootFile ? includeRootDevDependencies : workspaces.has(file);
+    for (const [name, required] of edges(manifest, includeDev)) {
       const resolved = await resolvePackage(name, directory);
       if (resolved) pending.push(resolved);
       else if (required) throw new Error(`Missing installed dependency ${name} required by ${manifest.name}`);

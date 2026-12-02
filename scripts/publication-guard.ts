@@ -37,21 +37,62 @@ export async function assertClientDocumentationCurrent(root: string): Promise<vo
  * written by the build into `dist/`: the client by `build-client.ts`, the runtime by
  * `pack-runtime-package.ts`. This guard checks both halves from the same functions the build uses.
  */
+function assertNoDevkitInDependencyFields(
+  manifest: Record<string, unknown>,
+  label: string,
+  fields: readonly string[],
+): void {
+  for (const field of fields) {
+    const section = manifest[field];
+    if (section && typeof section === 'object' && 'stitchdevkit' in section) {
+      throw new Error(`${label} must not declare stitchdevkit in ${field}`);
+    }
+  }
+}
+
 export async function assertPublicationBoundaries(root: string): Promise<void> {
-  const read = (path: string) => Bun.file(resolve(root, path)).json();
+  const read = (path: string) => Bun.file(resolve(root, path)).json() as Promise<Record<string, unknown>>;
+  const rootManifest = await read('package.json');
+  SourceManifest.parse(rootManifest);
+  assertNoDevkitInDependencyFields(rootManifest, 'package.json', [
+    'dependencies',
+    'peerDependencies',
+    'optionalDependencies',
+  ]);
   for (const path of [
-    'package.json',
     'packages/client/package.json',
     'packages/contracts/package.json',
     'packages/local-client/package.json',
     'packages/runtime/package.json',
-  ])
-    SourceManifest.parse(await read(path));
-  const client = PublishableManifest.parse(
-    publishableClientManifest(await read('packages/client/package.json')),
-  );
+  ]) {
+    const workspaceManifest = await read(path);
+    SourceManifest.parse(workspaceManifest);
+    assertNoDevkitInDependencyFields(workspaceManifest, path, [
+      'dependencies',
+      'devDependencies',
+      'peerDependencies',
+      'optionalDependencies',
+    ]);
+  }
+  const clientManifest = publishableClientManifest(await read('packages/client/package.json'));
+  const client = PublishableManifest.parse(clientManifest);
+  assertNoDevkitInDependencyFields(clientManifest, 'publishable @stitchwire/client', [
+    'dependencies',
+    'devDependencies',
+    'peerDependencies',
+    'optionalDependencies',
+  ]);
   if (client.name !== '@stitchwire/client') throw new Error('The publishable client is @stitchwire/client');
-  const runtime = PublishableManifest.parse(buildRuntimePackageManifest(await read('package.json')));
+  const runtimeManifest = buildRuntimePackageManifest(
+    rootManifest as Parameters<typeof buildRuntimePackageManifest>[0],
+  );
+  const runtime = PublishableManifest.parse(runtimeManifest);
+  assertNoDevkitInDependencyFields(runtimeManifest, 'publishable stitchwire', [
+    'dependencies',
+    'devDependencies',
+    'peerDependencies',
+    'optionalDependencies',
+  ]);
   if (runtime.name !== 'stitchwire') throw new Error('The publishable runtime is stitchwire');
   await assertClientDocumentationCurrent(root);
 }

@@ -67,8 +67,8 @@ async function buildClient(root: string): Promise<string[]> {
   const sizes: string[] = [];
   for (const artifact of build.outputs) {
     const source = await artifact.text();
-    if (source.includes(root) || /from ["'](?:socket\.io|bun:)/.test(source))
-      throw new Error('Client bundle contains a server/runtime dependency or source path');
+    if (source.includes(root) || /from ["'](?:socket\.io|bun:|stitchdevkit)/.test(source))
+      throw new Error('Client bundle contains a server/runtime/tooling dependency or source path');
     sizes.push(`${artifact.path.slice(output.length + 1)} ${Buffer.byteLength(source)} bytes`);
   }
   return sizes;

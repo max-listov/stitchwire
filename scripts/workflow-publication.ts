@@ -1,17 +1,23 @@
 import { basename } from 'node:path';
+import {
+  type NpmPublicationDependencies,
+  type TrustedNpmPackageSubject,
+  type TrustedNpmSource,
+  type VerifiedNpmPackageProvenance,
+  verifyTrustedNpmPackages,
+} from 'stitchdevkit/release/npm';
 import { runBounded, saidLast } from './bounded-command.ts';
-import { verifyNpmProvenance, type Source } from './npm-provenance.ts';
-import { registryHasArchive, type ReleasePackage } from './npm-release.ts';
+import { registryHasArchive } from './npm-release.ts';
 import type { PublishedRelease } from './published-sdk.ts';
 
 /** Dispatch the exact tag and wait for this run, even when another operator is publishing. */
-async function dispatch(source: Source, digest: string): Promise<void> {
+async function dispatch(source: TrustedNpmSource, digest: string): Promise<void> {
   const started = await runBounded('gh', [
     'workflow',
     'run',
     'release.yml',
     '--repo',
-    source.slug,
+    source.repository,
     '--ref',
     source.tag,
     '-f',
@@ -20,14 +26,14 @@ async function dispatch(source: Source, digest: string): Promise<void> {
   if (started.exitCode !== 0)
     throw new Error(`release workflow dispatch failed: ${saidLast(started.stderr)}`);
   const url = new TextDecoder().decode(started.stdout).trim();
-  const prefix = `https://github.com/${source.slug}/actions/runs/`,
+  const prefix = `https://github.com/${source.repository}/actions/runs/`,
     id = url.slice(prefix.length);
   if (!url.startsWith(prefix) || !/^\d+$/.test(id))
     throw new Error(`missing dispatched workflow run URL: ${url}`);
   console.log(`npm publisher: ${url}`);
   const job = await runBounded(
     'gh',
-    ['run', 'watch', id, '--repo', source.slug, '--interval', '5', '--exit-status'],
+    ['run', 'watch', id, '--repo', source.repository, '--interval', '5', '--exit-status'],
     { timeoutMs: 25 * 60_000 },
   );
   if (job.exitCode !== 0)
@@ -35,64 +41,124 @@ async function dispatch(source: Source, digest: string): Promise<void> {
 }
 
 /** An independently versioned SDK retains the tag and commit of its first publication. */
-function originalTag(pkg: ReleasePackage, current: string, catalog: PublishedRelease[]): string {
+export function originalTag(
+  pkg: TrustedNpmPackageSubject,
+  current: string,
+  catalog: readonly PublishedRelease[],
+): string {
+  const archiveName = basename(pkg.archivePath);
   const tags = catalog
     .filter(
       (release) =>
         release.draft === false &&
         /^v\d+\.\d+\.\d+$/.test(release.tag_name) &&
-        release.assets.some((asset) => asset.name === basename(pkg.path)),
+        release.assets.some((asset) => asset.name === archiveName),
     )
     .map((release) => release.tag_name);
   return [current, ...tags].sort((a, b) => Bun.semver.order(a.slice(1), b.slice(1)))[0] ?? current;
 }
 
-export async function certifyNpmPublication(
-  packages: ReleasePackage[],
-  source: Source,
-  manifestDigest: string,
-  catalog: PublishedRelease[],
-  write: boolean,
-): Promise<void> {
-  const present = await Promise.all(packages.map((pkg) => registryHasArchive(pkg)));
-  const byOrigin = new Map<string, ReleasePackage[]>();
+/**
+ * The directly approved first public release has registry signatures and no workflow provenance.
+ * No newer package identity can use that exception.
+ */
+function isInitialPublicReleaseException(pkg: TrustedNpmPackageSubject, tag: string): boolean {
+  return (
+    tag === 'v0.58.0' &&
+    ((pkg.name === 'stitchwire' && pkg.version === '0.58.0') ||
+      (pkg.name === '@stitchwire/client' && pkg.version === '0.31.0'))
+  );
+}
+
+async function resolveTagCommit(repository: string, tag: string): Promise<string> {
+  const commit = await runBounded('gh', ['api', `repos/${repository}/commits/${tag}`, '--jq', '.sha']);
+  const sha = new TextDecoder().decode(commit.stdout).trim();
+  if (commit.exitCode !== 0 || !/^[a-f0-9]{40}$/.test(sha))
+    throw new Error(`cannot resolve original npm release ${tag}`);
+  return sha;
+}
+
+export interface CertifyNpmDependencies {
+  readonly inspectPresent?: (pkg: TrustedNpmPackageSubject) => Promise<boolean>;
+  readonly dispatchWorkflow?: (source: TrustedNpmSource, manifestDigest: string) => Promise<void>;
+  readonly resolveCommit?: (repository: string, tag: string) => Promise<string>;
+  readonly verifyProvenance?: (input: {
+    readonly packages: readonly TrustedNpmPackageSubject[];
+    readonly source: TrustedNpmSource;
+    readonly dependencies?: NpmPublicationDependencies;
+  }) => Promise<VerifiedNpmPackageProvenance[]>;
+  readonly npmDependencies?: NpmPublicationDependencies;
+}
+
+/**
+ * Attach per-package source overrides for packages reused from an earlier release tag and filter
+ * out the immutable first public release (`v0.58.0`) that predates GitHub OIDC provenance.
+ */
+export async function prepareVerifiableSubjects(
+  packages: readonly TrustedNpmPackageSubject[],
+  source: TrustedNpmSource,
+  catalog: readonly PublishedRelease[],
+  resolveCommit: (repository: string, tag: string) => Promise<string> = resolveTagCommit,
+): Promise<TrustedNpmPackageSubject[]> {
+  const commits = new Map<string, string>();
+  const subjects: TrustedNpmPackageSubject[] = [];
   for (const pkg of packages) {
     const tag = originalTag(pkg, source.tag, catalog);
-    const siblings = byOrigin.get(tag) ?? [];
-    siblings.push(pkg);
-    byOrigin.set(tag, siblings);
+    if (isInitialPublicReleaseException(pkg, tag)) continue;
+    if (tag === source.tag) {
+      subjects.push(pkg);
+      continue;
+    }
+    let sha = commits.get(tag);
+    if (sha === undefined) {
+      sha = await resolveCommit(source.repository, tag);
+      commits.set(tag, sha);
+    }
+    subjects.push({ ...pkg, source: { tag, sha } });
   }
-  async function verify(group: ReleasePackage[], tag: string) {
-    if (group.length === 0) return;
-    // The directly approved first public release has registry signatures and no workflow provenance.
-    // No newer package identity can use that exception.
-    if (
-      tag === 'v0.58.0' &&
-      group.every(
-        (pkg) =>
-          (pkg.name === 'stitchwire' && pkg.version === '0.58.0') ||
-          (pkg.name === '@stitchwire/client' && pkg.version === '0.31.0'),
-      )
-    )
-      return;
-    if (tag === source.tag) return verifyNpmProvenance(group, source);
-    const commit = await runBounded('gh', ['api', `repos/${source.slug}/commits/${tag}`, '--jq', '.sha']);
-    const sha = new TextDecoder().decode(commit.stdout).trim();
-    if (commit.exitCode !== 0 || !/^[a-f0-9]{40}$/.test(sha))
-      throw new Error(`cannot resolve original npm release ${tag}`);
-    await verifyNpmProvenance(group, { ...source, tag, sha });
+  return subjects;
+}
+
+export async function certifyNpmPublication(
+  packages: readonly TrustedNpmPackageSubject[],
+  source: TrustedNpmSource,
+  manifestDigest: string,
+  catalog: readonly PublishedRelease[],
+  write: boolean,
+  deps: CertifyNpmDependencies = {},
+): Promise<VerifiedNpmPackageProvenance[]> {
+  const inspectPresent =
+    deps.inspectPresent ?? ((pkg) => registryHasArchive(pkg, deps.npmDependencies?.fetch));
+  const dispatchWorkflow = deps.dispatchWorkflow ?? dispatch;
+  const resolveCommit = deps.resolveCommit ?? resolveTagCommit;
+  const verifyProvenance = deps.verifyProvenance ?? verifyTrustedNpmPackages;
+
+  const present = await Promise.all(packages.map((pkg) => inspectPresent(pkg)));
+  async function verifyGroup(
+    group: readonly TrustedNpmPackageSubject[],
+  ): Promise<VerifiedNpmPackageProvenance[]> {
+    const subjects = await prepareVerifiableSubjects(group, source, catalog, resolveCommit);
+    if (subjects.length === 0) return [];
+    const verified = await verifyProvenance({
+      packages: subjects,
+      source,
+      ...(deps.npmDependencies ? { dependencies: deps.npmDependencies } : {}),
+    });
+    for (const entry of verified) {
+      console.log(`${entry.name}@${entry.version} provenance ${entry.invocationId}`);
+    }
+    return verified;
   }
+
   if (!present.every(Boolean)) {
     if (!write) throw new Error('npm lacks a sealed release archive');
     // Refuse an already occupied identity before creating its missing sibling on a retry.
-    for (const [tag, group] of byOrigin)
-      await verify(
-        group.filter((pkg) => present[packages.indexOf(pkg)]),
-        tag,
-      );
-    await dispatch(source, manifestDigest);
-    for (const pkg of packages)
-      if (!(await registryHasArchive(pkg))) throw new Error(`npm lacks ${pkg.name}@${pkg.version}`);
+    const alreadyPublished = packages.filter((_, index) => present[index]);
+    if (alreadyPublished.length > 0) await verifyGroup(alreadyPublished);
+    await dispatchWorkflow(source, manifestDigest);
+    for (const pkg of packages) {
+      if (!(await inspectPresent(pkg))) throw new Error(`npm lacks ${pkg.name}@${pkg.version}`);
+    }
   }
-  for (const [tag, group] of byOrigin) await verify(group, tag);
+  return verifyGroup(packages);
 }

@@ -16,6 +16,16 @@ test('inventory follows installed workspace edges, excludes stale cache and reta
       version: '1.0.0',
       workspaces: ['packages/*'],
       dependencies: { library: '2.0.0' },
+      devDependencies: { rootTool: '1.0.0' },
+    });
+    await manifest('node_modules/rootTool', {
+      name: 'rootTool',
+      version: '1.0.0',
+      dependencies: { library: '1.0.0' },
+    });
+    await manifest('node_modules/rootTool/node_modules/library', {
+      name: 'library',
+      version: '1.0.0',
     });
     await manifest('packages/consumer', {
       name: 'consumer',
@@ -42,6 +52,16 @@ test('inventory follows installed workspace edges, excludes stale cache and reta
     await manifest('node_modules/installedPeer', { name: 'installedPeer', version: '1.0.0' });
     const found = await installedDependencyGraph(root);
     expect(found.map(({ manifest: item }) => `${item.name}@${item.version}`)).toEqual([
+      'installedPeer@1.0.0',
+      'library@1.0.0',
+      'library@2.0.0',
+      'nested@1.0.0',
+      'nested@2.0.0',
+      'rootTool@1.0.0',
+      'tool@1.0.0',
+    ]);
+    const withoutRootDev = await installedDependencyGraph(root, { includeRootDevDependencies: false });
+    expect(withoutRootDev.map(({ manifest: item }) => `${item.name}@${item.version}`)).toEqual([
       'installedPeer@1.0.0',
       'library@2.0.0',
       'nested@1.0.0',
