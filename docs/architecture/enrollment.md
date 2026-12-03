@@ -4,7 +4,7 @@ description: A local, versioned enrollment for a trusted orchestrator, with sepa
 type: architecture
 status: active
 created: 2026-11-16 12:50 +07:00
-updated: 2026-12-03 13:40 +08:00
+updated: 2026-12-03 18:19 +08:00
 ---
 
 # Contract
@@ -113,13 +113,15 @@ A new supervised installation always names its runtime and an existing agent nev
 artifact is part of the systemd supervisor, so a request that names one without the other does not
 parse.
 
-One edition judges a request. A node without a kept copy is judged by the delivered `material`;
-without that it is `material-required`. A node with a copy (`config.fleet.copy`, verified by
-`config.fleet.trust`) is judged by it, and delivered material cannot roll it back: material older
-than the copy is `bundle-stale`, other signed bytes at the same serial `bundle-conflict`, a damaged
-or unreadable copy `bundle-invalid`. A connected node lives on its own copy, which the reconciler
-keeps current: `status`, `detach` and a repeated `apply` need no trip to a broker after somebody
-else's publication.
+One edition judges a request. A node without a kept copy is judged by the delivered `material`
+(strictly a single own slice with `full: null`); without that it is `material-required`. A node with
+a copy (`config.fleet.copy`, verified by `config.fleet.trust`) is judged by it — either its single
+own slice for a `copy: own` member, or its full bundle when the manifest declares it `copy: full` —
+and delivered material cannot roll it back: material older than the copy is `bundle-stale`, other
+signed bytes at the same serial `bundle-conflict`, a damaged, mismatched-copy or unreadable copy
+`bundle-invalid`. A connected node lives on its own copy, which the reconciler keeps current:
+`status`, `detach` and a repeated `apply` need no trip to a broker after somebody else's
+publication.
 
 Delivered material is definitive, so `plan` and `status` with it answer at once. An operation judged
 by the kept copy follows that copy: while a broker is ahead of it or behind it, or the tables wait
@@ -277,9 +279,10 @@ After the runtime was updated in place (for example by a fleet rollout) the owne
 the CLI of the new version.
 
 Before any change the exact runtime version in every broker's health, the version of the executing
-CLI, the artifact's SHA-256 and its real `--version`, Bun, the trust, the signed own slice and the
-declarations are checked; every broker is asked at once and the refusal reported is the first in the
-request's own order. An incompatible runtime is not used to change a live network. Bootstrap updates
+CLI, the artifact's SHA-256 and its real `--version`, Bun, the trust, the signed edition for the node
+(own slice for delivered material and `copy: own` nodes, or kept full bundle for a `copy: full`
+member) and the declarations are checked; every broker is asked at once and the refusal reported is
+the first in the request's own order. An incompatible runtime is not used to change a live network. Bootstrap updates
 no broker and is no upgrade mechanism for an installed runtime. An artifact or unit already present
 at its destination is reused only when it is a regular non-symlink file with the exact private mode
 (`0700` for the runtime artifact, `0600` for the systemd unit) and the exact expected bytes; any
@@ -296,7 +299,8 @@ enrolls a non-root agent's config). If changing ownership or writing fails befor
 staging file is removed, the previous readable file stays untouched and the OS error (`EPERM` /
 `EACCES`) maps to `permission-denied` with its `systemCode`. No token reaches argv or any output.
 The configuration is the source of truth for the credential: after a lost answer a retry reads it
-and generates none. Bundles do not roll back. An own-copy node never receives the full manifest.
+and generates none. Bundles do not roll back. Delivered `material` and broker admission remain
+own-slice only, and an own-copy node never receives or accepts the full manifest.
 
 Every configuration writer of enrollment and of fleet reconciliation uses one lock and an atomic
 write to the canonical target. A symlink is preserved and an alias creates no second record. The

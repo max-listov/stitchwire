@@ -230,7 +230,7 @@ test('stitchdevkit stays in root devDependencies only and passes publication bou
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.296.0');
+  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.298.1');
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
 });

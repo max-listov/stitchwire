@@ -53,12 +53,12 @@ function deliveredMaterial(
 export function offeredEdition(
   request: EnrollmentNodeRequest,
   config: NodeConfig | null,
-): { material: EnrollmentMaterial; opened: OpenedBundle } {
+): { trust: FleetTrust; material: EnrollmentMaterial | null; opened: OpenedBundle } {
   const fleet = config?.fleet;
   if (request.material !== undefined) {
     const delivered = deliveredMaterial(request.material, request.nodeId);
     if (fleet !== undefined) checkKept(fleet.copy, fleet.trust, delivered.opened, request.nodeId);
-    return delivered;
+    return { trust: delivered.material.trust, material: delivered.material, opened: delivered.opened };
   }
   if (config === null || fleet === undefined || !existsSync(fleet.copy))
     throw new EnrollmentError('material-required');
@@ -70,10 +70,18 @@ export function offeredEdition(
     if (cause instanceof EnrollmentError) throw new EnrollmentError('bundle-invalid', { cause });
     throw cause;
   }
-  const bundle = reduceBundle(opened, request.nodeId);
-  if (bundle === null || bundle.full !== null || !opened.slices.has(request.nodeId))
+  const reduced = reduceBundle(opened, request.nodeId);
+  if (reduced === null || tablesFor(opened, request.nodeId) === null)
     throw new EnrollmentError('bundle-invalid');
-  return { material: { trust: fleet.trust, bundle }, opened };
+  // An own-copy (or outer) node must never accept a kept full manifest or a multi-slice file:
+  // full copies are valid only when the manifest declares this node `copy: full`, and slice
+  // copies must carry exclusively this node's single slice.
+  if (opened.bundle.full !== null) {
+    if (reduced.full === null) throw new EnrollmentError('bundle-invalid');
+  } else if (Object.keys(opened.bundle.slices).length !== 1 || !opened.slices.has(request.nodeId)) {
+    throw new EnrollmentError('bundle-invalid');
+  }
+  return { trust: fleet.trust, material: null, opened };
 }
 
 /** Never replace a newer edition or silently reinterpret different signed bytes at one serial. */

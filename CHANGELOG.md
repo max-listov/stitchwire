@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.61.1 — Kept full-bundle node enrollment and StitchKit 0.136.5
+
+- Node enrollment (`plan`, `apply`, `status`, `detach`) without external `material` now accepts a member's kept `copy: full` fleet bundle at `fleet.copy` when `manifest.members[nodeId].copy === 'full'`, without modifying `fleet.copy` and while preserving `own`-only enforcement for external `material`, broker admission, `copy: own` / `outer` nodes, and fresh node config creation (`material-required`).
+- Replaced the local atomic owner-preserving file writer in `packages/runtime/src/config/private-file.ts` with `writeFileAtomicSync({ mode: 0o600, owner })` from `stitchkit/files` (`stitchkit` 0.136.5).
+- Updated dependencies to latest across workspaces: `stitchkit` 0.136.5, `stitchdevkit` 0.298.1 (root `devDependencies` only) and `@biomejs/biome` 2.6.10. `@stitchwire/client` stays at 0.33.0 with unchanged public contracts.
+
 ## 0.61.0 — Inner and outer node zones, TypeScript standalone installer and reliability fixes
 
 - Every manifest member states its zone, `inner` or `outer`. An outer member keeps only its own slice, is never the source of an access line and subscribes only to topics it produces; a manifest or broker configuration that says otherwise is refused. See [node zones](docs/architecture/node-zones.md). Already-signed pre-zone bundles on disk remain readable for this cutover release without fabricating zones until a zoned edition is published.

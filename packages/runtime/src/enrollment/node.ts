@@ -104,7 +104,7 @@ async function observe(request: EnrollmentNodeRequest, fixed: Fixed, detached: b
   const info = statSync(request.config, { throwIfNoEntry: false });
   if (info !== undefined) accessSync(request.config, constants.R_OK);
   const config = info === undefined ? null : loadNodeConfig(request.config);
-  const { material, opened } = offeredEdition(request, config);
+  const { trust, material, opened } = offeredEdition(request, config);
   await brokersObserved(request.brokers, request.expectedVersion, opened.serial);
   // An unreachable door is not proof that an external agent stopped. A systemd enrollment may
   // resume only the reservation that preceded this configuration's birth.
@@ -115,7 +115,7 @@ async function observe(request: EnrollmentNodeRequest, fixed: Fixed, detached: b
       (statSync(request.config).mode & 0o777) !== 0o600 ||
       config.nodeId !== request.nodeId ||
       config.agentSocket !== request.agentSocket ||
-      !sameTables(config.fleet?.trust, material.trust) ||
+      !sameTables(config.fleet?.trust, trust) ||
       !sameTables(
         config.brokers.map(({ id, url }) => ({ id, url })),
         request.brokers,
@@ -161,6 +161,7 @@ export function prepareNode(
 ): void {
   let config = observed.config;
   if (config === null) {
+    if (observed.material === null) throw new EnrollmentError('material-required');
     const root = dirname(request.config);
     mkdirSync(dirname(request.agentSocket), { recursive: true, mode: 0o700 });
     const value = {
@@ -178,7 +179,10 @@ export function prepareNode(
   }
   if (config.fleet === undefined) throw new EnrollmentError('bundle-invalid');
   checkKept(config.fleet.copy, config.fleet.trust, observed.opened, request.nodeId);
-  if (!existsSync(config.fleet.copy)) writePrivate(config.fleet.copy, observed.material.bundle);
+  if (!existsSync(config.fleet.copy)) {
+    if (observed.material === null) throw new EnrollmentError('material-required');
+    writePrivate(config.fleet.copy, observed.material.bundle);
+  }
 }
 
 /** What runs this node, measured after verification rather than repeated from the request. */

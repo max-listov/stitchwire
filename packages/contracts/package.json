@@ -6,7 +6,7 @@
     "check": "tsc --project tsconfig.json --noEmit"
   },
   "dependencies": {
-    "stitchkit": "0.136.1",
+    "stitchkit": "0.136.5",
     "zod": "^4.6.7"
   }
 }
