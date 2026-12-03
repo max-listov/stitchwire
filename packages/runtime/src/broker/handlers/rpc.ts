@@ -66,6 +66,12 @@ export function call(
     );
     return;
   }
+  // Before any table is read: an outer node is refused for what it is, whatever a grant says.
+  const outer = deps.registry.outerRefusal(nodeId, 'call another node');
+  if (outer !== null) {
+    refuse(policyRefusal(outer));
+    return;
+  }
   if (deps.commands.has(invocation.id)) {
     refuse(requestRefusal(`invocation '${invocation.id}' is already in flight`, 'rejected'));
     return;

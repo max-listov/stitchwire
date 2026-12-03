@@ -1,15 +1,17 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { readRegularFileSync } from 'stitchkit/files';
+import { RegularFileError } from 'stitchkit/files';
 import { createDefaultSystemdHostAdapter, systemdMainPid, systemdUnitActive } from 'stitchkit/service-host';
+import { errnoOf } from '../../../local-client/src/errno.ts';
 import { sha256 } from '../config/io.ts';
 import { EnrollmentError } from './failure.ts';
-import { writeOnce } from './files.ts';
+import { readOwnedRegularFileSync, writeOnce } from './files.ts';
 import type { Installation, Supervision } from './installation.ts';
 import { command } from './native.ts';
 
 const MAX_UNIT_BYTES = 64 * 1024;
+const INSTALLED_UNIT_MODE = 0o600;
 
 type Unit = Pick<Supervision, 'scope' | 'unit'>;
 
@@ -42,6 +44,24 @@ function foreignDropIns(paths: string): boolean {
 }
 
 /**
+ * Verify an existing unit file on disk: regular file (never through a symlink), exact mode `0600`,
+ * and matching digest. Missing is accepted because `publishUnit` has not run yet on a fresh install.
+ * Operating-system refusals such as `EACCES` propagate unchanged so callers classify them as
+ * `permission-denied` rather than `runtime-conflict`.
+ */
+export function checkUnitFile(path: string, expectedSha256: string): void {
+  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
+  let bytes: Uint8Array;
+  try {
+    bytes = readOwnedRegularFileSync(path, INSTALLED_UNIT_MODE, MAX_UNIT_BYTES);
+  } catch (cause) {
+    if (cause instanceof RegularFileError) throw new EnrollmentError('runtime-conflict', { cause });
+    throw cause;
+  }
+  if (sha256(bytes) !== expectedSha256) throw new EnrollmentError('runtime-conflict');
+}
+
+/**
  * The unit file must be the one enrollment wrote, or absent, and systemd must load this name from
  * nowhere else: a vendor unit, a mask or a drop-in for this name would run something enrollment
  * never wrote. The comparison is with the digest recorded when the unit was written, so a release
@@ -49,11 +69,7 @@ function foreignDropIns(paths: string): boolean {
  */
 export async function checkUnit(supervision: Supervision): Promise<void> {
   const path = unitFile(supervision);
-  if (
-    existsSync(path) &&
-    sha256(readRegularFileSync(path, { limit: MAX_UNIT_BYTES })) !== supervision.unitSha256
-  )
-    throw new EnrollmentError('runtime-conflict');
+  checkUnitFile(path, supervision.unitSha256);
   const shown = await systemctl(supervision, [
     'show',
     supervision.unit,
@@ -79,9 +95,11 @@ export function publishUnit(installation: Installation): void {
   const path = unitFile(installation.supervision);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   try {
-    writeOnce(path, Buffer.from(installation.unitText), 0o600, MAX_UNIT_BYTES);
+    writeOnce(path, Buffer.from(installation.unitText), INSTALLED_UNIT_MODE);
   } catch (cause) {
-    throw new EnrollmentError('runtime-conflict', { cause });
+    if (errnoOf(cause) === 'EEXIST' || cause instanceof RegularFileError)
+      throw new EnrollmentError('runtime-conflict', { cause });
+    throw cause;
   }
 }
 

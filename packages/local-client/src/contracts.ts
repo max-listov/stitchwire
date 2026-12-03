@@ -12,14 +12,17 @@ import {
   type DeliveryCertainty,
 } from '../../contracts/src/door/client-error.ts';
 import { LOCAL_API_VERSION } from '../../contracts/src/door/common.ts';
-import { LocalResultSchema } from '../../contracts/src/door/results.ts';
+import {
+  LocalEventDeliveryCountsSchema,
+  LocalEventPublishResultSchema,
+  LocalResultSchema,
+} from '../../contracts/src/door/results.ts';
 import { PeerObservationSchema } from '../../contracts/src/peer-contract.ts';
 import {
   brokerHealthUrl,
   type EventLoopDelaySnapshot,
   type TransportObservationSnapshot,
 } from '../../contracts/src/protocol/broker-health.ts';
-import { EventAckSchema } from '../../contracts/src/protocol/event.ts';
 import type { TransportCause } from '../../contracts/src/protocol/failure.ts';
 import {
   isTopicAuthorized,
@@ -79,25 +82,30 @@ import {
 } from '../../contracts/src/service/request-bounds.ts';
 
 export const CallResultSchema = LocalResultSchema.strip();
-export const PublishResultSchema = EventAckSchema.strip();
+export const PublishResultSchema = LocalEventPublishResultSchema.strip().safeExtend({
+  localDelivery: LocalEventDeliveryCountsSchema.strip().optional(),
+});
 
 export const PeerResultSchema = PeerObservationSchema.extend({
   route: PeerObservationSchema.shape.route.unwrap().strip().nullable(),
 }).strip();
 
 export {
-  AuditStatusSchema,
   type AuditStatus,
+  AuditStatusSchema,
   type BrokerHealth,
+  type BrokerHealthResult,
+  BrokerHealthResultSchema,
   BrokerHealthSchema,
-  FleetConfigStateSchema,
+  BrokerHealthWithheldReaderSchema,
   type FleetConfigState,
-  FleetEditionStatusSchema,
+  FleetConfigStateSchema,
   type FleetEditionStatus,
-  FleetNodeStatusSchema,
+  FleetEditionStatusSchema,
   type FleetNodeStatus,
-  LaneStatusSchema,
+  FleetNodeStatusSchema,
   type LaneStatus,
+  LaneStatusSchema,
   type StatusResult,
   StatusResultSchema,
 } from './status-readers.ts';
@@ -108,7 +116,10 @@ export type PeerResult = z.output<typeof PeerResultSchema>;
 
 export {
   brokerHealthUrl,
+  type ClientErrorCode,
   ClientErrorCodeSchema,
+  type DeliveryCertainty,
+  type EventLoopDelaySnapshot,
   isTopicAuthorized,
   isTopicInNamespace,
   LOCAL_API_VERSION,
@@ -123,40 +134,37 @@ export {
   SERVICE_MAX_REQUEST_BYTES,
   SERVICE_MAX_RESPONSE_BYTES,
   SERVICE_MAX_TIMEOUT_MS,
-  ServiceBindingSchema,
-  ServiceDeclarationSchema,
-  ServiceDescriptorSchema,
-  ServiceEffectSchema,
-  ServiceFailureCodeSchema,
-  ServiceLimitsSchema,
-  ServiceNamespaceSchema,
-  serviceInNamespace,
-  TOPIC_MAX_DESCRIPTOR_BYTES,
-  TopicDescriptorSchema,
-  TopicNamespaceSchema,
-  TopicProfileSchema,
-  TopicRetentionSchema,
-  type ClientErrorCode,
-  type DeliveryCertainty,
-  type EventLoopDelaySnapshot,
   type ServiceBinding,
+  ServiceBindingSchema,
   type ServiceCall,
   type ServiceCancellationOrigin,
   type ServiceClientTrace,
   type ServiceDeclaration,
   type ServiceDeclarationInput,
+  ServiceDeclarationSchema,
   type ServiceDescriptor,
+  ServiceDescriptorSchema,
   type ServiceDiagnostics,
   type ServiceEffect,
+  ServiceEffectSchema,
   type ServiceFailureCode,
+  ServiceFailureCodeSchema,
+  ServiceLimitsSchema,
+  ServiceNamespaceSchema,
   type ServiceOutcome,
   type ServicePhase,
+  serviceInNamespace,
+  TOPIC_MAX_DESCRIPTOR_BYTES,
   type TopicAccessMode,
   type TopicAuthorizationGrants,
   type TopicDescriptor,
   type TopicDescriptorInput,
+  TopicDescriptorSchema,
+  TopicNamespaceSchema,
   type TopicProfile,
   type TopicProfileInput,
+  TopicProfileSchema,
+  TopicRetentionSchema,
   type TransportCause,
   type TransportObservationSnapshot,
 };

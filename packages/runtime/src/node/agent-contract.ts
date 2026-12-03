@@ -1,17 +1,23 @@
 import type {
+  LocalBrokerHealth,
+  LocalBrokerHealthRequest,
+} from '../../../contracts/src/door/broker-health.ts';
+import type {
   LocalCall,
   LocalEventPublish,
   LocalEventSubscribe,
   LocalStreamRequest,
 } from '../../../contracts/src/door/requests.ts';
+import type { LocalEventPublishResult } from '../../../contracts/src/door/results.ts';
 import type { LocalStatus } from '../../../contracts/src/door/status.ts';
+import type { FleetBundle, FleetPublishAck, FleetSyncAck } from '../../../contracts/src/fleet/bundle.ts';
 import type { PeerObservation, PeerOutcome, PeerRequest } from '../../../contracts/src/peer-contract.ts';
+import type { BrokerHealthRead } from '../../../contracts/src/protocol/broker-health.ts';
 import type { EventAck, EventPublish } from '../../../contracts/src/protocol/event.ts';
 import type { Result } from '../../../contracts/src/protocol/rpc.ts';
 import type { EventDeclare, EventDeclareAck } from '../../../contracts/src/protocol/topic.ts';
-import type { ServiceDeclare, ServiceDeclareAck } from '../../../contracts/src/service/declaration.ts';
 import type { ServiceCall, ServiceOutcome } from '../../../contracts/src/service/contracts.ts';
-import type { FleetBundle, FleetPublishAck, FleetSyncAck } from '../../../contracts/src/fleet/bundle.ts';
+import type { ServiceDeclare, ServiceDeclareAck } from '../../../contracts/src/service/declaration.ts';
 import type { EventDelivery } from './event-consumer.ts';
 import type { LanePresence } from './lane-routing.ts';
 import type { StreamConsumerEvent } from './stream-consumer.ts';
@@ -21,9 +27,11 @@ export type AgentStatus = Omit<LocalStatus, 'application' | 'publicationAudit' |
 export interface Agent {
   invokeService(req: ServiceCall, signal?: AbortSignal): Promise<ServiceOutcome>;
   observePeer(req: PeerRequest): Promise<PeerObservation>;
+  /** One broker's whole health snapshot, over this node's own lane to it. */
+  brokerHealth(req: LocalBrokerHealthRequest): Promise<LocalBrokerHealth>;
   call(req: LocalCall, signal?: AbortSignal): Promise<Result>;
   openStream(req: LocalStreamRequest): AsyncIterableIterator<StreamConsumerEvent>;
-  publishEvent(req: LocalEventPublish, signal?: AbortSignal): Promise<EventAck>;
+  publishEvent(req: LocalEventPublish, signal?: AbortSignal): Promise<LocalEventPublishResult>;
   subscribeEvents(req: LocalEventSubscribe): AsyncIterableIterator<EventDelivery>;
   status(): Promise<AgentStatus>;
   /**
@@ -40,7 +48,7 @@ export interface Agent {
   readonly connected: boolean;
 }
 
-export type LaneAgent = Omit<Agent, 'observePeer' | 'publishEvent'> & {
+export type LaneAgent = Omit<Agent, 'observePeer' | 'brokerHealth' | 'publishEvent'> & {
   publishEvent(event: EventPublish, signal?: AbortSignal): Promise<EventAck>;
   presence: LanePresence;
   readonly terminal: boolean;
@@ -55,6 +63,8 @@ export type LaneAgent = Omit<Agent, 'observePeer' | 'publishEvent'> & {
   publishFleet(bundle: FleetBundle): Promise<FleetPublishAck | null>;
   /** Called with each newer edition the broker says it keeps. */
   onFleetOffer(listener: (serial: number) => void): void;
+  /** This lane's broker's whole health snapshot, or its refusal; null when not answered. */
+  readBrokerHealth(): Promise<BrokerHealthRead | null>;
 };
 
 export interface ConfigOrigin {

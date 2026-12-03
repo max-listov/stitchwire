@@ -8,12 +8,12 @@
  */
 
 import { describe, expect, test } from 'bun:test';
+import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
-import { ResilientLaneEventIterator } from '../packages/runtime/src/node/lane-event-iterator.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
+import { ResilientLaneEventIterator } from '../packages/runtime/src/node/lane-event-iterator.ts';
 import { MultiHomeEventConsumer } from '../packages/runtime/src/node/multi-home-events.ts';
-import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
 import { brokerConfig, delivered } from './support.ts';
 
 const TOKEN_P = 'u'.repeat(40);
@@ -150,6 +150,110 @@ describe('resume without retention', () => {
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 0 }), 'subscriber-socket');
     await delivered(deliveries, 1);
     expect(shape(deliveries)).toEqual(['gap:boot-change:0..0']);
+    // Subsequent publishes on the already-announced boot must not emit a duplicate boot-change.
+    router.publish('publisher', publish(2, second), 'publisher-socket');
+    await delivered(deliveries, 2);
+    expect(shape(deliveries)).toEqual(['gap:boot-change:0..0', 'event:2']);
+  });
+
+  test('empty broker with queueDepth=1 transitions cleanly when a replacement boot arrives before or after resume drains', async () => {
+    const second = crypto.randomUUID();
+
+    // Case 1: replacement boot arrives synchronously before the empty-broker resume gap drains.
+    const immediate = recorder();
+    const routerImmediate = new EventRouter(config({ queueDepth: 1 }), immediate.sink);
+    routerImmediate.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    routerImmediate.publish('publisher', publish(0, second), 'publisher-socket');
+    await delivered(immediate.deliveries, 2);
+    expect(shape(immediate.deliveries)).toEqual(['gap:boot-change:9..9', 'event:0']);
+    expect(immediate.deliveries[0]).toMatchObject({
+      kind: 'gap',
+      value: { bootId: BOOT, nextBootId: second, fromSeq: 9, toSeq: 9, reason: 'boot-change' },
+    });
+    expect(immediate.deliveries[1]).toMatchObject({ kind: 'event', value: { bootId: second, seq: 0 } });
+
+    // Case 2: empty-broker resume gap already drained before the replacement boot arrives.
+    const afterDrain = recorder();
+    const routerAfter = new EventRouter(config({ queueDepth: 1 }), afterDrain.sink);
+    routerAfter.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    await delivered(afterDrain.deliveries, 1);
+    expect(shape(afterDrain.deliveries)).toEqual(['gap:resume:9..9']);
+    routerAfter.publish('publisher', publish(0, second), 'publisher-socket');
+    await delivered(afterDrain.deliveries, 3);
+    expect(shape(afterDrain.deliveries)).toEqual(['gap:resume:9..9', 'gap:boot-change:9..9', 'event:0']);
+    expect(afterDrain.deliveries[1]).toMatchObject({
+      kind: 'gap',
+      value: { bootId: BOOT, nextBootId: second, fromSeq: 9, toSeq: 9, reason: 'boot-change' },
+    });
+  });
+
+  test('empty broker publishing the same bootId emits no false boot-change (negative control)', async () => {
+    for (const delivery of ['ordered', 'latest-wins'] as const) {
+      const { deliveries, sink } = recorder();
+      const router = new EventRouter(config({ delivery, queueDepth: 1 }), sink);
+      router.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+      await delivered(deliveries, 1);
+      expect(shape(deliveries)).toEqual(['gap:resume:9..9']);
+      router.publish('publisher', publish(10, BOOT), 'publisher-socket');
+      await delivered(deliveries, 2);
+      expect(shape(deliveries)).toEqual(['gap:resume:9..9', 'event:10']);
+      expect(deliveries.some((item) => item.kind === 'gap' && item.value.reason === 'boot-change')).toBe(
+        false,
+      );
+    }
+  });
+
+  test('latest-wins preserves boot-change ahead of bursty new-boot publishes across live, empty, and known-boot paths', async () => {
+    const second = crypto.randomUUID();
+
+    // Live subscription + burst on replacement boot.
+    const live = recorder();
+    const liveRouter = new EventRouter(config({ delivery: 'latest-wins' }), live.sink);
+    liveRouter.subscribe(subscription(), 'subscriber-socket');
+    liveRouter.publish('publisher', publish(0, BOOT), 'publisher-socket');
+    await delivered(live.deliveries, 1);
+    liveRouter.publish('publisher', publish(0, second), 'publisher-socket');
+    liveRouter.publish('publisher', publish(1, second), 'publisher-socket');
+    liveRouter.publish('publisher', publish(2, second), 'publisher-socket');
+    await delivered(live.deliveries, 4);
+    expect(shape(live.deliveries)).toEqual([
+      'event:0',
+      'gap:boot-change:0..0',
+      'gap:latest-wins:0..1',
+      'event:2',
+    ]);
+    expect(live.deliveries[1]).toMatchObject({
+      kind: 'gap',
+      value: { bootId: BOOT, nextBootId: second, reason: 'boot-change' },
+    });
+
+    // Empty broker + resume + burst on replacement boot before drain.
+    const empty = recorder();
+    const emptyRouter = new EventRouter(config({ delivery: 'latest-wins' }), empty.sink);
+    emptyRouter.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    emptyRouter.publish('publisher', publish(0, second), 'publisher-socket');
+    emptyRouter.publish('publisher', publish(1, second), 'publisher-socket');
+    emptyRouter.publish('publisher', publish(2, second), 'publisher-socket');
+    await delivered(empty.deliveries, 3);
+    expect(shape(empty.deliveries)).toEqual(['gap:boot-change:9..9', 'gap:latest-wins:0..1', 'event:2']);
+    expect(empty.deliveries[0]).toMatchObject({
+      kind: 'gap',
+      value: { bootId: BOOT, nextBootId: second, reason: 'boot-change' },
+    });
+
+    // Broker already knows new boot + resume + synchronous burst on that same boot.
+    const known = recorder();
+    const knownRouter = new EventRouter(config({ delivery: 'latest-wins' }), known.sink);
+    knownRouter.publish('publisher', publish(0, second), 'publisher-socket');
+    knownRouter.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    knownRouter.publish('publisher', publish(1, second), 'publisher-socket');
+    knownRouter.publish('publisher', publish(2, second), 'publisher-socket');
+    await delivered(known.deliveries, 3);
+    expect(shape(known.deliveries)).toEqual(['gap:boot-change:9..9', 'gap:latest-wins:1..1', 'event:2']);
+    expect(known.deliveries[0]).toMatchObject({
+      kind: 'gap',
+      value: { bootId: BOOT, nextBootId: second, reason: 'boot-change' },
+    });
   });
 });
 
@@ -318,7 +422,13 @@ function frame(seq: number, bootId = BOOT) {
   return { ...publish(seq, bootId), subscriptionId: crypto.randomUUID() };
 }
 
-function gap(from: number, to: number, reason: 'resume' | 'boot-change', bootId = BOOT, nextBootId?: string) {
+function gap(
+  from: number,
+  to: number,
+  reason: 'resume' | 'boot-change' | 'overflow',
+  bootId = BOOT,
+  nextBootId?: string,
+) {
   return {
     subscriptionId: crypto.randomUUID(),
     topic: 'generic.events',
@@ -384,6 +494,43 @@ describe('merging resume answers across lanes', () => {
       'gap:resume:0..4',
       'event:5',
       'event:6',
+    ]);
+  });
+
+  test('a seeded resume cursor drops stale frames, trims overlapping gaps, preserves resume gaps, and follows boot-change', async () => {
+    const second = crypto.randomUUID();
+    const consumer = new MultiHomeEventConsumer(
+      crypto.randomUUID(),
+      'generic.events',
+      [
+        {
+          id: 'lagging',
+          iterator: lane([
+            gap(9, 9, 'resume'),
+            frame(1),
+            frame(9),
+            gap(5, 8, 'overflow'),
+            gap(8, 11, 'overflow'),
+            frame(12),
+            frame(14),
+            gap(14, 14, 'boot-change', BOOT, second),
+            frame(0, second),
+          ]),
+        },
+      ],
+      16,
+      () => {},
+      false,
+      { bootId: BOOT, afterSeq: 9 },
+    );
+    expect(await drain(consumer)).toEqual([
+      'gap:resume:9..9',
+      'gap:overflow:10..11',
+      'event:12',
+      'gap:overflow:13..13',
+      'event:14',
+      'gap:boot-change:14..14',
+      'event:0',
     ]);
   });
 });

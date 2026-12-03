@@ -23,6 +23,15 @@ export function producerRefusal(reason: StreamTerminalReason, detail: string): R
   return unclassifiedFailure(reason === 'slow-consumer' || reason === 'timeout' ? 'timeout' : 'exec', detail);
 }
 
+/**
+ * Post-dispatch service-stream failures are never `request` refusals: the owner already ran the
+ * request, so exceeding the response byte ceiling is an execution failure rather than a rejected
+ * request that never reached the owner.
+ */
+export function serviceStreamFailure(reason: StreamTerminalReason, detail: string): Refused {
+  return unclassifiedFailure(reason === 'slow-consumer' || reason === 'timeout' ? 'timeout' : 'exec', detail);
+}
+
 /** Preserve the service executor's failure layer instead of flattening every refusal to policy. */
 export function serviceOutcomeRefusal(outcome: ServiceOutcome): Refused {
   if (outcome.status !== 'failure') return unclassifiedFailure('exec', 'service stream refused');

@@ -4,23 +4,23 @@
  * profiler of a live process. Counted passes are not CPU shares, and JavaScript sample proportions
  * do not explain kernel or thread-pool time; production CPU and causal A/B are measured separately.
  */
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
+import { TopicDescriptorSchema } from '../packages/contracts/src/protocol/topic.ts';
+import { ServiceDeclarationSchema } from '../packages/contracts/src/service/declaration.ts';
+import { EventLoopDelayMonitor } from '../packages/runtime/src/broker/event-loop-delay.ts';
+import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
+import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
-import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
 import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
-import { EventLoopDelayMonitor } from '../packages/runtime/src/broker/event-loop-delay.ts';
-import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
-import { ServiceDeclarationSchema } from '../packages/contracts/src/service/declaration.ts';
-import { TopicDescriptorSchema } from '../packages/contracts/src/protocol/topic.ts';
-import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
-import { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { brokerConfig, freePort, until, waitConnected } from '../test/support.ts';
 
@@ -62,7 +62,9 @@ try {
     const signer = generateSigningKey();
     const manifest = FleetManifestSchema.parse({
       version: 1,
-      members: Object.fromEntries(Array.from({ length: 5 }, (_, n) => [`node${n}`, { copy: 'full' }])),
+      members: Object.fromEntries(
+        Array.from({ length: 5 }, (_, n) => [`node${n}`, { copy: 'full', zone: 'inner' }]),
+      ),
       access: [],
       serviceNamespaces: { node0: ['example.'] },
     });

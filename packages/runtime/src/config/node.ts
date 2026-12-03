@@ -1,28 +1,28 @@
 /** The node configuration: its brokers, events, services and fleet. */
 
 import { z } from 'zod';
-import { LaneUrlSchema } from '../../../contracts/src/protocol/lane-url.ts';
-import {
-  checkServiceBindings,
-  ServiceBindingSchema,
-  ServiceGrantsSchema,
-} from '../../../contracts/src/service/policy-schema.ts';
-import { MAX_DECLARED_SERVICES, ServiceNamespaceSchema } from '../../../contracts/src/service/declaration.ts';
+import { FleetTrustSchema } from '../../../contracts/src/fleet/bundle.ts';
 import { MAX_STREAM_TIMEOUT_MS } from '../../../contracts/src/protocol/bounds.ts';
+import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
 import {
   CommandNameSchema,
   MAX_NODE_BROKERS,
   NodeIdSchema,
   SLUG_PATTERN,
 } from '../../../contracts/src/protocol/identity.ts';
+import { LaneUrlSchema } from '../../../contracts/src/protocol/lane-url.ts';
+import { AbsoluteFilePathSchema, UnixSocketPathSchema } from '../../../contracts/src/protocol/paths.ts';
 import { StreamProfileNameSchema } from '../../../contracts/src/protocol/stream.ts';
-import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
-import { AbsoluteFilePathSchema } from '../../../contracts/src/protocol/paths.ts';
 import { MAX_TOPIC_DESCRIPTOR_FILES, TopicNamespaceSchema } from '../../../contracts/src/protocol/topic.ts';
-import { FleetTrustSchema } from '../../../contracts/src/fleet/bundle.ts';
+import { MAX_DECLARED_SERVICES, ServiceNamespaceSchema } from '../../../contracts/src/service/declaration.ts';
+import {
+  checkServiceBindings,
+  ServiceBindingSchema,
+  ServiceGrantsSchema,
+} from '../../../contracts/src/service/policy-schema.ts';
 
 import { paths } from './paths.ts';
-import { CommandProfileSchema, StreamProfileSchema, NodeAdmissionSchema } from './profiles.ts';
+import { CommandProfileSchema, NodeAdmissionSchema, StreamProfileSchema } from './profiles.ts';
 
 const unique = (values: readonly string[]): boolean => new Set(values).size === values.length;
 
@@ -144,7 +144,7 @@ const NodeConfigBaseSchema = z.object({
   events: NodeEventTopicsSchema,
   defaultTimeoutMs: z.number().int().min(1_000).max(MAX_STREAM_TIMEOUT_MS).default(30_000),
   admission: NodeAdmissionSchema,
-  agentSocket: z.string().default(paths.agentSocket),
+  agentSocket: UnixSocketPathSchema.default(paths.agentSocket),
 });
 
 export const NodeConfigSchema = NodeConfigBaseSchema.extend({

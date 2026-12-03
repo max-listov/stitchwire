@@ -4,7 +4,7 @@ description: Sources, artifacts, authorization and delivery semantics of the gen
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 16:10 +08:00
+updated: 2026-12-03 12:59 +08:00
 ---
 
 ## Source and artifact ownership
@@ -89,10 +89,17 @@ is permission to send bytes, not a local admission lease: an uncredited chunk is
 Cancellation releases exact resources; consumer departure does not wait for a quiet source to speak.
 Every stream a producer stops ends in an explicit terminal frame, including a timeout that arrives
 while the producer waits for credit; a consumer never has to infer termination from silence.
-Terminal frames carry retryability separately from the terminal reason: a producer ceiling is a
-`request` refusal, permanent for that request until its bounds or the request change, while a busy
-node's `capacity` refusal at the same `limit` reason clears on its own. Everything else a producer
-fails on stays unclassified and therefore retryable.
+Terminal frames carry retryability separately from the terminal reason: a profile stream's producer
+ceiling is a `request` refusal, permanent for that request until its bounds or the request change,
+while a busy node's `capacity` refusal at the same `limit` reason clears on its own. Once a
+declared service stream has dispatched to the owner, a response byte ceiling (`limit`) stays
+unclassified (`refusal: 'none'`), and `createServiceFetch` maps post-dispatch `limit` failures to
+`invalid-response` with `delivery: 'unknown'` (or `capacity` with `delivery: 'unknown'` on mid-flight
+consumer buffer overflow), never `not-dispatched`. Every active broker stream binds its window,
+chunk, cancel, end and error frames to the exact `callerSocketId` and `producerSocketId` that opened
+the stream: frames from a sibling connection of the same node are rejected without interrupting the
+active stream, and `cancel` routes by socket (including two-socket self-streams). Everything else a
+producer fails on stays unclassified and therefore retryable.
 
 Event publication fans out to the lanes connected at the single dispatch point. The first accepted
 lane settles success independently of the other lane; reconnect after handoff does not add another
@@ -103,7 +110,10 @@ an event the node refuses reaches nobody, local readers included. Once admitted,
 readers hear the event at once, without waiting for any broker; what a broker then answers (a
 refusal for its own rate or policy, no connected lane, a lost acknowledgement) is told to the
 publisher and does not take the local delivery back, since a refusal from one broker says nothing
-about another and local delivery exists so that a node's readers never depend on one. A physical
+about another and local delivery exists so that a node's readers never depend on one. When no broker
+lane is connected, the door publish result reports an additive `localDelivery: { accepted, dropped }`
+object and a truthful `detail` distinguishing accepted local queue writes from full-queue drops,
+while the wire `EventAckSchema` remains strict. A physical
 lane keeps its own bound on publishes awaiting its acknowledgement. Subscribers reconcile producer boot/seq, bounded retention and explicit gaps. Broker
 history is volatile; durable resync belongs to owners.
 
@@ -130,9 +140,10 @@ The fleet's own tables — who belongs to the fleet and what each pair of nodes 
 signed manifest. Every broker and node configured with `fleet.trust` keeps the newest signed
 edition, projects its own tables from it, rewrites them when they differ and reloads in place.
 Brokers hand each node the part it may hold; members that keep the full bundle repair brokers that
-lost it. See `fleet-bundle.md`.
+lost it. See `fleet-bundle.md`; what an outer node may see and do is in `node-zones.md`.
 
-Broker `/health` reports its endpoint identity, the last observed disconnect and event-loop delay.
+Broker `/health` reports its endpoint identity, the last observed disconnect and event-loop delay —
+in full only on the broker's machine, through a node's lane or its agent (`node-zones.md`).
 Delay is `unknown` before the first sample and measured afterwards as the last value and the maximum
 over the trailing five minutes; a new maximum above the diagnostic threshold enters the canonical
 bounded audit. This proves that the event loop was late after it resumed. It cannot identify the

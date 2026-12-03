@@ -8,6 +8,18 @@ export const NodeIdSchema = z
   .regex(SLUG_PATTERN, 'node id must be a lowercase slug (alpha, worker-1)');
 export type NodeId = z.infer<typeof NodeIdSchema>;
 
+/**
+ * Which side of the fleet's trust boundary a node's machine stands on.
+ *
+ * An `inner` node runs on a machine only the fleet's operator can enter: it sees the roster and
+ * presence, and calls whatever its grants allow. An `outer` node runs on a machine other people can
+ * enter too: it publishes its own topics and answers the calls inner nodes are granted, and it learns
+ * nothing about the rest of the fleet and calls nobody. The zone is the operator's statement about
+ * the machine; nothing a node sends can change it.
+ */
+export const NodeZoneSchema = z.enum(['inner', 'outer']);
+export type NodeZone = z.infer<typeof NodeZoneSchema>;
+
 /** Brokers one node dials at most: each is a lane it authenticates on and keeps connected. */
 export const MAX_NODE_BROKERS = 8;
 

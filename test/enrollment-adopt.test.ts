@@ -5,7 +5,7 @@ import { createWireClient } from '../packages/local-client/src/client.ts';
 import { refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
 import { enrollmentStand } from './enrollment-stand.ts';
-import { until } from './support.ts';
+import { PROCESS_START_CEILING_MS, until } from './support.ts';
 
 /**
  * Bindings an installer wrote into the configuration before enrollment existed have no recorded
@@ -27,6 +27,7 @@ test(
       });
       expect((await stand.cli(stand.admission, 'apply')).result.status).toBe('admitted');
       await stand.startWorker();
+      await stand.awaitProofRoute();
       const declared = async () => {
         const status = await client.status();
         return [
@@ -36,9 +37,12 @@ test(
       };
       const before = readFileSync(stand.worker.config);
       // The agent announces what the installer bound before anything is adopted.
-      expect(await until(async () => (await declared()).every((at) => typeof at === 'string'), 10_000)).toBe(
-        true,
-      );
+      expect(
+        await until(
+          async () => (await declared()).every((at) => typeof at === 'string'),
+          PROCESS_START_CEILING_MS,
+        ),
+      ).toBe(true);
       const announced = await declared();
       const owners = join(`${stand.worker.config}.enrollment`, 'owners.json');
 
@@ -67,7 +71,7 @@ test(
       };
       expect((await stand.cli(adopting, 'plan')).result.status).toBe('planned');
       const adopted = (await stand.cli(adopting, 'apply')).result;
-      expect([adopted.status, refusalOf(adopted)?.code ?? null]).toEqual(['ready', null]);
+      expect([adopted.status, refusalOf(adopted)]).toEqual(['ready', null]);
       expect(readFileSync(stand.worker.config)).toEqual(before);
       expect(await declared()).toEqual(announced);
       expect(Object.keys(JSON.parse(readFileSync(owners, 'utf8')))).toEqual(['first']);

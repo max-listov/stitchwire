@@ -1,7 +1,7 @@
 import type { FleetNodeTables } from '../../../contracts/src/fleet/bundle.ts';
-import type { FleetManifest } from '../../../contracts/src/fleet/manifest.ts';
+import type { FleetKeptManifest } from '../../../contracts/src/fleet/manifest.ts';
 import type { ServiceGrant } from '../../../contracts/src/service/policy-schema.ts';
-import { asJson, type Json, sortedDeep, ownEntry } from '../json.ts';
+import { asJson, type Json, ownEntry, sortedDeep } from '../json.ts';
 
 /**
  * Every deployed table, projected from the one manifest.
@@ -28,7 +28,7 @@ interface CapabilityRow {
   operation: 'peer' | 'stream' | 'publish' | 'subscribe';
   targets: string[];
 }
-type NamespaceGrantRow = FleetManifest['topicNamespaces'][string];
+type NamespaceGrantRow = FleetKeptManifest['topicNamespaces'][string];
 
 /** The six tables of broker configuration that belong to the fleet rather than to the machine. */
 interface BrokerTables {
@@ -47,7 +47,7 @@ export const servedBy = (node: string): Reach => ({ kind: 'target', node });
 const rowOrder = (left: unknown, right: unknown): number =>
   JSON.stringify(left).localeCompare(JSON.stringify(right));
 
-function reaching(manifest: FleetManifest, reach: Reach) {
+function reaching(manifest: FleetKeptManifest, reach: Reach) {
   if (reach.kind === 'target') return manifest.access.filter((entry) => entry.to === reach.node);
   const { nodes } = reach;
   return manifest.access.filter(
@@ -55,7 +55,7 @@ function reaching(manifest: FleetManifest, reach: Reach) {
   );
 }
 
-export function serviceGrantsFor(manifest: FleetManifest, reach: Reach): ServiceGrant[] {
+export function serviceGrantsFor(manifest: FleetKeptManifest, reach: Reach): ServiceGrant[] {
   return reaching(manifest, reach)
     .flatMap((entry) =>
       Object.entries(entry.services ?? {}).flatMap(([service, scopes]) =>
@@ -76,7 +76,7 @@ export function serviceGrantsFor(manifest: FleetManifest, reach: Reach): Service
 }
 
 /** The deployed shape groups targets under one caller and command; the manifest states pairs. */
-export function commandGrantsFor(manifest: FleetManifest, nodes: ReadonlySet<string>): CommandGrantRow[] {
+export function commandGrantsFor(manifest: FleetKeptManifest, nodes: ReadonlySet<string>): CommandGrantRow[] {
   const grouped = new Map<string, Set<string>>();
   for (const entry of reaching(manifest, roster(nodes)))
     for (const command of entry.commands ?? []) {
@@ -91,7 +91,7 @@ export function commandGrantsFor(manifest: FleetManifest, nodes: ReadonlySet<str
     .sort(rowOrder);
 }
 
-function topicsFor(manifest: FleetManifest, targets: ReadonlySet<string>): Record<string, unknown> {
+function topicsFor(manifest: FleetKeptManifest, targets: ReadonlySet<string>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(manifest.topics)
       .filter(([, declaration]) => targets.has(declaration.producer))
@@ -113,7 +113,7 @@ function topicsFor(manifest: FleetManifest, targets: ReadonlySet<string>): Recor
  * read is not carried at all.
  */
 export function namespacesFor(
-  manifest: FleetManifest,
+  manifest: FleetKeptManifest,
   targets: ReadonlySet<string>,
 ): Record<string, NamespaceGrantRow> {
   return Object.fromEntries(
@@ -133,7 +133,7 @@ export function namespacesFor(
 
 /** A broker carries the service namespaces of the nodes that dial it; nobody else can declare there. */
 function serviceNamespacesFor(
-  manifest: FleetManifest,
+  manifest: FleetKeptManifest,
   targets: ReadonlySet<string>,
 ): Record<string, string[]> {
   return Object.fromEntries(
@@ -150,7 +150,7 @@ function serviceNamespacesFor(
  * subscribe capability outlive every topic behind it. A namespace counts exactly like a topic.
  */
 export function capabilitiesFor(
-  manifest: FleetManifest,
+  manifest: FleetKeptManifest,
   targets: ReadonlySet<string>,
 ): Record<string, CapabilityRow[]> {
   const carried = [
@@ -190,7 +190,7 @@ export function capabilitiesFor(
 }
 
 /** Everything one node's configuration takes from the fleet. Also exactly what its slice carries. */
-export function nodeTables(manifest: FleetManifest, nodeId: string): FleetNodeTables {
+export function nodeTables(manifest: FleetKeptManifest, nodeId: string): FleetNodeTables {
   const topics = Object.entries(manifest.topics);
   const namespaces = Object.entries(manifest.topicNamespaces);
   const names = <T>(entries: Array<[string, T]>, keep: (value: T) => boolean): string[] =>
@@ -214,7 +214,7 @@ export function nodeTables(manifest: FleetManifest, nodeId: string): FleetNodeTa
   };
 }
 
-export function brokerTables(manifest: FleetManifest, nodes: ReadonlySet<string>): BrokerTables {
+export function brokerTables(manifest: FleetKeptManifest, nodes: ReadonlySet<string>): BrokerTables {
   return {
     capabilities: capabilitiesFor(manifest, nodes),
     commandGrants: commandGrantsFor(manifest, nodes),
@@ -261,8 +261,37 @@ export function applyNodeTables(config: Json, tables: FleetNodeTables): Json {
   };
 }
 
-export function applyBrokerTables(config: Json, manifest: FleetManifest): Json {
-  return { ...config, ...brokerTables(manifest, rosterOf(config)) };
+/**
+ * A broker configuration with its fleet tables replaced, and the zone of each rostered member taken
+ * from the manifest. The roster itself — who is admitted, under which digest, from where — stays the
+ * machine's; only the zone is the fleet's statement, and a node the manifest does not name keeps the
+ * zone its operator wrote.
+ */
+export function applyBrokerTables(config: Json, manifest: FleetKeptManifest): Json {
+  const nodes = Array.isArray(config.nodes)
+    ? config.nodes.map((node) => {
+        const row = asJson(node);
+        const member = typeof row.id === 'string' ? ownEntry(manifest.members, row.id) : undefined;
+        // One-release cutover: a kept pre-zone edition omits `zone`, so existing broker rows stay
+        // unchanged (aligned) until a zoned edition is published after rollout.
+        return member === undefined || member.zone === undefined ? row : { ...row, zone: member.zone };
+      })
+    : config.nodes;
+  return {
+    ...config,
+    ...(nodes === undefined ? {} : { nodes }),
+    ...brokerTables(manifest, rosterOf(config)),
+  };
+}
+
+/** Each rostered node's zone as the configuration states it; null where it states none. */
+function zonesOf(config: Json): Record<string, unknown> {
+  return Object.fromEntries(
+    (Array.isArray(config.nodes) ? config.nodes : [])
+      .map((node) => asJson(node))
+      .filter((row) => typeof row.id === 'string')
+      .map((row) => [row.id as string, row.zone ?? null]),
+  );
 }
 
 /** What a node configuration says in the fleet's tables, read the way the projection writes them. */
@@ -291,6 +320,7 @@ export function brokerTablesOf(config: Json): unknown {
     topics: config.topics ?? {},
     topicNamespaces: config.topicNamespaces ?? {},
     serviceNamespaces: config.serviceNamespaces ?? {},
+    zones: zonesOf(config),
   };
 }
 

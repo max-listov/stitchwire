@@ -5,7 +5,7 @@ const signing = fleetSigner('key');
 const signed = signing.edition(
   {
     version: 1,
-    members: { observer: { copy: 'full' }, worker: { copy: 'own' } },
+    members: { observer: { copy: 'full', zone: 'inner' }, worker: { copy: 'own', zone: 'inner' } },
     access: [],
   },
   3,
@@ -20,6 +20,7 @@ export const admissionRequestExample = {
   requestId: '6f3c1d5e-0f8b-4c56-9d2a-2b1f5e7c9a10',
   nodeId: 'worker',
   target: 'worker-host',
+  zone: 'inner',
   grants: {
     services: ['example.'],
     topics: [{ namespace: 'example.worker.', subscribers: ['observer'], maxTopics: 8 }],
@@ -40,7 +41,7 @@ export const admissionResultExample = {
   firstFailure: null,
   delta: {
     manifest: {
-      members: { worker: { copy: 'own' } },
+      members: { worker: { copy: 'own', zone: 'inner' } },
       serviceNamespaces: { worker: ['example.'] },
       topicNamespaces: { 'example.worker.': { producer: 'worker', subscribers: ['observer'], maxTopics: 8 } },
     },

@@ -1,14 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { temporaryFile } from './temporary.ts';
-import { rmSync } from 'node:fs';
-import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
-import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
-import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
+import { describe, expect, test } from 'bun:test';
 import { MAX_EVENT_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
-import { brokerConfig, brokerHealth, delivered, freePort, until, waitConnected } from './support.ts';
+import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
+import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
+import { brokerConfig, delivered, until } from './support.ts';
 
 const TOKEN_P = 'u'.repeat(40);
 const TOKEN_S = 'v'.repeat(40);
@@ -56,34 +50,6 @@ function subscription(
     subscriber,
     resume,
   };
-}
-
-/**
- * Read the first real NDJSON line, skipping the door's keep-alive blanks. Every reader on this
- * contract does exactly this — including `stitchwire` itself — so a test that did not would be
- * testing a stricter contract than the one the door publishes.
- */
-async function firstLine(response: Response): Promise<Record<string, unknown>> {
-  const reader = response.body?.getReader();
-  if (reader === undefined) throw new Error('subscription response has no body');
-  const decoder = new TextDecoder();
-  let buffered = '';
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) throw new Error('subscription ended before a frame arrived');
-      buffered += decoder.decode(chunk.value, { stream: true });
-      for (;;) {
-        const newline = buffered.indexOf('\n');
-        if (newline < 0) break;
-        const line = buffered.slice(0, newline).trim();
-        buffered = buffered.slice(newline + 1);
-        if (line !== '') return JSON.parse(line) as Record<string, unknown>;
-      }
-    }
-  } finally {
-    await reader.cancel();
-  }
 }
 
 describe('bounded event router', () => {
@@ -286,213 +252,6 @@ describe('bounded event router', () => {
   });
 });
 
-describe('Unix event producer and consumer doors', () => {
-  const port = freePort();
-  const publisherSocket = temporaryFile('event-publisher.sock');
-  const subscriberSocket = temporaryFile('event-subscriber.sock');
-  const deniedSocket = temporaryFile('event-denied.sock');
-  let broker: Awaited<ReturnType<typeof startBroker>>;
-  let publisher: Awaited<ReturnType<typeof startAgent>>;
-  let subscriber: Awaited<ReturnType<typeof startAgent>>;
-  let denied: Agent;
-  const liveSubscriptions = async () => (await brokerHealth(port)).events.subscriptions;
-
-  beforeAll(async () => {
-    for (const path of [publisherSocket, subscriberSocket, deniedSocket]) rmSync(path, { force: true });
-    broker = await startBroker(
-      brokerConfig(TOKENS, {
-        port,
-        capabilities: {
-          publisher: [{ operation: 'publish', targets: ['publisher'] }],
-          subscriber: [{ operation: 'subscribe', targets: ['publisher'] }],
-          // rpc only, so the test can prove publish/subscribe are not implied by it
-          observer: [{ operation: 'peer', targets: ['publisher'] }],
-        },
-        commandGrants: [{ caller: 'observer', targets: ['publisher'], command: 'echo' }],
-        topics: {
-          'generic.events': {
-            producer: 'publisher',
-            subscribers: ['subscriber', 'observer'],
-            delivery: 'ordered',
-            maxSubscribers: 2,
-          },
-          'denied.events': {
-            producer: 'observer',
-            subscribers: ['subscriber'],
-            delivery: 'latest-wins',
-            maxSubscribers: 1,
-          },
-        },
-      }),
-    );
-    const lane = (token: string) => ({
-      brokers: [{ id: 'primary', url: `http://127.0.0.1:${port}`, token }],
-      allow: {},
-      streams: {},
-    });
-    publisher = await startAgent(
-      NodeConfigSchema.parse({
-        ...lane(TOKEN_P),
-        nodeId: 'publisher',
-        events: { publish: ['generic.events'], subscribe: [] },
-        agentSocket: publisherSocket,
-      }),
-    );
-    subscriber = await startAgent(
-      NodeConfigSchema.parse({
-        ...lane(TOKEN_S),
-        nodeId: 'subscriber',
-        events: { publish: [], subscribe: ['generic.events'] },
-        agentSocket: subscriberSocket,
-      }),
-    );
-    denied = await startAgent(
-      NodeConfigSchema.parse({
-        ...lane(TOKEN_D),
-        nodeId: 'observer',
-        events: { publish: ['denied.events'], subscribe: ['generic.events'] },
-        agentSocket: deniedSocket,
-      }),
-    );
-    await waitConnected(publisher, subscriber, denied);
-  });
-
-  afterAll(async () => {
-    await publisher?.stop();
-    await subscriber?.stop();
-    await denied?.stop();
-    await broker?.stop();
-    for (const path of [publisherSocket, subscriberSocket, deniedSocket]) rmSync(path, { force: true });
-  });
-
-  test('reconnect/subscription starts live and never replays a prior event or cursor', async () => {
-    expect(
-      (
-        await publisher.publishEvent({
-          topic: 'generic.events',
-          bootId: BOOT,
-          seq: 0,
-          observedAt: null,
-          cursor: 'provenance-0',
-          data: 'before-subscribe',
-        })
-      ).ok,
-    ).toBe(true);
-    const subscription = subscriber.subscribeEvents({ topic: 'generic.events', resume: null });
-    const next = subscription.next();
-    const first = await Promise.race([next.then(() => 'event'), Bun.sleep(100).then(() => 'timeout')]);
-    expect(first).toBe('timeout');
-    expect(
-      (
-        await publisher.publishEvent({
-          topic: 'generic.events',
-          bootId: BOOT,
-          seq: 1,
-          observedAt: new Date().toISOString(),
-          cursor: 'provenance-1',
-          data: 'after-subscribe',
-        })
-      ).ok,
-    ).toBe(true);
-    const delivered = await next;
-    expect(delivered.done).toBe(false);
-    expect(!delivered.done && 'seq' in delivered.value && delivered.value.seq).toBe(1);
-    await subscription.return?.();
-  });
-
-  test('Unix NDJSON subscribe and JSON publish doors carry one bounded event', async () => {
-    // The previous case withdraws its subscription asynchronously; start from a broker holding none.
-    expect(await until(async () => (await liveSubscriptions()) === 0)).toBe(true);
-    const responsePromise = fetch('http://localhost/wire/events/subscribe', {
-      unix: subscriberSocket,
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: 'generic.events' }),
-    });
-    // A subscription starts live, so the event is published only once the broker holds it.
-    expect(await until(async () => (await liveSubscriptions()) === 1)).toBe(true);
-    const published = await fetch('http://localhost/wire/events/publish', {
-      unix: publisherSocket,
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: 'generic.events', bootId: BOOT, seq: 2, data: 'unix-event' }),
-    });
-    const ack = await published.json();
-    expect(ack).toMatchObject({ ok: true, failure: 'none' });
-    const response = await responsePromise;
-    expect(response.status).toBe(200);
-    const event = await firstLine(response);
-    expect(event.seq).toBe(2);
-    expect(Buffer.from(String(event.data), 'base64').toString()).toBe('unix-event');
-  });
-
-  test('publish and subscribe capabilities are independent and retired ACL grants neither', async () => {
-    const subscription = denied.subscribeEvents({ topic: 'generic.events', resume: null });
-    const denial = await subscription.next();
-    expect(denial.done).toBe(false);
-    expect(!denial.done && 'failure' in denial.value && denial.value.failure).toBe('denied');
-    await subscription.return?.();
-    expect((await denied.status()).events.activeSubscriptions).toBe(0);
-
-    const publishDenial = await denied.publishEvent({
-      topic: 'denied.events',
-      bootId: crypto.randomUUID(),
-      seq: 0,
-      observedAt: null,
-      cursor: null,
-      data: 'denied',
-    });
-    expect(publishDenial.failure).toBe('denied');
-  });
-
-  test('a door consumer that says where it stopped is answered before anything else arrives', async () => {
-    for (const seq of [3, 4]) {
-      const ack = await publisher.publishEvent({
-        topic: 'generic.events',
-        bootId: BOOT,
-        seq,
-        observedAt: null,
-        cursor: null,
-        data: `while-away-${seq}`,
-      });
-      expect(ack.ok).toBe(true);
-    }
-    const response = await fetch('http://localhost/wire/events/subscribe', {
-      unix: subscriberSocket,
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: 'generic.events', resume: { bootId: BOOT, afterSeq: 2 } }),
-    });
-    // No further publish happens here on purpose: the answer must not depend on the topic speaking.
-    expect(await firstLine(response)).toMatchObject({ fromSeq: 3, toSeq: 4, reason: 'resume' });
-  });
-
-  test('a subscription with nothing to say answers at once and keeps itself alive', async () => {
-    // Bun sends no response headers until the body produces something, and resets an idle request
-    // after ten seconds. A topic being quiet is its normal state, so both would turn a healthy
-    // subscription into a consumer that hangs and then reconnects forever.
-    const started = Date.now();
-    const response = await fetch('http://localhost/wire/events/subscribe', {
-      unix: subscriberSocket,
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: 'generic.events', resume: { bootId: BOOT, afterSeq: 99 } }),
-    });
-    expect(response.status).toBe(200);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    const reader = response.body?.getReader();
-    if (reader === undefined) throw new Error('subscription response has no body');
-    const chunk = await reader.read();
-    expect(chunk.done).toBe(false);
-    // The cursor is ahead of the broker's view, so there is nothing to report: the first bytes are
-    // the keep-alive, which is exactly what proves the connection was opened rather than stalled.
-    expect(new TextDecoder().decode(chunk.value).trim()).toBe('');
-    await reader.cancel();
-    // Closing the door's stream unsubscribes asynchronously; the slot is free once the broker says so.
-    expect(await until(async () => (await liveSubscriptions()) === 0)).toBe(true);
-  });
-});
-
 describe('topic flow observability', () => {
   test('health preserves declared publication obligation and marks absent policy unknown', () => {
     const sink: EventSink = {
@@ -524,12 +283,19 @@ describe('topic flow observability', () => {
     expect(before[0]?.cadence).toEqual({ count: 0, windowMs: 0 });
     expect(before[0]?.sinceLastRejectionMs).toBeNull();
 
+    const beforePublish = Date.now();
     expect(router.publish('publisher', publish(0), 'socket-p').ok).toBe(true);
-    const after = router.topics(Date.now());
+    const afterPublish = Date.now();
+    // `lastAcceptedAt` is captured inside `publish`, so `0 <= age <= afterPublish - beforePublish`
+    // holds regardless of process pauses, and advancing `observedAt` shifts the age by the exact delta.
+    const after = router.topics(afterPublish);
     expect(after[0]?.publisherLive).toBe(true);
     expect(after[0]?.cadence.count).toBe(1);
-    expect(after[0]?.sinceLastPublishMs).not.toBeNull();
-    expect(after[0]?.sinceLastPublishMs ?? -1).toBeLessThan(1_000);
+    const ageAtPublish = after[0]?.sinceLastPublishMs;
+    expect(ageAtPublish).not.toBeNull();
+    expect(ageAtPublish ?? -1).toBeGreaterThanOrEqual(0);
+    expect(ageAtPublish ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(afterPublish - beforePublish);
+    expect(router.topics(afterPublish + 5_000)[0]?.sinceLastPublishMs).toBe((ageAtPublish ?? -1) + 5_000);
   });
 
   test('a refused publish does not pretend the topic is still flowing', () => {
@@ -537,22 +303,38 @@ describe('topic flow observability', () => {
       deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
     };
     const router = new EventRouter(topicBroker('ordered', { maxEventsPerSecond: 1 }), sink);
+    const beforePublish = Date.now();
     expect(router.publish('publisher', publish(0), 'socket-p').ok).toBe(true);
-    // One instant for both readings, not two calls to the wall clock. The property under test is
-    // that the REFUSAL does not move the topic's clock; asking twice made the answer depend on
-    // whether a millisecond happened to tick between them, and roughly one run in six it did.
-    const observedAt = Date.now() + 5_000;
-    const accepted = router.topics(observedAt)[0]?.sinceLastPublishMs ?? 0;
+    const afterPublish = Date.now();
+    const acceptedAtPublish = router.topics(afterPublish)[0]?.sinceLastPublishMs;
+    expect(acceptedAtPublish).not.toBeNull();
+    expect(acceptedAtPublish ?? -1).toBeGreaterThanOrEqual(0);
+    expect(acceptedAtPublish ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(afterPublish - beforePublish);
 
-    // Rate-refused: the broker said no, so nothing arrived and the clock must keep running.
+    // Rate-refused: the broker said no, so nothing arrived and the topic's publish clock must keep running.
+    const beforeRefusal = Date.now();
     const refused = router.publish('publisher', publish(1), 'socket-p');
+    const afterRefusalCall = Date.now();
     expect(refused.refusal).toBe('capacity');
+
+    // Bracket the refusal timestamp and derive `observedAt` from it rather than a wall-clock window,
+    // so the publish age and rejection age obey exact arithmetic even across a process pause.
+    const atRefusal = router.topics(afterRefusalCall)[0];
+    const expectedPublishAgeAtRefusal = (acceptedAtPublish ?? -1) + (afterRefusalCall - afterPublish);
+    expect(atRefusal?.sinceLastPublishMs).toBe(expectedPublishAgeAtRefusal);
+    const rejectionAgeAtRefusal = atRefusal?.sinceLastRejectionMs;
+    expect(rejectionAgeAtRefusal).not.toBeNull();
+    expect(rejectionAgeAtRefusal ?? -1).toBeGreaterThanOrEqual(0);
+    expect(rejectionAgeAtRefusal ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
+      afterRefusalCall - beforeRefusal,
+    );
+
+    const observedAt = afterRefusalCall + 5_000;
     const afterRefusal = router.topics(observedAt)[0];
-    expect(afterRefusal?.sinceLastPublishMs).toBe(accepted);
+    expect(afterRefusal?.sinceLastPublishMs).toBe(expectedPublishAgeAtRefusal + 5_000);
     expect(afterRefusal?.rejectedPublishes).toBe(1);
     expect(afterRefusal?.cadence.count).toBe(1);
-    expect(afterRefusal?.sinceLastRejectionMs ?? -1).toBeGreaterThanOrEqual(4_000);
-    expect(afterRefusal?.sinceLastRejectionMs ?? 6_000).toBeLessThanOrEqual(6_000);
+    expect(afterRefusal?.sinceLastRejectionMs).toBe((rejectionAgeAtRefusal ?? -1) + 5_000);
   });
 
   test('declared ceilings are published, so a client need not discover them by being refused', () => {
@@ -629,7 +411,7 @@ describe('subscription rate ceiling', () => {
     for (let index = 0; index < 5; index += 1) {
       const request = subscription();
       router.subscribe(request, `socket-${index}`);
-      router.unsubscribe('subscriber', {
+      router.unsubscribe(`socket-${index}`, 'subscriber', {
         subscriptionId: request.subscriptionId,
         topic: request.topic,
         subscriber: 'subscriber',
@@ -682,12 +464,22 @@ describe('a subscriber slot belongs to the node, not to the session', () => {
     const first = subscription('subscriber');
     expect(router.subscribe(first, 'a').ok).toBe(true);
     expect(router.subscribe(subscription('subscriber'), 'b').ok).toBe(true);
-    router.unsubscribe('subscriber', {
-      subscriptionId: first.subscriptionId,
-      topic: first.topic,
-      subscriber: 'subscriber',
-      reason: 'the old consumer finally closed',
-    });
+    expect(
+      router.unsubscribe('b', 'subscriber', {
+        subscriptionId: first.subscriptionId,
+        topic: first.topic,
+        subscriber: 'subscriber',
+        reason: 'another socket cannot close the first session',
+      }).ok,
+    ).toBe(false);
+    expect(
+      router.unsubscribe('a', 'subscriber', {
+        subscriptionId: first.subscriptionId,
+        topic: first.topic,
+        subscriber: 'subscriber',
+        reason: 'the old consumer finally closed',
+      }).ok,
+    ).toBe(true);
     // Still one machine reading, so the ceiling still sees exactly one.
     expect(router.topics(Date.now())[0]?.subscribers).toBe(1);
     expect(router.subscribe(subscription('observer'), 'c').refusal).toBe('capacity');

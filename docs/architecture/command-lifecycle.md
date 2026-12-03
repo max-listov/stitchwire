@@ -4,7 +4,7 @@ description: How a command profile bounds a call's deadline, cancellation and cl
 type: architecture
 status: active
 created: 2026-10-03 08:57 +07:00
-updated: 2026-11-29 16:10 +08:00
+updated: 2026-12-03 12:59 +08:00
 ---
 
 # Declared command lifecycle
@@ -65,10 +65,13 @@ its admission; a new call to that profile is refused by the target as `capacity`
 
 ## A lost connection
 
-The broker settles a call by the socket it was dispatched to, not by the node's name. When that
-socket is lost the caller hears `transport` / `lane-lost-after-dispatch` at once, not at the
-deadline, and the delivery is `unknown`: the command may have run. Calls dispatched to the node's
-new connection are not touched.
+The broker binds each in-flight call to its exact `callerSocketId` and `targetSocketId`, not merely
+to the node's name. While two connections of the same node are online concurrently, `rpc:result` is
+accepted only from the assigned `targetSocketId` and `rpc:cancel` only from `callerSocketId`; frames
+from a sibling connection of the same node are ignored without affecting the active call. When the
+assigned target socket is lost the caller hears `transport` / `lane-lost-after-dispatch` at once,
+not at the deadline, and the delivery is `unknown`: the command may have run. Calls dispatched to
+the node's other or new connection are not touched.
 
 A command still running on the lost connection is stopped on the target the way a withdrawn one is
 (cooperatively, as above): the caller was told the call was lost, the broker refuses an answer to

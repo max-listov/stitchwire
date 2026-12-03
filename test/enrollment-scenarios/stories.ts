@@ -94,10 +94,11 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
       await stand.startWorker();
       await stand.awaitProofRoute();
     }
+    const reachedBefore = stand.reached.length;
     const ready = (await stand.cli(request, 'apply')).result;
     check(
       ready.status === 'ready',
-      `node ready: ${refusalOf(ready)?.code ?? 'ok'} at ${refusalOf(ready)?.phase ?? 'complete'}`,
+      `node ready: ${refusalOf(ready)?.code ?? 'ok'} at ${refusalOf(ready)?.phase ?? 'complete'} (${refusalOf(ready)?.systemCode ?? 'none'})`,
     );
     const serviceUnit = serviceUnitOf(ready);
     if (systemd)
@@ -106,7 +107,9 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
         'ready result names the managing unit and scope',
       );
     check(
-      stand.reached.some((entry) => entry.caller === workerId && entry.service === 'example.probe'),
+      stand.reached
+        .slice(reachedBefore)
+        .some((entry) => entry.caller === workerId && entry.service === 'example.probe'),
       'observed target identity at service ingress',
     );
     const initialPid = systemd ? await mainPidOf(serviceUnit) : null;

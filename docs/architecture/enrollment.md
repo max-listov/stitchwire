@@ -4,7 +4,7 @@ description: A local, versioned enrollment for a trusted orchestrator, with sepa
 type: architecture
 status: active
 created: 2026-11-16 12:50 +07:00
-updated: 2026-11-29 16:10 +08:00
+updated: 2026-12-03 13:40 +08:00
 ---
 
 # Contract
@@ -39,7 +39,7 @@ existing Unix door; no access or no answer is a named refusal.
 # Bootstrap order
 
 1. Publish the signed manifest with `fleet publish`. The new node is already a member with
-   `copy: own`; its grants and service namespaces belong to that manifest.
+   `copy: own` and its zone; its grants and service namespaces belong to that manifest.
 
 2. On a broker, plan with an admission request. Its `material` holds only the signed slice of the
    addressed node and the public trust. Deliver that object to a private file on the node over a
@@ -91,9 +91,10 @@ Admission request:
 }
 ```
 
-`apply` adds `tokenSha256` from the node's `prepare`. It is a digest, not a secret. A node id the
-broker already admits under another digest is `credential-conflict`: enrollment rotates no token and
-adds no second one. Admission reads the full bundle from the broker's existing `config.fleet.copy`,
+`apply` adds `tokenSha256` from the node's `prepare`. It is a digest, not a secret. A revoked
+digest (`revokedTokenSha256s`), or a node id the broker already lists under another digest, is
+`credential-conflict` before any write: enrollment rotates no token and adds no second one. Admission
+reads the full bundle from the broker's existing `config.fleet.copy`,
 verifies it through the existing `fleet.trust` and checks membership. It signs and publishes
 nothing, receives no signing key and grants nothing beyond what is signed.
 
@@ -150,7 +151,10 @@ on a retry, so it must fit the owner's read contract. `proof.call.to` must diffe
 self-target is `proof-not-remote`, refused before any state, lock, record, credential, artifact or
 supervisor, for every node operation including `status` and `detach`. An ordinary SDK self-call
 keeps its local execution; it does not prove a broker route. A remote proof must pass the broker's
-grant and the real target ingress, otherwise the result is `proof-failed`.
+grant and the real target ingress, otherwise the result is `proof-failed` with a safe structured
+`systemCode` (`PROOF_DENIED`, `PROOF_HTTP_<status>`, `PROOF_DIGEST_MISMATCH`, `PROOF_TIMEOUT`,
+`PROOF_OFFLINE`, `PROOF_UNAVAILABLE`, `PROOF_CLIENT_TIMEOUT`, `PROOF_CLIENT_TRANSPORT`, or the
+underlying transport/OS error code such as `ECONNREFUSED`) and no payload or raw error text.
 
 The owner sends the complete desired set of both kinds. Each `service` path is read as a service
 declaration and each `topic` path as a topic descriptor. One path has one kind and one owner.
@@ -199,16 +203,21 @@ applies again, or withdraws it with a new detach request. A lane's positive ackn
 only for its last send.
 
 After the write, enrollment judges the running agent's answer as it judged the set before it: by
-what belongs to the request. From the agent's status, every lane must have answered the complete set
-the agent sends now, an empty withdrawal included — an entry the agent refused itself was never sent,
-and a broker answers every entry it was sent, so an answer that counts them is the answer to the
-current set and an earlier answer, or none, is refused. Nothing of this owner may be refused: a
-service refused on the node with the owner's path, a grant of the owner's service or a topic of the
-owner's refused by a broker, or a topic of the owner's the agent's plan does not give to the owner's
-files. A topic refusal on the node carries no path, so a name that plan gives to the owner's file is
-another file declaring it again. A refusal of another file — two drop-in files claiming one service,
-a broker refusing another owner's grant — is that file's, shown in node status and `doctor`, and
-never refuses this request.
+comparing the owner's complete binding set (`desired` and `removed`, keyed by `kind:path`,
+excluding paths another owner has since adopted after a detach). Every desired binding must be
+present in `node.json` and `loaded` in the running agent, and every removed binding of this owner
+(including shrinking to `[]`, partial removal, detach or switching `service ↔ topic` on the same
+path) must be absent from both `node.json` and the agent's status before returning `ready`;
+otherwise verification refuses with `declaration-refused`. From the agent's status, every lane must
+have answered the complete set the agent sends now, an empty withdrawal included — an entry the
+agent refused itself was never sent, and a broker answers every entry it was sent, so an answer that
+counts them is the answer to the current set and an earlier answer, or none, is refused. Nothing of
+this owner may be refused: a service refused on the node with the owner's path, a grant of the
+owner's service or a topic of the owner's refused by a broker, or a topic of the owner's the agent's
+plan does not give to the owner's files. A topic refusal on the node carries no path, so a name that
+plan gives to the owner's file is another file declaring it again. A refusal of another file — two
+drop-in files claiming one service, a broker refusing another owner's grant — is that file's, shown
+in node status and `doctor`, and never refuses this request.
 
 # Installation and retry
 
@@ -271,13 +280,23 @@ Before any change the exact runtime version in every broker's health, the versio
 CLI, the artifact's SHA-256 and its real `--version`, Bun, the trust, the signed own slice and the
 declarations are checked; every broker is asked at once and the refusal reported is the first in the
 request's own order. An incompatible runtime is not used to change a live network. Bootstrap updates
-no broker and is no upgrade mechanism for an installed runtime. An artifact with other bytes at the
-destination is refused.
+no broker and is no upgrade mechanism for an installed runtime. An artifact or unit already present
+at its destination is reused only when it is a regular non-symlink file with the exact private mode
+(`0700` for the runtime artifact, `0600` for the systemd unit) and the exact expected bytes; any
+other file type, symlink, permission mode or byte mismatch is refused before launch
+(`artifact-mismatch` or `runtime-conflict`) without overwriting the existing path.
 
 The token is created directly in a configuration of mode 0600. Private directories are created
-0700, atomic writes 0600, the artifact 0700. No token reaches argv or any output. The configuration
-is the source of truth for the credential: after a lost answer a retry reads it and generates none.
-Bundles do not roll back. An own-copy node never receives the full manifest.
+0700, atomic writes 0600, the artifact 0700. Rewriting an existing regular private file
+(`node.json`, `owners.json`, fleet projection or `config update`) stages a private dot-file in the
+same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, skipped by drop-in scans), compares its staged inode
+owner via `fstat` and runs `fchown` before `fchmod(0600)`, `fsync` and `rename`, preserving the
+previous file's `(uid, gid)` and exact `0600` mode (including under `umask 0777` or when root
+enrolls a non-root agent's config). If changing ownership or writing fails before rename, the
+staging file is removed, the previous readable file stays untouched and the OS error (`EPERM` /
+`EACCES`) maps to `permission-denied` with its `systemCode`. No token reaches argv or any output.
+The configuration is the source of truth for the credential: after a lost answer a retry reads it
+and generates none. Bundles do not roll back. An own-copy node never receives the full manifest.
 
 Every configuration writer of enrollment and of fleet reconciliation uses one lock and an atomic
 write to the canonical target. A symlink is preserved and an alias creates no second record. The
@@ -295,14 +314,17 @@ output is stored. These are recovery evidence: success is always decided by read
 journal is written when a mutation starts, so a refusal of the read that precedes the first write is
 its first failure; a refusal before the mutation started leaves no record. The ownership intent is
 written before the configuration; an interruption between the two is recovered from the desired and
-the still-managed bindings. An existing descriptor of somebody else cannot be taken, and a path
+the still-managed bindings. `owners.json` has a 1 MiB steady-state UTF-8 write ceiling and a 4 MiB
+read/recovery ceiling so transient intent unions, boundary detaches and previously written oversized
+ledgers stay readable while growth past the cap is refused in preflight as `state-invalid` before any
+mutation. An existing descriptor of somebody else cannot be taken, and a path
 shared by two owners is refused. A detach removes no configuration, credential, agent, supervisor,
 descriptor of another owner or grant.
 
-A detach is verified against the owner's recorded scope in the configuration and the runtime, even
-when the request's list is empty. Both kinds are withdrawn by one write. The last owner leaves empty
-service and topic declarations, which the broker must acknowledge. A retry with an unchanged set
-rewrites nothing and restarts nothing.
+Verification checks the owner's complete desired and removed scope in both the configuration and the
+running agent for `status`, `apply` and `detach`, even when the request's list is empty. Both kinds
+are withdrawn by one write. The last owner leaves empty service and topic declarations, which the
+broker must acknowledge. A retry with an unchanged set rewrites nothing and restarts nothing.
 
 Nothing in enrollment removes its own records. An installation record left by a `prepare` that was
 interrupted before the configuration was written, and journals of finished requests, are removed by
@@ -311,9 +333,11 @@ the administrator of the machine; the record names nothing secret.
 # Verification and refusals
 
 A ready node has the requested node id, the exact version, the configuration's origin and mode,
-every lane endpoint connected, an aligned bundle serial, the owner's descriptors loaded, no local
-refusal and a positive declaration acknowledgement from every lane. With a proof in the request, the
-service proof then checks the real path through a broker. A file write alone is not admission.
+every lane endpoint connected, an aligned bundle serial, every desired owner descriptor configured
+and loaded, every removed binding of that owner absent from both configuration and agent readings,
+no local refusal and a positive declaration acknowledgement from every lane. With a proof in the
+request, the service proof then checks the real path through a broker. A file write alone is not
+admission.
 
 A result names its `status` and, by it, its fields:
 
@@ -329,17 +353,20 @@ A result names its `status` and, by it, its fields:
 
 Common fields are `v`, `requestId`, `nodeId`, `operation`, `observedAt`, `completed` and
 `firstFailure`. `credentials` are `{ broker, sha256 }` rows of the node's own configuration;
-`admitted` are the digests the broker holds for the node. A broker `status` answers `admitted` only
-when its roster holds the node and the running broker reports it, and `planned` while it holds
-nothing; a roster that holds the node while the running broker does not report it is refused at
-once as `runtime-unavailable`. `completed` is the history of a mutation and no substitute for the
+`admitted` are the active (non-revoked) digests the broker holds for the node. A broker `status`
+answers `admitted` only when its roster holds an active digest for the node and the running broker
+reports it, and `planned` with `admitted: []` while it holds none (including when every listed digest
+is revoked); a request naming a revoked or mismatched digest is refused as `credential-conflict`
+before any write. A roster that holds an active digest while the running broker does not report the
+node is refused at once as `runtime-unavailable`. `completed` is the history of a mutation and no
+substitute for the
 current reading: it lists the steps that ran, so an `existing` supervisor, for which enrollment
 installs and starts nothing, never lists `artifact`, `supervisor-unit` or `supervisor`. The first
 refusal of a mutation is kept after a successful resume.
 
 A `failure` names the `code`, the `phase` — the innermost step that was running when the operation
 refused, whichever check refused — the time, and `systemCode`: the code of the refusal underneath,
-wherever it was measured — the operating system's, the runtime's or a lock's. Parser errors and
+wherever it was measured — the operating system's, the runtime's, a lock's or a proof check's. Parser errors and
 subprocess output are never returned.
 
 | Code | Meaning |
@@ -349,7 +376,7 @@ subprocess output are never returned.
 | `artifact-mismatch` | The artifact is missing, unreadable, or its SHA-256 differs |
 | `admission-denied` | The fleet does not admit the node: no trust, or no membership in the signed edition |
 | `permission-denied` | The operating system refused access to a local file and no step names it more exactly; under a step's own code (`artifact-mismatch`, `declaration-invalid`, `runtime-conflict`) the denial is read in `systemCode` |
-| `credential-conflict` | The broker's own records hold another digest |
+| `credential-conflict` | The broker's own records hold another digest, or the requested digest is revoked |
 | `broker-unavailable` | A broker's health or a required lane is unreachable |
 | `handshake-refused` | A broker refused the handshake; the node cannot observe why |
 | `supervisor-failed` | An unsupported platform, or systemd refused |
@@ -357,7 +384,7 @@ subprocess output are never returned.
 | `bundle-invalid` / `bundle-stale` / `bundle-conflict` | The signature, membership or edition does not fit |
 | `owner-conflict` | The path belongs to another owner |
 | `declaration-invalid` | A declaration file of the final set cannot be loaded here; no reload changes that |
-| `declaration-refused` | A broker has not accepted the node's declarations |
+| `declaration-refused` | A broker has not accepted the node's declarations, or the configured/loaded owner set diverges from the requested desired and removed bindings |
 | `proof-not-remote` | A self-target proves no broker route; refused before any mutation |
 | `proof-not-read` / `proof-failed` | An unsafe proof, or an unsuccessful real remote call |
 | `material-required` | A node without a kept signed copy was given no broker `material` |
@@ -392,7 +419,9 @@ contract — `packages/contracts/src/enrollment/fleet-admission.ts`, exported by
 so that an orchestrator enrolls a node without knowing one fleet's conventions.
 
 The request holds `v: 1`, `requestId`, `nodeId`, `target` (how the operator reaches the machine, in
-its own words), `grants` (the node's service namespaces, and topic namespaces with subscribers,
+its own words), `zone` (`inner` or `outer`, as the fleet's record of machines gives it; it becomes
+the member's zone, and an operator that keeps a zone label on the machine answers `zone-mismatch`
+before any write when the label is absent or names another zone), `grants` (the node's service namespaces, and topic namespaces with subscribers,
 `maxTopics` and an optional `maxRetainedBytes`) and, after the node's `prepare`,
 `credentials [{ broker, sha256 }]`. The operations are `plan`, `apply`, `status` and `withdraw`. The
 admission has the phases `inventory`, `membership`, `admission` and `activation`, and every

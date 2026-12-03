@@ -27,7 +27,7 @@ export async function installPacked(
   );
   await run(['bun', 'add', '--ignore-scripts', archive], scratch);
   const installed = join(scratch, 'node_modules/@stitchwire/client');
-  assertClientSupport(await Bun.file(join(installed, 'README.md')).text(), manifest.engines);
+  assertClientSupport(await Bun.file(join(installed, 'README.md')).text(), manifest);
   const installedManifest = await Bun.file(join(installed, 'package.json')).json();
   if (installedManifest.name !== manifest.name || installedManifest.version !== manifest.version)
     throw new Error('Unexpected client package identity');

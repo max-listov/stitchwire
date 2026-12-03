@@ -22,7 +22,7 @@ central machine that logs into the others.
 ```json
 {
   "version": 1,
-  "members": { "alpha": { "copy": "full" }, "gamma": { "copy": "own" } },
+  "members": { "alpha": { "copy": "full", "zone": "inner" }, "gamma": { "copy": "own", "zone": "outer" } },
   "access": [
     { "from": "alpha", "to": "gamma", "commands": ["probe"], "services": { "owner.window": ["service-read"] } },
     { "from": "alpha", "to": "*", "peer": true }
@@ -34,6 +34,10 @@ central machine that logs into the others.
 ```
 
 Every node named anywhere must be a member. A pair is stated once and must grant something.
+
+Every member states its zone. An `outer` member keeps only its own slice (`copy: own`), is never the
+`from` of an access line, and subscribes only to topics it produces itself; a manifest that says
+otherwise is refused before it is signed. See `node-zones.md`.
 
 ## The bundle
 

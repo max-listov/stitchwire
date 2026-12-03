@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import type { EnrollmentNodeRequest } from '../packages/contracts/src/enrollment/request.ts';
 import { verifiedCopy } from '../packages/runtime/src/enrollment/material.ts';
 import { brokerObservation } from '../packages/runtime/src/enrollment/observe.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
-import { until } from './support.ts';
 import { refusalOf, runtimeOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
+import { until } from './support.ts';
 
 test(
   'a connected node lives on its kept signed copy, and only a node without one needs material',
@@ -18,12 +18,13 @@ test(
     try {
       expect((await stand.cli(stand.admission, 'apply')).result.status).toBe('admitted');
       let agent = await stand.startWorker();
+      await stand.awaitProofRoute();
       expect((await stand.cli(stand.request, 'apply')).result.status).toBe('ready');
 
       // Another member joins: a publication that has nothing to do with this node.
       const serial = stand.publish((manifest) => ({
         ...manifest,
-        members: { ...manifest.members, bystander: { copy: 'own' } },
+        members: { ...manifest.members, bystander: { copy: 'own', zone: 'inner' } },
       }));
       const { material: _delivered, ...rest } = stand.request;
       const own: EnrollmentNodeRequest = rest;
@@ -86,6 +87,7 @@ test(
       expect([missing.code, refusalOf(missing.result)?.code]).toEqual([2, 'material-required']);
       writeFileSync(kept, keptBytes, { mode: 0o600 });
       agent = await stand.startWorker();
+      await stand.awaitProofRoute();
       expect((await stand.cli(fresh(own), 'status')).result.status).toBe('ready');
 
       // A first prepare has no copy to read: it needs the broker's material.

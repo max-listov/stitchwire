@@ -18,6 +18,7 @@ function row(serves = true): Presence {
     versionSeenAt: null,
     departure: null,
     observingSince: new Date().toISOString(),
+    zone: null,
   });
 }
 function lane(nodes: Presence[]) {

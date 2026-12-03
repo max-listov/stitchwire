@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NodeIdSchema } from './identity.ts';
+import { NodeIdSchema, NodeZoneSchema } from './identity.ts';
 import { BehindBySchema } from './release.ts';
 
 /**
@@ -85,6 +85,11 @@ export const PresenceSchema = z
      * things, which is what `kind` names.
      */
     departure: DepartureSchema.nullable(),
+    /**
+     * The zone the answering broker's roster states for this node; null when it states none, and
+     * such a node is served as inner. An outer node never receives a row but its own.
+     */
+    zone: NodeZoneSchema.nullable(),
     /**
      * Since when the field above is worth anything — the moment the answering broker's registry
      * began, or, on a row merged from several, the latest such moment among them.

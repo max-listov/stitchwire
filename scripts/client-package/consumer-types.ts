@@ -23,6 +23,7 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     parseServiceDeclaration,
     parseTopicDescriptor,
     readBrokerHealth,
+    readBrokerLiveness,
     removeServiceDeclarationFile,
     removeTopicDescriptorFile,
     SERVICE_MAX_DECLARATION_BYTES,
@@ -32,6 +33,8 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     writeServiceDeclarationFile,
     writeTopicDescriptorFile,
     type BrokerHealth,
+    type BrokerHealthResult,
+    type BrokerLiveness,
     type CallResult,
     type ServiceDescriptor,
     type StreamItem,
@@ -54,6 +57,9 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
   const descriptor: ServiceDescriptor = ServiceDescriptorSchema.parse({});
   const healthUrl: string = brokerHealthUrl('wss://broker.example.test');
   const healthPromise: Promise<BrokerHealth> = readBrokerHealth(healthUrl);
+  const liveness: Promise<BrokerLiveness> = readBrokerLiveness(healthUrl);
+  const laneHealth: Promise<BrokerHealthResult> = client.brokerHealth({ lane: 'primary' });
+  void liveness; void laneHealth;
   const authorized: boolean = isTopicInNamespace('owner.', 'owner.x') && isTopicAuthorized('owner.x', { subscribe: [] }, 'subscribe');
   const failure = wireErrorCode(new Error('x'));
   const code: string | undefined = failure?.source === 'service' ? failure.code : failure?.code;

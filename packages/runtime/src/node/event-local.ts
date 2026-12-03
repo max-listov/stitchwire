@@ -1,18 +1,15 @@
 import { implement } from 'stitchkit/server';
 import { type EventDeliveryFrame, toLocalEventDelivery } from '../../../contracts/src/door/local-contract.ts';
 import type { LocalEventPublish, LocalEventSubscribe } from '../../../contracts/src/door/requests.ts';
+import type { LocalEventPublishResult } from '../../../contracts/src/door/results.ts';
 import { eventDoorContract } from '../../../contracts/src/door/streams.ts';
-import type { EventAckSchema } from '../../../contracts/src/protocol/event.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
 import { endOnDeparture } from './departure.ts';
 import type { TracePublication } from './publication-trace.ts';
 
 /** The source yields WIRE frames; the service below converts each one at the door. */
 interface LocalEventSource {
-  publishEvent(
-    request: LocalEventPublish,
-    signal?: AbortSignal,
-  ): Promise<ReturnType<typeof EventAckSchema.parse>>;
+  publishEvent(request: LocalEventPublish, signal?: AbortSignal): Promise<LocalEventPublishResult>;
   subscribeEvents(request: LocalEventSubscribe): AsyncIterableIterator<EventDeliveryFrame>;
 }
 

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bindUnixSocket } from 'stitchkit/files';
 import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDeclareSchema } from '../packages/contracts/src/service/declaration.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
@@ -15,7 +16,6 @@ import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { ServiceGrantRegistry } from '../packages/runtime/src/service/grant-registry.ts';
 import { brokerConfig, brokerLane, CALL_POLL_MS, freePort, until, waitConnected } from './support.ts';
-import { bindUnixSocket } from 'stitchkit/files';
 
 /**
  * An owner serves a service and names who may call it by editing its own declaration, and nobody
@@ -70,7 +70,7 @@ describe('configuration names each service namespace to a registered node', () =
 
 describe('a broker judges each declared grant on its own', () => {
   test('a node grants calls only to itself and only inside its namespaces', () => {
-    const registry = new ServiceGrantRegistry(serviceBroker(1));
+    const registry = new ServiceGrantRegistry(serviceBroker(1), () => false);
     const ack = registry.declare(
       'server',
       ServiceDeclareSchema.parse({
@@ -90,7 +90,7 @@ describe('a broker judges each declared grant on its own', () => {
   });
 
   test('a node cannot declare for another, and a later declaration replaces the earlier one whole', () => {
-    const registry = new ServiceGrantRegistry(serviceBroker(1));
+    const registry = new ServiceGrantRegistry(serviceBroker(1), () => false);
     const spoof = registry.declare(
       'reader',
       ServiceDeclareSchema.parse({ target: 'server', grants: [readGrant('server', 'owner.window')] }),

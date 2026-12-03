@@ -1,8 +1,5 @@
 import { defineRealtimeContract } from 'stitchkit';
 import { z } from 'zod';
-import { MAX_NODES } from './protocol/bounds.ts';
-import { PeerEchoSchema, PeerProbeSchema, PeerReplySchema } from './peer-contract.ts';
-import { ServiceDeclareAckSchema, ServiceDeclareSchema } from './service/declaration.ts';
 import {
   FleetOfferSchema,
   FleetPublishAckSchema,
@@ -10,6 +7,9 @@ import {
   FleetSyncAckSchema,
   FleetSyncSchema,
 } from './fleet/bundle.ts';
+import { PeerEchoSchema, PeerProbeSchema, PeerReplySchema } from './peer-contract.ts';
+import { MAX_NODES } from './protocol/bounds.ts';
+import { BrokerHealthReadSchema } from './protocol/broker-health.ts';
 import {
   EventAckSchema,
   EventDeliveryAckSchema,
@@ -20,8 +20,8 @@ import {
   EventSubscribeSchema,
   EventUnsubscribeSchema,
 } from './protocol/event.ts';
-import { AdmissionSchema, CancelSchema, InvocationSchema, ResultSchema } from './protocol/rpc.ts';
 import { PresenceSchema } from './protocol/presence.ts';
+import { AdmissionSchema, CancelSchema, InvocationSchema, ResultSchema } from './protocol/rpc.ts';
 import {
   StreamAckSchema,
   StreamAdmissionSchema,
@@ -35,6 +35,7 @@ import {
 } from './protocol/stream.ts';
 import { EventDeclareAckSchema, EventDeclareSchema } from './protocol/topic.ts';
 import { ServiceCancelSchema, ServiceResultSchema, ServiceRouteSchema } from './service/contracts.ts';
+import { ServiceDeclareAckSchema, ServiceDeclareSchema } from './service/declaration.ts';
 
 export const wireContract = defineRealtimeContract({
   serverToClient: {
@@ -77,6 +78,8 @@ export const wireContract = defineRealtimeContract({
     'rpc:cancel': { args: z.tuple([CancelSchema]) },
     /** Anyone → broker: who is on the wire right now. */
     'nodes:list': { args: z.tuple([]), ack: z.array(PresenceSchema).max(MAX_NODES) },
+    /** Inner node → broker: the broker's whole health snapshot, as `/health` gives it on its machine. */
+    'broker:health': { args: z.tuple([]), ack: BrokerHealthReadSchema },
     'stream:open': { args: z.tuple([StreamOpenSchema]), ack: StreamAdmissionSchema },
     'stream:chunk': { args: z.tuple([StreamChunkSchema]), ack: StreamAckSchema },
     'stream:window': { args: z.tuple([StreamWindowSchema]), ack: StreamAckSchema },

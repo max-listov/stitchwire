@@ -13,13 +13,18 @@ import type {
   StreamInvoke,
   StreamTerminalReason,
 } from '../../../contracts/src/protocol/stream.ts';
-import { wireLogger } from '../logger.ts';
 import type { StreamProfile } from '../config/profiles.ts';
+import { wireLogger } from '../logger.ts';
 import type { ServiceExecutor } from '../service/executor.ts';
 import { validateCallerArgs } from './caller-args.ts';
 import { childEnv, exitStatus, ORDINARY_STOP_GRACE_MS, startFailure } from './exec.ts';
 import { ServiceStreamSource } from './service-stream-source.ts';
-import { ProducerFailure, producerRefusal, serviceOutcomeRefusal } from './stream-failure.ts';
+import {
+  ProducerFailure,
+  producerRefusal,
+  serviceOutcomeRefusal,
+  serviceStreamFailure,
+} from './stream-failure.ts';
 import { RemoteStreamCredit } from './stream-producer-credit.ts';
 import { ProducerSourceReader } from './stream-producer-source.ts';
 
@@ -227,7 +232,7 @@ export class ProducerSession {
           : error instanceof ProducerFailure
             ? error.reason
             : 'error';
-        await this.sendError(reason, producerRefusal(reason, String(error)));
+        await this.sendError(reason, serviceStreamFailure(reason, String(error)));
       }
     } finally {
       await this.serviceSource.close();

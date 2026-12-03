@@ -1,8 +1,10 @@
 import { createPublicKey } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -10,13 +12,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
-import { releasePublicKey, signChecksums } from '../scripts/release-signature.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
+import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
+import { EMBEDDED_PUBLIC_KEY_ENV, type InstallDeps, runInstallerMain } from '../scripts/installer/main.ts';
+import { releasePublicKey, signChecksums } from '../scripts/release-signature.ts';
+import { macosAppArchive } from '../scripts/runtime-assets.ts';
 import { releaseSetFiles } from './candidate-fixture.ts';
 
 const INSTALL_SCRIPT = resolve(import.meta.dir, '..', 'contrib/install.sh');
 const signer = generateSigningKey();
+export const signerPublicKey = signer.publicKey;
 export const signerPublicKeyPem = createPublicKey({
   format: 'jwk',
   key: { kty: 'OKP', crv: 'Ed25519', x: signer.publicKey },
@@ -24,6 +29,114 @@ export const signerPublicKeyPem = createPublicKey({
   .export({ type: 'spki', format: 'pem' })
   .toString();
 export const isDarwin = process.platform === 'darwin';
+
+export function modeOf(path: string): number {
+  return lstatSync(path).mode & 0o7777;
+}
+
+/** Invokes `runInstallerMain` directly against an `InstallStand` with injectable deps/signals. */
+export async function invokeInstallerDirect(
+  stand: InstallStand,
+  params: {
+    prefix: string;
+    args?: string[];
+    env?: Record<string, string>;
+    deps?: InstallDeps;
+    signal?: AbortSignal;
+    platform?: string;
+    arch?: string;
+  },
+) {
+  stand.requests.length = 0;
+  let stdout = '';
+  let stderr = '';
+  const env: Record<string, string | undefined> = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: stand.work,
+    STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
+    STITCHWIRE_PREFIX: params.prefix,
+    [EMBEDDED_PUBLIC_KEY_ENV]: signerPublicKey,
+    ...params.env,
+  };
+  const exitCode = await runInstallerMain(params.args ?? [], env, {
+    platform: params.platform,
+    arch: params.arch,
+    signal: params.signal,
+    attachProcessSignals: false,
+    deps: params.deps,
+    streams: {
+      writeStdout(text) {
+        stdout += text;
+      },
+      writeStderr(text) {
+        stderr += text;
+      },
+    },
+  });
+  return { exitCode, stdout, stderr, envAfter: env };
+}
+
+/** Files the installer leaves beside what it installs: staged copies or kept previous files. */
+export function leftovers(prefix: string): string[] {
+  return ['bin', 'native']
+    .map((dir) => join(prefix, dir))
+    .filter((dir) => existsSync(dir))
+    .flatMap((dir) => readdirSync(dir).filter((name) => /\.(install|prev)\./.test(name)));
+}
+
+/** Staging or backup bundle directories the installer leaves inside STITCHWIRE_APP_DIR. */
+export function appLeftovers(appDir: string): string[] {
+  if (!existsSync(appDir)) return [];
+  return readdirSync(appDir).filter((name) => /\.(install|prev)\.noindex\./.test(name));
+}
+
+export function soleEntry(entries: string[], label: string): string {
+  if (entries.length !== 1 || entries[0] === undefined) {
+    throw new Error(`expected exactly one ${label}, got ${entries.length}: ${entries.join(', ')}`);
+  }
+  return entries[0];
+}
+
+/** Builds a minimal ad-hoc signed StitchWire.app bundle and packs it into the expected release archive. */
+export function buildSignedAppArchive(work: string, label: string, version: string, fingerprint: string) {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const archiveName = macosAppArchive(version, arch);
+  const buildDir = join(work, `${label}.noindex`);
+  const fakeApp = join(buildDir, 'StitchWire.app');
+  mkdirSync(join(fakeApp, 'Contents/MacOS'), { recursive: true });
+  writeFileSync(join(fakeApp, 'Contents/MacOS/stitchwire-launcher'), '#!/bin/sh\nexec "$@"\n', {
+    mode: 0o755,
+  });
+  writeFileSync(
+    join(fakeApp, 'Contents/Info.plist'),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.stitchwire.app</string>
+  <key>CFBundleExecutable</key><string>stitchwire-launcher</string>
+  <key>CFBundleName</key><string>StitchWire</string>
+  <key>StitchWireBuildFingerprint</key><string>${fingerprint}</string>
+</dict></plist>
+`,
+  );
+  const signed = Bun.spawnSync(['codesign', '--force', '--sign', '-', fakeApp], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  if (signed.exitCode !== 0) {
+    throw new Error(`codesign failed: ${signed.stderr.toString()}`);
+  }
+  const tarPath = join(work, `${label}-${archiveName}`);
+  const packed = Bun.spawnSync(['tar', '-czf', tarPath, '-C', buildDir, 'StitchWire.app'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  if (packed.exitCode !== 0) {
+    throw new Error(`tar failed: ${packed.stderr.toString()}`);
+  }
+  return { fakeApp, archiveName, archiveBytes: readFileSync(tarPath) };
+}
 
 export type Tamper = 'binary' | 'sidecar' | 'manifest' | null;
 export type Release = {
@@ -91,10 +204,8 @@ export function resealed(
 export function installStand() {
   const work = mkdtempSync(join(tmpdir(), 'stitchwire-install-sh-'));
   const installer = join(work, 'install.sh');
-  writeFileSync(
-    installer,
-    readFileSync(INSTALL_SCRIPT, 'utf8').replace(releasePublicKey(), signer.publicKey),
-  );
+  const installerScript = readFileSync(INSTALL_SCRIPT, 'utf8').replace(releasePublicKey(), signer.publicKey);
+  writeFileSync(installer, installerScript, { mode: 0o755 });
   const requests: string[] = [];
   let published = release('0.99.1');
   const server = Bun.serve({
@@ -107,8 +218,18 @@ export function installStand() {
       return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
     },
   });
+  const baseEnv = (prefix: string, env: Record<string, string>) => ({
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: work,
+    STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
+    STITCHWIRE_PREFIX: prefix,
+    STITCHWIRE_BUN: process.execPath,
+    ...env,
+  });
   const stand = {
     work,
+    installerPath: installer,
+    installerScript,
     requests,
     server,
     get published(): Release {
@@ -121,17 +242,33 @@ export function installStand() {
     async run(prefix: string, env: Record<string, string> = {}, args: string[] = []) {
       requests.length = 0;
       const child = Bun.spawn(['/bin/bash', installer, ...args], {
-        env: {
-          PATH: process.env.PATH ?? '/usr/bin:/bin',
-          HOME: work,
-          STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
-          STITCHWIRE_PREFIX: prefix,
-          STITCHWIRE_BUN: process.execPath,
-          ...env,
-        },
+        env: baseEnv(prefix, env),
         stdout: 'pipe',
         stderr: 'pipe',
       });
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      return { exitCode, stdout, stderr };
+    },
+    /** Exercises the real `curl … | /bin/bash -s -- ...` stdin pipe path (including truncated streams). */
+    async runPiped(
+      prefix: string,
+      env: Record<string, string> = {},
+      args: string[] = [],
+      scriptBody = installerScript,
+    ) {
+      requests.length = 0;
+      const child = Bun.spawn(['/bin/bash', '-s', '--', ...args], {
+        env: baseEnv(prefix, env),
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      child.stdin.write(scriptBody);
+      child.stdin.end();
       const [exitCode, stdout, stderr] = await Promise.all([
         child.exited,
         new Response(child.stdout).text(),

@@ -29,11 +29,18 @@ async function observe(request: EnrollmentAdmissionRequest) {
   const opened = verifiedCopy(config.fleet.copy, config.fleet.trust, true);
   const material = materialFor(opened, config.fleet.trust, request.nodeId);
   const health = await brokerObservation(localBrokerUrl(config), request.expectedVersion, opened.serial);
-  const admitted = config.nodes.find((node) => node.id === request.nodeId)?.tokenSha256s ?? [];
-  if (admitted.length > 0 && request.tokenSha256 !== undefined && !admitted.includes(request.tokenSha256))
+  // Revocation wins over the roster: a revoked digest is never admitted even while still listed on
+  // the node's row, and enrollment refuses both revoked digests and any second digest for a listed node.
+  const revoked = new Set(config.revokedTokenSha256s);
+  const listed = config.nodes.find((node) => node.id === request.nodeId)?.tokenSha256s ?? [];
+  const admitted = listed.filter((digest) => !revoked.has(digest));
+  if (
+    request.tokenSha256 !== undefined &&
+    (revoked.has(request.tokenSha256) || (listed.length > 0 && !listed.includes(request.tokenSha256)))
+  )
     throw new EnrollmentError('credential-conflict');
   const running = health.fleet.machines.some((node) => node.nodeId === request.nodeId);
-  return { config, opened, material, admitted, running };
+  return { config, opened, material, listed, admitted, running };
 }
 
 /** File publication is not runtime admission: the running broker must report this row too. */
@@ -50,14 +57,21 @@ function admit(
 ): void {
   accessSync(request.config, constants.R_OK | constants.W_OK);
   const { config, opened } = observed;
+  // Defense-in-depth before any write: refuse a revoked digest or a conflicting digest for an
+  // already-listed node row even if this helper is called outside the preflight guard.
+  const revoked = new Set(config.revokedTokenSha256s);
+  if (revoked.has(digest) || (observed.listed.length > 0 && !observed.listed.includes(digest)))
+    throw new EnrollmentError('credential-conflict');
   if (opened.manifest === null) throw new EnrollmentError('bundle-invalid');
   // Project over the raw JSON rather than writing Zod-materialised defaults (such as
   // `maxRetainedBytes: 0` on topic namespaces), so FleetKeeper sees `aligned` immediately instead
   // of rewriting broker.json and triggering a spurious supervisor reload 5 seconds later.
   const currentBytes = readRegularFileSync(request.config, { limit: MAX_CONFIG_FILE_BYTES });
   const rawConfig = asJson(parseJsonBytes(currentBytes));
+  // Gate row insertion on `listed`, never on `admitted`: a node whose listed digest(s) are all
+  // revoked already owns a roster row and must never gain a duplicate `nodeId` entry.
   const raw =
-    observed.admitted.length === 0
+    observed.listed.length === 0
       ? {
           ...rawConfig,
           nodes: [...config.nodes, { id: request.nodeId, tokenSha256s: [digest], note: '' }],
@@ -67,8 +81,10 @@ function admit(
   BrokerConfigSchema.parse(projected);
   const body = `${JSON.stringify(projected, null, 2)}\n`;
   if (!Buffer.from(currentBytes).equals(Buffer.from(body))) writePrivate(request.config, projected);
-  const confirmed = loadBrokerConfig(request.config).nodes.find((node) => node.id === request.nodeId);
-  if (!confirmed?.tokenSha256s.includes(digest)) throw new EnrollmentError('credential-conflict');
+  const reloaded = loadBrokerConfig(request.config);
+  const confirmed = reloaded.nodes.find((node) => node.id === request.nodeId);
+  if (!confirmed?.tokenSha256s.includes(digest) || reloaded.revokedTokenSha256s.includes(digest))
+    throw new EnrollmentError('credential-conflict');
 }
 
 /**
@@ -86,8 +102,13 @@ export const admissionFlow = {
     const { material, admitted } = observed;
     if (operation === 'plan' || admitted.length === 0)
       return { kind: 'admission', status: 'planned', material, admitted };
-    await steps.run('admission', () => admittedByRuntime(request));
-    return { kind: 'admission', status: 'admitted', material, admitted };
+    const confirmed = await steps.run('admission', () => admittedByRuntime(request));
+    return {
+      kind: 'admission',
+      status: 'admitted',
+      material: confirmed.material,
+      admitted: confirmed.admitted,
+    };
   },
 
   async mutation(request: EnrollmentAdmissionRequest, digest: Sha256, steps: Steps) {

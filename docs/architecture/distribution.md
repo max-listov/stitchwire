@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 19:15 +08:00
+updated: 2026-12-03 13:50 +08:00
 ---
 
 ## Artifacts
@@ -31,7 +31,7 @@ unavailable even when the other architecture's module is present. Running on arm
 the x64 module works.
 `dist/client/stitchwire-client-<version>.tgz` is the optional ESM SDK, packed from the publishable
 copy `dist/client-package/` that `bun run build:client` writes; its declared engine floor
-is Node 22.3.0 / Bun 1.4.4. It declares StitchKit as a peer dependency, so an install holds the
+is Node 22.3.0 / Bun 1.4.4. It declares `stitchkit` and `zod` as peer dependencies, so an install holds the
 consumer's copy and no second one. The local receipt must name which versions were actually tested.
 Contracts are bundled internally, not a third public package, and are also exposed through the
 browser-safe `@stitchwire/client/contracts` subpath (depending only on `zod`, with zero `node:*`,
@@ -83,22 +83,26 @@ which needs the previous release's binary beside the candidate.
 
 Install the runtime from npm
 (`bun add -g stitchwire`, which ships `bin/stitchwire` beside `native/darwin-*.node` with zero external
-runtime dependencies), or via the standalone installer (`contrib/install.sh`, which requires Bun and never installs it, and downloads `manifest.json`, `SHA256SUMS`,
-`stitchwire-<version>` and, on macOS, its architecture sidecar into `~/.local/bin` and
-`~/.local/native`). The installer authenticates `SHA256SUMS.sig` with its embedded Ed25519
-public key before using any checksum. The signed list covers the runtime, native modules and
-`manifest.json`. Mirrors serve identical signed bytes. Every new release also seals `install.sh`
-into `manifest.json`, `SHA256SUMS` and `SHA256SUMS.sig`, and may seal prebuilt signed macOS
-launcher archives (`stitchwire-app-<version>.darwin-arm64.tar.gz` and
-`stitchwire-app-<version>.darwin-x64.tar.gz`). An explicit pin to the original unsigned
-public release uses its checksum-list digest embedded in the installer.
+runtime dependencies), or via the standalone installer (`contrib/install.sh`, generated from
+`scripts/installer/` by `bun run build:installer` and verified for drift by `bun run check:installer`
+during `bun run verify`). The installer wraps a zero-dependency bundled TypeScript program inside a
+minimal Bash 3.2 shim that locates Bun (never installs it) and runs the bundle over stdin with the
+single embedded `RELEASE_PUBLIC_KEY` trust root; it requires only `bash` and Bun, downloads
+`manifest.json`, `SHA256SUMS`, `SHA256SUMS.sig`, `stitchwire-<version>`, and on macOS its architecture sidecar into `~/.local/bin` and
+`~/.local/native`. The installer authenticates `SHA256SUMS.sig` with Ed25519 before using any checksum;
+every release requires a valid signature with no unsigned fallback. The signed list covers the runtime,
+native modules, and `manifest.json`. Mirrors serve identical signed bytes. Every new release also seals
+`install.sh` into `manifest.json`, `SHA256SUMS`, and `SHA256SUMS.sig`, and may seal prebuilt signed
+macOS launcher archives (`stitchwire-app-<version>.darwin-arm64.tar.gz` and
+`stitchwire-app-<version>.darwin-x64.tar.gz`).
 
 Downstream updaters can invoke `install.sh` with `--pubkey <spki-pem-file>` (verifying `SHA256SUMS.sig`
-against an independently pinned Ed25519 SPKI PEM key and disabling the 0.58.0 unsigned exemption),
+against an independently pinned Ed25519 SPKI PEM public key),
 `--json` (routing progress to stderr and emitting one JSON summary `{ tool, previousVersion,
 installedVersion, changed, path, configured, warnings }` on stdout), and `--with-macos-app` on macOS
-(downloading, checksum-verifying, `codesign`-verifying and atomically installing `StitchWire.app`
-into `$STITCHWIRE_APP_DIR`, default `~/Applications`).
+(requiring `tar`, `codesign`, `plutil`, and `ditto`, and downloading, checksum-verifying,
+`codesign`-verifying, and atomically installing `StitchWire.app` into `$STITCHWIRE_APP_DIR`,
+default `~/Applications`).
 
 Release checksum trust root for consumer pinning:
 
@@ -111,22 +115,41 @@ Release checksum trust root for consumer pinning:
   MCowBQYDK2VwAyEA0MFAOg326fFnUfZakiWAzOjZaTZn4iqby+r2mntzB2c=
   -----END PUBLIC KEY-----
   ```
-- **Rotation policy:** a key rotation introduces the new public key in `contrib/install.sh` and this
-  document before any release is signed with it; previously published releases remain signed under the
-  key that sealed them, and consumers pinning `--pubkey` update their pinned PEM before accepting
-  releases signed by the successor key.
+- **Rotation policy:** a key rotation introduces the new public key in `scripts/build-installer.ts`
+  (rebuilding `contrib/install.sh`) and this document before any release is signed with it; previously
+  published releases remain signed under the key that sealed them, and consumers pinning `--pubkey`
+  update their pinned PEM before accepting releases signed by the successor key.
 
 For flag-day safety, `manifest.json` declares `flagDay: true` and
 `runtimeContract: "exact release; operator acceptance is separate"`. Brokers expose their exact
-running release as top-level `brokerVersion` on `/health` (`BrokerHealthSchema`) and in
+running release as top-level `brokerVersion` on `/health` — in the whole snapshot
+(`BrokerHealthSchema`) and in the withheld view any reader gets — and in
 `stitchwire doctor --broker <url> --json`, allowing callers to fail closed and refuse upgrading a
 node ahead of its broker.
 
-It downloads over https only (a `STITCHWIRE_RELEASE_BASE` of plain `http:` is accepted on loopback
-alone) and follows no redirect off https. The candidate file name is `stitchwire-<version>`, and a
-manifest that names any other file is refused before a download. The new runtime answers `--version`
-from a staged copy beside its staged native module before any installed file is replaced; a run
-stopped between the two replacements puts the previous pair back. The installer is for one machine:
+It downloads via native Bun `fetch()` over https only (a `STITCHWIRE_RELEASE_BASE` of plain `http:` is
+accepted on strict loopback `localhost`, `[::1]`, or `127.0.0.0/8` alone), rejects credentials in base
+or redirect URLs, rejects query strings or fragments in `STITCHWIRE_RELEASE_BASE`, and follows redirects
+manually with an https-only policy, hop cap, byte ceilings, and request timeouts (supporting custom CAs
+via `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, and `CURL_CA_BUNDLE`). The candidate file name is
+`stitchwire-<version>`, and a manifest that names any other file is refused before a download. Before
+downloading or swapping artifacts, the installer refuses any destination slot occupied by a directory,
+symlink-to-directory, non-directory parent or non-regular file (such as a FIFO or socket) without
+modifying its contents. Idempotency (`unchanged` / `changed: false`) requires each installed file to be
+a regular non-symlink file matching both its SHA-256 digest and its exact mode (`0755` for
+`bin/stitchwire`, `0644` for the macOS sidecar); wrong permissions or symlinks are replaced
+(`changed: true`). Staged files are created exclusively with `O_CREAT | O_EXCL | O_NOFOLLOW`, explicit
+descriptor permissions (`fchmodSync`, immune to restrictive `umask`), and `fsyncSync`; macOS `.app`
+bundles are staged with `ditto` to preserve code signatures and bundle metadata. The new runtime answers
+`--version` from a staged copy beside its staged native module before any installed file is replaced,
+and external subprocesses run asynchronously with bounded timeouts so `SIGINT`/`SIGTERM` interrupt
+immediately. Before reporting `ready:`, the installer verifies every final installed file's regular-file
+type, exact mode, effective read/execute permissions and SHA-256 digest — inside the replacement
+transaction on updates so any verification failure triggers rollback rather than reporting ready. A run
+stopped during replacement puts the previous files and macOS `.app` bundle back. If restoring any file
+or `.app` fails, the installer keeps every backup needed for recovery, names the failed targets and
+exact preserved backup paths on stderr without claiming restoration succeeded, and exits non-zero. The
+installer is for one machine:
 it is not how a fleet rolls back, which is the release's own coordinated procedure over the copies
 each node kept. `bun run check:runtime-package` packs `dist/runtime-package/stitchwire-<version>.tgz`
 and exercises it in an isolated install through the `node_modules/.bin/stitchwire` symlink, verifying

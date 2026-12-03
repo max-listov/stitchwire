@@ -1,10 +1,10 @@
+import type { z } from 'zod';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { HandshakeSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import type { WireIdentity } from './contracts.ts';
-import type { Registry } from './registry.ts';
-import type { z } from 'zod';
+import { canonicalAddress, type Registry } from './registry.ts';
 
 /**
  * Nodes refused for their version, and the build each one brought.
@@ -25,10 +25,14 @@ export function admitNode(
   registry: Registry,
   audit: Audit,
   stranded: StrandedNodes,
-): (parsed: z.infer<typeof HandshakeSchema>) => WireIdentity | null {
-  return (parsed) => {
-    if (!registry.authenticate(parsed.nodeId, parsed.token)) {
-      audit.write({ kind: 'connect-refused', nodeId: parsed.nodeId, detail: 'bad token or unknown node' });
+  /** The broker listens on loopback, behind the proxy that terminates TLS (`peerAddress`). */
+  listensOnLoopback: boolean,
+): (parsed: z.infer<typeof HandshakeSchema>, context: { handshake: PeerHandshake }) => WireIdentity | null {
+  return (parsed, { handshake }) => {
+    const address = peerAddress(handshake.address, handshake.headers['x-forwarded-for'], listensOnLoopback);
+    const authentication = registry.authenticate(parsed.nodeId, parsed.token, address);
+    if (!authentication.ok) {
+      audit.write({ kind: 'connect-refused', nodeId: parsed.nodeId, detail: authentication.detail });
       return null;
     }
     // One fleet runs one version; an explicit mismatch remains distinct from authentication.
@@ -45,4 +49,46 @@ export function admitNode(
     stranded.delete(parsed.nodeId);
     return { nodeId: parsed.nodeId, serves: parsed.serves, version: parsed.version };
   };
+}
+
+/** What the handshake gate reads of the connection besides its payload. */
+export interface PeerHandshake {
+  address: string | undefined;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+/** An address or listen host that only this machine can reach. */
+export function isLoopbackHost(host: string): boolean {
+  const value = canonicalAddress(host);
+  return value === 'localhost' || value === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value);
+}
+
+/**
+ * Where a connection came from, as this broker can stand behind it.
+ *
+ * A peer on another machine is its own socket address, and anything it wrote in a header is ignored.
+ * A peer on this machine is the reverse proxy in front of the broker — or a process with this
+ * machine's authority — and the connection is attributed to the right-most `X-Forwarded-For` entry,
+ * the one that proxy appended itself; every entry left of it was written by whoever opened the
+ * connection and proves nothing. When the runtime does not report the socket address, a broker that
+ * listens on loopback still knows the peer is local; one that listens elsewhere cannot tell, and the
+ * origin is unknown (null). A local peer that forwarded nothing is unknown too — never the loopback
+ * address, which would make every connection through a silent proxy look like this machine.
+ */
+export function peerAddress(
+  socketAddress: string | undefined,
+  forwardedFor: string | string[] | undefined,
+  listensOnLoopback: boolean,
+): string | null {
+  const known =
+    socketAddress === undefined || socketAddress.trim() === '' ? null : canonicalAddress(socketAddress);
+  const local = known === null ? listensOnLoopback : isLoopbackHost(known);
+  if (!local) return known;
+  const header = Array.isArray(forwardedFor) ? forwardedFor.join(',') : (forwardedFor ?? '');
+  const last = header
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+    .at(-1);
+  return last === undefined ? null : canonicalAddress(last);
 }

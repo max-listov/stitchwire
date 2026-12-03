@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
+import { ZodError } from 'zod';
 import { MAX_NODES } from '../packages/contracts/src/protocol/bounds.ts';
-import { readBrokerHealth } from '../packages/local-client/src/broker-health.ts';
+import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
+import { readBrokerHealth, readBrokerLiveness } from '../packages/local-client/src/broker-health.ts';
+import { WireClientError } from '../packages/local-client/src/errors.ts';
 import { brokerChecks } from '../packages/runtime/src/cli/doctor-broker.ts';
 import { DiagnosticReadError, readBrokerObservation } from '../packages/runtime/src/cli/doctor-read.ts';
-import { brokerObservation } from '../packages/runtime/src/enrollment/observe.ts';
+import { brokerObservation, brokersObserved } from '../packages/runtime/src/enrollment/observe.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { brokerHealth } from './doctor-fixture.ts';
 
@@ -86,6 +88,26 @@ test('an answer without a required field is still refused, with its diagnostic c
   });
 });
 
+test('a withheld answer is a permission refusal to doctor; enrollment checks its release and edition', async () => {
+  answer = {
+    ok: true,
+    withheld: true,
+    brokerVersion: RELEASE_VERSION,
+    fleet: { latest: RELEASE_VERSION },
+    bundle: { serial: 7 },
+  };
+  const refusal = await readBrokerObservation(lane).catch((error: unknown) => error);
+  expect(refusal).toMatchObject({ code: 'observation.permission' });
+  await brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 7);
+  await expect(brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 6)).rejects.toMatchObject({
+    code: 'bundle-stale',
+  });
+  answer = { ...(answer as object), fleet: { latest: '999.0.0' } };
+  await expect(brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 7)).rejects.toMatchObject({
+    code: 'version-mismatch',
+  });
+});
+
 test('a lane URL that already names /health is read at /health, once', async () => {
   answer = brokerHealth();
   paths.length = 0;
@@ -111,6 +133,7 @@ function populated() {
         versionSeenAt: '2026-09-02T06:01:41.000Z',
         departure: { at: '2026-09-02T06:01:45.000Z', reason: 'ping timeout', kind: 'lost' },
         observingSince: '2026-09-02T06:01:40.000Z',
+        zone: null,
       },
     ],
     audit: {
@@ -266,4 +289,190 @@ test('a health body that is not strict UTF-8, or that declares more than the cap
     code: 'limit',
     message: 'Broker health response exceeds byte limit',
   });
+});
+
+/** Assert that a reader rejects the current `answer` as a schema-invalid response with a ZodError cause. */
+async function expectInvalidResponse(
+  label: string,
+  readerName: 'readBrokerHealth' | 'readBrokerLiveness',
+  read: () => Promise<unknown>,
+): Promise<void> {
+  const caught = await read().catch((error: unknown) => error);
+  expect({ label, reader: readerName, isWireClientError: caught instanceof WireClientError }).toEqual({
+    label,
+    reader: readerName,
+    isWireClientError: true,
+  });
+  if (!(caught instanceof WireClientError)) return;
+  expect({ label, reader: readerName, code: caught.code, delivery: caught.delivery }).toEqual({
+    label,
+    reader: readerName,
+    code: 'invalid-response',
+    delivery: 'unknown',
+  });
+  expect({
+    label,
+    reader: readerName,
+    causeIsZodError: caught.metadata.cause instanceof ZodError,
+    causeLinked: caught.cause === caught.metadata.cause,
+  }).toEqual({
+    label,
+    reader: readerName,
+    causeIsZodError: true,
+    causeLinked: true,
+  });
+}
+
+test('valid withheld payloads (exact and additive) refuse readBrokerHealth as permission and return stripped liveness', async () => {
+  const expected = {
+    ok: true,
+    withheld: true,
+    brokerVersion: RELEASE_VERSION,
+    fleet: { latest: RELEASE_VERSION },
+    bundle: { serial: 7 },
+  };
+  const validPayloads = [
+    { label: 'exact withheld', payload: expected, expected },
+    {
+      label: 'withheld with null serial and ok false',
+      payload: { ...expected, ok: false, bundle: { serial: null } },
+      expected: { ...expected, ok: false, bundle: { serial: null } },
+    },
+    {
+      label: 'withheld with additive root, fleet and bundle fields',
+      payload: {
+        ...expected,
+        extraRoot: { future: true },
+        fleet: { ...expected.fleet, extraFleet: 'next-release' },
+        bundle: { ...expected.bundle, extraBundle: 99 },
+      },
+      expected,
+    },
+  ];
+  for (const { label, payload, expected: expectedLiveness } of validPayloads) {
+    answer = payload;
+    const refused = await readBrokerHealth(lane).catch((error: unknown) => error);
+    expect({ label, isWireClientError: refused instanceof WireClientError }).toEqual({
+      label,
+      isWireClientError: true,
+    });
+    expect(refused).toMatchObject({ code: 'permission', delivery: 'unknown' });
+
+    const liveness = await readBrokerLiveness(lane);
+    expect({ label, liveness }).toEqual({ label, liveness: expectedLiveness });
+    expect(Object.hasOwn(liveness, 'extraRoot')).toBe(false);
+    expect(Object.hasOwn(liveness.fleet, 'extraFleet')).toBe(false);
+    expect(liveness.bundle !== undefined && Object.hasOwn(liveness.bundle, 'extraBundle')).toBe(false);
+  }
+});
+
+test('malformed withheld and non-withheld incomplete payloads fail schema validation on both readers', async () => {
+  const malformedCases: { label: string; payload: unknown }[] = [
+    { label: 'withheld flag only', payload: { withheld: true } },
+    { label: 'ok and withheld only', payload: { ok: true, withheld: true } },
+    {
+      label: 'missing bundle',
+      payload: { ok: true, withheld: true, brokerVersion: '1.0.0', fleet: { latest: '1.0.0' } },
+    },
+    {
+      label: 'empty brokerVersion',
+      payload: {
+        ok: true,
+        withheld: true,
+        brokerVersion: '',
+        fleet: { latest: '1.0.0' },
+        bundle: { serial: 1 },
+      },
+    },
+    {
+      label: 'missing fleet.latest',
+      payload: { ok: true, withheld: true, brokerVersion: '1.0.0', fleet: {}, bundle: { serial: 1 } },
+    },
+    {
+      label: 'bad bundle.serial type',
+      payload: {
+        ok: true,
+        withheld: true,
+        brokerVersion: '1.0.0',
+        fleet: { latest: '1.0.0' },
+        bundle: { serial: 'bad' },
+      },
+    },
+    {
+      label: 'bad ok type',
+      payload: {
+        ok: 'yes',
+        withheld: true,
+        brokerVersion: '1.0.0',
+        fleet: { latest: '1.0.0' },
+        bundle: { serial: 1 },
+      },
+    },
+    {
+      label: 'bad fleet type',
+      payload: {
+        ok: true,
+        withheld: true,
+        brokerVersion: '1.0.0',
+        fleet: 'bad',
+        bundle: { serial: 1 },
+      },
+    },
+    { label: 'withheld false without full health fields', payload: { withheld: false } },
+  ];
+
+  for (const { label, payload } of malformedCases) {
+    answer = payload;
+    await expectInvalidResponse(label, 'readBrokerHealth', () => readBrokerHealth(lane));
+    await expectInvalidResponse(label, 'readBrokerLiveness', () => readBrokerLiveness(lane));
+  }
+});
+
+test('full current and legacy BrokerHealth payloads succeed on both readers with withheld false on liveness', async () => {
+  const current = BrokerHealthContractSchema.parse(brokerHealth());
+  answer = current;
+  const fullHealth = await readBrokerHealth(lane);
+  expect(fullHealth).toEqual(current);
+  const fullLiveness = await readBrokerLiveness(lane);
+  expect(fullLiveness).toEqual({
+    ok: current.ok,
+    withheld: false,
+    brokerVersion: current.brokerVersion,
+    fleet: { latest: current.fleet.latest },
+    bundle: { serial: current.bundle.serial },
+  });
+
+  const {
+    brokerVersion: _version,
+    bundle: _bundle,
+    application: _application,
+    admission: _admission,
+    transport: _transport,
+    ...legacy
+  } = current;
+  answer = legacy;
+  const legacyHealth = await readBrokerHealth(lane);
+  expect(legacyHealth.brokerVersion).toBeUndefined();
+  expect(legacyHealth.bundle).toBeUndefined();
+  expect(legacyHealth.fleet.latest).toBe(current.fleet.latest);
+  const legacyLiveness = await readBrokerLiveness(lane);
+  expect(legacyLiveness).toEqual({
+    ok: legacy.ok,
+    withheld: false,
+    brokerVersion: null,
+    fleet: { latest: legacy.fleet.latest },
+  });
+  expect(Object.hasOwn(legacyLiveness, 'bundle')).toBe(false);
+});
+
+test('doctor readBrokerObservation maps a malformed withheld payload to observation.schema, not permission', async () => {
+  answer = { withheld: true };
+  const refusal = await readBrokerObservation(lane).catch((error: unknown) => error);
+  expect(refusal).toBeInstanceOf(DiagnosticReadError);
+  expect(refusal).toMatchObject({ code: 'observation.schema' });
+  expect(refusal).not.toMatchObject({ code: 'observation.permission' });
+  if (refusal instanceof DiagnosticReadError) {
+    expect(refusal.cause).toBeInstanceOf(WireClientError);
+    expect(refusal.cause).toMatchObject({ code: 'invalid-response', delivery: 'unknown' });
+  }
 });

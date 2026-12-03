@@ -1,7 +1,7 @@
 import {
   existsSync,
-  mkdtempSync,
   mkdirSync,
+  mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -12,22 +12,22 @@ import { bindUnixSocket } from 'stitchkit/files';
 import { runNativeCommand } from 'stitchkit/process';
 import {
   EnrollmentAdmissionRequestSchema,
-  EnrollmentNodeRequestSchema,
-  type EnrollmentOperation,
-  type EnrollmentRequest,
   type EnrollmentDescriptor,
   type EnrollmentNodeRequest,
+  EnrollmentNodeRequestSchema,
+  type EnrollmentOperation,
   type EnrollmentProof,
+  type EnrollmentRequest,
 } from '../packages/contracts/src/enrollment/request.ts';
 import { EnrollmentResultSchema } from '../packages/contracts/src/enrollment/result.ts';
-import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
-import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
-import { SERVICE_TRACE_HEADER } from '../packages/contracts/src/service/diagnostics.ts';
 import { type FleetManifest, FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
-import { openBundle, reduceBundle } from '../packages/runtime/src/fleet/bundle.ts';
-import { loadNodeConfig, sha256 } from '../packages/runtime/src/config/io.ts';
-import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
+import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
+import { SERVICE_TRACE_HEADER } from '../packages/contracts/src/service/diagnostics.ts';
+import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
+import { loadNodeConfig, sha256 } from '../packages/runtime/src/config/io.ts';
+import { openBundle, reduceBundle } from '../packages/runtime/src/fleet/bundle.ts';
+import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { pastBusy } from './enrollment-lock.ts';
 import { fleetSigner } from './signed-fleet.ts';
 import { CALL_POLL_MS, PROCESS_START_CEILING_MS, until } from './support.ts';
@@ -35,7 +35,12 @@ import { CALL_POLL_MS, PROCESS_START_CEILING_MS, until } from './support.ts';
 /** A node request that certifies the broker route; the stand's default request is one. */
 export type ProvenRequest = EnrollmentNodeRequest & { proof: EnrollmentProof };
 
-export const enrollmentLimits = { requestBytes: 1024, responseBytes: 4096, timeoutMs: 1000 };
+/**
+ * Per-operation limits for the enrollment stand's fixture owners. A real multi-process hop
+ * (worker -> broker -> observer -> owner socket) under parallel CPU load can exceed 1 s; 5 s stays
+ * cleanly inside `OWN_EFFECT_MS` (20 s) and `cliOnce` (28 s).
+ */
+export const enrollmentLimits = { requestBytes: 1024, responseBytes: 4096, timeoutMs: 5000 };
 export const enrollmentEntry = resolve(import.meta.dir, '../packages/runtime/src/cli/main.ts');
 
 export async function enrollmentStand(
@@ -68,7 +73,7 @@ export async function enrollmentStand(
   const { trust } = signing;
   const manifest = FleetManifestSchema.parse({
     version: 1,
-    members: { observer: { copy: 'own' }, [workerId]: { copy: 'own' } },
+    members: { observer: { copy: 'own', zone: 'inner' }, [workerId]: { copy: 'own', zone: 'inner' } },
     access: [{ from: workerId, to: 'observer', services: { 'example.probe': ['service-read'] } }],
     serviceNamespaces: { [workerId]: ['owner.'] },
     topicNamespaces: {
@@ -247,7 +252,9 @@ export async function enrollmentStand(
       revision: '1',
       operation: 'read',
       payload: '{}',
-      timeoutMs: 1000,
+      // Matches `enrollmentLimits.timeoutMs`: keeps a loaded multi-process proof hop from timing
+      // out at 1 s while staying cleanly inside `OWN_EFFECT_MS` (20 s) and `cliOnce` (28 s).
+      timeoutMs: enrollmentLimits.timeoutMs,
     },
     responseSha256: sha256(JSON.stringify({ caller: workerId, service: 'example.probe', operation: 'read' })),
   };

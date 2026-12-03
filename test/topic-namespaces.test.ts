@@ -2,6 +2,13 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  type EventError,
+  type EventFrame,
+  type EventGap,
+  eventGap,
+} from '../packages/contracts/src/protocol/event.ts';
+import { policyRefusal } from '../packages/contracts/src/protocol/failure.ts';
 import { EventDeclareSchema } from '../packages/contracts/src/protocol/topic.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
 import type { EventDelivery as BrokerDelivery } from '../packages/runtime/src/broker/event-subscriptions.ts';
@@ -13,7 +20,8 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { brokerConfig, freePort, until } from './support.ts';
+import { assertDeliveredEvent, nextFrame } from './event-stand.ts';
+import { brokerConfig, brokerHealth, freePort, HANG_CEILING_MS, until } from './support.ts';
 
 /**
  * An owner adds a topic by editing its own descriptor, and nobody else touches anything.
@@ -183,32 +191,6 @@ describe('a broker judges each declared name on its own', () => {
   });
 });
 
-const pendingFrames = new WeakMap<
-  AsyncIterableIterator<EventDelivery>,
-  Promise<IteratorResult<EventDelivery>>
->();
-
-/** A timed observation keeps its pending read: timeout is not iterator cancellation. */
-async function nextFrame(
-  subscription: AsyncIterableIterator<EventDelivery>,
-  budgetMs: number,
-): Promise<EventDelivery | 'timeout'> {
-  const deadline = Date.now() + budgetMs;
-  while (Date.now() < deadline) {
-    const pending = pendingFrames.get(subscription) ?? subscription.next();
-    pendingFrames.set(subscription, pending);
-    const next = await Promise.race([
-      pending,
-      Bun.sleep(Math.max(1, deadline - Date.now())).then((): 'timeout' => 'timeout'),
-    ]);
-    if (next === 'timeout') return 'timeout';
-    pendingFrames.delete(subscription);
-    if (next.done) return 'timeout';
-    if ('seq' in next.value || 'failure' in next.value) return next.value;
-  }
-  return 'timeout';
-}
-
 describe('an owner adds a topic by editing its own descriptor', () => {
   const agents: Agent[] = [];
   let broker: BrokerHandle | undefined;
@@ -271,6 +253,7 @@ describe('an owner adds a topic by editing its own descriptor', () => {
     expect(await until(() => reader.connected, 5_000)).toBe(true);
 
     const metrics = reader.subscribeEvents({ topic: 'owner.producer.metrics', resume: null });
+    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 1)).toBe(true);
     const boot = crypto.randomUUID();
     const publish = (topic: string, seq: number) =>
       producer.publishEvent({
@@ -281,13 +264,23 @@ describe('an owner adds a topic by editing its own descriptor', () => {
         cursor: null,
         data: `${topic}-${seq}`,
       });
-    // The first subscription may still be in flight; publish until a frame arrives.
-    expect(await until(async () => (await publish('owner.producer.metrics', 0)).ok, 3_000)).toBe(true);
-    expect(await nextFrame(metrics, 5_000)).toMatchObject({ topic: 'owner.producer.metrics', seq: 0 });
+    // One counter serves every metrics publish so no sequence number is sent twice; the broker
+    // already holds the live subscription above, so a single bounded read observes seq 0.
+    let metricsSeq = 0;
+    expect(await until(async () => (await publish('owner.producer.metrics', metricsSeq)).ok)).toBe(true);
+    const first = await nextFrame(metrics, HANG_CEILING_MS);
+    assertDeliveredEvent(first, {
+      topic: 'owner.producer.metrics',
+      bootId: boot,
+      seq: metricsSeq,
+      data: `owner.producer.metrics-${metricsSeq}`,
+    });
 
     // A name inside the namespace that nobody declared yet is waited for, not refused for good.
+    // The 600ms ceiling bounds the observation window to confirm the feed stays pending (`timeout`),
+    // neither ending with `eof` nor failing with `error`.
     const second = reader.subscribeEvents({ topic: 'owner.producer.second', resume: null });
-    expect(await nextFrame(second, 600)).toBe('timeout');
+    expect(await nextFrame(second, 600)).toEqual({ kind: 'timeout' });
 
     // The owner edits only its own file: two more names inside the namespace, one outside it.
     describe({
@@ -301,16 +294,18 @@ describe('an owner adds a topic by editing its own descriptor', () => {
     expect(declarations.refused.map((entry) => entry.topic)).toEqual(['elsewhere.topic']);
     expect(declarations.lanes[0]?.refused.map((entry) => entry.topic)).toEqual(['owner.producer.third']);
 
-    expect(await until(async () => (await publish('owner.producer.second', 0)).ok, 3_000)).toBe(true);
-    let frame = await nextFrame(second, 1_000);
-    // The waiting subscription retries on its own backoff, so the first frame may have been
-    // published before it re-asked. Publish again in short steps; the loop bound is a ceiling on a
-    // hang, not an expectation of how many steps it takes.
-    for (let seq = 1; frame === 'timeout' && seq < 15; seq += 1) {
-      await publish('owner.producer.second', seq);
-      frame = await nextFrame(second, 1_000);
-    }
-    expect(frame).toMatchObject({ topic: 'owner.producer.second' });
+    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 2)).toBe(true);
+    const secondSeq = 0;
+    expect(await until(async () => (await publish('owner.producer.second', secondSeq)).ok)).toBe(true);
+    // Both subscriptions are already registered on the broker above; read the delivered event once
+    // within the hang ceiling instead of republishing on a short wall-clock retry timer.
+    const frame = await nextFrame(second, HANG_CEILING_MS);
+    assertDeliveredEvent(frame, {
+      topic: 'owner.producer.second',
+      bootId: boot,
+      seq: secondSeq,
+      data: `owner.producer.second-${secondSeq}`,
+    });
 
     // A restarted broker knows nothing; the producer's reconnect tells it everything again.
     const before = (await producer.status()).events.declarations.lanes[0]?.declaredAt ?? '';
@@ -322,13 +317,167 @@ describe('an owner adds a topic by editing its own descriptor', () => {
         return answer !== undefined && answer.declaredAt > before && answer.accepted === 2;
       }, 15_000),
     ).toBe(true);
-    let after = 'timeout' as EventDelivery | 'timeout';
-    for (let seq = 1; after === 'timeout' && seq < 15; seq += 1) {
-      await publish('owner.producer.metrics', seq);
-      after = await nextFrame(metrics, 1_000);
-    }
-    expect(after).toMatchObject({ topic: 'owner.producer.metrics' });
+    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 2, 15_000)).toBe(true);
+
+    // The returning subscriber carries `{ bootId: boot, afterSeq: metricsSeq }` to an empty
+    // restarted broker, which answers with a `resume` gap before any new publication arrives.
+    const resumed = await nextFrame(metrics, HANG_CEILING_MS);
+    expect(resumed).toMatchObject({
+      kind: 'gap',
+      frame: {
+        topic: 'owner.producer.metrics',
+        bootId: boot,
+        reason: 'resume',
+        fromSeq: metricsSeq,
+        toSeq: metricsSeq,
+      },
+    });
+
+    metricsSeq += 1;
+    expect(await until(async () => (await publish('owner.producer.metrics', metricsSeq)).ok, 3_000)).toBe(
+      true,
+    );
+    const after = await nextFrame(metrics, HANG_CEILING_MS);
+    assertDeliveredEvent(after, {
+      topic: 'owner.producer.metrics',
+      bootId: boot,
+      seq: metricsSeq,
+      data: `owner.producer.metrics-${metricsSeq}`,
+    });
     await metrics.return?.();
     await second.return?.();
   }, 90_000);
+});
+
+describe('nextFrame and assertDeliveredEvent distinguish wire outcomes', () => {
+  const topic = 'owner.producer.metrics';
+  const bootId = crypto.randomUUID();
+  const subscriptionId = crypto.randomUUID();
+
+  function makeEvent(seq: number, payload: string): EventFrame {
+    const encoded = Buffer.from(payload, 'utf8');
+    return {
+      subscriptionId,
+      topic,
+      producer: 'producer',
+      bootId,
+      seq,
+      observedAt: null,
+      cursor: null,
+      encoding: 'base64',
+      data: encoded.toString('base64'),
+      bytes: encoded.byteLength,
+    };
+  }
+
+  async function* staticFeed(items: readonly EventDelivery[]): AsyncIterableIterator<EventDelivery> {
+    for (const item of items) yield item;
+  }
+
+  test('an error frame with the same topic returns error and fails assertDeliveredEvent', async () => {
+    const errorFrame: EventError = {
+      subscriptionId,
+      topic,
+      from: 'broker',
+      ...policyRefusal('subscriber is outside the topic allowlist'),
+    };
+    const outcome = await nextFrame(staticFeed([errorFrame]), HANG_CEILING_MS);
+    expect(outcome).toEqual({ kind: 'error', frame: errorFrame });
+    expect(() => assertDeliveredEvent(outcome, { topic, bootId, seq: 0, data: 'metrics-0' })).toThrow(
+      /got 'error'/,
+    );
+  });
+
+  test('a gap frame with the same topic returns gap and fails assertDeliveredEvent', async () => {
+    const gapFrame: EventGap = eventGap({
+      subscriptionId,
+      topic,
+      producer: 'producer',
+      bootId,
+      fromSeq: 0,
+      toSeq: 0,
+      reason: 'resume',
+    });
+    const outcome = await nextFrame(staticFeed([gapFrame]), HANG_CEILING_MS);
+    expect(outcome).toEqual({ kind: 'gap', frame: gapFrame });
+    expect(() => assertDeliveredEvent(outcome, { topic, bootId, seq: 0, data: 'metrics-0' })).toThrow(
+      /got 'gap'/,
+    );
+  });
+
+  test('a completed iterator returns eof rather than timeout and fails assertDeliveredEvent', async () => {
+    const outcome = await nextFrame(staticFeed([]), HANG_CEILING_MS);
+    expect(outcome).toEqual({ kind: 'eof' });
+    expect(() => assertDeliveredEvent(outcome, { topic, bootId, seq: 0, data: 'metrics-0' })).toThrow(
+      /got 'eof'/,
+    );
+  });
+
+  test('lifecycle state frames are skipped until the next wire delivery arrives', async () => {
+    const deliveredFrame = makeEvent(4, 'metrics-4');
+    const feed = staticFeed([
+      { subscriptionId, topic, subscriptionState: 'ready', lanes: ['primary'] },
+      deliveredFrame,
+    ]);
+    const delivered = await nextFrame(feed, HANG_CEILING_MS);
+    expect(assertDeliveredEvent(delivered, { topic, bootId, seq: 4, data: 'metrics-4' })).toEqual(
+      deliveredFrame,
+    );
+    expect(await nextFrame(feed, HANG_CEILING_MS)).toEqual({ kind: 'eof' });
+  });
+
+  test('a delayed event resolving after timeout is delivered from the same pending read without a second next()', async () => {
+    const delayedFrame = makeEvent(7, 'metrics-7');
+    let nextCalls = 0;
+    let release!: (result: IteratorResult<EventDelivery>) => void;
+    const delayedFeed: AsyncIterableIterator<EventDelivery> = {
+      next() {
+        nextCalls += 1;
+        if (nextCalls === 1) {
+          return new Promise<IteratorResult<EventDelivery>>((resolve) => {
+            release = resolve;
+          });
+        }
+        return Promise.resolve({ done: true, value: undefined });
+      },
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+    };
+
+    // Bounded observation window while the first read is still pending: returns `timeout` (distinct
+    // from `eof`) and preserves the pending read in `pendingFrames`.
+    const timedOut = await nextFrame(delayedFeed, 25);
+    expect(timedOut).toEqual({ kind: 'timeout' });
+    expect(nextCalls).toBe(1);
+    expect(() => assertDeliveredEvent(timedOut, { topic, bootId, seq: 7, data: 'metrics-7' })).toThrow(
+      /got 'timeout'/,
+    );
+
+    release({ done: false, value: delayedFrame });
+    const recovered = await nextFrame(delayedFeed, HANG_CEILING_MS);
+    expect(nextCalls).toBe(1);
+    expect(assertDeliveredEvent(recovered, { topic, bootId, seq: 7, data: 'metrics-7' })).toEqual(
+      delayedFrame,
+    );
+    expect(await nextFrame(delayedFeed, HANG_CEILING_MS)).toEqual({ kind: 'eof' });
+  });
+
+  test('an event frame with wrong topic, seq, bootId, or decoded payload fails assertDeliveredEvent', async () => {
+    const frame = makeEvent(2, 'metrics-2');
+    const outcome = await nextFrame(staticFeed([frame]), HANG_CEILING_MS);
+    expect(assertDeliveredEvent(outcome, { topic, bootId, seq: 2, data: 'metrics-2' })).toEqual(frame);
+    expect(() =>
+      assertDeliveredEvent(outcome, { topic: 'owner.producer.second', bootId, seq: 2, data: 'metrics-2' }),
+    ).toThrow(/expected event topic/);
+    expect(() => assertDeliveredEvent(outcome, { topic, bootId, seq: 3, data: 'metrics-2' })).toThrow(
+      /expected event seq 3/,
+    );
+    expect(() =>
+      assertDeliveredEvent(outcome, { topic, bootId: crypto.randomUUID(), seq: 2, data: 'metrics-2' }),
+    ).toThrow(/expected event bootId/);
+    expect(() => assertDeliveredEvent(outcome, { topic, bootId, seq: 2, data: 'wrong-payload' })).toThrow(
+      /expected event payload/,
+    );
+  });
 });

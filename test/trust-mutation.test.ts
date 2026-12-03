@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
+import { updateConfig } from '../packages/runtime/src/config/update.ts';
 import { openBundle, reduceBundle } from '../packages/runtime/src/fleet/bundle.ts';
 import { fleetSigner } from './signed-fleet.ts';
-import { updateConfig } from '../packages/runtime/src/config/update.ts';
 
 test('trust mutation verifies actual own-copy signatures and key material before writing', async () => {
   const root = mkdtempSync('/tmp/wire-trust-transaction-');
@@ -15,7 +15,7 @@ test('trust mutation verifies actual own-copy signatures and key material before
       changed = second.trust;
     const manifest = FleetManifestSchema.parse({
       version: 1,
-      members: { worker: { copy: 'own' } },
+      members: { worker: { copy: 'own', zone: 'inner' } },
       access: [],
     });
     const full = first.edition(manifest, 1);

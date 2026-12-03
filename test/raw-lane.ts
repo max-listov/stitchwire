@@ -15,13 +15,20 @@ export type RawLane = Awaited<ReturnType<typeof rawLane>>;
 /** The ceiling of one request on a raw lane: it bounds a hang, not a speed. */
 export const RAW_REQUEST_TIMEOUT_MS = 10_000;
 
-export async function rawLane(port: number, nodeId: string, token: string) {
+export async function rawLane(
+  port: number,
+  nodeId: string,
+  token: string,
+  /** Headers the handshake carries, as a reverse proxy in front of the broker would add them. */
+  extraHeaders: Record<string, string> = {},
+) {
   const client = createRealtimeClient(wireContract, {
     url: `http://127.0.0.1:${port}`,
     peers: { client: loadLanePeer },
     auth: () => ({ nodeId, token, serves: false, version: RELEASE_VERSION }),
     withCredentials: false,
     transports: ['websocket'],
+    extraHeaders,
   });
   client.connect();
   if (!(await until(() => client.connected))) throw new Error(`raw lane '${nodeId}' never connected`);

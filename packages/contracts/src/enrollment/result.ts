@@ -55,7 +55,7 @@ export const EnrollmentFailureSchema = z.strictObject({
   /** The step that was running when the operation refused. */
   phase: EnrollmentPhaseSchema,
   at: z.iso.datetime(),
-  /** The code of the refusal underneath, when one was measured: the operating system's, the runtime's or a lock's. */
+  /** The code of the refusal underneath, when one was measured: the operating system's, the runtime's, a lock's, or a proof check's. */
   systemCode: z.string().max(64).nullable(),
 });
 export type EnrollmentFailure = z.infer<typeof EnrollmentFailureSchema>;

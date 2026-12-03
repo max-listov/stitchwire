@@ -13,7 +13,9 @@ import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 
 const nodeName = (index: number): string => `n${index}`;
 const members = (count: number) =>
-  Object.fromEntries(Array.from({ length: count }, (_, index) => [nodeName(index), { copy: 'own' }]));
+  Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [nodeName(index), { copy: 'own', zone: 'inner' }]),
+  );
 const refusal = (
   schema: { safeParse(value: unknown): { success: boolean; error?: unknown } },
   value: unknown,
@@ -57,6 +59,7 @@ describe('a presence row bounds the strings a broker reports', () => {
     versionSeenAt: null,
     departure: null,
     observingSince: '2026-10-20T00:00:00.000Z',
+    zone: null,
     ...patch,
   });
 
@@ -79,7 +82,7 @@ describe('a fleet topic namespace carries the limits a broker configuration enfo
   const inFleet = (namespace: Record<string, unknown>) =>
     FleetManifestSchema.safeParse({
       version: 1,
-      members: { alpha: { copy: 'full' }, beta: { copy: 'own' } },
+      members: { alpha: { copy: 'full', zone: 'inner' }, beta: { copy: 'own', zone: 'inner' } },
       access: [],
       topicNamespaces: { 'owner.': namespace },
     }).success;
@@ -116,8 +119,8 @@ describe('a fleet topic namespace carries the limits a broker configuration enfo
       FleetManifestSchema.safeParse({
         version: 1,
         members: {
-          alpha: { copy: 'full' },
-          ...Object.fromEntries(subscribers(count).map((id) => [id, { copy: 'own' }])),
+          alpha: { copy: 'full', zone: 'inner' },
+          ...Object.fromEntries(subscribers(count).map((id) => [id, { copy: 'own', zone: 'inner' }])),
         },
         access: [],
         topicNamespaces: { 'owner.': grant({ subscribers: subscribers(count) }) },

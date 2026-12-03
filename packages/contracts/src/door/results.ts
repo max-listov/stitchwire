@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import {
-  TopicNameSchema,
+  EVENT_GAP_BOOT_MESSAGE,
+  EVENT_GAP_RANGE_MESSAGE,
+  EventAckSchema,
   EventGapFields,
   EventPayloadFields,
-  eventGapRangeIsOrdered,
   eventGapBootTransitionIsExact,
-  EVENT_GAP_RANGE_MESSAGE,
-  EVENT_GAP_BOOT_MESSAGE,
+  eventGapRangeIsOrdered,
+  TopicNameSchema,
 } from '../protocol/event.ts';
 import { FailureSchema, RefusalFields } from '../protocol/failure.ts';
 import { ResultFields, resultRefinement } from '../protocol/result.ts';
@@ -67,3 +68,22 @@ export const LocalEventDeliverySchema = z.union([
   LocalEventErrorSchema,
 ]);
 export type LocalEventDelivery = z.infer<typeof LocalEventDeliverySchema>;
+
+/** Count of local subscriber queues that accepted vs dropped locally dispatched event frames. */
+export const LocalEventDeliveryCountsSchema = z
+  .object({
+    accepted: z.number().int().min(0),
+    dropped: z.number().int().min(0),
+  })
+  .strict();
+export type LocalEventDeliveryCounts = z.infer<typeof LocalEventDeliveryCountsSchema>;
+
+/**
+ * The local door's publish answer: the wire `EventAck` plus additive local subscriber delivery
+ * counts when the node reports offline local delivery outcomes. Wire `EventAckSchema` itself stays
+ * strict and untouched so broker-to-node acks never carry node-local queue counts.
+ */
+export const LocalEventPublishResultSchema = EventAckSchema.safeExtend({
+  localDelivery: LocalEventDeliveryCountsSchema.optional(),
+});
+export type LocalEventPublishResult = z.infer<typeof LocalEventPublishResultSchema>;

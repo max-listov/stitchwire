@@ -13,8 +13,12 @@
  */
 
 import { expect, test } from 'bun:test';
-import { LocalEventBus, LocalEventLane } from '../packages/runtime/src/node/local-events.ts';
 import { EventPublishSchema } from '../packages/contracts/src/protocol/event.ts';
+import {
+  LocalEventBus,
+  LocalEventDeliveryTracker,
+  LocalEventLane,
+} from '../packages/runtime/src/node/local-events.ts';
 
 const BOOT = crypto.randomUUID();
 
@@ -41,12 +45,15 @@ test('a reader that keeps up receives everything — the side a guard-only test 
     () => {},
   );
   const received: number[] = [];
-  for (let seq = 0; seq < 3; seq += 1) lane.push({ ...frame(seq), subscriptionId: 'sub' });
+  for (let seq = 0; seq < 3; seq += 1) {
+    expect(lane.push({ ...frame(seq), subscriptionId: 'sub' })).toBe('accepted');
+  }
   for (let index = 0; index < 3; index += 1) {
     const next = await lane.next();
     received.push((next.value as { seq: number }).seq);
   }
   expect(received).toEqual([0, 1, 2]);
+  expect(lane.accepted).toBe(3);
   expect(lane.dropped).toBe(0);
 });
 
@@ -58,10 +65,14 @@ test('a reader that stops reading does not grow the queue without bound', async 
     () => {},
     (line) => lines.push(line),
   );
-  for (let seq = 0; seq < 50; seq += 1) lane.push({ ...frame(seq), subscriptionId: 'sub' });
+  for (let seq = 0; seq < 50; seq += 1) {
+    const outcome = lane.push({ ...frame(seq), subscriptionId: 'sub' });
+    expect(outcome).toBe(seq < 4 ? 'accepted' : 'dropped');
+  }
 
   // Bounded, and the overflow is announced once rather than discarded in silence — a silent drop is
   // this defect class wearing its other face.
+  expect(lane.accepted).toBe(4);
   expect(lane.dropped).toBe(46);
   expect(lines).toHaveLength(1);
   expect(lines[0]).toContain('buffer of 4 is full');
@@ -101,15 +112,66 @@ test('overflow discards rather than blocking, so one slow local reader cannot st
   expect(slow.dropped).toBeGreaterThan(0);
 });
 
-test('a closed lane stops accepting, and stops being published to', () => {
+test('a closed lane stops accepting, and stops being published to', async () => {
   const bus = new LocalEventBus();
   const lane = bus.open('generic.events', 'one', 8);
-  expect(bus.publish(frame(0))).toBe(1);
+  const first = bus.publish(frame(0));
+  expect(first).toMatchObject({ accepted: 1, dropped: 0 });
+  expect(await first.settled()).toEqual({ accepted: 1, dropped: 0 });
   void lane.return();
   // Both sides: the registry forgets it, and the lane itself refuses anything that still arrives.
-  expect(bus.publish(frame(1))).toBe(0);
-  lane.push({ ...frame(2), subscriptionId: 'one' });
+  const second = bus.publish(frame(1));
+  expect(second).toMatchObject({ accepted: 0, dropped: 0 });
+  expect(await second.settled()).toEqual({ accepted: 0, dropped: 0 });
+  expect(lane.push({ ...frame(2), subscriptionId: 'one' })).toBe('closed');
+  expect(lane.accepted).toBe(1);
   expect(lane.dropped).toBe(0);
+  expect(bus.diagnostics()).toEqual({ accepted: 1, dropped: 0 });
+});
+
+test('direct LocalEventBus overflow reports accepted: 0, dropped: 1 and accumulates diagnostics', async () => {
+  const bus = new LocalEventBus();
+  const slow = bus.open('generic.events', 'slow', 1);
+  try {
+    const first = bus.publish(frame(0));
+    expect(first).toMatchObject({ accepted: 1, dropped: 0 });
+    expect(await first.settled()).toEqual({ accepted: 1, dropped: 0 });
+
+    const overflow = bus.publish(frame(1));
+    expect(overflow).toMatchObject({ accepted: 0, dropped: 1 });
+    expect(await overflow.settled()).toEqual({ accepted: 0, dropped: 1 });
+
+    expect(slow.accepted).toBe(1);
+    expect(slow.dropped).toBe(1);
+    expect(bus.diagnostics()).toEqual({ accepted: 1, dropped: 1 });
+  } finally {
+    await slow.return();
+  }
+});
+
+test('shared-tracker lane overflow settles synchronously with readerCount and close never hangs pending frames', async () => {
+  const bus = new LocalEventBus();
+  let readers = 2;
+  const tracker = new LocalEventDeliveryTracker(() => readers);
+  const lane = bus.open('generic.events', 'shared', 1, tracker);
+  try {
+    // First frame enters the bounded lane and awaits downstream settlement via tracker.
+    const accepted = bus.publish(frame(0));
+    expect(accepted).toMatchObject({ accepted: 0, dropped: 0 });
+
+    // Second frame overflows LocalEventLane itself: settles synchronously using active readerCount.
+    const overflow = bus.publish(frame(1));
+    expect(overflow).toMatchObject({ accepted: 0, dropped: 2 });
+    expect(await overflow.settled()).toEqual({ accepted: 0, dropped: 2 });
+
+    // Closing the tracker before fan-out resolves remaining pending frames cleanly with zeroes.
+    readers = 0;
+    tracker.close();
+    expect(await accepted.settled()).toEqual({ accepted: 0, dropped: 0 });
+    expect(bus.diagnostics()).toEqual({ accepted: 0, dropped: 2 });
+  } finally {
+    await lane.return();
+  }
 });
 
 test('a waiting reader is handed the next frame directly, without touching the queue', async () => {

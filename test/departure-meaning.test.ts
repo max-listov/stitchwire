@@ -14,8 +14,8 @@
  */
 
 import { expect, test } from 'bun:test';
-import type { Departure, Presence } from '../packages/contracts/src/protocol/presence.ts';
 import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
+import type { Departure, Presence } from '../packages/contracts/src/protocol/presence.ts';
 import { classifyDeparture, Registry } from '../packages/runtime/src/broker/registry.ts';
 import { brokerChecks } from '../packages/runtime/src/cli/doctor-broker.ts';
 import { renderNodes } from '../packages/runtime/src/cli/render.ts';
@@ -51,6 +51,7 @@ function presence(nodeId: string, departure: Departure | null, online = false): 
     behind: null,
     versionSeenAt: null,
     departure,
+    zone: null,
     observingSince: '2026-09-02T00:00:00.000Z',
   };
 }
@@ -103,6 +104,7 @@ test('the registry records a departure and the presence row carries it', () => {
       since: null,
       version: null,
       departure: null,
+      zone: null,
       observingSince: registry.observingSince,
     },
   ]);

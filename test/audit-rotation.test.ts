@@ -10,6 +10,7 @@
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -172,7 +173,9 @@ test('status reports the file, not just the writer', async () => {
 });
 
 test('a journal inherited with a wider mode is tightened at startup', async () => {
-  writeFileSync(path, '{"kind":"connect"}\n', { mode: 0o644 });
+  writeFileSync(path, '{"kind":"connect"}\n');
+  // The creating mode is filtered by the process umask; the inherited mode is set outright.
+  chmodSync(path, 0o644);
   expect(statSync(path).mode & 0o777).toBe(0o644);
   await open(path, 4_096, { maxBytes: 4 * 1024, keep: 1 });
   expect(statSync(path).mode & 0o777).toBe(0o600);

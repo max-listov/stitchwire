@@ -6,7 +6,7 @@ import { wireLogger } from '../logger.ts';
 import { LANE_FRAME_HEADER_BYTES } from '../transport/lane-codec.ts';
 import { createLaneParser } from '../transport/lane-parser.ts';
 import type { Audit } from './audit.ts';
-import { admitNode, type StrandedNodes } from './handshake.ts';
+import { admitNode, isLoopbackHost, type StrandedNodes } from './handshake.ts';
 import type { Registry } from './registry.ts';
 
 /**
@@ -36,7 +36,10 @@ export async function openWireSocket(
       maxHttpBufferSize: config.admission.maxFrameBytes + LANE_FRAME_HEADER_BYTES,
       parser: createLaneParser(config.admission.maxFrameBytes),
     },
-    handshake: { schema: HandshakeSchema, verify: admitNode(registry, audit, stranded) },
+    handshake: {
+      schema: HandshakeSchema,
+      verify: admitNode(registry, audit, stranded, isLoopbackHost(config.host)),
+    },
   });
 
   const realtime = bindRealtimeServer(wireContract, socket, {

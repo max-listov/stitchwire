@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createWireClient, WireClientError } from '../packages/client/src/index.ts';
 import { bindUnixSocket } from 'stitchkit/files';
+import { createWireClient, WireClientError } from '../packages/client/src/index.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import {
   type ServiceCall,
@@ -121,6 +121,7 @@ test('router separates trusted terminal sources and rejects foreign cancellation
       cancel: () => {},
       audit: () => {},
     },
+    () => null,
   );
   const route = (): ServiceRoute => ({ ...call, from: 'reader', id: crypto.randomUUID(), timeoutMs: 100 });
   const a = route();

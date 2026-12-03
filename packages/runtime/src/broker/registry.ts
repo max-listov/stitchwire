@@ -8,11 +8,11 @@ import { ownEntry } from '../json.ts';
  */
 
 import { timingSafeEqual } from 'node:crypto';
+import type { NodeId, NodeZone } from '../../../contracts/src/protocol/identity.ts';
+import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import type { Departure, DepartureKind, Presence } from '../../../contracts/src/protocol/presence.ts';
 import type { BrokerConfig, CapabilityOperation } from '../config/broker.ts';
 import { sha256 } from '../config/io.ts';
-import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
-import type { Departure, DepartureKind, Presence } from '../../../contracts/src/protocol/presence.ts';
-import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 
 interface Connection {
   /** Socket.IO puts every socket in a room named by its own id, so this doubles as the
@@ -49,11 +49,36 @@ export function classifyDeparture(reason: string): DepartureKind {
   return 'lost';
 }
 
+/**
+ * The one form an address takes here. A dual-stack socket reports an IPv4 peer as `::ffff:a.b.c.d`;
+ * compared as written, the same machine would match a roster entry on one listener and not another.
+ */
+export function canonicalAddress(address: string): string {
+  const trimmed = address.trim().toLowerCase();
+  return trimmed.startsWith('::ffff:') && trimmed.includes('.') ? trimmed.slice('::ffff:'.length) : trimmed;
+}
+
+/** Presence fields owned directly by the connection registry, before release standing is folded in. */
+export type RegistryPresence = Omit<Presence, 'behind' | 'versionSeenAt'>;
+
+/** Why a credential was not admitted, for the journal; the peer only ever learns that it was not. */
+export type Authentication = { ok: true } | { ok: false; detail: string };
+
+interface KnownNode {
+  digests: string[];
+  zone: NodeZone | null;
+  addresses: ReadonlySet<string> | null;
+}
+
 export class Registry {
-  private readonly known: Map<NodeId, string[]>;
+  private readonly known: Map<NodeId, KnownNode>;
+  private readonly revoked: readonly string[];
   private readonly capabilities: BrokerConfig['capabilities'];
   private readonly commandGrants: BrokerConfig['commandGrants'];
   private readonly sockets = new Map<string, Connection>();
+  /** Per-node socket index kept in lockstep with `sockets` so routing and presence scan only one
+   *  node's connections instead of the whole connected fleet. */
+  private readonly byNode = new Map<NodeId, Map<string, Connection>>();
   /** The last departure per node, kept for nodes that are currently offline AND for ones that
    *  came back: "it flapped an hour ago" is information a live row should not hide. */
   private readonly departures = new Map<NodeId, Departure>();
@@ -68,20 +93,72 @@ export class Registry {
   readonly observingSince: string = nowIso();
 
   constructor(config: BrokerConfig) {
-    this.known = new Map(config.nodes.map((n) => [n.id, n.tokenSha256s]));
+    this.known = new Map(
+      config.nodes.map((n) => [
+        n.id,
+        {
+          digests: n.tokenSha256s,
+          zone: n.zone ?? null,
+          addresses: n.addresses === undefined ? null : new Set(n.addresses.map(canonicalAddress)),
+        },
+      ]),
+    );
+    this.revoked = config.revokedTokenSha256s;
     this.capabilities = config.capabilities;
     this.commandGrants = config.commandGrants;
   }
 
-  authenticate(nodeId: string, token: string): boolean {
-    const expected = this.known.get(nodeId);
-    if (expected === undefined) return false;
+  /**
+   * Is this the node it claims to be, presenting from where it may?
+   *
+   * The revocation list is read before the roster, so a digest that is both revoked and listed is
+   * refused. `address` is where the connection came from as this broker attributes it; null when it
+   * could not be told, which a bound credential treats as a mismatch — an unknown origin is not the
+   * machine the credential belongs to.
+   */
+  authenticate(nodeId: string, token: string, address: string | null): Authentication {
+    const node = this.known.get(nodeId);
+    if (node === undefined) return { ok: false, detail: 'unknown node' };
     const actual = sha256(token);
-    return expected.some((digest) => digestsMatch(actual, digest));
+    if (this.revoked.some((digest) => digestsMatch(actual, digest)))
+      return { ok: false, detail: 'revoked token' };
+    if (!node.digests.some((digest) => digestsMatch(actual, digest)))
+      return { ok: false, detail: 'bad token' };
+    if (node.addresses !== null && (address === null || !node.addresses.has(canonicalAddress(address))))
+      return {
+        ok: false,
+        detail: `token presented from ${address ?? 'an unknown address'}, outside the addresses bound to this node`,
+      };
+    return { ok: true };
   }
 
-  /** Default-deny. An unlisted caller reaches nobody, and `*` is the only way to say "everyone". */
+  /** The zone the roster states for this node; null when it states none (served as inner). */
+  zoneOf(nodeId: NodeId): NodeZone | null {
+    return this.known.get(nodeId)?.zone ?? null;
+  }
+
+  isOuter(nodeId: NodeId): boolean {
+    return this.zoneOf(nodeId) === 'outer';
+  }
+
+  /**
+   * The reason an outer node may not do what it asked, or null for an inner one. Every plane that
+   * refuses an outer caller says it in these words, so the journal and the caller read one sentence.
+   */
+  outerRefusal(nodeId: NodeId, attempted: string): string | null {
+    return this.isOuter(nodeId)
+      ? `${nodeId} is an outer node: it answers calls and may not ${attempted}`
+      : null;
+  }
+
+  /**
+   * Default-deny. An unlisted caller reaches nobody, and `*` is the only way to say "everyone".
+   *
+   * An outer node is held to its zone whatever the table says: it probes and streams to nobody, and
+   * publishes and reads only as its own producer.
+   */
   mayPerform(operation: CapabilityOperation, from: NodeId, to: NodeId): boolean {
+    if (this.isOuter(from) && (operation === 'peer' || operation === 'stream' || to !== from)) return false;
     const grants = ownEntry(this.capabilities, from);
     if (grants === undefined) return false;
     return grants.some(
@@ -97,6 +174,7 @@ export class Registry {
    * because the moment it can, the table stops saying which operations exist.
    */
   mayInvokeCommand(from: NodeId, to: NodeId, command: string): boolean {
+    if (this.isOuter(from)) return false;
     return this.commandGrants.some(
       (grant) =>
         grant.caller === from &&
@@ -106,12 +184,27 @@ export class Registry {
   }
 
   attach(socketId: string, conn: Connection): void {
+    // Detach any prior entry for this socket id first so `sockets` and `byNode` never drift if a
+    // socket id is reused across reconnects or node ids.
+    if (this.sockets.has(socketId)) this.detach(socketId);
     this.sockets.set(socketId, conn);
+    let nodeSockets = this.byNode.get(conn.nodeId);
+    if (nodeSockets === undefined) {
+      nodeSockets = new Map();
+      this.byNode.set(conn.nodeId, nodeSockets);
+    }
+    nodeSockets.set(socketId, conn);
   }
 
   detach(socketId: string): Connection | undefined {
     const conn = this.sockets.get(socketId);
+    if (conn === undefined) return undefined;
     this.sockets.delete(socketId);
+    const nodeSockets = this.byNode.get(conn.nodeId);
+    if (nodeSockets !== undefined) {
+      nodeSockets.delete(socketId);
+      if (nodeSockets.size === 0) this.byNode.delete(conn.nodeId);
+    }
     return conn;
   }
 
@@ -124,16 +217,19 @@ export class Registry {
    * connected.
    */
   serverFor(nodeId: NodeId): Connection | undefined {
+    const nodeSockets = this.byNode.get(nodeId);
+    if (nodeSockets === undefined) return undefined;
     let best: Connection | undefined;
-    for (const conn of this.sockets.values()) {
-      if (conn.nodeId !== nodeId || !conn.serves) continue;
+    for (const conn of nodeSockets.values()) {
+      if (!conn.serves) continue;
       if (best === undefined || conn.since >= best.since) best = conn;
     }
     return best;
   }
 
   connectionsOf(nodeId: NodeId): Connection[] {
-    return [...this.sockets.values()].filter((c) => c.nodeId === nodeId);
+    const nodeSockets = this.byNode.get(nodeId);
+    return nodeSockets === undefined ? [] : [...nodeSockets.values()];
   }
 
   /** Record how a node's socket ended. Called for every disconnect, including the ones caused by
@@ -143,26 +239,52 @@ export class Registry {
     this.departures.set(nodeId, { at, reason, kind: classifyDeparture(reason) });
   }
 
+  /**
+   * One registered node's presence computed in a single pass over its own connections.
+   *
+   * Tie-breaking matches `serverFor` and the fleet projection:
+   * - `server` selects the newest serving socket (`>=`, so equal `since` prefers the later insertion);
+   * - `since` is the earliest timestamp (`<`) across all sockets of the node, serving or not;
+   * - `version` uses the winning server's build, falling back to the first inserted socket when none serves.
+   */
+  private rowFor(nodeId: NodeId): RegistryPresence {
+    const nodeSockets = this.byNode.get(nodeId);
+    let server: Connection | undefined;
+    let firstInserted: Connection | undefined;
+    let earliestSince: string | null = null;
+
+    if (nodeSockets !== undefined) {
+      for (const conn of nodeSockets.values()) {
+        if (firstInserted === undefined) firstInserted = conn;
+        if (earliestSince === null || conn.since < earliestSince) earliestSince = conn.since;
+        if (conn.serves && (server === undefined || conn.since >= server.since)) server = conn;
+      }
+    }
+
+    const connections = nodeSockets?.size ?? 0;
+    return {
+      nodeId,
+      online: connections > 0,
+      serves: server !== undefined,
+      connections,
+      since: earliestSince,
+      version: server?.version ?? firstInserted?.version ?? null,
+      zone: this.zoneOf(nodeId),
+      departure: this.departures.get(nodeId) ?? null,
+      observingSince: this.observingSince,
+    };
+  }
+
   /** Every registered node, connected or not — absence is information, so an offline node is a row
    *  rather than a missing one. */
-  presence(): Array<Omit<Presence, 'behind' | 'versionSeenAt'>> {
-    return [...this.known.keys()].map((nodeId) => {
-      const conns = this.connectionsOf(nodeId);
-      const server = this.serverFor(nodeId);
-      const first = conns.reduce<string | null>(
-        (acc, c) => (acc === null || c.since < acc ? c.since : acc),
-        null,
-      );
-      return {
-        nodeId,
-        online: conns.length > 0,
-        serves: server !== undefined,
-        connections: conns.length,
-        since: first,
-        version: server?.version ?? conns[0]?.version ?? null,
-        departure: this.departures.get(nodeId) ?? null,
-        observingSince: this.observingSince,
-      };
-    });
+  presence(): RegistryPresence[] {
+    const rows: RegistryPresence[] = [];
+    for (const nodeId of this.known.keys()) rows.push(this.rowFor(nodeId));
+    return rows;
+  }
+
+  /** One registered node's presence row, or `undefined` when the id is not in the roster. */
+  presenceOf(nodeId: NodeId): RegistryPresence | undefined {
+    return this.known.has(nodeId) ? this.rowFor(nodeId) : undefined;
   }
 }

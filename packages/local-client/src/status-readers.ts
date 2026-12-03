@@ -7,13 +7,17 @@
  * schemas are built beside them and never change them. Browser-safe: `zod` and pure contracts only.
  */
 import { z } from 'zod';
+import { LocalBrokerHealthUnavailableReasonSchema } from '../../contracts/src/door/broker-health.ts';
+import { LocalEventDeliveryCountsSchema } from '../../contracts/src/door/results.ts';
 import * as doorStatus from '../../contracts/src/door/status.ts';
 import * as fleetStatus from '../../contracts/src/fleet/status.ts';
 import {
   BrokerHealthContractSchema,
+  BrokerHealthWithheldSchema,
   EventLoopDelaySnapshotSchema,
   TransportObservationSnapshotSchema,
 } from '../../contracts/src/protocol/broker-health.ts';
+import { NodeZoneSchema } from '../../contracts/src/protocol/identity.ts';
 import {
   DepartureKindSchema,
   DepartureSchema,
@@ -40,6 +44,8 @@ const BehindByReaderSchema = knownOrUnrecognized(BehindBySchema.unwrap()).nullab
 
 const PresenceReaderSchema = PresenceSchema.extend({
   behind: BehindByReaderSchema,
+  // A broker from before zones writes none: its roster states no zone, which `null` already means.
+  zone: knownOrUnrecognized(NodeZoneSchema).nullable().default(null),
   departure: DepartureSchema.extend({ kind: knownOrUnrecognized(DepartureKindSchema) })
     .strip()
     .nullable(),
@@ -132,6 +138,7 @@ export const StatusResultSchema = doorStatus.LocalStatusSchema.extend({
     }).strip(),
     subscriptions: z.array(doorStatus.EventSubscriptionStatusSchema.strip()),
     topics: z.array(doorStatus.EventTopicSubscriptionsSchema.strip()),
+    localDelivery: LocalEventDeliveryCountsSchema.strip().optional(),
   }).strip(),
   services: doorStatus.ServicesStatusSchema.extend({
     declarations: doorStatus.ServiceDeclarationsStatusSchema.extend({
@@ -213,3 +220,23 @@ export const BrokerHealthSchema = BrokerHealthContractSchema.extend({
   admission: BrokerHealthContractSchema.shape.admission.strip().optional(),
 }).strip();
 export type BrokerHealth = z.output<typeof BrokerHealthSchema>;
+
+/** The withheld `/health` answer a broker gives a reader that is not on its machine. */
+export const BrokerHealthWithheldReaderSchema = BrokerHealthWithheldSchema.extend({
+  fleet: BrokerHealthWithheldSchema.shape.fleet.strip(),
+  bundle: BrokerHealthWithheldSchema.shape.bundle.strip(),
+}).strip();
+
+/** A broker's whole snapshot as the local agent read it over its own lane, or why it could not. */
+export const BrokerHealthResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('read'), lane: z.string(), health: BrokerHealthSchema }).strip(),
+  z
+    .object({
+      status: z.literal('unavailable'),
+      lane: z.string(),
+      reason: knownOrUnrecognized(LocalBrokerHealthUnavailableReasonSchema),
+      detail: z.string().nullable(),
+    })
+    .strip(),
+]);
+export type BrokerHealthResult = z.output<typeof BrokerHealthResultSchema>;

@@ -49,9 +49,15 @@ interface StreamRouterStatus {
   active: number;
 }
 
-/** A third node that learned a stream id may not touch the stream: only its two ends can. */
-function participates(state: StreamState, nodeId: NodeId): boolean {
-  return nodeId === state.open.from || nodeId === state.open.to;
+/**
+ * A third node — or another connection of the same node — that learned a stream id may not touch
+ * the stream: only the two sockets bound at open can.
+ */
+function participates(state: StreamState, socketId: string, nodeId: NodeId): boolean {
+  return (
+    (socketId === state.callerSocketId && nodeId === state.open.from) ||
+    (socketId === state.producerSocketId && nodeId === state.open.to)
+  );
 }
 
 /** In-memory live-flight state only. Every entry is bounded and deleted on every terminal path. */
@@ -150,10 +156,10 @@ export class StreamRouter {
     return { accepted: true, limits };
   }
 
-  window(nodeId: NodeId, window: StreamWindow): StreamAck {
+  window(socketId: string, nodeId: NodeId, window: StreamWindow): StreamAck {
     const state = this.streams.get(window.streamId);
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
-    if (nodeId !== state.open.from || window.from !== nodeId) {
+    if (socketId !== state.callerSocketId || nodeId !== state.open.from || window.from !== nodeId) {
       return { ok: false, detail: 'only the authenticated consumer may grant credit' };
     }
     if (state.creditBytes + window.creditBytes > state.limits.maxWindowBytes) {
@@ -169,12 +175,12 @@ export class StreamRouter {
     return { ok: true, detail: '' };
   }
 
-  chunk(nodeId: NodeId, chunk: StreamChunk): StreamAck {
+  chunk(socketId: string, nodeId: NodeId, chunk: StreamChunk): StreamAck {
     const state = this.streams.get(chunk.streamId);
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
-    if (!participates(state, nodeId))
+    if (!participates(state, socketId, nodeId))
       return { ok: false, detail: 'only a stream participant may send chunks' };
-    if (nodeId !== state.open.to || chunk.from !== nodeId) {
+    if (socketId !== state.producerSocketId || nodeId !== state.open.to || chunk.from !== nodeId) {
       return this.fail(
         state,
         unclassifiedFailure('rejected', 'only the authenticated producer may send chunks'),
@@ -209,13 +215,13 @@ export class StreamRouter {
     return { ok: true, detail: '' };
   }
 
-  cancel(nodeId: NodeId, cancel: StreamCancel): StreamAck {
+  cancel(socketId: string, nodeId: NodeId, cancel: StreamCancel): StreamAck {
     const state = this.streams.get(cancel.streamId);
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
-    if (cancel.from !== nodeId || !participates(state, nodeId)) {
+    if (cancel.from !== nodeId || !participates(state, socketId, nodeId)) {
       return { ok: false, detail: 'only a stream participant may cancel it' };
     }
-    if (nodeId === state.open.from) this.sink.cancel(state.producerSocketId, cancel);
+    if (socketId === state.callerSocketId) this.sink.cancel(state.producerSocketId, cancel);
     else this.sink.cancel(state.callerSocketId, cancel);
     this.emitEndToCaller(state, 'cancelled', 1, null);
     this.sink.terminal?.({ streamId: state.open.streamId, from: nodeId, reason: 'cancelled' });
@@ -223,11 +229,12 @@ export class StreamRouter {
     return { ok: true, detail: '' };
   }
 
-  end(nodeId: NodeId, end: StreamEnd): StreamAck {
+  end(socketId: string, nodeId: NodeId, end: StreamEnd): StreamAck {
     const state = this.streams.get(end.streamId);
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
-    if (!participates(state, nodeId)) return { ok: false, detail: 'only a stream participant may end it' };
-    if (nodeId !== state.open.to || end.from !== nodeId) {
+    if (!participates(state, socketId, nodeId))
+      return { ok: false, detail: 'only a stream participant may end it' };
+    if (socketId !== state.producerSocketId || nodeId !== state.open.to || end.from !== nodeId) {
       return this.fail(
         state,
         unclassifiedFailure('rejected', 'only the authenticated producer may end a stream'),
@@ -247,11 +254,12 @@ export class StreamRouter {
     return { ok: true, detail: '' };
   }
 
-  error(nodeId: NodeId, error: StreamError): StreamAck {
+  error(socketId: string, nodeId: NodeId, error: StreamError): StreamAck {
     const state = this.streams.get(error.streamId);
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
-    if (!participates(state, nodeId)) return { ok: false, detail: 'only a stream participant may fail it' };
-    if (nodeId !== state.open.to || error.from !== nodeId) {
+    if (!participates(state, socketId, nodeId))
+      return { ok: false, detail: 'only a stream participant may fail it' };
+    if (socketId !== state.producerSocketId || nodeId !== state.open.to || error.from !== nodeId) {
       return this.fail(
         state,
         unclassifiedFailure('rejected', 'only the authenticated producer may fail a stream'),

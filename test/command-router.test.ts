@@ -76,7 +76,7 @@ test('a target socket that is lost fails the calls dispatched to it, not those o
   router.stop();
 });
 
-test('only the placing caller may withdraw, only the dispatched node may answer, and a late answer is ignored', () => {
+test('only the placing caller may withdraw, only the dispatched socket may answer, and a late answer is ignored', () => {
   const { router, begin, results, cancels, released } = fixture();
   const call = id();
   begin(call, 'caller-socket', 'target-socket');
@@ -99,12 +99,14 @@ test('only the placing caller may withdraw, only the dispatched node may answer,
     detail: '',
     truncated: false,
   };
-  expect(router.answer('impostor', answer)).toBe(false);
+  expect(router.answer('impostor-socket', 'impostor', answer)).toBe(false);
+  expect(router.answer('other-target-socket', 'target', answer)).toBe(false);
+  expect(router.answer('target-socket', 'impostor', answer)).toBe(false);
   expect(router.has(call)).toBe(true);
-  expect(router.answer('target', answer)).toBe(true);
+  expect(router.answer('target-socket', 'target', answer)).toBe(true);
   expect(results).toHaveLength(1);
   expect(released).toEqual([call]);
-  expect(router.answer('target', answer)).toBe(false);
+  expect(router.answer('target-socket', 'target', answer)).toBe(false);
 });
 
 test('a silent target is answered for by the broker once the deadline and the grace have passed', async () => {

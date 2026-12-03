@@ -13,10 +13,12 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import rootManifest from '../package.json' with { type: 'json' };
+import clientManifest from '../packages/client/package.json' with { type: 'json' };
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { freePort, until } from '../test/support.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
+import { assertRootReadmeClientSupport } from './client-support.ts';
 import { githubRepository, packRuntimePackage } from './pack-runtime-package.ts';
 import { DARWIN_ARCHITECTURES, nativeAssetPath } from './runtime-assets.ts';
 
@@ -86,6 +88,7 @@ try {
     if (statSync(full).isFile()) await assertArtifactPrivacy(full);
   }
   const packedReadme = readFileSync(join(installed, 'README.md'), 'utf8');
+  assertRootReadmeClientSupport(packedReadme, clientManifest);
   // Every repository link of a published README names the release tag, never a branch.
   const repository = githubRepository(rootManifest);
   const releaseRef = `/v${packed.version}/`;

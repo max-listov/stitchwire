@@ -4,7 +4,7 @@ description: One-shot wire checks and opt-in process memory diagnostics.
 type: architecture
 status: active
 created: 2026-08-31
-updated: 2026-11-02 18:05 +07:00
+updated: 2026-12-03 12:59 +08:00
 ---
 
 # Doctor
@@ -16,6 +16,12 @@ audit journal is also inspected, even when the agent door cannot answer.
 
 `stitchwire doctor --broker <base-url>` instead reads that broker's existing `/health` endpoint.
 It does not start a node, connect a second data-plane client, or inspect every machine's filesystem.
+A broker gives the whole snapshot only to a reader on its own machine (`node-zones.md`), so run it
+there, against the loopback listener; from anywhere else the read fails with
+`observation.permission`. `stitchwire doctor --lane <id> [--config <path>]` runs the same broker
+checks from any inner node: the local agent reads the snapshot over its lane `<id>`. A lane the agent
+cannot read through fails with `observation.lane` and the agent's reason (`unknown-lane`, `offline`,
+`refused`, `failed`). `--lane` and `--broker` cannot be combined.
 HTTPS is required except for loopback HTTP. URLs containing credentials, query strings or fragments
 and all redirects are rejected. `--broker` and `--config` cannot be combined.
 
@@ -54,7 +60,9 @@ an actual refused subscription still returns its typed capacity failure to the c
 The subscription check prints logical used/limit/free, the numeric headroom threshold and whether
 capacity is exhausted. Topic rows count logical readers; lane rows count local lane handles and
 state explicitly whether the broker is connected. Status includes timestamped complete logical
-reader enumeration, bounded by node admission, without payloads or inferred process identities.
+reader enumeration, bounded by node admission, without payloads or inferred process identities, as
+well as cumulative local event delivery counters (`events.localDelivery: { accepted, dropped }`)
+recording actual local queue acceptances and full-queue drops across standalone and shared readers.
 
 Broker checks include lifecycle readiness, audit loss/rotation ceiling, observed fleet versions,
 per-topic occupancy, publication policy and rejection age. A periodic topic's silence uses the

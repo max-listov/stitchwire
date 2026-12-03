@@ -6,8 +6,9 @@ import { executeEnrollment, resultOf } from '../packages/runtime/src/enrollment/
 import { Steps } from '../packages/runtime/src/enrollment/steps.ts';
 import { AT_ONCE, OWN_EFFECTS, settled } from '../packages/runtime/src/enrollment/wait.ts';
 import { withFixtureConfigLock } from './enrollment-lock.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
 import { refusalOf } from './enrollment-results.ts';
+import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
 
 const osError = (code: string) =>
   Object.assign(new Error(`${code}: refused by the operating system`), { code });
@@ -155,3 +156,37 @@ test('a busy configuration is reported and is not the first failure of the reque
     await stand.stop();
   }
 }, 30_000);
+
+test(
+  'a live proof failure surfaces its structured systemCode through the CLI JSON output',
+  async () => {
+    const stand = await enrollmentStand();
+    try {
+      expect((await stand.cli(stand.admission, 'apply')).result.status).toBe('admitted');
+      await stand.startWorker();
+      await stand.awaitProofRoute();
+
+      // Negative control: wrong expected digest on a live 200 proof call reports PROOF_DIGEST_MISMATCH.
+      const wrongDigest = {
+        ...stand.request,
+        requestId: crypto.randomUUID(),
+        proof: { ...stand.request.proof, responseSha256: '0'.repeat(64) },
+      };
+      const mismatched = await stand.cli(wrongDigest, 'apply');
+      expect(mismatched.code).toBe(2);
+      expect(mismatched.result.status).toBe('failed');
+      expect(refusalOf(mismatched.result)).toMatchObject({
+        code: 'proof-failed',
+        phase: 'verification',
+        systemCode: 'PROOF_DIGEST_MISMATCH',
+      });
+
+      // Positive control: the matching digest on the same live stand succeeds.
+      const matching = await stand.cli({ ...stand.request, requestId: crypto.randomUUID() }, 'apply');
+      expect([matching.code, matching.result.status, refusalOf(matching.result)]).toEqual([0, 'ready', null]);
+    } finally {
+      await stand.stop();
+    }
+  },
+  SCENARIO_CEILING_MS,
+);

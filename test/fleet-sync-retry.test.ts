@@ -6,9 +6,9 @@ import type { FleetPublishAck, FleetSyncAck } from '../packages/contracts/src/fl
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
-import { fleetSigner } from './signed-fleet.ts';
 import { FleetFollower, type FleetLane } from '../packages/runtime/src/node/fleet-follower.ts';
 import { UnansweredQuestions } from '../packages/runtime/src/node/unanswered.ts';
+import { fleetSigner } from './signed-fleet.ts';
 import { until } from './support.ts';
 
 /**
@@ -113,7 +113,7 @@ function follow(script: Script, held?: { edition: Parameters<typeof buildBundle>
 
 const fullManifest = FleetManifestSchema.parse({
   version: 1,
-  members: { reader: { copy: 'full' } },
+  members: { reader: { copy: 'full', zone: 'inner' } },
   access: [],
 });
 const detail = (follower: FleetFollower) => follower.snapshot().lanes[0]?.detail;

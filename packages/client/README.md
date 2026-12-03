@@ -1,16 +1,19 @@
 # @stitchwire/client
 
-Optional typed Node/Bun client for the current StitchWire local Unix door. One agent per
-machine owns the broker connections. This package starts no daemon, opens no network
-listener, reads no token file and retries nothing automatically. Importing it does not start an
-agent: it talks to the one already running on the machine.
+Optional typed Node/Bun client for the current StitchWire local Unix door (Node 22.3.0+ and Bun
+1.4.4+). One agent per machine owns the broker connections. This package starts no daemon, opens
+no network listener, reads no token file and retries nothing automatically. Importing it does not
+start an agent: it talks to the one already running on the machine.
 
-Install the SDK from npm.
+Direct HTTP-over-Unix access to the `0600` local door requires no SDK and no StitchKit.
+`@stitchwire/client/contracts` is browser-safe and requires only `zod`. Installing the
+`@stitchwire/client` transport SDK from npm requires its `stitchkit` and `zod` peer dependencies
+(see `package.json` for the supported peer ranges):
 
 ```sh
-bun add @stitchwire/client
+bun add @stitchwire/client stitchkit zod
 # or
-npm install @stitchwire/client
+npm install @stitchwire/client stitchkit zod
 ```
 
 For offline verification or local development, build and test a local tarball with
@@ -135,11 +138,18 @@ types do not leak into the public declarations. Packed NodeNext checks run witho
 - `call({ to, argv, stdin?, timeoutMs? }, { signal? })`: complete typed result, including refusal and `transportCause`.
 - `status({ signal? })`: roster, declared profiles and local runtime health; no polling. A lane that
   is not connected carries `lastFailure` — the transport message, its timestamp and whether it is
-  terminal. The client requires the complete runtime observation of its own door revision, including logical
-  event readers and separately sampled lane handle counts; a mixed client/runtime
+  terminal. `events.localDelivery` optionally reports cumulative `{ accepted, dropped }` counts for
+  local event queues. The client requires the complete runtime observation of its own door revision,
+  including logical event readers and separately sampled lane handle counts; a mixed client/runtime
   revision fails explicitly.
 - `peerObservation({ to, route?, mode? }, { signal? })`: native observation or explicit outcome.
-- `publish({ topic, bootId, seq, data, observedAt?, cursor? }, { signal? })`: acknowledgement; disconnected lanes receive bounded pre-dispatch grace.
+- `brokerHealth({ lane }, { signal? })`: one broker's whole `/health` snapshot, read by the agent over
+  its own lane named `lane` in `node.json` — how an application off the broker's machine reads the
+  roster without a node credential. `{ status: 'read', lane, health }`, or `{ status: 'unavailable',
+  lane, reason, detail }` with `reason` one of `unknown-lane`, `offline`, `refused` (the broker refuses
+  an outer node, and says why in `detail`) or `failed`. Requires an agent and brokers of the release
+  that added it.
+- `publish({ topic, bootId, seq, data, observedAt?, cursor? }, { signal? })`: acknowledgement; disconnected lanes receive bounded pre-dispatch grace, and offline door publishes include an additive `localDelivery?: { accepted, dropped }` summary distinguishing local queue acceptances from full-queue drops.
 - `stream({ to, profile, args?, stdin?, cursor?, timeoutMs? }, { signal? })`: lazy `WireFeed`.
 - `subscribe({ topic, resume?, lifecycle? }, { signal? })`: lazy `WireFeed`, no implicit SDK reconnect/resync.
 - `close()` / `Symbol.dispose`: abort all active work and close idle connections.
@@ -189,10 +199,10 @@ recipes and `docs/architecture/sdk-adoption.md` for the exact distribution proce
 
 ## Broker health, contracts, topic helpers and drop-in declarations
 
-- **Broker `/health` reader:** `brokerHealthUrl(laneUrl)` converts `ws://`/`wss://`/`http://`/`https://` lane URLs to `/health` under the one lane rule the agent and enrollment apply: no credentials, query or fragment, and plain `http:`/`ws:` only to loopback (`127.0.0.0/8`, `::1`, `localhost`), so `readBrokerHealth` does not read a remote broker over plain text. `readBrokerHealth(laneUrl, options?)` performs a bounded GET (`8s` default timeout, `8 MiB` default cap, `redirect: 'error'`, strict UTF-8) validated by `BrokerHealthSchema`; a body that is not JSON is `invalid-response` with the parse error as its cause. A broker of an earlier release that writes no `transport`, `application`, `bundle` or `admission` block is read without it: those fields are optional in `BrokerHealth`.
+- **Broker `/health` reader:** `brokerHealthUrl(laneUrl)` converts `ws://`/`wss://`/`http://`/`https://` lane URLs to `/health` under the one lane rule the agent and enrollment apply: no credentials, query or fragment, and plain `http:`/`ws:` only to loopback (`127.0.0.0/8`, `::1`, `localhost`), so `readBrokerHealth` does not read a remote broker over plain text. `readBrokerHealth(laneUrl, options?)` performs a bounded GET (`8s` default timeout, `8 MiB` default cap, `redirect: 'error'`, strict UTF-8) validated by `BrokerHealthSchema`; a body that is not JSON is `invalid-response` with the parse error as its cause. A broker gives the whole snapshot only to a reader on its own machine that no proxy relayed; anyone else is answered `{ ok, withheld: true, brokerVersion, fleet: { latest }, bundle: { serial } }`, which `readBrokerHealth` refuses as `permission` — read the snapshot with `brokerHealth({ lane })` instead. `readBrokerLiveness(laneUrl, options?)` reads either answer under the same rules and returns only `{ ok, withheld, brokerVersion, fleet: { latest }, bundle? }`. A broker of an earlier release that writes no `transport`, `application`, `bundle` or `admission` block is read without it: those fields are optional in `BrokerHealth`.
 - **Browser-safe contracts (`@stitchwire/client/contracts`):** zero `node:*`, `stitchkit`, `process` or `Buffer` dependencies — exports forward-compatible Zod readers of `/status` and `/health` (`StatusResultSchema`, `BrokerHealthSchema`, `AuditStatusSchema`, `LaneStatusSchema`, `FleetNodeStatusSchema`, `FleetEditionStatusSchema`, `FleetConfigStateSchema`), `PeerResultSchema` (it drops fields it does not know, while its values stay closed), authoring schemas (`ServiceDeclarationSchema`, `TopicDescriptorSchema`, `TopicProfileSchema`, `ServiceBindingSchema`, `ServiceDescriptorSchema`), failure code enums (`ClientErrorCodeSchema`, `ServiceFailureCodeSchema`) and pure helpers (`brokerHealthUrl`, `parseServiceDeclaration`, `parseTopicDescriptor`, `isTopicInNamespace`, `isTopicAuthorized`).
 - **Error chain inspection:** `extractWireServiceError(error)` and `extractWireClientError(error)` walk `.cause` safely — cycle-guarded, 16 links deep by default (the outermost error included; the optional second argument changes it), ignoring `AggregateError.errors`, matched by `instanceof`, so an error from a second copy of the package is not recognised, and never throwing: a link whose property or prototype traps throw ends the walk with no match; `wireErrorCode(error)` returns `{ source: 'service' | 'client', code }` of the nearest one — the two code spaces overlap (`timeout`, `cancelled`, `unavailable`, …), and `source` tells a service's refusal from a local failure.
-- **Local path discovery:** `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve the one layout StitchWire installs on macOS and Linux — `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock`, a system unit included (pass its user's home as `homeDir`). There is no second, system-wide door such as `/run/stitchwire/wire.sock`: a unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths (a relative one is a `RangeError`: it would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
+- **Local path discovery:** `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve the one layout StitchWire installs on macOS and Linux — `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock`, a system unit included (pass its user's home as `homeDir`). There is no second, system-wide door such as `/run/stitchwire/wire.sock`: a unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths without embedded NUL bytes (a relative path or embedded NUL is a `RangeError`: a relative path would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
 - **Drop-in declarations without touching `node.json`:** `writeServiceDeclarationFile`, `removeServiceDeclarationFile`, `writeTopicDescriptorFile` and `removeTopicDescriptorFile` validate the owner's value against the agent's exact schemas and atomically write it as given (no defaults filled in) as a `0600` file in the `services.d/` or `events.d/` directory. A directory the SDK creates is `0700`; an existing one is used as it is and must be owned by the writer and not writable by group or others, or the write is refused; the agent reads it on its next poll, with no `node.json` edit and no restart. Requirements: an agent of runtime 0.57.0 or newer (an older one reads no drop-in directory); the writer runs as the agent's user (the agent reads only files owned by its own uid and writable by nobody else); a `node.json` that sets `services.dropInDir`/`events.dropInDir` must be matched by passing `dropInDir`; `dropInDir` and `configPath` must be absolute paths (a relative one is `invalid-request`). A written file is not yet a loaded declaration: confirm it in `status()` — `services.declarations.descriptors` / `events.declarations.descriptors` list each file by `path` with its `state`, and `refused` names one the node will not serve. Failures: `invalid-request` (bad name or value), `limit` (size), `permission` (access denied, or a directory/file the agent would refuse), `transport` (any other filesystem failure: no space, read-only filesystem, I/O).
 
 ## Node identity

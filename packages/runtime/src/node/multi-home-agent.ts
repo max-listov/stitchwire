@@ -1,4 +1,9 @@
 import { createRevisionSignal } from 'stitchkit/application';
+import type {
+  LocalBrokerHealth,
+  LocalBrokerHealthRequest,
+  LocalBrokerHealthUnavailableReason,
+} from '../../../contracts/src/door/broker-health.ts';
 import type { LocalCall, LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
 import type { PeerObservation, PeerRequest } from '../../../contracts/src/peer-contract.ts';
 import {
@@ -141,6 +146,19 @@ export function createAgent(
       probe: (target) => lane.agent.probePeer(target),
     });
   };
+  /** One broker's whole health snapshot, asked over this node's own lane to it. */
+  const brokerHealth = async ({ lane: id }: LocalBrokerHealthRequest): Promise<LocalBrokerHealth> => {
+    const lane = lanes.find((candidate) => candidate.endpoint.id === id);
+    const unavailable = (reason: LocalBrokerHealthUnavailableReason, detail: string | null) =>
+      ({ status: 'unavailable', lane: id, reason, detail }) as const;
+    if (lane === undefined) return unavailable('unknown-lane', null);
+    if (!lane.agent.connected) return unavailable('offline', null);
+    const answer = await lane.agent.readBrokerHealth();
+    if (answer === null) return unavailable('failed', 'the broker did not answer within the lane deadline');
+    return answer.status === 'read'
+      ? { status: 'read', lane: id, health: answer.health }
+      : unavailable('refused', answer.detail);
+  };
   /** Delivery that never leaves the machine, sitting beside the broker lanes rather than instead of
    *  them. See `local-events.ts` for why it is a source and not a second path. */
   const localBus = new LocalEventBus();
@@ -263,6 +281,7 @@ export function createAgent(
         pendingPublishes:
           publisher.pending +
           statuses.reduce((total, laneStatus) => total + laneStatus.events.pendingPublishes, 0),
+        localDelivery: localBus.diagnostics(),
       },
       services: { ...first.services, declarations: serviceDeclarer.snapshot() },
       bundle: fleet.snapshot(),
@@ -323,6 +342,7 @@ export function createAgent(
       return selected.lane.invokeService({ ...request, timeoutMs }, signal);
     },
     observePeer,
+    brokerHealth,
     call,
     openStream,
     publishEvent: (request, signal) => publisher.publish(request, signal),

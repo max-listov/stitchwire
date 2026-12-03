@@ -11,7 +11,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noUncheckedIndexedAccess": true,
-    "types": ["bun"]
+    "types": ["bun", "node"]
   },
   "include": ["packages/*/src", "scripts", "test", "examples"]
 }

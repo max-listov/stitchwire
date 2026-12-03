@@ -10,20 +10,27 @@ import type {
 import { SERVICE_MAX_DESCRIPTOR_BYTES } from '../../../contracts/src/service/contracts.ts';
 import { ServiceDescriptorSchema } from '../../../contracts/src/service/policy-schema.ts';
 import { createWireClient, type WireClient } from '../../../local-client/src/client.ts';
-import { readBrokerObservation, readDoctorObservation } from '../cli/doctor-read.ts';
-import { loadNodeConfig, sha256 } from '../config/io.ts';
+import { WireClientError } from '../../../local-client/src/errors.ts';
+import {
+  readBrokerLivenessObservation,
+  readBrokerObservation,
+  readDoctorObservation,
+} from '../cli/doctor-read.ts';
 import { declarationIdentity } from '../config/drop-in.ts';
 import { configIdentity } from '../config/identity.ts';
+import { loadNodeConfig, sha256 } from '../config/io.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import { configuredBindings, type OwnedDeclarations, ownedDeclarations } from './bindings.ts';
-import { EnrollmentError } from './failure.ts';
+import { EnrollmentError, systemCodeOf } from './failure.ts';
 import { readValue } from './files.ts';
 import { OWN_EFFECT_MS } from './wait.ts';
 
-export async function brokerObservation(url: string, expectedVersion: string, serial?: number) {
-  const health = await readBrokerObservation(url).catch((cause: unknown) => {
-    throw new EnrollmentError('broker-unavailable', { cause });
-  });
+/** The release and edition a broker serves, judged against what this enrollment expects. */
+function judgeBroker(
+  health: { fleet: { latest: string }; bundle?: { serial: number | null } | undefined },
+  expectedVersion: string,
+  serial: number | undefined,
+): { serial: number | null } {
   if (health.fleet.latest !== expectedVersion || expectedVersion !== RELEASE_VERSION)
     throw new EnrollmentError('version-mismatch');
   // A broker of this release always writes its bundle; one that writes none cannot be certified.
@@ -33,7 +40,23 @@ export async function brokerObservation(url: string, expectedVersion: string, se
     throw new EnrollmentError(
       bundle.serial !== null && bundle.serial > serial ? 'bundle-stale' : 'bundle-conflict',
     );
-  return { ...health, bundle };
+  return bundle;
+}
+
+/** A broker read on its own machine: the whole snapshot, which only that machine is given. */
+export async function brokerObservation(url: string, expectedVersion: string, serial?: number) {
+  const health = await readBrokerObservation(url).catch((cause: unknown) => {
+    throw new EnrollmentError('broker-unavailable', { cause });
+  });
+  return { ...health, bundle: { ...health.bundle, ...judgeBroker(health, expectedVersion, serial) } };
+}
+
+/** A broker a node will dial, read from the node: its release and edition, all it is told. */
+async function brokerLiveness(url: string, expectedVersion: string, serial: number): Promise<void> {
+  const health = await readBrokerLivenessObservation(url).catch((cause: unknown) => {
+    throw new EnrollmentError('broker-unavailable', { cause });
+  });
+  judgeBroker(health, expectedVersion, serial);
 }
 
 /** Every broker is asked at once; the refusal reported is the first in the request's own order. */
@@ -43,7 +66,7 @@ export async function brokersObserved(
   serial: number,
 ): Promise<void> {
   const answers = await Promise.allSettled(
-    brokers.map((broker) => brokerObservation(broker.url, expectedVersion, serial)),
+    brokers.map((broker) => brokerLiveness(broker.url, expectedVersion, serial)),
   );
   for (const answer of answers) if (answer.status === 'rejected') throw answer.reason;
 }
@@ -181,15 +204,16 @@ export async function runningNode(request: EnrollmentNodeRequest): Promise<Local
 }
 
 /**
- * The running agent is at this edition, connected to every broker, with the owner's bindings
- * loaded (or, after a detach, gone from both the runtime and the configuration).
+ * The running agent is at this edition, connected to every broker, with every desired binding
+ * configured and loaded and every removed binding absent from both the runtime and the
+ * configuration.
  */
 export function checkNode(
   status: LocalStatus,
   request: EnrollmentNodeRequest,
   serial: number,
-  detached: boolean,
-  bindings: readonly EnrollmentDescriptor[],
+  desired: readonly EnrollmentDescriptor[],
+  removed: readonly EnrollmentDescriptor[],
 ): void {
   for (const broker of request.brokers) {
     const lane = status.lanes.find((candidate) => candidate.id === broker.id && candidate.url === broker.url);
@@ -202,10 +226,14 @@ export function checkNode(
   for (const kind of KINDS) {
     const readings = readingsOf[kind](status);
     const configured = new Set(configuredBindings[kind](config).map(configIdentity));
-    for (const { path } of bindings.filter((entry) => entry.kind === kind)) {
+    for (const { path } of desired.filter((entry) => entry.kind === kind)) {
       const reading = readings.find((entry) => declarationIdentity(entry.path) === path);
-      if (detached ? reading !== undefined || configured.has(path) : reading?.state !== 'loaded')
+      if (!configured.has(path) || reading?.state !== 'loaded')
         throw new EnrollmentError('declaration-refused');
+    }
+    for (const { path } of removed.filter((entry) => entry.kind === kind)) {
+      const reading = readings.find((entry) => declarationIdentity(entry.path) === path);
+      if (reading !== undefined || configured.has(path)) throw new EnrollmentError('declaration-refused');
     }
   }
   // The drop-in directories are the ones the agent derived from its configuration path as it spelled it.
@@ -213,7 +241,7 @@ export function checkNode(
   checkDeclarationAcks(
     status,
     request,
-    ownedDeclarations(config, status.config.path, bindings, status.events),
+    ownedDeclarations(config, status.config.path, desired, status.events),
   );
 }
 
@@ -226,13 +254,29 @@ export function checkNode(
 const SETTLING_PROOF = new Set(['offline', 'unavailable']);
 
 /**
+ * An error whose `.code` is a closed uppercase proof code (`PROOF_*`), surfaced on
+ * `EnrollmentFailure.systemCode` by `systemCodeOf` without leaking response bodies, detail
+ * strings, or transport parser text.
+ */
+function proofCause(code: string, cause?: unknown): Error {
+  return Object.assign(new Error(code, cause === undefined ? undefined : { cause }), { code });
+}
+
+function proofToken(code: string): string {
+  return code.toUpperCase().replaceAll('-', '_');
+}
+
+/**
  * The requested read, made through a broker; null when the request asked for no proof. `connect`
  * opens the client the read is made with: the agent's door, unless a test stands in for it.
+ * `ceilingMs` bounds how long settling `offline`/`unavailable` answers are waited out, defaulting
+ * to `OWN_EFFECT_MS`.
  */
 export async function serviceProof(
   request: EnrollmentNodeRequest,
   connect: () => Pick<WireClient, 'invokeService' | 'close'> = () =>
     createWireClient({ socketPath: request.agentSocket }),
+  ceilingMs = OWN_EFFECT_MS,
 ): Promise<{ httpStatus: number } | null> {
   const proof = request.proof;
   if (proof === undefined) return null;
@@ -245,22 +289,31 @@ export async function serviceProof(
       // A proof is a declared read, so asking again after a lost lane repeats nothing.
       const { outcome } = await client.invokeService(proof.call);
       if (outcome.status === 'response') {
-        if (
-          outcome.httpStatus < 200 ||
-          outcome.httpStatus >= 300 ||
-          sha256(outcome.payload) !== proof.responseSha256
-        )
-          throw new EnrollmentError('proof-failed', { cause: { httpStatus: outcome.httpStatus } });
+        if (outcome.httpStatus < 200 || outcome.httpStatus >= 300)
+          throw new EnrollmentError('proof-failed', {
+            cause: proofCause(`PROOF_HTTP_${outcome.httpStatus}`),
+          });
+        if (sha256(outcome.payload) !== proof.responseSha256)
+          throw new EnrollmentError('proof-failed', {
+            cause: proofCause('PROOF_DIGEST_MISMATCH'),
+          });
         return { httpStatus: outcome.httpStatus };
       }
       // The ceiling bounds the start of the last attempt, as in `settled`: that call may then take up
       // to the proof's own `timeoutMs` before its answer is final.
-      if (!SETTLING_PROOF.has(outcome.code) || Date.now() - started >= OWN_EFFECT_MS)
-        throw new EnrollmentError('proof-failed', { cause: outcome });
+      if (!SETTLING_PROOF.has(outcome.code) || Date.now() - started >= ceilingMs)
+        throw new EnrollmentError('proof-failed', {
+          cause: proofCause(`PROOF_${proofToken(outcome.code)}`),
+        });
       await Bun.sleep(100);
     }
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;
+    if (systemCodeOf(cause) !== null) throw new EnrollmentError('proof-failed', { cause });
+    if (cause instanceof WireClientError)
+      throw new EnrollmentError('proof-failed', {
+        cause: proofCause(`PROOF_CLIENT_${proofToken(cause.code)}`, cause),
+      });
     throw new EnrollmentError('proof-failed', { cause });
   } finally {
     client.close();

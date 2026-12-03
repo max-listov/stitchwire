@@ -9,10 +9,11 @@ import type {
 import type { EventDeclareAck } from '../packages/contracts/src/protocol/topic.ts';
 import type { ServiceDeclareAck } from '../packages/contracts/src/service/declaration.ts';
 import type { WireClient } from '../packages/local-client/src/client.ts';
+import { WireClientError } from '../packages/local-client/src/errors.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { ownedDeclarations } from '../packages/runtime/src/enrollment/bindings.ts';
-import { EnrollmentError } from '../packages/runtime/src/enrollment/failure.ts';
+import { EnrollmentError, failureOf } from '../packages/runtime/src/enrollment/failure.ts';
 import { checkDeclarationAcks, serviceProof } from '../packages/runtime/src/enrollment/observe.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
 import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
@@ -258,7 +259,34 @@ describe('the proof waits out a settling route and nothing else', () => {
     } as unknown as Pick<WireClient, 'invokeService' | 'close'>;
     return { asked, connect: () => client };
   }
-  const failure = (code: string) => ({ status: 'failure', code, delivery: 'not-dispatched', message: code });
+  const failure = (code: string, detail?: string) => ({
+    status: 'failure',
+    code,
+    delivery: 'not-dispatched',
+    ...(detail === undefined ? {} : { detail }),
+  });
+  function throwing(error: unknown) {
+    const asked = { calls: 0 };
+    const client = {
+      invokeService: async () => {
+        asked.calls++;
+        throw error;
+      },
+      close: () => {},
+    } as unknown as Pick<WireClient, 'invokeService' | 'close'>;
+    return { asked, connect: () => client };
+  }
+  async function proofFailure(
+    connect: () => Pick<WireClient, 'invokeService' | 'close'>,
+    ceilingMs?: number,
+  ) {
+    try {
+      await serviceProof(proven, connect, ceilingMs);
+    } catch (error) {
+      return failureOf(error, 'verification');
+    }
+    throw new Error('expected serviceProof to reject');
+  }
 
   test('offline answers are waited out until the route answers', async () => {
     const { asked, connect } = scripted([
@@ -271,12 +299,118 @@ describe('the proof waits out a settling route and nothing else', () => {
     expect(asked.calls).toBe(4);
   });
 
-  test('a policy refusal is final at its first answer', async () => {
+  test('a policy refusal is final at its first answer and surfaces PROOF_DENIED without detail text', async () => {
     const { asked, connect } = scripted([
-      failure('denied'),
+      failure('denied', 'secret-policy-detail'),
       { status: 'response', httpStatus: 200, payload },
     ]);
-    await expect(serviceProof(proven, connect)).rejects.toMatchObject({ code: 'proof-failed' });
+    const result = await proofFailure(connect);
+    expect(result).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_DENIED',
+    });
+    expect(JSON.stringify(result)).not.toContain('secret-policy-detail');
     expect(asked.calls).toBe(1);
+  });
+
+  test('non-2xx responses, digest mismatches, timeouts, and client/transport failures surface structured codes without leaking payload text', async () => {
+    const http503 = scripted([
+      { status: 'response', httpStatus: 503, payload: '{"secret":"leak-http-body"}' },
+    ]);
+    const httpResult = await proofFailure(http503.connect);
+    expect(httpResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_HTTP_503',
+    });
+    expect(JSON.stringify(httpResult)).not.toContain('leak-http-body');
+    expect(http503.asked.calls).toBe(1);
+
+    const mismatch = scripted([
+      { status: 'response', httpStatus: 200, payload: '{"detail":"unexposed-digest-body"}' },
+    ]);
+    const mismatchResult = await proofFailure(mismatch.connect);
+    expect(mismatchResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_DIGEST_MISMATCH',
+    });
+    expect(JSON.stringify(mismatchResult)).not.toContain('unexposed-digest-body');
+    expect(mismatch.asked.calls).toBe(1);
+
+    const timeout = scripted([
+      failure('timeout', 'secret-timeout-detail'),
+      { status: 'response', httpStatus: 200, payload },
+    ]);
+    const timeoutResult = await proofFailure(timeout.connect);
+    expect(timeoutResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_TIMEOUT',
+    });
+    expect(JSON.stringify(timeoutResult)).not.toContain('secret-timeout-detail');
+    expect(timeout.asked.calls).toBe(1);
+
+    const offline = scripted([failure('offline', 'secret-offline-detail')]);
+    const offlineResult = await proofFailure(offline.connect, 0);
+    expect(offlineResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_OFFLINE',
+    });
+    expect(JSON.stringify(offlineResult)).not.toContain('secret-offline-detail');
+
+    const unavailable = scripted([failure('unavailable', 'secret-unavailable-detail')]);
+    const unavailableResult = await proofFailure(unavailable.connect, 0);
+    expect(unavailableResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_UNAVAILABLE',
+    });
+    expect(JSON.stringify(unavailableResult)).not.toContain('secret-unavailable-detail');
+
+    const clientTimeout = throwing(
+      new WireClientError('timeout', 'Wire operation timeout: secret-client-detail', 'unknown', {
+        cancellationOrigin: 'caller-deadline',
+      }),
+    );
+    const clientTimeoutResult = await proofFailure(clientTimeout.connect);
+    expect(clientTimeoutResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'PROOF_CLIENT_TIMEOUT',
+    });
+    expect(JSON.stringify(clientTimeoutResult)).not.toContain('secret-client-detail');
+    expect(clientTimeout.asked.calls).toBe(1);
+
+    const osRefused = Object.assign(new Error('connect ECONNREFUSED /private/agent.sock'), {
+      code: 'ECONNREFUSED',
+    });
+    const rawTransport = throwing(osRefused);
+    const rawTransportResult = await proofFailure(rawTransport.connect);
+    expect(rawTransportResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'ECONNREFUSED',
+    });
+    expect(JSON.stringify(rawTransportResult)).not.toContain('/private/agent.sock');
+
+    const wrappedTransport = throwing(
+      new WireClientError('unavailable', 'Local Wire agent is unavailable', 'not-sent', { cause: osRefused }),
+    );
+    const wrappedTransportResult = await proofFailure(wrappedTransport.connect);
+    expect(wrappedTransportResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: 'ECONNREFUSED',
+    });
+    expect(JSON.stringify(wrappedTransportResult)).not.toContain('/private/agent.sock');
+
+    // Negative control: a plain non-client error without an OS code keeps systemCode null and leaks nothing.
+    const plain = throwing(new Error('secret-plain-failure'));
+    const plainResult = await proofFailure(plain.connect);
+    expect(plainResult).toMatchObject({ code: 'proof-failed', phase: 'verification', systemCode: null });
+    expect(JSON.stringify(plainResult)).not.toContain('secret-plain-failure');
   });
 });

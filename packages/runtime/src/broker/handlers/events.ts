@@ -96,6 +96,14 @@ export function subscribe(
     return;
   }
   const topic = found.declaration;
+  const outer =
+    topic.producer === nodeId
+      ? null
+      : deps.registry.outerRefusal(nodeId, `read topics ${topic.producer} produces`);
+  if (outer !== null) {
+    refuse(policyRefusal(outer));
+    return;
+  }
   if (!deps.registry.mayPerform('subscribe', nodeId, topic.producer)) {
     refuse(policyRefusal(`subscribe capability does not allow ${nodeId} → ${topic.producer}`));
     return;
@@ -113,10 +121,11 @@ export function subscribe(
 export function unsubscribe(
   deps: EventPlaneDeps,
   nodeId: NodeId,
+  socketId: string,
   request: EventUnsubscribe,
   acknowledge: (ack: EventAck) => void,
 ): void {
-  acknowledge(EventAckSchema.parse(deps.eventsRouter.unsubscribe(nodeId, request)));
+  acknowledge(EventAckSchema.parse(deps.eventsRouter.unsubscribe(socketId, nodeId, request)));
 }
 
 export function publish(

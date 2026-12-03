@@ -12,7 +12,7 @@
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="MIT license" /></a>
   <img src="https://img.shields.io/badge/runtime-Bun%20%E2%89%A51.4.4-fbf0df?logo=bun&logoColor=000" alt="Bun >= 1.4.4" />
-  <img src="https://img.shields.io/badge/client-Node%20%E2%89%A522%20%7C%20Bun%20%E2%89%A51.4.4-339933" alt="Node >= 22 | Bun >= 1.4.4" />
+  <img src="https://img.shields.io/badge/client-Node%20%E2%89%A522.3.0%20%7C%20Bun%20%E2%89%A51.4.4-339933" alt="Node >= 22.3.0 | Bun >= 1.4.4" />
 </p>
 
 <p align="center">
@@ -64,17 +64,17 @@ curl -fsSL https://raw.githubusercontent.com/max-listov/stitchwire/main/contrib/
 
 > **Platform note:** StitchWire runtime supports **Linux** and **macOS** (Unix domain sockets `0600` + `systemd` / `launchd`). Windows runtime and browser transport are not supported.
 
-### Typed client SDK (Node ≥22 or Bun ≥1.4.4)
+### Typed client SDK (Node ≥22.3.0 or Bun ≥1.4.4)
 
-Install the SDK in your application with Bun or npm.
+Install the SDK together with its required peer dependencies (`stitchkit` and `zod`) in your application with Bun or npm (see [`packages/client/package.json`](packages/client/package.json) for the supported peer ranges).
 
 ```bash
-bun add @stitchwire/client
+bun add @stitchwire/client stitchkit zod
 # or
-npm install @stitchwire/client
+npm install @stitchwire/client stitchkit zod
 ```
 
-Importing the client does not start an agent: it talks to the one already running on the machine.
+`@stitchwire/client` declares `stitchkit` and `zod` as peer dependencies so your application keeps one copy of both. Importing the client does not start an agent: it talks to the one already running on the machine.
 
 ## Quickstart
 
@@ -99,7 +99,7 @@ const result = await wire.invokeService({
   service: 'example.catalog',
   revision: '1',
   operation: 'lookup',
-  payload: JSON.stringify({ key: 'alpha' }),
+  payload: JSON.stringify({ key: 'example' }),
   timeoutMs: 2_000,
 });
 ```
@@ -127,7 +127,7 @@ Runnable examples: [service](examples/service/README.md) · [stream](examples/st
 
 - **One contract, zero glue.** `serviceDescriptorFromContract()` derives operation IDs, exact static paths and stream framing directly from your StitchKit contract.
 - **Owner ingress & caller fetch.** Mount `createServiceIngress()` on a `0600` Unix socket on the owner machine and hand `createServiceFetch()` to your existing typed StitchKit client on the caller — preserving cancellation, byte ceilings and `serviceCaller()` identity end to end.
-- **Framework-optional.** The local door is plain HTTP-over-Unix, and `@stitchwire/client` works standalone without StitchKit for raw `invokeService`, fixed command profiles, bounded streams and volatile events.
+- **Framework-optional.** Direct HTTP-over-Unix access to the `0600` local door requires no SDK and no StitchKit — any HTTP client over Unix sockets works. `@stitchwire/client/contracts` is browser-safe and requires only `zod` (no StitchKit, no Node built-ins). The `@stitchwire/client` transport SDK declares `stitchkit` and `zod` as peer dependencies (`stitchkit/transport` powers its Unix door client), while still supporting raw `invokeService`, fixed command profiles, bounded streams and volatile events without writing StitchKit service contracts.
 - **Stitch family.** Pair [StitchKit](https://github.com/max-listov/stitchkit) contracts and StitchWire transport with [StitchMux](https://github.com/max-listov/stitchmux) for agent supervision and [StitchDevKit](https://github.com/max-listov/stitchdevkit) for typed project gates, task discipline and signed releases.
 
 ## Products and distribution
@@ -135,7 +135,7 @@ Runnable examples: [service](examples/service/README.md) · [stream](examples/st
 | Artifact | Source | Distribution |
 | --- | --- | --- |
 | Broker, agent & CLI runtime | `packages/runtime/src` | standalone GitHub Releases (`SHA256SUMS` + `contrib/install.sh`), and `stitchwire` on npm (`bun add -g stitchwire`); requires Bun ≥1.4.4 |
-| Typed local client SDK | `packages/client/src` | GitHub Releases, and `@stitchwire/client` on npm (ESM + TypeScript declarations; Node ≥22 / Bun ≥1.4.4) |
+| Typed local client SDK | `packages/client/src` | GitHub Releases, and `@stitchwire/client` on npm (ESM + TypeScript declarations; Node ≥22.3.0 / Bun ≥1.4.4; peer `stitchkit` and `zod`) |
 | Shared transport contracts | `packages/contracts/src` | Internal workspace package (`private: true`), bundled into runtime and client |
 
 Service templates live in `contrib/`:

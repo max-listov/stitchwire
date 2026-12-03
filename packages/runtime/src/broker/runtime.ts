@@ -1,7 +1,8 @@
+import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
+import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
 import type { Audit } from './audit.ts';
-import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import { startBrokerApplication } from './broker-application.ts';
 import type { BrokerHandle } from './contracts.ts';
 import type { StrandedNodes } from './handshake.ts';
@@ -47,7 +48,6 @@ export async function startBroker(
       configPath: options.configPath,
       reload: options.reload,
     });
-    bindConnections({ realtime, registry, audit, parts, transportObservation, presence });
     const health = healthService({
       config,
       registry,
@@ -56,10 +56,19 @@ export async function startBroker(
       transportObservation,
       projection,
       presence,
-      fleetStanding,
+    });
+    bindConnections({
+      realtime,
+      registry,
+      audit,
+      parts,
+      transportObservation,
+      presence,
+      presenceOf,
+      health: health.snapshot,
     });
     return {
-      serverOptions: { services: [health], socket, port: config.port, hostname: config.host },
+      serverOptions: { services: [health.service], socket, port: config.port, hostname: config.host },
       stopAdmission: parts.stopAdmission,
     };
   };
@@ -73,7 +82,7 @@ export async function startBroker(
    * answer the same thing, instead of three views that agree until they do not.
    */
   const presence = () => fleetHealth.presence(registry, stranded);
-  const fleetStanding = () => fleetHealth.fleetStanding(registry, stranded);
+  const presenceOf = (nodeId: NodeId) => fleetHealth.presenceOf(registry, stranded, nodeId);
 
   return startBrokerApplication(config, buildWire);
 }

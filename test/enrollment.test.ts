@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, lstatSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
@@ -17,7 +17,7 @@ import { applyBrokerTables, brokerTablesOf, sameTables } from '../packages/runti
 import { enrollmentEvents } from './enrollment-events.ts';
 import { materialOf, proofOf, refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
+import { enrollmentLimits, enrollmentStand } from './enrollment-stand.ts';
 
 test(
   'CLI plans without writes, admits once and reuses one node across independent owners',
@@ -64,12 +64,18 @@ test(
       expect((await stand.cli(stand.admission, 'apply')).result.status).toBe('admitted');
       expect(readFileSync(stand.brokerConfig)).toEqual(registered);
       const child = await stand.startWorker();
+      await stand.awaitProofRoute();
+      const reachedBefore = stand.reached.length;
       const applied = await stand.cli(request, 'apply');
       expect(applied.result.status).toBe('ready');
       // The history lists the steps that ran: for an existing agent nothing is installed or started.
       expect(applied.result.completed).toEqual(['credential', 'configuration', 'verification']);
       expect(proofOf(applied.result)).toEqual({ httpStatus: 200 });
-      expect(stand.reached).toContainEqual({ caller: 'worker', service: 'example.probe', operation: 'read' });
+      expect(stand.reached.slice(reachedBefore)).toContainEqual({
+        caller: 'worker',
+        service: 'example.probe',
+        operation: 'read',
+      });
       const config = readFileSync(stand.worker.config);
       const receiptPath = `${stand.worker.config}.enrollment/owners.json`;
       const receipt = readFileSync(receiptPath);
@@ -117,7 +123,7 @@ test(
           revision: '1',
           operation,
           payload: '{}',
-          timeoutMs: 1000,
+          timeoutMs: enrollmentLimits.timeoutMs,
         });
       expect((await invoke('owner.first')).outcome.status).toBe('response');
       const count = stand.reached.length;

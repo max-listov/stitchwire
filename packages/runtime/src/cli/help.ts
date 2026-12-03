@@ -8,7 +8,7 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire broker                     run the router (reads ${paths.brokerConfig})
   stitchwire agent                      hold this node's connection and serve inbound calls
   stitchwire call <node> -- <argv...>   run an allowed command on <node>
-  stitchwire stream <node> <profile> [--stdin] [-- <args...>]
+  stitchwire stream <node> <profile> [--cursor <opaque>] [--stdin] [-- <args...>]
                                         read a live bounded stream
   stitchwire events subscribe <topic>   print event deliveries as they arrive
                         [--resume <bootId>:<seq>]  ask the broker what was missed since that point
@@ -16,7 +16,8 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire nodes                      who is on the wire
   stitchwire status                     this node's link
   stitchwire doctor [--json] [--config <path>]  diagnose local node (0 ok, 1 warn, 2 fail, 3 unknown)
-  stitchwire doctor --broker <url> [--json]    inspect one broker; no scheduler or automatic repair
+  stitchwire doctor --broker <url> [--json]    inspect one broker from its own machine; no automatic repair
+  stitchwire doctor --lane <id> [--config <path>] [--json]  inspect a broker through this node's lane
   stitchwire config validate node [path]    validate a node config without starting it
   stitchwire config validate broker [path]  validate a broker config without starting it
   stitchwire config validate service <path> [--node <node.json>]  validate a service declaration; with --node also the
@@ -40,7 +41,7 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire prune-rollbacks [--keep N]  remove stale rollback roots, newest N kept
 
 Options
-  --timeout <ms>   deadline for one call (default: the node's configured one)
+  --timeout <ms>   deadline for one call or stream (default: the node's configured one)
   --stdin          read this process's stdin and send it as the command's stdin
   --json           machine-readable output
 `;

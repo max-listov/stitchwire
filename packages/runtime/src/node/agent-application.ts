@@ -106,6 +106,7 @@ export async function startAgent(
       const audit = context.use(publicationAuditResource);
       const service = implement(localContract, {
         peerObservation: (ctx) => node.observePeer(ctx.input),
+        brokerHealth: (ctx) => node.brokerHealth(ctx.input),
         call: async (ctx) => toLocalResult(await node.call(ctx.input, ctx.signal)),
         status: async () => {
           const publicationAudit = audit.status();

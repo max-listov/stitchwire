@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type FleetBundle, FleetSlicePayloadSchema } from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
+import { bundleChecks } from '../packages/runtime/src/cli/bundle-checks.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import {
   buildBundle,
@@ -28,7 +29,6 @@ import {
 } from '../packages/runtime/src/fleet/projection.ts';
 import { reconcile } from '../packages/runtime/src/fleet/reconcile.ts';
 import { generateSigningKey, openDocument, signDocument } from '../packages/runtime/src/fleet/signature.ts';
-import { bundleChecks } from '../packages/runtime/src/cli/bundle-checks.ts';
 import { status } from './doctor-fixture.ts';
 
 /**
@@ -46,7 +46,12 @@ const everyNode = new Set(['alpha', 'beta', 'gamma', 'edge']);
 
 const manifest = FleetManifestSchema.parse({
   version: 1,
-  members: { alpha: { copy: 'full' }, beta: { copy: 'full' }, gamma: { copy: 'own' }, edge: { copy: 'own' } },
+  members: {
+    alpha: { copy: 'full', zone: 'inner' },
+    beta: { copy: 'full', zone: 'inner' },
+    gamma: { copy: 'own', zone: 'inner' },
+    edge: { copy: 'own', zone: 'inner' },
+  },
   access: [
     { from: 'alpha', to: '*', peer: true },
     { from: 'alpha', to: 'beta', commands: ['probe', 'inventory'], stream: true },
@@ -73,7 +78,11 @@ const bundle = (serial = 7, body = manifest): FleetBundle =>
   });
 
 describe('the manifest names every node it grants anything to', () => {
-  const base = { version: 1, members: { alpha: { copy: 'full' }, beta: { copy: 'own' } }, access: [] };
+  const base = {
+    version: 1,
+    members: { alpha: { copy: 'full', zone: 'inner' }, beta: { copy: 'own', zone: 'inner' } },
+    access: [],
+  };
   const refusal = (value: unknown): string => {
     const parsed = FleetManifestSchema.safeParse(value);
     return parsed.success ? '' : parsed.error.issues.map((issue) => issue.message).join('\n');

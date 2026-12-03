@@ -6,13 +6,13 @@ import {
   type ServiceRoute,
   serviceFailure,
 } from '../../../contracts/src/service/contracts.ts';
-import type { ServiceGrant } from '../../../contracts/src/service/policy-schema.ts';
-import type { ServiceAudit, ServiceAuditFacts } from './audit-schema.ts';
-import { authorizeServiceRoute } from './policy.ts';
 import {
   CallerServiceCancellationSchema,
   type ServiceCancellationOrigin,
 } from '../../../contracts/src/service/diagnostics.ts';
+import type { ServiceGrant } from '../../../contracts/src/service/policy-schema.ts';
+import type { ServiceAudit, ServiceAuditFacts } from './audit-schema.ts';
+import { authorizeServiceRoute } from './policy.ts';
 
 interface Pending {
   caller: string;
@@ -46,6 +46,8 @@ export class ServiceRouter {
     /** Read on every call: nodes declare grants for their owners' services while the broker runs. */
     private readonly grants: () => readonly ServiceGrant[],
     private readonly io: ServiceSink,
+    /** Why this caller may call no service at all (an outer node), or null; read before any grant. */
+    private readonly callerRefusal: (node: string) => string | null,
   ) {}
   call(caller: string, node: string, input: ServiceRoute): void {
     const started = performance.now();
@@ -84,6 +86,16 @@ export class ServiceRouter {
     };
     if (input.from !== node || this.pending.has(input.id)) {
       reject('denied');
+      return;
+    }
+    const outer = this.callerRefusal(node);
+    if (outer !== null) {
+      this.io.audit({ ...input, from: node }, 'result', 'denied', facts(null, 'not-dispatched'));
+      this.io.result(caller, {
+        id: input.id,
+        from: input.to,
+        outcome: serviceFailure('denied', 'not-dispatched', null, 'policy', outer),
+      });
       return;
     }
     const call = authorizeServiceRoute(this.grants(), input);

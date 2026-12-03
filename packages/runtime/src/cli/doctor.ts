@@ -1,18 +1,22 @@
 import { existsSync, statSync } from 'node:fs';
 import { z } from 'zod';
-import { doorPath } from '../../../contracts/src/door/paths.ts';
 import { localContract } from '../../../contracts/src/door/local-contract.ts';
+import { doorPath } from '../../../contracts/src/door/paths.ts';
+import { laneUrlRefusal } from '../../../contracts/src/protocol/lane-url.ts';
 import { StatusResultSchema } from '../../../local-client/src/contracts.ts';
 import { loadBrokerConfig, loadNodeConfig } from '../config/io.ts';
-import type { NodeConfig } from '../config/node.ts';
 import { paths } from '../config/paths.ts';
-import { agentSocketPath } from './door.ts';
-import { out } from './io.ts';
 import { brokerChecks } from './doctor-broker.ts';
 import { nodeChecks } from './doctor-node.ts';
-import { DiagnosticReadError, readBrokerObservation, readDoctorObservation } from './doctor-read.ts';
-import { doctorReport, type DiagnosticCheck } from './doctor-report.ts';
-import { laneUrlRefusal } from '../../../contracts/src/protocol/lane-url.ts';
+import {
+  DiagnosticReadError,
+  readBrokerObservation,
+  readDoctorObservation,
+  readLaneObservation,
+} from './doctor-read.ts';
+import { type DiagnosticCheck, doctorReport } from './doctor-report.ts';
+import { agentSocketPath } from './door.ts';
+import { out } from './io.ts';
 
 function journalChecks(): DiagnosticCheck[] {
   if (!existsSync(paths.brokerConfig)) return [];
@@ -38,27 +42,38 @@ function journalChecks(): DiagnosticCheck[] {
 }
 
 /**
- * The configuration `--config` names. A file its schema refuses is named by the first issue's path
- * and message: never by its input, which may be a token or a URL with credentials.
+ * Formats a Zod-backed refusal from a configuration or socket path read using only the first
+ * issue's path and message: never the input value, which may be a token or a URL with credentials.
  */
-function selectedConfig(path: string): NodeConfig {
+function schemaInputError(subject: string, error: unknown): DiagnosticReadError | null {
+  const issue =
+    error instanceof Error && error.cause instanceof z.ZodError ? error.cause.issues[0] : undefined;
+  if (issue === undefined) return null;
+  return new DiagnosticReadError(
+    'diagnostic.input',
+    `${subject} is invalid at ${issue.path.join('.') || '(root)'}: ${issue.message}`,
+    { cause: error },
+  );
+}
+
+/** The door socket for this diagnostic run, from `--config` or the default configuration/override. */
+function diagnosticSocket(config: string | undefined): string {
   try {
-    return loadNodeConfig(path);
+    return config ? loadNodeConfig(config).agentSocket : agentSocketPath();
   } catch (error) {
-    const issue =
-      error instanceof Error && error.cause instanceof z.ZodError ? error.cause.issues[0] : undefined;
-    if (issue === undefined) throw error;
-    throw new DiagnosticReadError(
-      'diagnostic.input',
-      `Selected configuration is invalid at ${issue.path.join('.') || '(root)'}: ${issue.message}`,
-      { cause: error },
+    const schemaError = schemaInputError(
+      config ? 'Selected configuration' : 'Default configuration or agent socket',
+      error,
     );
+    if (schemaError !== null) throw schemaError;
+    throw error;
   }
 }
 
 export async function runDoctor(argv: string[]): Promise<number> {
   const checks: DiagnosticCheck[] = [];
   let broker: string | undefined;
+  let lane: string | undefined;
   let brokerVersion: string | undefined;
   let config: string | undefined;
   let json = false;
@@ -67,11 +82,16 @@ export async function runDoctor(argv: string[]): Promise<number> {
       const arg = argv[i];
       if (arg === '--json' && !json) json = true;
       else if (arg === '--broker' && broker === undefined) broker = z.string().min(1).parse(argv[++i]);
+      else if (arg === '--lane' && lane === undefined) lane = z.string().min(1).parse(argv[++i]);
       else if (arg === '--config' && config === undefined) config = z.string().min(1).parse(argv[++i]);
       else throw new Error('Invalid option');
     }
-    if (broker && config) throw new Error('Conflicting scope');
-    if (broker) {
+    if (broker && (config || lane)) throw new Error('Conflicting scope');
+    if (lane) {
+      const health = await readLaneObservation(diagnosticSocket(config), lane);
+      brokerVersion = health.brokerVersion;
+      checks.push(...brokerChecks(health));
+    } else if (broker) {
       const refusal = laneUrlRefusal(broker);
       if (refusal !== null)
         throw new DiagnosticReadError('diagnostic.input', `Refused broker endpoint: ${refusal}`);
@@ -79,7 +99,7 @@ export async function runDoctor(argv: string[]): Promise<number> {
       brokerVersion = health.brokerVersion;
       checks.push(...brokerChecks(health));
     } else {
-      const socket = config ? selectedConfig(config).agentSocket : agentSocketPath();
+      const socket = diagnosticSocket(config);
       try {
         checks.push(
           ...nodeChecks(
@@ -106,7 +126,7 @@ export async function runDoctor(argv: string[]): Promise<number> {
     });
   }
   const report = doctorReport(
-    broker ? 'broker' : 'node',
+    broker || lane ? 'broker' : 'node',
     checks,
     brokerVersion === undefined ? undefined : { brokerVersion },
   );

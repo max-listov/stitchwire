@@ -18,9 +18,9 @@ import {
 } from '../../../contracts/src/service/declaration.ts';
 import { ServiceDescriptorSchema } from '../../../contracts/src/service/policy-schema.ts';
 import { declarationIdentity, dropInDirs, dropInOwner, readDeclarationSetSync } from '../config/drop-in.ts';
+import { configIdentity, socketIdentity } from '../config/identity.ts';
 import { loadNodeConfig } from '../config/io.ts';
 import { type NodeConfig, NodeConfigSchema } from '../config/node.ts';
-import { configIdentity, socketIdentity } from '../config/identity.ts';
 import { sameTables } from '../fleet/projection.ts';
 import { planServiceDeclarations } from '../node/service-declarations.ts';
 import { planTopicDeclarations } from '../node/topic-declarations.ts';
@@ -236,6 +236,13 @@ export function checkOwner(
   } catch (cause) {
     throw new EnrollmentError('declaration-invalid', { cause });
   }
+  // Checked outside declaration validation so a ledger budget refusal stays `state-invalid` and
+  // surfaces during `plan` before any mutation begins.
+  ledger.checkWrite(
+    request.owner.id,
+    detached ? ledger.bindings(request.owner.id) : request.owner.descriptors,
+    !detached,
+  );
   return projected;
 }
 

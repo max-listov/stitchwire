@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { FleetBundleSchema, FleetSlicePayloadSchema } from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
+import { supervise } from '../packages/runtime/src/cli/supervise.ts';
 import { parseBrokerConfigBytes, parseNodeConfigBytes, sha256 } from '../packages/runtime/src/config/io.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { fleetSigner } from './signed-fleet.ts';
-import { supervise } from '../packages/runtime/src/cli/supervise.ts';
 import { CALL_POLL_MS, freePort, until, waitConnected } from './support.ts';
 
 /**
@@ -30,7 +30,11 @@ const trust = key.trust;
 
 const manifest = FleetManifestSchema.parse({
   version: 1,
-  members: { holder: { copy: 'full' }, client: { copy: 'own' }, bystander: { copy: 'own' } },
+  members: {
+    holder: { copy: 'full', zone: 'inner' },
+    client: { copy: 'own', zone: 'inner' },
+    bystander: { copy: 'own', zone: 'inner' },
+  },
   access: [
     { from: 'holder', to: 'client', commands: ['echo'] },
     { from: 'bystander', to: 'holder', commands: ['echo'] },

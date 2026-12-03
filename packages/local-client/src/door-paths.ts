@@ -1,7 +1,7 @@
-import { doorPath } from '../../contracts/src/door/paths.ts';
 import { localContract } from '../../contracts/src/door/local-contract.ts';
-import { serviceContract } from '../../contracts/src/service/service-contract.ts';
+import { doorPath } from '../../contracts/src/door/paths.ts';
 import { eventDoorContract, streamDoorContract } from '../../contracts/src/door/streams.ts';
+import { serviceContract } from '../../contracts/src/service/service-contract.ts';
 
 /**
  * Every path this SDK can call, composed from the contracts that define them.
@@ -13,6 +13,7 @@ export const DOOR = {
   call: doorPath(localContract, 'call'),
   status: doorPath(localContract, 'status'),
   peerObservation: doorPath(localContract, 'peerObservation'),
+  brokerHealth: doorPath(localContract, 'brokerHealth'),
   stream: doorPath(streamDoorContract, 'stream'),
   publish: doorPath(eventDoorContract, 'publish'),
   subscribe: doorPath(eventDoorContract, 'subscribe'),

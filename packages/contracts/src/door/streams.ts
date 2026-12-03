@@ -2,18 +2,18 @@ import { defineContract, type EndpointStreamDescriptor } from 'stitchkit';
 import { z } from 'zod';
 import { DOOR_MAX_FRAME_BYTES } from '../protocol/bounds.ts';
 import {
-  LOCAL_STREAM_ENVELOPE_BYTES,
   LOCAL_PUBLISH_ENVELOPE_BYTES,
+  LOCAL_STREAM_ENVELOPE_BYTES,
   LOCAL_SUBSCRIBE_ENVELOPE_BYTES,
 } from './request-bounds.ts';
 import { LocalEventPublishSchema, LocalEventSubscribeSchema, LocalStreamRequestSchema } from './requests.ts';
-import { EventAckSchema } from '../protocol/event.ts';
 import {
   LocalEventDeliverySchema,
   LocalEventErrorSchema,
-  LocalStreamEventSchema,
+  LocalEventPublishResultSchema,
   LocalStreamEndSchema,
   LocalStreamErrorSchema,
+  LocalStreamEventSchema,
 } from './results.ts';
 
 /** Wire owns its frames; Kit owns framing, bounded parsing and terminal lifetime. */
@@ -58,7 +58,7 @@ export const eventDoorContract = defineContract(
       path: '/publish',
       desc: 'Publish one bounded event on a declared topic',
       input: LocalEventPublishSchema,
-      output: EventAckSchema,
+      output: LocalEventPublishResultSchema,
       maxJsonBodyBytes: LOCAL_PUBLISH_ENVELOPE_BYTES,
     },
     subscribe: {

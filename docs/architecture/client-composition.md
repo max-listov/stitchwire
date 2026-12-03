@@ -4,7 +4,7 @@ description: Fetch and invocation recipes preserve correlation, cancellation and
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 16:10 +08:00
+updated: 2026-12-03 12:59 +08:00
 ---
 
 ## Ownership
@@ -38,6 +38,9 @@ data/error/end validation, explicit completion and truncated-EOF semantics.
 It rejects arbitrary origins, paths, query strings and oversized bodies before dispatch.
 Wire refusals throw `WireServiceError` with the original refusal, retry hint, transport cause,
 diagnostic and delivery certainty; actual owner HTTP status/payload becomes a Response.
+An oversized streamed owner response (exceeding `responseBytes` on the first chunk or after earlier
+fragments) throws `WireServiceError` with `code: 'invalid-response'`, `delivery: 'unknown'` and
+`refusal: 'none'`, preserving that the owner already executed the operation.
 An owner client wrapping errors must preserve `cause`. Never turn an exception into HTTP200.
 
 ## Invocation-shaped client

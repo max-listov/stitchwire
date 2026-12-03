@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
+import { EventDeclareAckSchema, EventDeclareSchema } from '../packages/contracts/src/protocol/topic.ts';
 import {
   ServiceDeclareAckSchema,
   ServiceDeclareSchema,
 } from '../packages/contracts/src/service/declaration.ts';
-import { ServiceGrantRegistry } from '../packages/runtime/src/service/grant-registry.ts';
 import { TopicRegistry } from '../packages/runtime/src/broker/topic-registry.ts';
-import { EventDeclareAckSchema, EventDeclareSchema } from '../packages/contracts/src/protocol/topic.ts';
+import { ServiceGrantRegistry } from '../packages/runtime/src/service/grant-registry.ts';
 
 test('every declaration refusal fits its output contract, including aggregate grants and many outside readers', () => {
   const grants = Array.from({ length: 1025 }, (_, index) => ({
@@ -16,16 +16,22 @@ test('every declaration refusal fits its output contract, including aggregate gr
   }));
   const request = ServiceDeclareSchema.parse({ target: 'worker', grants });
   const namespaces = Array.from({ length: 16 }, (_, index) => `${`n${index}`.padEnd(126, 'x')}.`);
-  const refused = new ServiceGrantRegistry({
-    serviceGrants: [],
-    serviceNamespaces: { worker: namespaces },
-  }).declare('worker', request);
+  const refused = new ServiceGrantRegistry(
+    {
+      serviceGrants: [],
+      serviceNamespaces: { worker: namespaces },
+    },
+    () => false,
+  ).declare('worker', request);
   expect(ServiceDeclareAckSchema.parse(refused).refused).toHaveLength(1025);
   expect(refused.refused.every((entry) => entry.detail.length <= 512)).toBe(true);
-  const accepted = new ServiceGrantRegistry({
-    serviceGrants: [],
-    serviceNamespaces: { worker: ['owner.'] },
-  }).declare('worker', request);
+  const accepted = new ServiceGrantRegistry(
+    {
+      serviceGrants: [],
+      serviceNamespaces: { worker: ['owner.'] },
+    },
+    () => false,
+  ).declare('worker', request);
   expect(ServiceDeclareAckSchema.parse(accepted)).toEqual({ accepted: 1025, refused: [] });
   const prefix = `${'n'.repeat(120)}.`,
     topic = `${prefix}a`;

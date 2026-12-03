@@ -1,15 +1,15 @@
 import { createBoundedAdmission } from 'stitchkit/application';
 import type { LocalEventSubscribe } from '../../../contracts/src/door/requests.ts';
 import { capacityRefusal, type Refused } from '../../../contracts/src/protocol/failure.ts';
+import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { NodeConfig } from '../config/node.ts';
 import type { LaneAgent } from './agent-contract.ts';
 import type { EventDelivery } from './event-consumer.ts';
 import { eventTopicRefusal, topicAllowance } from './event-policy.ts';
 import { type LaneRetryPolicy, ResilientLaneEventIterator } from './lane-event-iterator.ts';
-import type { LocalEventBus } from './local-events.ts';
+import { type LocalEventBus, LocalEventDeliveryTracker } from './local-events.ts';
 import { MultiHomeEventConsumer } from './multi-home-events.ts';
-import { SharedEventSource, type SharedEventReader } from './shared-event-source.ts';
-import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import { type SharedEventReader, SharedEventSource } from './shared-event-source.ts';
 
 async function* refusedSubscription(topic: string, refused: Refused): AsyncIterableIterator<EventDelivery> {
   yield { subscriptionId: null, topic, from: 'broker', ...refused };
@@ -53,10 +53,17 @@ export class EventSubscriptions {
     // Historical resumes need their own broker answer, even when cursors happen to match.
     let source = request.resume === null ? this.live.get(request.topic) : undefined;
     if (source === undefined) {
-      const created: SharedEventSource = new SharedEventSource(
+      let created: SharedEventSource | undefined;
+      const tracker = new LocalEventDeliveryTracker(() => {
+        if (created === undefined) {
+          throw new Error('local event delivery tracker read before shared source initialization');
+        }
+        return created.readerCount;
+      });
+      created = new SharedEventSource(
         request.topic,
         maxBuffered,
-        () => this.createSource({ ...request, lifecycle: true }, maxBuffered),
+        () => this.createSource({ ...request, lifecycle: true }, maxBuffered, tracker),
         (closed) => {
           if (this.live.get(request.topic) === created) this.live.delete(request.topic);
           this.retiring.add(closed);
@@ -65,6 +72,7 @@ export class EventSubscriptions {
             () => this.retiring.delete(closed),
           );
         },
+        tracker,
       );
       source = created;
       if (request.resume === null) this.live.set(request.topic, created);
@@ -77,13 +85,22 @@ export class EventSubscriptions {
     return consumer;
   }
 
-  private createSource(request: LocalEventSubscribe, maxBuffered: number): MultiHomeEventConsumer {
+  private createSource(
+    request: LocalEventSubscribe,
+    maxBuffered: number,
+    tracker: LocalEventDeliveryTracker,
+  ): MultiHomeEventConsumer {
     const id = crypto.randomUUID();
     return new MultiHomeEventConsumer(
       id,
       request.topic,
       [
-        { id: 'local', iterator: this.localBus.open(request.topic, id, maxBuffered), passive: true },
+        {
+          id: 'local',
+          iterator: this.localBus.open(request.topic, id, maxBuffered, tracker),
+          passive: true,
+          onFrameDiscarded: (frame) => tracker.discard(frame),
+        },
         ...this.lanes.map((lane) => ({
           id: lane.endpoint.id,
           iterator: new ResilientLaneEventIterator(lane.agent, request, this.retry),
@@ -92,6 +109,7 @@ export class EventSubscriptions {
       maxBuffered,
       () => {},
       true,
+      request.resume,
     );
   }
 

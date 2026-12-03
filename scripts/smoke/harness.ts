@@ -8,6 +8,7 @@ import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { until } from '../../test/support.ts';
+import { type ArtifactVersionProbeOptions, probeArtifactVersion } from '../artifact-version.ts';
 import { installRuntimeAssets } from '../runtime-assets.ts';
 
 /**
@@ -41,7 +42,6 @@ export const EitherDoorResultSchema = z.looseObject({
   refusal: z.string().optional(),
   retryAfterMs: z.number().nullable().optional(),
 });
-const VersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 
 export interface BinaryPair {
   candidate: string;
@@ -53,14 +53,8 @@ export interface Running {
   process: ReturnType<typeof Bun.spawn>;
 }
 
-export async function version(binary: string): Promise<string> {
-  // Named `child`, not `process`: a local binding called `process` shadows the global one, and a
-  // reader — or a grep for `process.kill` — cannot tell which of the two a line means.
-  const child = Bun.spawn([binary, '--version'], { stdout: 'pipe', stderr: 'ignore' });
-  const text = await new Response(child.stdout).text();
-  const code = await child.exited;
-  if (code !== 0) throw new Error('artifact version probe failed');
-  return VersionSchema.parse(text.trim());
+export async function version(binary: string, options?: ArtifactVersionProbeOptions): Promise<string> {
+  return await probeArtifactVersion(binary, options);
 }
 
 export function token(): string {
@@ -150,10 +144,4 @@ async function laneUp(socket: string): Promise<boolean> {
 
 export async function waitAgent(socket: string): Promise<void> {
   if (!(await until(() => laneUp(socket), undefined, 40))) throw new Error('ephemeral agent did not connect');
-}
-
-/** Poll a node's own door for a while and report whether the lane ever came up. Reading the door
- *  rather than the broker is deliberate: it is the answer an operator gets on the machine itself. */
-export function connectedWithin(socket: string, ms: number): Promise<boolean> {
-  return until(() => laneUp(socket), ms, 100);
 }

@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { type JsonFileReading, readJsonOnce, writeFileAtomicSync } from 'stitchkit/files';
+import { type JsonFileReading, readJsonOnce } from 'stitchkit/files';
 import { configIdentity } from '../config/identity.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
+import { writePrivateText } from '../config/private-file.ts';
 import { withConfigLock } from '../config/transaction.ts';
 import { isRecord, type Json } from '../json.ts';
 
@@ -14,11 +15,10 @@ import { isRecord, type Json } from '../json.ts';
  * the path that exists to repair machines.
  */
 
-/** The framework's replace — exclusive staging name, mode before visibility, fsync, rename, and no
- *  staging file left behind on failure — plus the directory a first write needs. */
+/** Atomic owner-preserving `0600` replace plus the directory a first write needs. */
 export function writeFileAtomic(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomicSync(path, text, { mode: 0o600 });
+  writePrivateText(path, text);
 }
 
 /** How an edition lands in one configuration file: its tables, and what makes two of them equal. */

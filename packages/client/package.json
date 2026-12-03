@@ -1,6 +1,6 @@
 {
   "name": "@stitchwire/client",
-  "version": "0.32.1",
+  "version": "0.33.0",
   "description": "Bounded typed client for the StitchWire local Unix door; no daemon or broker credentials.",
   "private": true,
   "type": "module",

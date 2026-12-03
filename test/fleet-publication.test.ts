@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { fleetSigner } from './signed-fleet.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { relay } from './relay.ts';
+import { fleetSigner } from './signed-fleet.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 /**
@@ -39,7 +39,7 @@ test('a broker that refuses a publication is not handed it again', async () => {
       key.edition(
         {
           version: 1,
-          members: { holder: { copy: 'full' } },
+          members: { holder: { copy: 'full', zone: 'inner' } },
           access: [],
         },
         3,
@@ -124,7 +124,7 @@ test('a publication whose answer comes late is asked about again, and the answer
         key.edition(
           {
             version: 1,
-            members: { holder: { copy: 'full' } },
+            members: { holder: { copy: 'full', zone: 'inner' } },
             access: [],
           },
           4,

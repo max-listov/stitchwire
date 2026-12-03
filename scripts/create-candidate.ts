@@ -15,14 +15,13 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { z } from 'zod';
 import clientManifest from '../packages/client/package.json' with { type: 'json' };
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { readSigningKey } from '../packages/runtime/src/fleet/signature.ts';
-import { SIGNATURE_FILE, signChecksums } from './release-signature.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
+import { ArtifactVersionSchema, probeArtifactVersion } from './artifact-version.ts';
 import {
   CANDIDATE_LAYOUT,
   CANDIDATE_NOTICES,
@@ -35,18 +34,8 @@ import {
   rollbackManifest,
   verifyCandidate,
 } from './candidate-manifest.ts';
+import { SIGNATURE_FILE, signChecksums } from './release-signature.ts';
 import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from './runtime-assets.ts';
-
-const VersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
-
-async function artifactVersion(path: string): Promise<string> {
-  // `child`, never `process`: a local binding of that name hides the global one from every reader
-  // and from every search for it.
-  const child = Bun.spawn([path, '--version'], { stdout: 'pipe', stderr: 'ignore' });
-  const output = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0) throw new Error(`version probe failed for ${basename(path)}`);
-  return VersionSchema.parse(output.trim());
-}
 
 const fileSha256 = async (path: string): Promise<string> => sha256(await Bun.file(path).bytes());
 
@@ -110,8 +99,8 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
   if (existsSync(inputs.target))
     throw new Error(`candidate already exists at ${inputs.target}; immutable output is never overwritten`);
 
-  const candidateVersion = await artifactVersion(inputs.candidate);
-  const rollbackVersion = await artifactVersion(inputs.baseline);
+  const candidateVersion = await probeArtifactVersion(inputs.candidate);
+  const rollbackVersion = await probeArtifactVersion(inputs.baseline);
   if (candidateVersion !== inputs.expectedVersion)
     throw new Error('candidate binary version does not match source version');
 
@@ -235,7 +224,7 @@ if (import.meta.main) {
       'usage: bun scripts/create-candidate.ts --baseline <approved-prior-artifact> --signing-key <private-key-file> [--macos-app-dir <dir>] [--out <dir>]',
     );
   const root = resolve(import.meta.dir, '..');
-  const clientName = `stitchwire-client-${VersionSchema.parse(clientManifest.version)}.tgz`;
+  const clientName = `stitchwire-client-${ArtifactVersionSchema.parse(clientManifest.version)}.tgz`;
   const result = await createCandidate({
     candidate: join(root, 'dist', 'stitchwire'),
     runtimePackage: join(root, 'dist', 'runtime-package', `stitchwire-${RELEASE_VERSION}.tgz`),

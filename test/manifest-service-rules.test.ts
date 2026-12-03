@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
-import { brokerTables, nodeTables } from '../packages/runtime/src/fleet/projection.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
+import { brokerTables, nodeTables } from '../packages/runtime/src/fleet/projection.ts';
 
 test('wildcard service rules refuse at manifest ingress; concrete services and partial-roster peers/topics project', () => {
-  const members = { alpha: { copy: 'own' }, beta: { copy: 'own' }, gamma: { copy: 'own' } };
+  const members = {
+    alpha: { copy: 'own', zone: 'inner' },
+    beta: { copy: 'own', zone: 'inner' },
+    gamma: { copy: 'own', zone: 'inner' },
+  };
   expect(
     FleetManifestSchema.safeParse({
       version: 1,

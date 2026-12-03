@@ -1,7 +1,12 @@
 import { z } from 'zod';
-import { type BrokerHealth, BrokerHealthSchema, brokerHealthUrl } from './contracts.ts';
-import { WireClientError } from './errors.ts';
+import {
+  type BrokerHealth,
+  BrokerHealthSchema,
+  BrokerHealthWithheldReaderSchema,
+  brokerHealthUrl,
+} from './contracts.ts';
 import { errnoOf } from './errno.ts';
+import { WireClientError } from './errors.ts';
 import { readJson } from './http.ts';
 
 export const DEFAULT_BROKER_HEALTH_TIMEOUT_MS = 8_000;
@@ -56,14 +61,98 @@ function isUnavailableNetworkError(error: unknown): boolean {
   return false;
 }
 
+/** Whether a `/health` payload is the withheld answer a broker gives a reader off its machine. */
+const isWithheld = (payload: unknown): boolean =>
+  typeof payload === 'object' && payload !== null && Reflect.get(payload, 'withheld') === true;
+
+function validated<T extends z.ZodType>(schema: T, payload: unknown): z.output<T> {
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new WireClientError(
+      'invalid-response',
+      'Broker health payload failed schema validation',
+      'unknown',
+      {
+        cause: parsed.error,
+      },
+    );
+  }
+  return parsed.data;
+}
+
 /**
- * Fetch and validate a broker's `/health` JSON snapshot with bounded timeout and response size.
+ * Fetch and validate a broker's whole `/health` snapshot with bounded timeout and response size.
  * Accepts `ws://`, `wss://`, `http://` or `https://` lane URLs; refuses redirects and malformed payloads.
+ *
+ * A broker gives the whole snapshot only to a reader on its own machine. Anyone else is answered
+ * with the withheld view, which this reader refuses as `permission`: read the snapshot through the
+ * local agent instead (`WireClient.brokerHealth`), or ask only what the withheld view carries
+ * (`readBrokerLiveness`).
  */
-export async function readBrokerHealth(
+export function readBrokerHealth(
   laneUrl: string,
   options: ReadBrokerHealthOptions = {},
 ): Promise<BrokerHealth> {
+  return readBrokerAnswer(laneUrl, options, (payload) => {
+    if (isWithheld(payload)) {
+      validated(BrokerHealthWithheldReaderSchema, payload);
+      throw new WireClientError(
+        'permission',
+        'The broker gives its whole health only on its own machine; read it through the local agent',
+        'unknown',
+      );
+    }
+    return validated(BrokerHealthSchema, payload);
+  });
+}
+
+/** What every reader of `/health` is told, wherever it reads from. */
+export interface BrokerLiveness {
+  ok: boolean;
+  /** `true` when the broker withheld its snapshot from this reader. */
+  withheld: boolean;
+  /** `null` from a broker of an earlier release that does not state it. */
+  brokerVersion: string | null;
+  fleet: { latest: string };
+  /** Absent from a broker of an earlier release that writes no bundle block. */
+  bundle?: { serial: number | null };
+}
+
+/**
+ * A broker's liveness, release and fleet edition from `/health`, read from anywhere: from the
+ * withheld view a reader off the broker's machine gets, or from the whole snapshot.
+ */
+export function readBrokerLiveness(
+  laneUrl: string,
+  options: ReadBrokerHealthOptions = {},
+): Promise<BrokerLiveness> {
+  return readBrokerAnswer(laneUrl, options, (payload): BrokerLiveness => {
+    if (isWithheld(payload)) {
+      const view = validated(BrokerHealthWithheldReaderSchema, payload);
+      return {
+        ok: view.ok,
+        withheld: true,
+        brokerVersion: view.brokerVersion,
+        fleet: view.fleet,
+        bundle: view.bundle,
+      };
+    }
+    const health = validated(BrokerHealthSchema, payload);
+    return {
+      ok: health.ok,
+      withheld: false,
+      brokerVersion: health.brokerVersion ?? null,
+      fleet: { latest: health.fleet.latest },
+      ...(health.bundle === undefined ? {} : { bundle: { serial: health.bundle.serial } }),
+    };
+  });
+}
+
+async function readBrokerAnswer<T>(
+  laneUrl: string,
+  options: ReadBrokerHealthOptions,
+  read: (payload: unknown) => T,
+): Promise<T> {
   const parsedOptions = ReadBrokerHealthOptionsSchema.safeParse({
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     ...(options.maxResponseBytes === undefined ? {} : { maxResponseBytes: options.maxResponseBytes }),
@@ -117,16 +206,7 @@ export async function readBrokerHealth(
               cause: timeoutSignal.reason,
             }),
     });
-    const validated = BrokerHealthSchema.safeParse(payload);
-    if (!validated.success) {
-      throw new WireClientError(
-        'invalid-response',
-        'Broker health payload failed schema validation',
-        'unknown',
-        { cause: validated.error },
-      );
-    }
-    return validated.data;
+    return read(payload);
   } catch (error) {
     if (error instanceof WireClientError) throw error;
     if (options.signal?.aborted) {

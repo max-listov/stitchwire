@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { EventError, EventFrame, EventGap } from '../packages/contracts/src/protocol/event.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
@@ -26,28 +27,116 @@ const pendingFrames = new WeakMap<
   Promise<IteratorResult<EventDelivery>>
 >();
 
+export type NextFrameOutcome =
+  | { readonly kind: 'event'; readonly frame: EventFrame }
+  | { readonly kind: 'gap'; readonly frame: EventGap }
+  | { readonly kind: 'error'; readonly frame: EventError }
+  | { readonly kind: 'eof' }
+  | { readonly kind: 'timeout' };
+
+export interface ExpectedDeliveredEvent {
+  readonly topic: string;
+  readonly bootId?: string;
+  readonly seq: number;
+  readonly data: string;
+}
+
+/** A cancellable deadline timer so early frame arrivals leave no dangling timers behind. */
+function deadlineTimer(delayMs: number): { promise: Promise<'timeout'>; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), delayMs);
+  });
+  return {
+    promise,
+    cancel: () => {
+      if (timer !== undefined) clearTimeout(timer);
+    },
+  };
+}
+
 /**
- * The next event, gap or terminal error of a subscription, or `'timeout'` when none arrives within
- * `budgetMs`. A timed observation keeps its pending read: a timeout is not iterator cancellation.
+ * The next wire delivery (`event`, `gap`, or terminal `error`), end-of-feed (`eof`), or `timeout`
+ * when none arrives within the monotonic `budgetMs` ceiling. A timed observation keeps its pending
+ * read in `pendingFrames`: a timeout is not iterator cancellation, and the next call resumes the
+ * same read without dropping frames.
  */
 export async function nextFrame(
   subscription: AsyncIterableIterator<EventDelivery>,
   budgetMs: number,
-): Promise<EventDelivery | 'timeout'> {
-  const deadline = Date.now() + budgetMs;
-  while (Date.now() < deadline) {
+): Promise<NextFrameOutcome> {
+  const deadline = performance.now() + Math.max(0, budgetMs);
+  for (;;) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return { kind: 'timeout' };
     const pending = pendingFrames.get(subscription) ?? subscription.next();
     pendingFrames.set(subscription, pending);
-    const next = await Promise.race([
-      pending,
-      Bun.sleep(Math.max(1, deadline - Date.now())).then((): 'timeout' => 'timeout'),
-    ]);
-    if (next === 'timeout') return 'timeout';
+    const timer = deadlineTimer(Math.max(1, remaining));
+    let next: IteratorResult<EventDelivery> | 'timeout';
+    try {
+      next = await Promise.race([pending, timer.promise]);
+    } catch (error) {
+      pendingFrames.delete(subscription);
+      throw error;
+    } finally {
+      timer.cancel();
+    }
+    if (next === 'timeout') return { kind: 'timeout' };
     pendingFrames.delete(subscription);
-    if (next.done) return 'timeout';
-    if ('seq' in next.value || 'failure' in next.value || 'reason' in next.value) return next.value;
+    if (next.done) return { kind: 'eof' };
+    if ('subscriptionState' in next.value) {
+      // Skip lifecycle readiness edges (`opening`/`ready`): callers of `nextFrame` observe wire
+      // deliveries (`event`, `gap`, terminal `error`) and end-of-feed rather than lane state edges.
+      continue;
+    }
+    if ('seq' in next.value) return { kind: 'event', frame: next.value };
+    if ('reason' in next.value) return { kind: 'gap', frame: next.value };
+    if ('failure' in next.value) return { kind: 'error', frame: next.value };
+    const unexpected: never = next.value;
+    throw new Error(`unexpected event delivery: ${JSON.stringify(unexpected)}`);
   }
-  return 'timeout';
+}
+
+/**
+ * Verifies that `nextFrame` delivered the exact expected event frame (decoding its base64 UTF-8
+ * payload) and fails loudly on any non-event outcome (`error`, `gap`, `eof`, `timeout`) or field
+ * mismatch.
+ */
+export function assertDeliveredEvent(
+  outcome: NextFrameOutcome,
+  expected: ExpectedDeliveredEvent,
+): EventFrame {
+  if (outcome.kind !== 'event') {
+    const detail =
+      outcome.kind === 'error'
+        ? ` (topic=${outcome.frame.topic}, failure=${outcome.frame.failure}, refusal=${outcome.frame.refusal}, detail=${outcome.frame.detail})`
+        : outcome.kind === 'gap'
+          ? ` (topic=${outcome.frame.topic}, reason=${outcome.frame.reason}, seq=${outcome.frame.fromSeq}..${outcome.frame.toSeq})`
+          : '';
+    throw new Error(
+      `expected delivered event for topic '${expected.topic}' seq=${expected.seq}, got '${outcome.kind}'${detail}`,
+    );
+  }
+  const { frame } = outcome;
+  if (frame.topic !== expected.topic) {
+    throw new Error(`expected event topic '${expected.topic}', got '${frame.topic}'`);
+  }
+  if (expected.bootId !== undefined && frame.bootId !== expected.bootId) {
+    throw new Error(`expected event bootId '${expected.bootId}', got '${frame.bootId}'`);
+  }
+  if (frame.seq !== expected.seq) {
+    throw new Error(`expected event seq ${expected.seq} on '${expected.topic}', got ${frame.seq}`);
+  }
+  if (frame.encoding !== 'base64') {
+    throw new Error(`expected base64 event encoding on '${expected.topic}', got '${String(frame.encoding)}'`);
+  }
+  const decoded = Buffer.from(frame.data, 'base64').toString('utf8');
+  if (decoded !== expected.data) {
+    throw new Error(
+      `expected event payload '${expected.data}' on '${expected.topic}' seq=${expected.seq}, got '${decoded}'`,
+    );
+  }
+  return frame;
 }
 
 export interface EventStand {

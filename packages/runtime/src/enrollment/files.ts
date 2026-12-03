@@ -1,11 +1,11 @@
 import {
-  readJsonFileSync,
   RegularFileError,
+  readJsonFileSync,
   readRegularFileSync,
   writeFileAtomicSync,
 } from 'stitchkit/files';
 import type { z } from 'zod';
-import { errnoOf } from '../../../local-client/src/errno.ts';
+import { writePrivateText } from '../config/private-file.ts';
 import { EnrollmentError } from './failure.ts';
 
 /** The ceiling of one enrollment request or of a record enrollment itself writes, from a file or stdin. */
@@ -27,18 +27,27 @@ export function readValue<T>(path: string, schema: z.ZodType<T>, maxBytes: numbe
 }
 
 export function writePrivate(path: string, value: unknown): void {
-  writeFileAtomicSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  writePrivateText(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /**
- * Create a file that must not replace another. Finding exactly these bytes already there is the
- * same outcome, which is what lets an interrupted installation resume; any other file is refused.
+ * Read a file enrollment installed or reuses: a regular file (never through a symlink) whose exact
+ * permission and special bits match `mode`, within `maxBytes`.
  */
-export function writeOnce(path: string, bytes: Uint8Array, mode: number, maxBytes: number): void {
-  try {
-    writeFileAtomicSync(path, bytes, { mode, replace: false });
-  } catch (cause) {
-    const exists = errnoOf(cause) === 'EEXIST';
-    if (!exists || !Buffer.from(bytes).equals(readRegularFileSync(path, { limit: maxBytes }))) throw cause;
-  }
+export function readOwnedRegularFileSync(path: string, mode: number, maxBytes: number): Uint8Array {
+  const expectedMode = mode & 0o7777;
+  return readRegularFileSync(path, {
+    limit: maxBytes,
+    noFollow: true,
+    accept: (info) => (info.mode & 0o7777) === expectedMode,
+  });
+}
+
+/**
+ * Create a file that must not replace another. Finding an existing regular file (never a symlink)
+ * with identical bytes and exact permission bits (`mode`) already there is the same outcome, which
+ * is what lets an interrupted installation resume; any other mode, file type or content is refused.
+ */
+export function writeOnce(path: string, bytes: Uint8Array, mode: number): void {
+  writeFileAtomicSync(path, bytes, { mode, replace: false, idempotent: true });
 }

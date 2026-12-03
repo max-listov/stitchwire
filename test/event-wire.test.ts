@@ -1,9 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { EventDeliveryAck } from '../packages/contracts/src/protocol/event.ts';
-import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
-import { type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
+import { assertDeliveredEvent, type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
 import { RAW_REQUEST_TIMEOUT_MS, type RawLane, rawLane } from './raw-lane.ts';
-import { acknowledgeEach, brokerHealth, until, waitConnected } from './support.ts';
+import { acknowledgeEach, brokerHealth, HANG_CEILING_MS, until, waitConnected } from './support.ts';
 
 /**
  * The event plane as its two ends meet it: a producer agent publishing and declaring, a broker
@@ -17,46 +16,64 @@ describe('a producer that stops declaring a topic', () => {
   });
 
   test('frees its subscribers’ slots, and they resume when it declares the topic again', async () => {
-    stand = await startEventStand(['reader']);
-    const reader = stand.reader('reader');
-    expect(await stand.declared('')).toBe(true);
+    const activeStand = await startEventStand(['reader']);
+    stand = activeStand;
+    const { port } = activeStand;
+    const reader = activeStand.reader('reader');
+    expect(await activeStand.declared('')).toBe(true);
     await waitConnected(reader);
     const feed = reader.subscribeEvents({ topic: TOPIC, resume: null });
+    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 1)).toBe(true);
+
     const boot = crypto.randomUUID();
-    let seq = 0;
-    let heard: EventDelivery | 'timeout' = 'timeout';
-    for (let attempt = 0; heard === 'timeout' && attempt < 15; attempt += 1) {
-      await stand.publish(boot, seq++);
-      heard = await nextFrame(feed, 1_000);
-    }
-    expect(heard).toMatchObject({ topic: TOPIC });
-    const { port } = stand;
+    const initialSeq = 0;
+    expect((await activeStand.publish(boot, initialSeq)).ok).toBe(true);
+    assertDeliveredEvent(await nextFrame(feed, HANG_CEILING_MS), {
+      topic: TOPIC,
+      bootId: boot,
+      seq: initialSeq,
+      data: `event-${initialSeq}`,
+    });
     expect((await brokerHealth(port)).events.subscriptions).toBe(1);
 
-    const before = await stand.declaredAt();
-    stand.withdraw();
-    expect(await stand.declared(before)).toBe(true);
+    const before = await activeStand.declaredAt();
+    activeStand.withdraw();
+    expect(await activeStand.declared(before)).toBe(true);
 
     // The reader is told the producer is gone and asks again; asking about a topic nobody declares
     // is refused, so the broker holds no slot for it while the topic is undeclared.
     expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 0)).toBe(true);
 
-    // The producer declares the topic again: the reader's own retry finds it, and the same feed
-    // hears the next boot's events without the reader having done anything.
-    const restored = await stand.declaredAt();
-    stand.describe(['reader']);
-    expect(await stand.declared(restored)).toBe(true);
+    // The producer declares the topic again: the reader's own retry finds it, receives the resume
+    // gap for its remembered cursor, and then hears the next boot behind its boot-change boundary.
+    const restored = await activeStand.declaredAt();
+    activeStand.describe(['reader']);
+    expect(await activeStand.declared(restored)).toBe(true);
+    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 1)).toBe(true);
+    expect(await nextFrame(feed, HANG_CEILING_MS)).toMatchObject({
+      kind: 'gap',
+      frame: { topic: TOPIC, bootId: boot, reason: 'resume', fromSeq: initialSeq, toSeq: initialSeq },
+    });
+
     const next = crypto.randomUUID();
-    let afterwards: EventDelivery | 'timeout' = 'timeout';
-    for (
-      let attempt = 0;
-      attempt < 30 && !(typeof afterwards === 'object' && 'seq' in afterwards && afterwards.bootId === next);
-      attempt += 1
-    ) {
-      await stand.publish(next, attempt);
-      afterwards = await nextFrame(feed, 1_000);
-    }
-    expect(afterwards).toMatchObject({ bootId: next, topic: TOPIC });
+    expect((await activeStand.publish(next, 0)).ok).toBe(true);
+    expect(await nextFrame(feed, HANG_CEILING_MS)).toMatchObject({
+      kind: 'gap',
+      frame: {
+        topic: TOPIC,
+        bootId: boot,
+        reason: 'boot-change',
+        fromSeq: initialSeq,
+        toSeq: initialSeq,
+        nextBootId: next,
+      },
+    });
+    assertDeliveredEvent(await nextFrame(feed, HANG_CEILING_MS), {
+      topic: TOPIC,
+      bootId: next,
+      seq: 0,
+      data: 'event-0',
+    });
     await feed.return?.();
   }, 60_000);
 });

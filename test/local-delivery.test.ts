@@ -16,7 +16,13 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LocalEventDeliverySchema } from '../packages/contracts/src/door/results.ts';
+import {
+  LocalEventDeliverySchema,
+  LocalEventPublishResultSchema,
+} from '../packages/contracts/src/door/results.ts';
+import { EventAckSchema } from '../packages/contracts/src/protocol/event.ts';
+import { createWireClient } from '../packages/local-client/src/client.ts';
+import { PublishResultSchema, StatusResultSchema } from '../packages/local-client/src/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
@@ -203,5 +209,193 @@ test('one real Unix subscription survives isolated publisher boots without recon
   } finally {
     controller.abort();
     await reader.cancel().catch(() => {});
+  }
+});
+
+async function startOfflineBoundedAgent(socket: string, maxEventBufferedPerSubscription: number) {
+  return startAgent(
+    NodeConfigSchema.parse({
+      brokers: [{ id: 'primary', url: `http://127.0.0.1:${DEAD_PORT}`, token: TOKEN }],
+      nodeId: 'worker',
+      events: { publish: ['generic.events'], subscribe: ['generic.events'] },
+      agentSocket: join(root, socket),
+      admission: { publishAckTimeoutMs: 100, maxEventBufferedPerSubscription },
+    }),
+  );
+}
+
+test('offline publish reports local drops instead of claiming delivery to a full subscriber queue', async () => {
+  const agent = await startOfflineBoundedAgent('q1.sock', 1);
+  const client = createWireClient({ socketPath: agent.socketPath });
+  const slow = agent.subscribeEvents({ topic: 'generic.events', resume: null });
+  try {
+    const first = await client.publish(publish(0, 'accepted-first'));
+    expect(first.ok).toBe(false);
+    expect(first.failure).toBe('transport');
+    expect(first.detail).toContain('delivered to 1 local subscriber(s)');
+    expect(first.detail).not.toContain('dropped');
+    expect(first.localDelivery).toEqual({ accepted: 1, dropped: 0 });
+
+    const overflow = await client.publish(publish(1, 'dropped-second'));
+    expect(overflow.ok).toBe(false);
+    expect(overflow.failure).toBe('transport');
+    expect(overflow.detail).not.toContain('delivered to');
+    expect(overflow.detail).toContain('dropped for 1 full local queue(s)');
+    expect(overflow.localDelivery).toEqual({ accepted: 0, dropped: 1 });
+
+    expect(await slow.next()).toMatchObject({ done: false, value: { seq: 0 } });
+    expect(await slow.next()).toMatchObject({
+      done: false,
+      value: { failure: 'denied', refusal: 'capacity' },
+    });
+    expect((await slow.next()).done).toBe(true);
+
+    const afterDetach = await client.publish(publish(2, 'no-readers'));
+    expect(afterDetach.detail).toBe('no broker lane connected before publish dispatch deadline');
+    expect(afterDetach.localDelivery).toEqual({ accepted: 0, dropped: 0 });
+
+    const status = await client.status();
+    expect(status.events.localDelivery).toEqual({ accepted: 1, dropped: 1 });
+  } finally {
+    await slow.return?.();
+    client.close();
+    await agent.stop();
+  }
+});
+
+test('offline shared live queue counts accepted and dropped readers accurately across fan-out', async () => {
+  const agent = await startOfflineBoundedAgent('q2.sock', 1);
+  const client = createWireClient({ socketPath: agent.socketPath });
+  const free = agent.subscribeEvents({ topic: 'generic.events', resume: null });
+  const slow = agent.subscribeEvents({ topic: 'generic.events', resume: null });
+  try {
+    expect((await client.status()).events.activeSubscriptions).toBe(2);
+
+    const both = await client.publish(publish(0, 'both-accept'));
+    expect(both.detail).toContain('delivered to 2 local subscriber(s)');
+    expect(both.detail).not.toContain('dropped');
+    expect(both.localDelivery).toEqual({ accepted: 2, dropped: 0 });
+
+    // Free reader drains its slot; slow reader stays full at buffer=1.
+    expect(await free.next()).toMatchObject({ done: false, value: { seq: 0 } });
+
+    const split = await client.publish(publish(1, 'one-accept-one-drop'));
+    expect(split.detail).toContain('delivered to 1 local subscriber(s), dropped for 1 full local queue(s)');
+    expect(split.localDelivery).toEqual({ accepted: 1, dropped: 1 });
+
+    expect(await free.next()).toMatchObject({ done: false, value: { seq: 1 } });
+    expect(await slow.next()).toMatchObject({ done: false, value: { seq: 0 } });
+    expect(await slow.next()).toMatchObject({
+      done: false,
+      value: { failure: 'denied', refusal: 'capacity' },
+    });
+    expect((await slow.next()).done).toBe(true);
+
+    expect((await client.status()).events.localDelivery).toEqual({ accepted: 3, dropped: 1 });
+
+    const survivor = await client.publish(publish(2, 'free-still-alive'));
+    expect(survivor.detail).toContain('delivered to 1 local subscriber(s)');
+    expect(survivor.detail).not.toContain('dropped');
+    expect(survivor.localDelivery).toEqual({ accepted: 1, dropped: 0 });
+    expect(await free.next()).toMatchObject({ done: false, value: { seq: 2 } });
+
+    expect((await client.status()).events.localDelivery).toEqual({ accepted: 4, dropped: 1 });
+  } finally {
+    await free.return?.();
+    await slow.return?.();
+    client.close();
+    await agent.stop();
+  }
+});
+
+test('offline separate queues (live free + resumed slow) count only accepted and overflowed deliveries', async () => {
+  const agent = await startOfflineBoundedAgent('q3.sock', 1);
+  const client = createWireClient({ socketPath: agent.socketPath });
+  const liveFree = agent.subscribeEvents({ topic: 'generic.events', resume: null });
+  const resumedSlow = agent.subscribeEvents({
+    topic: 'generic.events',
+    resume: { bootId: BOOT, afterSeq: 4 },
+  });
+  try {
+    // seq=4 is at the resumed subscriber's cursor (afterSeq=4) and is dropped as stale, not full.
+    const staleForResumed = await client.publish(publish(4, 'live-only'));
+    expect(staleForResumed.detail).toContain('delivered to 1 local subscriber(s)');
+    expect(staleForResumed.detail).not.toContain('dropped');
+    expect(staleForResumed.localDelivery).toEqual({ accepted: 1, dropped: 0 });
+    expect(await liveFree.next()).toMatchObject({ done: false, value: { seq: 4 } });
+
+    // seq=5 advances contiguously for both queues (no inferred gap).
+    const acceptedByBoth = await client.publish(publish(5, 'both-queues'));
+    expect(acceptedByBoth.detail).toContain('delivered to 2 local subscriber(s)');
+    expect(acceptedByBoth.localDelivery).toEqual({ accepted: 2, dropped: 0 });
+    expect(await liveFree.next()).toMatchObject({ done: false, value: { seq: 5 } });
+
+    // liveFree drained seq=5; resumedSlow still holds seq=5 in its 1-item buffer.
+    const overflowResumed = await client.publish(publish(6, 'resumed-overflow'));
+    expect(overflowResumed.detail).toContain(
+      'delivered to 1 local subscriber(s), dropped for 1 full local queue(s)',
+    );
+    expect(overflowResumed.localDelivery).toEqual({ accepted: 1, dropped: 1 });
+
+    expect(await liveFree.next()).toMatchObject({ done: false, value: { seq: 6 } });
+    expect(await resumedSlow.next()).toMatchObject({ done: false, value: { seq: 5 } });
+    expect(await resumedSlow.next()).toMatchObject({
+      done: false,
+      value: { failure: 'denied', refusal: 'capacity' },
+    });
+    expect((await resumedSlow.next()).done).toBe(true);
+
+    expect((await client.status()).events.localDelivery).toEqual({ accepted: 4, dropped: 1 });
+  } finally {
+    await liveFree.return?.();
+    await resumedSlow.return?.();
+    client.close();
+    await agent.stop();
+  }
+});
+
+test('localDelivery stays additive on door/SDK schemas while wire EventAckSchema remains strict', async () => {
+  const offlineAck = {
+    ok: false,
+    failure: 'transport' as const,
+    refusal: 'none' as const,
+    retryAfterMs: null,
+    transportCause: 'no-connected-lane' as const,
+    detail: 'no broker lane connected before publish dispatch deadline; dropped for 1 full local queue(s)',
+    localDelivery: { accepted: 0, dropped: 1 },
+  };
+  // Negative control: broker-to-node wire EventAckSchema rejects local-only fields.
+  expect(EventAckSchema.safeParse(offlineAck).success).toBe(false);
+  expect(LocalEventPublishResultSchema.parse(offlineAck)).toEqual(offlineAck);
+
+  // Forward-compatible client reader preserves localDelivery while stripping unknown fields.
+  expect(
+    PublishResultSchema.parse({
+      ...offlineAck,
+      futureTop: true,
+      localDelivery: { accepted: 0, dropped: 1, futureNested: 'ignored' },
+    }),
+  ).toEqual(offlineAck);
+
+  // Contradictory refusals remain rejected on the door publish reader.
+  expect(PublishResultSchema.safeParse({ ...offlineAck, failure: 'none', refusal: 'capacity' }).success).toBe(
+    false,
+  );
+
+  // Status reader strips unknown fields inside events.localDelivery.
+  const client = createWireClient({ socketPath: isolated.socketPath });
+  try {
+    const liveStatus = await client.status();
+    expect(liveStatus.events.localDelivery).toBeDefined();
+    const parsed = StatusResultSchema.parse({
+      ...liveStatus,
+      events: {
+        ...liveStatus.events,
+        localDelivery: { accepted: 2, dropped: 3, futureCounter: 99 },
+      },
+    });
+    expect(parsed.events.localDelivery).toEqual({ accepted: 2, dropped: 3 });
+  } finally {
+    client.close();
   }
 });

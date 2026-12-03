@@ -1,9 +1,10 @@
-import { copyFile, mkdir, mkdtemp, lstat, rm } from 'node:fs/promises';
-import { sha256 } from '../packages/runtime/src/config/io.ts';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
+import { copyFile, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { z } from 'zod';
 import { dirname, join, resolve } from 'node:path';
+import { z } from 'zod';
+import { errnoOf } from '../packages/local-client/src/errno.ts';
+import { sha256 } from '../packages/runtime/src/config/io.ts';
+import { parseBunTestReceipt } from './clean-build-receipt.ts';
 import { DARWIN_ARCHITECTURES, nativeSidecar } from './runtime-assets.ts';
 
 const root = resolve(import.meta.dir, '..');
@@ -69,8 +70,7 @@ try {
   }
   await run(['bun', 'install', '--frozen-lockfile', '--ignore-scripts']);
   const verification = await run(['bun', 'run', 'verify']);
-  const tests = /\n\s*(\d+) pass\n\s*(\d+) fail\n\s*(\d+) expect\(\) calls/.exec(verification);
-  if (!tests || Number(tests[2]) !== 0) throw new Error('Missing successful full-test receipt');
+  const tests = parseBunTestReceipt(verification);
   // Only the operator has the private inventory. Inspect the isolated build before its outputs
   // are removed, including the entries inside the exact packages users install.
   const inventory = process.env.STITCHWIRE_CONTENT_INVENTORY;
@@ -117,8 +117,10 @@ try {
     sameRuntimeBytes: cleanHash === sourceHash,
     nativeSha256,
     publicClearance: false,
-    tests: Number(tests[1]),
-    assertions: Number(tests[3]),
+    tests: tests.pass,
+    skippedTests: tests.skip,
+    failedTests: tests.fail,
+    assertions: tests.assertions,
   };
   await mkdir(join(root, 'dist/checks'), { recursive: true });
   await Bun.write(join(root, 'dist/checks/clean-build.json'), `${JSON.stringify(receipt, null, 2)}\n`);

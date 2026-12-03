@@ -4,7 +4,7 @@ description: Payload, encoded envelope and admission limits for JSON service req
 type: architecture
 status: active
 created: 2026-09-10 08:20 +07:00
-updated: 2026-11-16 19:47 +08:00
+updated: 2026-12-03 12:59 +08:00
 ---
 
 Service requests contain one JSON document of at most 1,048,576 UTF-8 bytes. This ceiling
@@ -55,7 +55,10 @@ remains `unknown` unless the transport proves that nothing was sent.
 Stream opening starts at the same entry point, initially bounded by the binding timeout.
 Once the descriptor is known, its operation timeout can only narrow that opening deadline:
 elapsed preflight is not reset. After response headers, the separately admitted stream lifetime
-begins. The unary/opening timeout does not truncate that lifetime.
+begins. The unary/opening timeout does not truncate that lifetime. Exceeding `responseBytes` or
+hitting a mid-flight stream limit after the owner has been invoked reports `invalid-response` (or
+`capacity` for local consumer buffer overflow) with `delivery: 'unknown'` and `refusal: 'none'`,
+never `invalid-request` or `not-dispatched`.
 
 The expanded range requires a coordinated runtime upgrade before consumers opt in to larger
 descriptors. Runtime peers retain their exact-version handshake. No mixed-version fallback is

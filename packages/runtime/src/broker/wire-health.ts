@@ -1,16 +1,33 @@
 import { implement } from 'stitchkit/server';
+import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
+import type { BrokerHealth, BrokerHealthWithheld } from '../../../contracts/src/protocol/broker-health.ts';
+import type { Presence } from '../../../contracts/src/protocol/presence.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
-import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import { healthContract } from './contracts.ts';
-import type * as fleetHealth from './health.ts';
-import type { Presence } from '../../../contracts/src/protocol/presence.ts';
+import { isLoopbackHost } from './handshake.ts';
+import { fleetStandingOf } from './health.ts';
 import type { Registry } from './registry.ts';
 import type { BrokerTransportObservation } from './transport-observation.ts';
 import type { WireParts } from './wire-parts.ts';
 
-/** The broker's own health answer: the roster, the planes' occupancy and the limits they run under. */
+/**
+ * Whether a `/health` request comes from the broker's own machine, straight to its listener: the
+ * socket peer is loopback and no proxy in front of the broker forwarded it. The proxy that
+ * terminates TLS also connects from loopback, and it appends `X-Forwarded-For` (`node-zones.md`), so
+ * a request it relayed is not local whoever sent it. An unknown socket address is not local.
+ */
+export function readsOnThisMachine(ipAddress: string | undefined, headers: Headers | undefined): boolean {
+  if (ipAddress === undefined || !isLoopbackHost(ipAddress)) return false;
+  return !['x-forwarded-for', 'forwarded', 'x-real-ip'].some((name) => headers?.has(name) === true);
+}
+
+/**
+ * The broker's own health: the roster, the planes' occupancy and the limits they run under. The
+ * whole snapshot goes to a reader on this machine and to an inner node over its lane; anyone else is
+ * told only that the broker is alive and what release and edition it serves.
+ */
 export function healthService(input: {
   config: BrokerConfig;
   registry: Registry;
@@ -19,18 +36,19 @@ export function healthService(input: {
   transportObservation: BrokerTransportObservation;
   projection: () => ApplicationStatus;
   presence: () => Presence[];
-  fleetStanding: () => ReturnType<typeof fleetHealth.fleetStanding>;
 }) {
   const { config, registry, audit, parts, transportObservation, projection } = input;
   const { fleet, streams, eventsRouter } = parts;
-  return implement(healthContract, {
-    get: () => ({
-      ok: audit.status().writeFailures === 0 && audit.status().dropped === 0,
+  const ok = () => audit.status().writeFailures === 0 && audit.status().dropped === 0;
+  const snapshot = (): BrokerHealth => {
+    const nodes = input.presence();
+    return {
+      ok: ok(),
       brokerVersion: RELEASE_VERSION,
-      nodes: input.presence(),
+      nodes,
       observingSince: registry.observingSince,
       transport: transportObservation.snapshot(),
-      fleet: input.fleetStanding(),
+      fleet: fleetStandingOf(nodes),
       application: projection(),
       bundle: fleet.health(),
       audit: audit.status(),
@@ -47,6 +65,19 @@ export function healthService(input: {
         maxEventSubscriptionsTotal: config.admission.maxEventSubscriptionsTotal,
         maxEventSubscribesPerMinute: config.admission.maxEventSubscribesPerMinute,
       },
-    }),
+    };
+  };
+  const withheld = (): BrokerHealthWithheld => ({
+    ok: ok(),
+    withheld: true,
+    brokerVersion: RELEASE_VERSION,
+    fleet: { latest: RELEASE_VERSION },
+    bundle: { serial: fleet.health().serial },
   });
+  return {
+    snapshot,
+    service: implement(healthContract, {
+      get: (ctx) => (readsOnThisMachine(ctx.ipAddress, ctx.req?.headers) ? snapshot() : withheld()),
+    }),
+  };
 }

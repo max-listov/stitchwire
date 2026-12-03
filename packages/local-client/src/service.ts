@@ -4,6 +4,7 @@ import { TRANSPORT_CAUSES } from '../../contracts/src/protocol/failure.ts';
 import { NodeIdSchema } from '../../contracts/src/protocol/identity.ts';
 import { serviceOperationTimeout } from '../../contracts/src/service/budgets.ts';
 import { type ServiceOutcome, ServiceRequestPayloadSchema } from '../../contracts/src/service/contracts.ts';
+import { SERVICE_TRACE_HEADER, type ServiceClientTrace } from '../../contracts/src/service/diagnostics.ts';
 import {
   type ServiceDescriptor,
   ServiceDescriptorSchema,
@@ -12,7 +13,7 @@ import type { WireClient } from './client.ts';
 import { WireClientError } from './errors.ts';
 import { declaredLengthExceeds } from './http.ts';
 import type { StreamItem } from './readers.ts';
-import { SERVICE_TRACE_HEADER, type ServiceClientTrace } from '../../contracts/src/service/diagnostics.ts';
+import { emitTrace } from './trace.ts';
 
 export class WireServiceError extends Error {
   constructor(
@@ -107,6 +108,7 @@ async function readRequestText(request: Request, maxBytes: number): Promise<stri
 
 function streamFailure(
   item: Exclude<StreamItem, { kind: 'chunk' }>,
+  dispatched = false,
 ): Extract<ServiceOutcome, { status: 'failure' }> {
   if (item.kind === 'end') {
     const code =
@@ -130,6 +132,19 @@ function streamFailure(
     };
   }
   const { frame } = item;
+  // Any non-capacity stream `limit` error (post-dispatch producer responseBytes ceiling or
+  // mid-flight broker chunk/byte ceiling, even on chunk 0) happens after the owner ran.
+  if (frame.reason === 'limit' && frame.refusal !== 'capacity') {
+    return {
+      status: 'failure',
+      code: 'invalid-response',
+      delivery: 'unknown',
+      retryAfterMs: null,
+      transportCause: null,
+      refusal: 'none',
+      detail: frame.detail,
+    };
+  }
   const code =
     frame.refusal === 'capacity'
       ? 'capacity'
@@ -146,12 +161,16 @@ function streamFailure(
                 : frame.failure === 'rejected'
                   ? 'invalid-request'
                   : 'unavailable';
+  // Once any chunk arrived, or when the local consumer buffer overflows mid-flight
+  // (`failure: 'rejected', reason: 'limit'`), delivery is no longer `not-dispatched`.
   const notDispatched =
-    frame.refusal !== 'none' ||
-    frame.failure === 'offline' ||
-    frame.failure === 'denied' ||
-    frame.failure === 'rejected' ||
-    (frame.transportCause != null && TRANSPORT_CAUSES[frame.transportCause].delivery === 'not-dispatched');
+    !dispatched &&
+    !(frame.failure === 'rejected' && frame.reason === 'limit') &&
+    (frame.refusal !== 'none' ||
+      frame.failure === 'offline' ||
+      frame.failure === 'denied' ||
+      frame.failure === 'rejected' ||
+      (frame.transportCause != null && TRANSPORT_CAUSES[frame.transportCause].delivery === 'not-dispatched'));
   return {
     status: 'failure',
     code,
@@ -203,7 +222,7 @@ export function createServiceFetch(
     )
       throw invalidRequest('request does not match a declared virtual service operation');
     const traceId = crypto.randomUUID();
-    if (operation.response.kind === 'unary') onTrace?.({ traceId, phase: 'start' });
+    if (operation.response.kind === 'unary') emitTrace(onTrace, { traceId, phase: 'start' });
     let body: string;
     try {
       body = await readRequestText(request, operation.limits.requestBytes);
@@ -211,7 +230,7 @@ export function createServiceFetch(
         throw invalidRequest('service request body is not a JSON document');
     } catch (error) {
       if (operation.response.kind === 'unary') {
-        onTrace?.(endedWithoutOutcome(traceId, error));
+        emitTrace(onTrace, endedWithoutOutcome(traceId, error));
         if (error instanceof WireServiceError) throw new WireServiceError(error.outcome, traceId);
       }
       throw error;
@@ -231,6 +250,9 @@ export function createServiceFetch(
         },
         { signal: request.signal },
       );
+      // Tracks whether at least one response fragment already arrived so a later error frame
+      // cannot downgrade delivery back to `not-dispatched`.
+      let receivedChunk = false;
       return new Response(
         new ReadableStream<Uint8Array>(
           {
@@ -242,6 +264,7 @@ export function createServiceFetch(
                   return;
                 }
                 if (next.value.kind === 'chunk') {
+                  receivedChunk = true;
                   controller.enqueue(next.value.data);
                   return;
                 }
@@ -249,7 +272,7 @@ export function createServiceFetch(
                   controller.close();
                   return;
                 }
-                controller.error(new WireServiceError(streamFailure(next.value)));
+                controller.error(new WireServiceError(streamFailure(next.value, receivedChunk)));
               } catch (error) {
                 controller.error(error);
               }
@@ -277,10 +300,10 @@ export function createServiceFetch(
         { signal: request.signal },
       )
       .catch((error: unknown) => {
-        onTrace?.(endedWithoutOutcome(traceId, error));
+        emitTrace(onTrace, endedWithoutOutcome(traceId, error));
         throw error;
       });
-    onTrace?.({
+    emitTrace(onTrace, {
       traceId,
       phase: 'result',
       diagnostics: outcome.diagnostics,

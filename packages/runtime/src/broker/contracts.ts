@@ -12,7 +12,7 @@
 import { defineContract } from 'stitchkit';
 import type { ApplicationShutdownOptions, ApplicationShutdownResult } from 'stitchkit/application';
 import {
-  BrokerHealthContractSchema,
+  BrokerHealthAnswerSchema,
   type EventLoopDelaySnapshot,
   type TransportObservationSnapshot,
 } from '../../../contracts/src/protocol/broker-health.ts';
@@ -33,8 +33,8 @@ export const healthContract = defineContract(
     get: {
       method: 'GET',
       path: '/',
-      desc: 'Broker liveness and the current node roster',
-      output: BrokerHealthContractSchema,
+      desc: 'Broker liveness; the whole snapshot only to a reader on the broker machine',
+      output: BrokerHealthAnswerSchema,
     },
   },
 );

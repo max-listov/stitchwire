@@ -14,7 +14,7 @@ test('inspection reads the configured retained copy and returns credential diges
     const key = fleetSigner('fixture'),
       token = 'q'.repeat(40);
     const bundle = key.edition(
-      { version: 1, members: { worker: { copy: 'full' } }, access: [] },
+      { version: 1, members: { worker: { copy: 'full', zone: 'inner' } }, access: [] },
       7,
       '2026-01-01T00:00:00.000Z',
     );

@@ -8,7 +8,7 @@ import {
   type FleetTrust,
   MAX_FLEET_BUNDLE_BYTES,
 } from '../../../contracts/src/fleet/bundle.ts';
-import type { FleetManifest } from '../../../contracts/src/fleet/manifest.ts';
+import type { FleetKeptManifest, FleetManifest } from '../../../contracts/src/fleet/manifest.ts';
 import { firstIssue } from '../../../contracts/src/protocol/schema-parse.ts';
 import { sortedDeep, ownEntry } from '../json.ts';
 import { nodeTables, sameTables } from './projection.ts';
@@ -21,7 +21,7 @@ export interface OpenedBundle {
   issuedAt: string;
   signer: string;
   /** Null in a copy reduced to one node's slice. */
-  manifest: FleetManifest | null;
+  manifest: FleetKeptManifest | null;
   slices: ReadonlyMap<string, FleetNodeTables>;
 }
 
@@ -72,7 +72,7 @@ export function openBundle(
     return refuse(`bundle exceeds ${MAX_FLEET_BUNDLE_BYTES} bytes`);
   if (bundle.full === null && options.requireFull) return refuse('the bundle carries no full part');
 
-  let manifest: FleetManifest | null = null;
+  let manifest: FleetKeptManifest | null = null;
   let issuedAt: string | null = null;
   let signer: string | null = null;
   if (bundle.full !== null) {

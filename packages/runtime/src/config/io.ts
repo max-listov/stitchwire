@@ -22,12 +22,21 @@ export const anyJson: JsonValueSchema<unknown> = {
 };
 
 /** The one way a config file is read: strict UTF-8 and the classification every other reader uses. */
-function readConfigJson(path: string, what: string): unknown {
+function readConfigJsonIfPresent(
+  path: string,
+  what: string,
+): { found: false } | { found: true; value: unknown } {
   const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
-  if (reading.state === 'missing') throw new Error(`${what} config not found at ${path}`);
+  if (reading.state === 'missing') return { found: false };
   if (reading.state !== 'read')
     throw new Error(`${what} config at ${path} is not valid UTF-8 JSON: ${reading.detail}`);
-  return reading.value;
+  return { found: true, value: reading.value };
+}
+
+function readConfigJson(path: string, what: string): unknown {
+  const result = readConfigJsonIfPresent(path, what);
+  if (!result.found) throw new Error(`${what} config not found at ${path}`);
+  return result.value;
 }
 
 /** Fail loud and specific: a wrong field here is a machine that silently talks to nobody. */
@@ -60,6 +69,16 @@ export function loadBrokerConfig(path = paths.brokerConfig): BrokerConfig {
 
 export function loadNodeConfig(path = paths.nodeConfig): NodeConfig {
   return parseOrThrow(NodeConfigSchema, readConfigJson(path, 'node'), path);
+}
+
+/**
+ * Loads `node.json` in a single read when present, returning `null` only when the file does not
+ * exist. Unreadable, oversized, malformed UTF-8/JSON or schema-invalid files throw the same error
+ * as `loadNodeConfig` rather than looking absent.
+ */
+export function loadNodeConfigIfPresent(path = paths.nodeConfig): NodeConfig | null {
+  const result = readConfigJsonIfPresent(path, 'node');
+  return result.found ? parseOrThrow(NodeConfigSchema, result.value, path) : null;
 }
 
 export function ensureStateDir(file: string): void {

@@ -1,19 +1,20 @@
 import { defineContract } from 'stitchkit';
-import { LOCAL_CALL_ENVELOPE_BYTES } from './request-bounds.ts';
-import type { EventSubscriptionState } from './event-lifecycle.ts';
 import { PeerObservationSchema, PeerRequestSchema } from '../peer-contract.ts';
 import type { EventError, EventFrame, EventGap } from '../protocol/event.ts';
 import type { Result } from '../protocol/rpc.ts';
 import type { StreamChunk, StreamEnd, StreamError } from '../protocol/stream.ts';
+import { LocalBrokerHealthRequestSchema, LocalBrokerHealthSchema } from './broker-health.ts';
 import { LOCAL_API_VERSION } from './common.ts';
+import type { EventSubscriptionState } from './event-lifecycle.ts';
+import { LOCAL_CALL_ENVELOPE_BYTES } from './request-bounds.ts';
 import { LocalCallSchema } from './requests.ts';
 import {
-  LocalResultSchema,
-  LocalStreamEventSchema,
+  type LocalEventDelivery,
   LocalEventDeliverySchema,
   type LocalResult,
+  LocalResultSchema,
   type LocalStreamEvent,
-  type LocalEventDelivery,
+  LocalStreamEventSchema,
 } from './results.ts';
 import { LocalStatusSchema } from './status.ts';
 
@@ -58,6 +59,13 @@ export const localContract = defineContract(
       path: '/status',
       desc: 'This agent’s link to the broker and the roster it can see',
       output: LocalStatusSchema,
+    },
+    brokerHealth: {
+      method: 'POST',
+      path: '/broker-health',
+      desc: 'A broker’s whole health snapshot, read over this agent’s own lane',
+      input: LocalBrokerHealthRequestSchema,
+      output: LocalBrokerHealthSchema,
     },
   },
 );

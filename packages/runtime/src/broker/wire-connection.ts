@@ -1,7 +1,8 @@
 import { FleetPublishAckSchema, FleetSyncAckSchema } from '../../../contracts/src/fleet/bundle.ts';
+import type { BrokerHealth } from '../../../contracts/src/protocol/broker-health.ts';
 import { EventErrorSchema, EventFrameSchema, EventGapSchema } from '../../../contracts/src/protocol/event.ts';
 import type { Failure, Refusal, TransportCause } from '../../../contracts/src/protocol/failure.ts';
-import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { type Presence, PresenceSchema } from '../../../contracts/src/protocol/presence.ts';
 import { type Invocation, InvocationSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { ServiceDeclareAckSchema } from '../../../contracts/src/service/declaration.ts';
@@ -43,6 +44,12 @@ function auditCall(
 }
 
 /**
+ * The room every inner node's socket joins. Presence is announced to this room and nowhere else: an
+ * outer node learns the fleet from nothing it is sent.
+ */
+const PRESENCE_ROOM = 'zone:inner';
+
+/**
  * What happens when a node connects: it is registered and announced, each frame it sends is handed
  * to the plane that decides it, and when it leaves everything it held is released in one place.
  * The plane's decision lives in `handlers/`; the socket, and the contract that types each payload,
@@ -55,8 +62,11 @@ export function bindConnections(input: {
   parts: WireParts;
   transportObservation: BrokerTransportObservation;
   presence: () => Presence[];
+  presenceOf: (nodeId: NodeId) => Presence | undefined;
+  /** The whole `/health` snapshot, as a reader on this machine gets it. */
+  health: () => BrokerHealth;
 }): void {
-  const { realtime, registry, audit, parts, transportObservation, presence } = input;
+  const { realtime, registry, audit, parts, transportObservation, presence, presenceOf, health } = input;
   const { calls, peers, streams, eventTargets, eventsRouter, commands, fleet, serviceGrants, serviceRouter } =
     parts;
 
@@ -86,8 +96,8 @@ export function bindConnections(input: {
    * "three views that agree until they do not", which the fold exists to prevent.
    */
   const announce = (nodeId: string): void => {
-    const row = presence().find((entry) => entry.nodeId === nodeId);
-    if (row !== undefined) realtime.emit('node:presence', PresenceSchema.parse(row));
+    const row = presenceOf(nodeId);
+    if (row !== undefined) realtime.to(PRESENCE_ROOM).emit('node:presence', PresenceSchema.parse(row));
   };
 
   realtime.onConnection(({ raw, events }) => {
@@ -99,6 +109,9 @@ export function bindConnections(input: {
     events.on('service:cancel', (cancel) => serviceRouter.cancel(raw.id, cancel.id, cancel.origin));
 
     registry.attach(raw.id, { socketId: raw.id, nodeId, serves, version, since });
+    // Joined before the first announcement, so an inner node hears its own arrival like everyone's.
+    const outer = registry.isOuter(nodeId);
+    if (!outer) void raw.join(PRESENCE_ROOM);
     eventTargets.set(raw.id, (delivery, acknowledge) => {
       if (delivery.kind === 'event') {
         events.emit('event:event', EventFrameSchema.parse(delivery.value), acknowledge);
@@ -127,10 +140,27 @@ export function bindConnections(input: {
     );
     // A caller withdrawing: stop the work on the target, and settle this side as cancelled.
     events.on('rpc:cancel', (cancel) => commands.cancel(raw.id, cancel));
-    events.on('rpc:result', (result, acknowledge) => acknowledge({ ok: commands.answer(nodeId, result) }));
+    events.on('rpc:result', (result, acknowledge) =>
+      acknowledge({ ok: commands.answer(raw.id, nodeId, result) }),
+    );
 
+    // The roster for an inner node; for an outer node, its own row and nothing else.
     events.on('nodes:list', (acknowledge) => {
-      acknowledge(presence().map((p) => PresenceSchema.parse(p)));
+      if (outer) {
+        const own = presenceOf(nodeId);
+        acknowledge(own === undefined ? [] : [PresenceSchema.parse(own)]);
+        return;
+      }
+      acknowledge(presence().map((row) => PresenceSchema.parse(row)));
+    });
+
+    // The whole snapshot is the fleet's map: an inner node reads it over its own lane, an outer one
+    // is told why not.
+    events.on('broker:health', (acknowledge) => {
+      const refusal = registry.outerRefusal(nodeId, 'read the broker health of the fleet');
+      acknowledge(
+        refusal === null ? { status: 'read', health: health() } : { status: 'refused', detail: refusal },
+      );
     });
 
     // The opening decision lives in `handlers/streams.ts`; the five frame handlers below are
@@ -139,26 +169,26 @@ export function bindConnections(input: {
       streamPlane.open(streamPlaneDeps, nodeId, raw.id, request, acknowledge),
     );
     events.on('stream:window', (window, acknowledge) => {
-      acknowledge(streams.window(nodeId, window));
+      acknowledge(streams.window(raw.id, nodeId, window));
     });
     events.on('stream:chunk', (chunk, acknowledge) => {
-      acknowledge(streams.chunk(nodeId, chunk));
+      acknowledge(streams.chunk(raw.id, nodeId, chunk));
     });
     events.on('stream:cancel', (cancel, acknowledge) => {
-      acknowledge(streams.cancel(nodeId, cancel));
+      acknowledge(streams.cancel(raw.id, nodeId, cancel));
     });
     events.on('stream:end', (end, acknowledge) => {
-      acknowledge(streams.end(nodeId, end));
+      acknowledge(streams.end(raw.id, nodeId, end));
     });
     events.on('stream:error', (error, acknowledge) => {
-      acknowledge(streams.error(nodeId, error));
+      acknowledge(streams.error(raw.id, nodeId, error));
     });
 
     events.on('event:subscribe', (request, acknowledge) =>
       eventPlane.subscribe(eventPlaneDeps, nodeId, raw.id, request, acknowledge),
     );
     events.on('event:unsubscribe', (request, acknowledge) =>
-      eventPlane.unsubscribe(eventPlaneDeps, nodeId, request, acknowledge),
+      eventPlane.unsubscribe(eventPlaneDeps, nodeId, raw.id, request, acknowledge),
     );
     events.on('event:publish', (event, acknowledge) =>
       eventPlane.publish(eventPlaneDeps, nodeId, raw.id, event, acknowledge),
@@ -185,9 +215,15 @@ export function bindConnections(input: {
     events.on('fleet:sync', (request, acknowledge) =>
       acknowledge(FleetSyncAckSchema.parse(fleet.sync(nodeId, request))),
     );
-    events.on('fleet:publish', (request, acknowledge) =>
-      acknowledge(FleetPublishAckSchema.parse(fleet.publish(nodeId, request))),
-    );
+    // An outer node keeps only its own part, so it has no edition to hand on and is not asked to.
+    events.on('fleet:publish', (request, acknowledge) => {
+      const refusal = registry.outerRefusal(nodeId, 'publish a fleet edition');
+      acknowledge(
+        FleetPublishAckSchema.parse(
+          refusal === null ? fleet.publish(nodeId, request) : fleet.refusePublish(nodeId, request, refusal),
+        ),
+      );
+    });
 
     raw.on('disconnect', (reason: string) => {
       stopVolume();

@@ -1,23 +1,23 @@
-import { mkdtempSync, writeFileSync, statSync, rmSync } from 'node:fs';
-import { tmpdir, cpus } from 'node:os';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
-import { ServiceDeclarationSchema } from '../packages/contracts/src/service/declaration.ts';
 import { TopicDescriptorSchema } from '../packages/contracts/src/protocol/topic.ts';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
-import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
-import { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
-import { applyNodeTables, applyBrokerTables, nodeTables } from '../packages/runtime/src/fleet/projection.ts';
-import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
-import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
-import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
-import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
-import { LaneVolumeMeter } from '../packages/runtime/src/transport/lane-volume.ts';
-import { laneCodec } from '../packages/runtime/src/transport/lane-codec.ts';
+import { ServiceDeclarationSchema } from '../packages/contracts/src/service/declaration.ts';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import { EventLoopDelayMonitor } from '../packages/runtime/src/broker/event-loop-delay.ts';
+import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
+import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
+import { applyBrokerTables, applyNodeTables, nodeTables } from '../packages/runtime/src/fleet/projection.ts';
+import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
+import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
+import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
+import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
+import { laneCodec } from '../packages/runtime/src/transport/lane-codec.ts';
+import { LaneVolumeMeter } from '../packages/runtime/src/transport/lane-volume.ts';
 import { median } from './bench-stats.ts';
 
 /** The same harness runs in an isolated baseline checkout and the review tree. No live services. */
@@ -70,7 +70,9 @@ try {
     }),
   );
   const signer = generateSigningKey();
-  const members = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`node${i}`, { copy: 'full' }]));
+  const members = Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [`node${i}`, { copy: 'full', zone: 'inner' }]),
+  );
   const manifest = FleetManifestSchema.parse({
     version: 1,
     members,

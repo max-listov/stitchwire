@@ -10,15 +10,15 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { EnrollmentRequest } from '../packages/contracts/src/enrollment/request.ts';
-import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { RequestJournal } from '../packages/runtime/src/enrollment/journal.ts';
+import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { applyConfigFile } from '../packages/runtime/src/fleet/copy.ts';
 import { runEnrollmentCrash } from './enrollment-crash-runner.ts';
 import { pastBusy, withFixtureConfigLock } from './enrollment-lock.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
-import { brokerHealth, until } from './support.ts';
 import { refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
+import { brokerHealth, until } from './support.ts';
 
 test(
   'crash boundaries recover by reading effects and preserve credentials and the first refusal',
@@ -66,6 +66,7 @@ test(
       const resumed = await resume(stand.admission, 'apply');
       expect([resumed.status, refusalOf(resumed)]).toEqual(['admitted', null]);
       await stand.startWorker();
+      await stand.awaitProofRoute();
       // Every write boundary of a binding change is a scenario of the registry; here the owner attaches.
       expect((await executeEnrollment(stand.request, 'apply')).status).toBe('ready');
       const request = { ...stand.request, requestId: crypto.randomUUID() };

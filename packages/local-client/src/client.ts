@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LocalBrokerHealthRequestSchema } from '../../contracts/src/door/broker-health.ts';
 import {
   LocalCallSchema,
   LocalEventPublishSchema,
@@ -6,9 +7,11 @@ import {
   LocalStreamRequestSchema,
 } from '../../contracts/src/door/requests.ts';
 import { PEER_TIMEOUT_MS, PeerRequestSchema } from '../../contracts/src/peer-contract.ts';
-import { MAX_STREAM_TOTAL_BYTES } from '../../contracts/src/protocol/bounds.ts';
+import { MAX_STREAM_TIMEOUT_MS, MAX_STREAM_TOTAL_BYTES } from '../../contracts/src/protocol/bounds.ts';
 import { type ServiceCall, ServiceCallSchema } from '../../contracts/src/service/contracts.ts';
 import type { ServiceClientTrace } from '../../contracts/src/service/diagnostics.ts';
+import { DEFAULT_BROKER_HEALTH_MAX_BYTES } from './broker-health.ts';
+import { BrokerHealthResultSchema } from './contracts.ts';
 import { DOOR } from './door-paths.ts';
 import { localError, WireClientError } from './errors.ts';
 import { eventSequence } from './event-sequence.ts';
@@ -17,9 +20,9 @@ import { ClientSession } from './operation.ts';
 import {
   ClientOptionsSchema,
   COMMAND_RESULT_GRACE_MS,
-  STREAM_TERMINAL_GRACE_MS,
   type RequestOptions,
   requestInput,
+  STREAM_TERMINAL_GRACE_MS,
   type WireClientOptions,
 } from './options.ts';
 import {
@@ -33,6 +36,7 @@ import {
   ServiceResultReaderSchema,
   StatusResultSchema,
 } from './readers.ts';
+import { emitTrace } from './trace.ts';
 import { unary } from './unary.ts';
 
 export type CallRequest = z.input<typeof LocalCallSchema>;
@@ -40,13 +44,15 @@ export type StreamRequest = z.input<typeof LocalStreamRequestSchema>;
 export type PublishRequest = z.input<typeof LocalEventPublishSchema>;
 export type SubscribeRequest = z.input<typeof LocalEventSubscribeSchema>;
 export type PeerRequest = z.input<typeof PeerRequestSchema>;
+export type BrokerHealthRequest = z.input<typeof LocalBrokerHealthRequestSchema>;
 export interface ServiceRequestOptions extends RequestOptions {
   /** Called before validation/admission/dispatch so an outer deadline can retain correlation. */
   onTrace?: (trace: ServiceClientTrace) => void;
 }
 
-/** Borrows the local agent's identity; never launches a daemon or connects to a broker. */
-export function createWireClient(options: WireClientOptions) {
+type DefaultTimeoutMode = 'client' | 'node';
+
+function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTimeout: DefaultTimeoutMode) {
   const config = requestInput(ClientOptionsSchema, options);
   const session = new ClientSession(config);
   /**
@@ -109,30 +115,22 @@ export function createWireClient(options: WireClientOptions) {
   return {
     async invokeService(input: ServiceCall, options: ServiceRequestOptions = {}) {
       const traceId = input.traceId ?? crypto.randomUUID();
-      options.onTrace?.({ traceId, phase: 'start' });
+      emitTrace(options.onTrace, { traceId, phase: 'start' });
+      let result: z.output<typeof ServiceResultReaderSchema>;
       try {
         const parsed = requestInput(ServiceCallSchema, { ...input, traceId });
-        const result = await unary(session, DOOR.invokeService, parsed, ServiceResultReaderSchema, {
+        result = await unary(session, DOOR.invokeService, parsed, ServiceResultReaderSchema, {
           traceId,
           timeoutMs: parsed.timeoutMs,
           signal: options.signal,
           versioned: true,
         });
-        options.onTrace?.({
-          traceId,
-          phase: 'result',
-          diagnostics: result.outcome.diagnostics,
-          ...(result.outcome.status === 'failure'
-            ? { cancellationOrigin: result.outcome.cancellationOrigin }
-            : {}),
-        });
-        return { ...result, traceId };
       } catch (error) {
         const failure = localError(error, 'not-sent');
         // Every `start` gets its `result`: a caller pairing the two sees a call that ended, not one
         // still open, and how it was cancelled when the door said so.
         const origin = failure.metadata.cancellationOrigin;
-        options.onTrace?.({
+        emitTrace(options.onTrace, {
           traceId,
           phase: 'result',
           ...(origin === undefined ? {} : { cancellationOrigin: origin }),
@@ -142,12 +140,28 @@ export function createWireClient(options: WireClientOptions) {
           traceId,
         });
       }
+      emitTrace(options.onTrace, {
+        traceId,
+        phase: 'result',
+        diagnostics: result.outcome.diagnostics,
+        ...(result.outcome.status === 'failure'
+          ? { cancellationOrigin: result.outcome.cancellationOrigin }
+          : {}),
+      });
+      return { ...result, traceId };
     },
     call(input: CallRequest, options: RequestOptions = {}) {
       const parsed = requestInput(LocalCallSchema, input);
-      const request = { ...parsed, timeoutMs: parsed.timeoutMs ?? config.timeoutMs };
+      const deferToNode = defaultTimeout === 'node' && parsed.timeoutMs === undefined;
+      const { timeoutMs: explicitTimeoutMs, ...withoutTimeout } = parsed;
+      const timeoutMs = deferToNode ? undefined : (explicitTimeoutMs ?? config.timeoutMs);
+      const request = timeoutMs === undefined ? withoutTimeout : { ...withoutTimeout, timeoutMs };
+      // When deferring to the local agent's `defaultTimeoutMs` (bounded by `MAX_STREAM_TIMEOUT_MS`
+      // in `NodeConfigSchema`), the local door backstop must sit past the maximum legal node
+      // default plus result grace so a node configured above 30s is not cut off by the CLI client
+      // even when connecting solely via `STITCHWIRE_AGENT_SOCKET` without `node.json`.
       return unary(session, DOOR.call, request, CallResultSchema, {
-        timeoutMs: request.timeoutMs + COMMAND_RESULT_GRACE_MS,
+        timeoutMs: (timeoutMs ?? MAX_STREAM_TIMEOUT_MS) + COMMAND_RESULT_GRACE_MS,
         signal: options.signal,
         versioned: true,
       });
@@ -166,6 +180,25 @@ export function createWireClient(options: WireClientOptions) {
         versioned: true,
       });
     },
+    /**
+     * A broker's whole health snapshot, read by the local agent over its own lane to that broker.
+     * A broker answers `/health` in full only on its own machine; this is how an application
+     * elsewhere reads the roster without holding a node credential.
+     */
+    brokerHealth(input: BrokerHealthRequest, options: RequestOptions = {}) {
+      return unary(
+        session,
+        DOOR.brokerHealth,
+        requestInput(LocalBrokerHealthRequestSchema, input),
+        BrokerHealthResultSchema,
+        {
+          timeoutMs: config.timeoutMs,
+          signal: options.signal,
+          versioned: false,
+          maxBytes: DEFAULT_BROKER_HEALTH_MAX_BYTES,
+        },
+      );
+    },
     publish(input: PublishRequest, options: RequestOptions = {}) {
       return unary(session, DOOR.publish, requestInput(LocalEventPublishSchema, input), PublishResultSchema, {
         timeoutMs: config.timeoutMs,
@@ -176,7 +209,14 @@ export function createWireClient(options: WireClientOptions) {
     },
     stream(input: StreamRequest, options: RequestOptions = {}) {
       const parsed = requestInput(LocalStreamRequestSchema, input);
-      const request = { ...parsed, timeoutMs: parsed.timeoutMs ?? config.timeoutMs };
+      const deferToNode = defaultTimeout === 'node' && parsed.timeoutMs === undefined;
+      const { timeoutMs: explicitTimeoutMs, ...withoutTimeout } = parsed;
+      const timeoutMs = deferToNode ? undefined : (explicitTimeoutMs ?? config.timeoutMs);
+      const request = timeoutMs === undefined ? withoutTimeout : { ...withoutTimeout, timeoutMs };
+      // When deferring to the local agent's `defaultTimeoutMs` (bounded by `MAX_STREAM_TIMEOUT_MS`
+      // in `NodeConfigSchema`), the local stream backstop sits past the maximum legal node default
+      // plus terminal grace so the agent's own timeout terminal arrives first.
+      const durationMs = (timeoutMs ?? MAX_STREAM_TIMEOUT_MS) + STREAM_TERMINAL_GRACE_MS;
       let streamId: string | undefined;
       let nextSeq = 0;
       let bytes = 0;
@@ -190,7 +230,7 @@ export function createWireClient(options: WireClientOptions) {
           if (streamId !== item.frame.streamId)
             throw new WireClientError('invalid-response', 'Wire stream identity changed', 'unknown');
           if (item.kind === 'chunk') {
-            if (item.frame.from !== request.to || item.frame.seq !== nextSeq++)
+            if (item.frame.from !== parsed.to || item.frame.seq !== nextSeq++)
               throw new WireClientError(
                 'invalid-response',
                 'Wire stream source or sequence changed',
@@ -200,7 +240,7 @@ export function createWireClient(options: WireClientOptions) {
             if (bytes > MAX_STREAM_TOTAL_BYTES)
               throw new WireClientError('limit', 'Wire stream exceeds total byte limit', 'unknown');
           }
-          if (item.kind === 'end' && (item.frame.from !== request.to || item.frame.lastSeq !== nextSeq - 1)) {
+          if (item.kind === 'end' && (item.frame.from !== parsed.to || item.frame.lastSeq !== nextSeq - 1)) {
             throw new WireClientError(
               'invalid-response',
               'Wire stream terminal sequence is inconsistent',
@@ -211,7 +251,7 @@ export function createWireClient(options: WireClientOptions) {
         },
         z.object({ kind: z.enum(['end', 'error']) }),
         options.signal,
-        request.timeoutMs + STREAM_TERMINAL_GRACE_MS,
+        durationMs,
       );
     },
     subscribe,
@@ -223,4 +263,18 @@ export function createWireClient(options: WireClientOptions) {
     },
   };
 }
+
+/** Borrows the local agent's identity; never launches a daemon or connects to a broker. */
+export function createWireClient(options: WireClientOptions) {
+  return createWireClientWithTimeoutMode(options, 'client');
+}
 export type WireClient = ReturnType<typeof createWireClient>;
+
+/**
+ * Internal CLI factory that omits `timeoutMs` on `/wire/call` and `/wire/stream` when the caller
+ * passed none, so the running agent applies its configured `defaultTimeoutMs`. Not re-exported
+ * from `@stitchwire/client`.
+ */
+export function createNodeDefaultWireClient(options: Omit<WireClientOptions, 'timeoutMs'>): WireClient {
+  return createWireClientWithTimeoutMode(options, 'node');
+}

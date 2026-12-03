@@ -4,6 +4,9 @@ import { capacityRefusal, transportFailure } from '../../../contracts/src/protoc
 import { eventDeliverySize } from '../event-delivery-size.ts';
 import { wireLogger } from '../logger.ts';
 import type { EventDelivery } from './event-consumer.ts';
+import type { LocalDeliveryTracker } from './local-events.ts';
+
+export type SharedEventPushOutcome = 'accepted' | 'dropped' | 'ignored';
 
 /** Each local reader owns its capacity and lease, never its neighbour's backpressure. */
 export class SharedEventReader implements AsyncIterableIterator<EventDelivery> {
@@ -26,20 +29,21 @@ export class SharedEventReader implements AsyncIterableIterator<EventDelivery> {
     });
   }
 
-  push(delivery: EventDelivery): void {
-    if (this.closed || ('subscriptionState' in delivery && !this.lifecycle)) return;
+  push(delivery: EventDelivery): SharedEventPushOutcome {
+    if (this.closed || ('subscriptionState' in delivery && !this.lifecycle)) return 'ignored';
     if ('failure' in delivery) {
       this.finish({ ...delivery, subscriptionId: this.subscriptionId });
-      return;
+      return 'ignored';
     }
     const offered = this.channel.offer({ ...delivery, subscriptionId: this.subscriptionId });
-    if (offered.outcome !== 'refused') return;
+    if (offered.outcome !== 'refused') return 'seq' in delivery ? 'accepted' : 'ignored';
     this.finish({
       subscriptionId: this.subscriptionId,
       topic: this.topic,
       from: 'broker',
       ...capacityRefusal('local event reader buffer is full; resume or reconcile before continuing'),
     });
+    return 'seq' in delivery ? 'dropped' : 'ignored';
   }
 
   private finish(delivery: EventDelivery): void {
@@ -85,8 +89,14 @@ export class SharedEventSource {
     private readonly maxBuffered: number,
     private readonly create: () => AsyncIterableIterator<EventDelivery>,
     private readonly onEmpty: (closed: Promise<void>) => void,
+    private readonly tracker?: Pick<LocalDeliveryTracker, 'settle' | 'close'>,
   ) {
     this.state = { subscriptionId: crypto.randomUUID(), topic, subscriptionState: 'opening', lanes: [] };
+  }
+
+  /** Number of active readers currently attached to this shared upstream. */
+  get readerCount(): number {
+    return this.readers.size;
   }
 
   open(lifecycle: boolean, onDone: () => void): SharedEventReader {
@@ -122,13 +132,23 @@ export class SharedEventSource {
             continue;
           this.state = delivery;
         }
-        for (const reader of this.readers) reader.push(delivery);
+        let accepted = 0;
+        let dropped = 0;
+        // Snapshot the reader set before fan-out: an overflowing reader detaches synchronously
+        // inside `push`, and settling must report this frame's exact counts before deferred `close`
+        // clears any remaining tracker entries.
+        for (const reader of [...this.readers]) {
+          const outcome = reader.push(delivery);
+          if (outcome === 'accepted') accepted += 1;
+          else if (outcome === 'dropped') dropped += 1;
+        }
+        if ('seq' in delivery) this.tracker?.settle(delivery, { accepted, dropped });
       }
     } catch (error) {
       wireLogger.error('event upstream failed', { error, topic: this.topic });
     } finally {
       // A source must never strand quiet readers when every lane has ended.
-      for (const reader of this.readers)
+      for (const reader of [...this.readers])
         reader.push({
           subscriptionId: null,
           topic: this.topic,
@@ -142,7 +162,11 @@ export class SharedEventSource {
   private close(): Promise<void> {
     if (this.closing !== null) return this.closing;
     this.closing = Promise.resolve().then(async () => {
-      await this.source?.return?.();
+      try {
+        await this.source?.return?.();
+      } finally {
+        this.tracker?.close();
+      }
     });
     this.onEmpty(this.closing);
     return this.closing;

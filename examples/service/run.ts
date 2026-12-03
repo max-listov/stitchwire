@@ -23,7 +23,7 @@ import type { AgentHandle } from '../../packages/runtime/src/node/agent-contract
 
 const Query = z.object({ key: z.literal('example') });
 const Item = z.object({ key: z.string(), value: z.string() });
-const catalog = defineContract(
+export const catalog = defineContract(
   { prefix: '/catalog', scope: 'catalog' },
   {
     lookup: {
@@ -38,12 +38,26 @@ const catalog = defineContract(
     },
   },
 );
-const descriptor = serviceDescriptorFromContract(catalog, {
+export const descriptor = serviceDescriptorFromContract(catalog, {
   service: 'example.catalog',
   revision: '1',
   maxInflight: 2,
   responseBytes: { lookup: 4096 },
 });
+
+/** Owner HTTP handler for the example catalog contract, optionally observing the authenticated caller. */
+export function createExampleCatalogHandler(onCaller?: (caller: string | undefined) => void) {
+  return createHandler({
+    services: [
+      implement(catalog, {
+        lookup: (context) => {
+          onCaller?.(serviceCaller(context)?.caller);
+          return { key: context.input.key, value: 'synthetic example' };
+        },
+      }),
+    ],
+  });
+}
 
 /*
  * The example is read and copied on its own, so it keeps these two small helpers (a free port and the
@@ -116,15 +130,8 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
   let dispatches = 0;
   let seenCaller: string | undefined;
   try {
-    const handler = createHandler({
-      services: [
-        implement(catalog, {
-          lookup: (context) => {
-            seenCaller = serviceCaller(context)?.caller;
-            return { key: context.input.key, value: 'synthetic example' };
-          },
-        }),
-      ],
+    const handler = createExampleCatalogHandler((caller) => {
+      seenCaller = caller;
     });
     const ingress = createServiceIngress({
       descriptor,

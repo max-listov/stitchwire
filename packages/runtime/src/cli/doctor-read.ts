@@ -1,6 +1,12 @@
 import type { z } from 'zod';
-import { readBrokerHealth } from '../../../local-client/src/broker-health.ts';
-import type { BrokerHealth } from '../../../local-client/src/contracts.ts';
+import { localContract } from '../../../contracts/src/door/local-contract.ts';
+import { doorPath } from '../../../contracts/src/door/paths.ts';
+import {
+  type BrokerLiveness,
+  readBrokerHealth,
+  readBrokerLiveness,
+} from '../../../local-client/src/broker-health.ts';
+import { type BrokerHealth, BrokerHealthResultSchema } from '../../../local-client/src/contracts.ts';
 import { WireClientError } from '../../../local-client/src/errors.ts';
 import { readJson } from '../../../local-client/src/http.ts';
 
@@ -30,13 +36,21 @@ const BODY_READ_CODES: Readonly<Record<string, string>> = {
  * One read, including headers and body, through the same bounded JSON reader the SDK uses; error
  * details never reproduce remote data or credentials, and each refusal keeps its cause.
  */
-export async function readDoctorObservation<T>(url: string, schema: z.ZodType<T>, unix?: string): Promise<T> {
+export async function readDoctorObservation<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  unix?: string,
+  body?: unknown,
+): Promise<T> {
   let response: Response | undefined;
   try {
     response = await fetch(url, {
       unix,
       redirect: 'error',
       signal: AbortSignal.timeout(OBSERVATION_DEADLINE_MS),
+      ...(body === undefined
+        ? {}
+        : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     });
     if (!response.ok)
       throw new DiagnosticReadError('observation.http', `Observation returned HTTP ${response.status}`);
@@ -84,6 +98,7 @@ const BROKER_READ_CODES: Readonly<Record<string, string>> = {
   http: 'observation.http',
   limit: 'observation.limit',
   'invalid-response': 'observation.schema',
+  permission: 'observation.permission',
 };
 
 /**
@@ -93,8 +108,40 @@ const BROKER_READ_CODES: Readonly<Record<string, string>> = {
  * remote body.
  */
 export async function readBrokerObservation(laneUrl: string): Promise<BrokerHealth> {
+  return diagnosed(() => readBrokerHealth(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }));
+}
+
+/**
+ * What any reader is told of a broker — alive, its release, its fleet edition — read the same way
+ * under the same deadline. A broker gives its whole snapshot only on its own machine; this is what a
+ * node about to enroll can know of every broker it will dial.
+ */
+export async function readBrokerLivenessObservation(laneUrl: string): Promise<BrokerLiveness> {
+  return diagnosed(() => readBrokerLiveness(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }));
+}
+
+/**
+ * One broker's whole snapshot, read by the local agent over its own lane to that broker: how a node
+ * off the broker's machine diagnoses it. An unavailable answer is reported with the agent's reason.
+ */
+export async function readLaneObservation(socket: string, lane: string): Promise<BrokerHealth> {
+  const answer = await readDoctorObservation(
+    `http://localhost${doorPath(localContract, 'brokerHealth')}`,
+    BrokerHealthResultSchema,
+    socket,
+    { lane },
+  );
+  if (answer.status === 'read') return answer.health;
+  const detail = answer.detail === null ? '' : `: ${answer.detail}`;
+  throw new DiagnosticReadError(
+    'observation.lane',
+    `Lane ${lane} gave no broker health (${answer.reason})${detail}`,
+  );
+}
+
+async function diagnosed<T>(read: () => Promise<T>): Promise<T> {
   try {
-    return await readBrokerHealth(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS });
+    return await read();
   } catch (error) {
     if (!(error instanceof WireClientError)) throw error;
     throw new DiagnosticReadError(BROKER_READ_CODES[error.code] ?? 'observation.transport', error.message, {

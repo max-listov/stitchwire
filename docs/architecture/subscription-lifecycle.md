@@ -4,7 +4,7 @@ description: Confirmed admission of a specific handle, independent of domain eve
 type: architecture
 status: active
 created: 2026-09-09 08:49 +07:00
-updated: 2026-11-29 16:10 +08:00
+updated: 2026-12-03 12:59 +08:00
 ---
 
 `subscribe({topic, lifecycle: true})` requests control frames in the same pull-driven
@@ -67,10 +67,15 @@ with the same cursor exists nearby. There is no shared replay cache and no mixin
 
 Each reader's queue is an ordered StitchKit bounded channel with an item/byte ceiling. A slow
 reader receives, after the accepted data, one terminal `denied/capacity`; its admission is released
-immediately. The other readers keep receiving data, without waiting and without silent drop. The
-consumer decides on resume/reconciliation itself. Cancelling a reader does not cancel its neighbours;
-the departure of the last one closes the local source, broker subscriptions and reconnect waits.
-Drain also waits for a close that has already started.
+immediately. The other readers keep receiving data, without waiting and without silent drop. Local
+publishes track real per-reader acceptance and overflow across standalone lanes and shared live
+fan-out (`LocalEventBus.diagnostics()`, surfaced on `/status` as `events.localDelivery` and on
+offline door publish results as `localDelivery: { accepted, dropped }`). On the broker side,
+`event:unsubscribe` is bound to the exact subscriber `socketId` so a sibling connection of the same
+node cannot tear down another socket's subscription. The consumer decides on resume/reconciliation
+itself. Cancelling a reader does not cancel its neighbours; the departure of the last one closes the
+local source, broker subscriptions and reconnect waits. Drain also waits for a close that has
+already started.
 
 Checks: `test/shared-event-source.test.ts`, `test/logical-subscription-budget.test.ts`,
 `test/lane-compression.test.ts`: two SDK readers get different IDs and the same 12 events with

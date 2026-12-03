@@ -6,8 +6,8 @@ import { bindUnixSocket } from 'stitchkit/files';
 import { z } from 'zod';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { EnrollmentNodeRequestSchema } from '../packages/contracts/src/enrollment/request.ts';
-import { EventLoopDelaySnapshotSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import { MAX_NODES } from '../packages/contracts/src/protocol/bounds.ts';
+import { EventLoopDelaySnapshotSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import { BrokerHealthSchema, StatusResultSchema } from '../packages/local-client/src/contracts.ts';
 import { nodeChecks } from '../packages/runtime/src/cli/doctor-node.ts';
@@ -87,6 +87,7 @@ function populated() {
         versionSeenAt: now,
         departure: { at: now, reason: 'ping timeout', kind: 'lost' },
         observingSince: now,
+        zone: null,
       },
     ],
   });

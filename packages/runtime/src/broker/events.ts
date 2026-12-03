@@ -78,8 +78,8 @@ export class EventRouter {
     return ack;
   }
 
-  unsubscribe(nodeId: NodeId, request: EventUnsubscribe): EventAck {
-    return this.subscriptions.unsubscribe(nodeId, request);
+  unsubscribe(socketId: string, nodeId: NodeId, request: EventUnsubscribe): EventAck {
+    return this.subscriptions.unsubscribe(socketId, nodeId, request);
   }
 
   publish(nodeId: NodeId, event: EventPublish, socketId: string): EventAck {

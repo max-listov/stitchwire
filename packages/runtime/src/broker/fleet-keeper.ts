@@ -68,19 +68,33 @@ export class FleetKeeper {
     return { serial: opened.serial, bundle: behind ? reduceBundle(opened, nodeId) : null };
   }
 
+  /** A publication refused for who sent it, journalled like any other refused edition. */
+  refusePublish(nodeId: string, request: FleetPublish, detail: string): FleetPublishAck {
+    return this.answer(nodeId, request, false, detail);
+  }
+
+  private answer(
+    nodeId: string,
+    request: FleetPublish,
+    accepted: boolean,
+    detail: string,
+    signer: string | null = null,
+  ): FleetPublishAck {
+    this.record({
+      kind: 'fleet-bundle',
+      from: nodeId,
+      serial: request.bundle.serial,
+      signer,
+      accepted,
+      detail,
+    });
+    return { accepted, serial: this.opened?.serial ?? null, detail };
+  }
+
   publish(nodeId: string, request: FleetPublish): FleetPublishAck {
     const settings = this.settings;
-    const answer = (accepted: boolean, detail: string, signer: string | null = null): FleetPublishAck => {
-      this.record({
-        kind: 'fleet-bundle',
-        from: nodeId,
-        serial: request.bundle.serial,
-        signer,
-        accepted,
-        detail,
-      });
-      return { accepted, serial: this.opened?.serial ?? null, detail };
-    };
+    const answer = (accepted: boolean, detail: string, signer: string | null = null): FleetPublishAck =>
+      this.answer(nodeId, request, accepted, detail, signer);
     if (settings === undefined)
       return answer(false, 'this broker keeps no fleet bundle: no fleet trust is configured');
     const opening = openBundle(request.bundle, settings.trust, { requireFull: true });

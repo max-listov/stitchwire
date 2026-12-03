@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { selfProofRefusals } from './enrollment-controls/proof.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
 
 test(
   'the in-process API refuses a self-target proof before and after the node is enrolled',
@@ -18,6 +18,7 @@ test(
       await selfProofRefusals(stand, stand.request, check, api);
       check((await stand.cli(stand.admission, 'apply')).result.status === 'admitted', 'admit node');
       await stand.startWorker();
+      await stand.awaitProofRoute();
       check((await stand.cli(stand.request, 'apply')).result.status === 'ready', 'remote enrollment');
       await selfProofRefusals(stand, stand.request, check, api);
     } finally {

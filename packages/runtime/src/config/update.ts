@@ -1,4 +1,4 @@
-import { parseJsonBytes, readJsonOnce, readRegularFileSync, writeFileAtomicSync } from 'stitchkit/files';
+import { parseJsonBytes, readJsonOnce, readRegularFileSync } from 'stitchkit/files';
 import { z } from 'zod';
 import { FleetTrustSchema, MAX_FLEET_BUNDLE_BYTES } from '../../../contracts/src/fleet/bundle.ts';
 import { Sha256Schema } from '../../../contracts/src/protocol/paths.ts';
@@ -9,6 +9,7 @@ import { BrokerConfigSchema } from './broker.ts';
 import { configIdentity } from './identity.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES, sha256 } from './io.ts';
 import { NodeConfigSchema } from './node.ts';
+import { writePrivateText } from './private-file.ts';
 import { withConfigLock } from './transaction.ts';
 
 export const ConfigUpdateResultSchema = z.strictObject({
@@ -17,10 +18,13 @@ export const ConfigUpdateResultSchema = z.strictObject({
   afterSha256: Sha256Schema,
 });
 const NodesSchema = BrokerConfigSchema.in.shape.nodes;
+const RevokedSchema = BrokerConfigSchema.in.shape.revokedTokenSha256s.unwrap();
 export const ConfigUpdateSchema = z.discriminatedUnion('operation', [
   z.strictObject({ operation: z.literal('replace'), expectedSha256: Sha256Schema, value: z.unknown() }),
   z.strictObject({ operation: z.literal('trust'), trust: FleetTrustSchema }),
   z.strictObject({ operation: z.literal('roster'), expectedNodes: NodesSchema, nodes: NodesSchema }),
+  /** Adds token digests to the broker's revocation list; a digest already there is kept once. */
+  z.strictObject({ operation: z.literal('revoke'), tokenSha256s: RevokedSchema.min(1) }),
 ]);
 export type ConfigUpdate = z.infer<typeof ConfigUpdateSchema>;
 
@@ -51,6 +55,10 @@ export async function updateConfig(
       if (!sameTables(broker.nodes, request.expectedNodes))
         throw new Error('broker roster changed since preparation');
       next = { ...value, nodes: request.nodes };
+    } else if (request.operation === 'revoke') {
+      if (kind !== 'broker') throw new Error('revocation requires a broker');
+      const revoked = BrokerConfigSchema.parse(raw).revokedTokenSha256s;
+      next = { ...value, revokedTokenSha256s: [...new Set([...revoked, ...request.tokenSha256s])] };
     } else {
       if (config.fleet === undefined) throw new Error('configuration has no fleet trust');
       const kept = readJsonOnce(config.fleet.copy, anyJson, { limit: MAX_FLEET_BUNDLE_BYTES });
@@ -64,7 +72,7 @@ export async function updateConfig(
     schema.parse(next);
     const body = `${JSON.stringify(next, null, 2)}\n`;
     const changed = !Buffer.from(before).equals(Buffer.from(body));
-    if (!check && changed) writeFileAtomicSync(target, body, { mode: 0o600 });
+    if (!check && changed) writePrivateText(target, body);
     return ConfigUpdateResultSchema.parse({
       state: check ? 'checked' : changed ? 'written' : 'unchanged',
       beforeSha256: sha256(before),

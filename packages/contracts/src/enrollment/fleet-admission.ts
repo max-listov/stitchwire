@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { FleetMemberSchema, FleetTopicGrantSchema, FleetTopicNamespaceSchema } from '../fleet/manifest.ts';
-import { MAX_NODE_BROKERS, NodeIdSchema } from '../protocol/identity.ts';
+import { MAX_NODE_BROKERS, NodeIdSchema, NodeZoneSchema } from '../protocol/identity.ts';
 import { UnixSocketPathSchema } from '../protocol/paths.ts';
 import { TopicNamespaceSchema } from '../protocol/topic.ts';
 import { ServiceNamespaceSchema } from '../service/declaration.ts';
@@ -53,6 +53,11 @@ export const FleetAdmissionRequestSchema = z.strictObject({
   requestId: z.uuid(),
   nodeId: NodeIdSchema,
   target: FleetAdmissionTargetSchema,
+  /**
+   * The zone the fleet's book of machines gives this machine. It becomes the member's zone, and the
+   * operator checks it against the label the machine carries before it writes anything.
+   */
+  zone: NodeZoneSchema,
   grants: FleetAdmissionGrantsSchema,
   /** The digests of the node's `enroll prepare`, one per broker the node dials; never a token. */
   credentials: z
@@ -106,6 +111,8 @@ export const FleetAdmissionCodeSchema = z.enum([
   'record-failed',
   'policy-unaligned',
   'admission-failed',
+  /** The machine's own zone label is missing or names another zone than the request. */
+  'zone-mismatch',
   /** The node is activated: an admission is withdrawn, a member of the fleet is removed by the operator. */
   'node-active',
 ]);

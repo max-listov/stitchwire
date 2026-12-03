@@ -1,5 +1,9 @@
 import { createBoundedAdmission } from 'stitchkit/application';
 import type { LocalEventPublish } from '../../../contracts/src/door/requests.ts';
+import type {
+  LocalEventDeliveryCounts,
+  LocalEventPublishResult,
+} from '../../../contracts/src/door/results.ts';
 import {
   type EventAck,
   EventPublishSchema,
@@ -34,6 +38,15 @@ function withdrawnBeforeDispatch(): EventAck {
   return rejectedEventAck(unclassifiedFailure('cancelled', 'the caller withdrew before publish dispatch'));
 }
 
+/** Truthful offline publish detail distinguishing accepted local queues from overflowed ones. */
+function offlinePublishDetail({ accepted, dropped }: LocalEventDeliveryCounts): string {
+  const base = 'no broker lane connected before publish dispatch deadline';
+  if (accepted === 0 && dropped === 0) return base;
+  if (accepted > 0 && dropped === 0) return `${base}; delivered to ${accepted} local subscriber(s)`;
+  if (accepted === 0 && dropped > 0) return `${base}; dropped for ${dropped} full local queue(s)`;
+  return `${base}; delivered to ${accepted} local subscriber(s), dropped for ${dropped} full local queue(s)`;
+}
+
 /** One bounded pre-dispatch gate. Physical lane admissions own work after the single handoff. */
 export class MultiHomePublisher {
   private readonly waiting;
@@ -64,7 +77,7 @@ export class MultiHomePublisher {
     });
   }
 
-  async publish(request: LocalEventPublish, signal?: AbortSignal): Promise<EventAck> {
+  async publish(request: LocalEventPublish, signal?: AbortSignal): Promise<LocalEventPublishResult> {
     const denied = eventTopicRefusal(this.allowance, request.topic, 'publish');
     if (denied !== null) return rejectedEventAck(denied);
     if (signal?.aborted === true) return withdrawnBeforeDispatch();
@@ -85,7 +98,7 @@ export class MultiHomePublisher {
     // local delivery exists so that a node's own readers never wait for a broker, and a refusal
     // from one broker says nothing about the others. The publisher is told the broker's answer;
     // the local readers have the event regardless.
-    const reached = this.localBus.publish(event);
+    const local = this.localBus.publish(event);
     try {
       const selected = await this.selector.selectConnected(this.admission.publishAckTimeoutMs, signal);
       if (selected.state === 'aborted') return withdrawnBeforeDispatch();
@@ -95,11 +108,14 @@ export class MultiHomePublisher {
           signal,
         );
       }
-      const detail =
-        reached === 0
-          ? 'no broker lane connected before publish dispatch deadline'
-          : `no broker lane connected before publish dispatch deadline; delivered to ${reached} local subscriber(s)`;
-      return rejectedEventAck(transportFailure(selected.cause, detail));
+      // Broker is unavailable: settle the in-memory local fan-out (purely non-blocking microtasks)
+      // so the offline answer reports actual queue acceptance vs drops rather than lane count.
+      const localDelivery = await local.settled();
+      const detail = offlinePublishDetail(localDelivery);
+      return {
+        ...rejectedEventAck(transportFailure(selected.cause, detail)),
+        localDelivery,
+      };
     } finally {
       admitted.lease.release();
     }

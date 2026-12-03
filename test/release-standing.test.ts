@@ -12,12 +12,6 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRealtimeClient } from 'stitchkit';
-import { loadLanePeer } from '../packages/runtime/src/transport/lane-peer.ts';
-import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
-import { mergePresence } from '../packages/runtime/src/node/presence.ts';
-import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import type { Presence } from '../packages/contracts/src/protocol/presence.ts';
 import {
@@ -26,8 +20,14 @@ import {
   comparableVersions,
   worseBehind,
 } from '../packages/contracts/src/protocol/release.ts';
-import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
+import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import { mergePresence } from '../packages/runtime/src/node/presence.ts';
+import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
+import { loadLanePeer } from '../packages/runtime/src/transport/lane-peer.ts';
 import { brokerConfig, brokerHealth, freePort, until, waitConnected } from './support.ts';
 
 const PORT = freePort();
@@ -203,6 +203,7 @@ test("a multi-homed node never reports one lane's build beside another lane's ve
       behind: 'major' as const,
       versionSeenAt: '2026-08-25T10:00:00.000Z',
       departure: null,
+      zone: null,
       observingSince: '2026-08-25T09:00:00.000Z',
     },
     {
@@ -215,6 +216,7 @@ test("a multi-homed node never reports one lane's build beside another lane's ve
       behind: null,
       versionSeenAt: '2026-08-25T12:00:00.000Z',
       departure: null,
+      zone: null,
       observingSince: '2026-08-25T11:00:00.000Z',
     },
   ] satisfies Presence[];

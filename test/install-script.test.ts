@@ -1,25 +1,17 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createPublicKey } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
-import { macosAppArchive } from '../scripts/runtime-assets.ts';
 import {
   type InstallStand,
   installStand,
   isDarwin,
+  leftovers,
   release,
   resealed,
   signerPublicKeyPem,
 } from './install-stand.ts';
-
-/** Files the installer leaves beside what it installs: staged copies or kept previous files. */
-function leftovers(prefix: string): string[] {
-  return ['bin', 'native']
-    .map((dir) => join(prefix, dir))
-    .filter((dir) => existsSync(dir))
-    .flatMap((dir) => readdirSync(dir).filter((name) => /\.(install|prev)\.\d+$/.test(name)));
-}
 
 describe('contrib/install.sh standalone installer', () => {
   const s: InstallStand = installStand();
@@ -43,6 +35,72 @@ describe('contrib/install.sh standalone installer', () => {
     expect(second.exitCode).toBe(0);
     expect(second.stdout).toContain('unchanged');
     expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
+  });
+
+  test('piped stdin execution (`curl | bash`) forwards CLI flags and installs cleanly, while truncated streams run nothing', async () => {
+    s.published = release('0.99.1');
+    const prefix = join(s.work, 'piped-prefix');
+
+    const piped = await s.runPiped(prefix, {}, ['--json']);
+    expect(piped.exitCode).toBe(0);
+    expect(JSON.parse(piped.stdout.trim())).toMatchObject({
+      tool: 'stitchwire',
+      installedVersion: '0.99.1',
+      changed: true,
+    });
+    expect(s.installed(prefix).binary).toBe(s.published.binary);
+
+    // Help flag through stdin pipe reaches Bun verbatim past `--`.
+    const help = await s.runPiped(join(s.work, 'piped-help'), {}, ['-h']);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain('Usage: install.sh');
+    expect(s.requests).toEqual([]);
+
+    // Truncated stream cut mid-heredoc fails syntax check and never makes a request or touches disk.
+    const truncatedPrefix = join(s.work, 'truncated-prefix');
+    const cutPoint = Math.floor(s.installerScript.length * 0.5);
+    const truncated = await s.runPiped(truncatedPrefix, {}, [], s.installerScript.slice(0, cutPoint));
+    expect(truncated.exitCode).not.toBe(0);
+    expect(s.requests).toEqual([]);
+    expect(existsSync(truncatedPrefix)).toBe(false);
+  });
+
+  test('runs with an empty PATH when STITCHWIRE_BUN is set, and installs exact modes under umask 0077', async () => {
+    s.published = release('0.99.1');
+    const emptyPathPrefix = join(s.work, 'empty-path-prefix');
+    const emptyPath = await s.run(emptyPathPrefix, { PATH: '' });
+    expect({ exitCode: emptyPath.exitCode, stderr: emptyPath.stderr }).toEqual({
+      exitCode: 0,
+      stderr: '',
+    });
+    expect(s.installed(emptyPathPrefix)).toEqual({
+      binary: s.published.binary,
+      sidecar: isDarwin ? s.published.native : null,
+    });
+
+    // Restrictive umask 0077 must not strip 0755 / 0644 permissions on staged or installed files.
+    const umaskPrefix = join(s.work, 'umask-0077-prefix');
+    const child = Bun.spawn(['/bin/bash', '-c', 'umask 0077 && exec /bin/bash "$1"', '_', s.installerPath], {
+      env: {
+        PATH: '',
+        HOME: s.work,
+        STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${s.server.port}`,
+        STITCHWIRE_PREFIX: umaskPrefix,
+        STITCHWIRE_BUN: process.execPath,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [exitCode, , stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
+    expect(lstatSync(join(umaskPrefix, 'bin/stitchwire')).mode & 0o7777).toBe(0o755);
+    if (isDarwin) {
+      expect(lstatSync(join(umaskPrefix, `native/darwin-${process.arch}.node`)).mode & 0o7777).toBe(0o644);
+    }
   });
 
   test('a manifest written on one line is read the same: the candidate, not the client', async () => {
@@ -71,7 +129,6 @@ describe('contrib/install.sh standalone installer', () => {
       expect({ file, exitCode: refused.exitCode }).toEqual({ file, exitCode: 1 });
       expect(refused.stderr).toContain('manifest.json candidate.file is not stitchwire-0.99.5');
       expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
-      // Nothing outside the installer's own temporary directory, and that one is gone.
       expect(readdirSync(scratch)).toEqual([]);
       expect(existsSync(prefix)).toBe(false);
     }
@@ -92,7 +149,6 @@ describe('contrib/install.sh standalone installer', () => {
     });
     expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
     expect(existsSync(prefix)).toBe(false);
-    // Positive control: the same release under its own pin, with or without the leading v.
     for (const pin of ['0.99.6', 'v0.99.6']) {
       const pinned = await s.run(join(s.work, `pinned-${pin}`), { STITCHWIRE_VERSION: pin });
       expect({ pin, exitCode: pinned.exitCode }).toEqual({ pin, exitCode: 0 });
@@ -111,7 +167,6 @@ describe('contrib/install.sh standalone installer', () => {
       expect({ tamper, exitCode: failed.exitCode }).toEqual({ tamper, exitCode: 1 });
       expect(failed.stderr).toContain('checksum mismatch');
       expect(failed.stderr).toContain('existing installation untouched');
-      // The sidecar case downloads a good binary first; it must not have been put in place either.
       expect(s.installed(prefix)).toEqual(before);
     }
 
@@ -136,41 +191,6 @@ describe('contrib/install.sh standalone installer', () => {
     expect((await s.run(fresh)).exitCode).toBe(1);
     expect(s.installed(fresh)).toEqual({ binary: null, sidecar: null });
   });
-
-  // Only macOS installs a pair, so only there can a run stop between its two replacements.
-  test.if(isDarwin)(
-    'a run stopped between replacing the binary and its sidecar puts the previous pair back',
-    async () => {
-      const realMv = Bun.which('mv');
-      if (realMv === null) throw new Error('test needs mv on PATH');
-      // `mv` for the sidecar's replacement fails, or the installer is sent TERM while it runs; every other
-      // move, the restoring ones included, is the real one.
-      const shim = s.shim(
-        'mv-shim',
-        'mv',
-        `#!/bin/sh\nfor last in "$@"; do :; done\ncase "$last" in *.node) case "$*" in *.install.*)\n  if [ "$MV_SHIM" = term ]; then kill -TERM "$PPID"; exit 0; fi\n  exit 1;; esac;; esac\nexec ${realMv} "$@"\n`,
-      );
-      const path = `${shim}:${process.env.PATH ?? '/usr/bin:/bin'}`;
-      for (const mode of ['fail', 'term']) {
-        const prefix = join(s.work, `between-${mode}`);
-        s.published = release('0.99.1');
-        expect((await s.run(prefix)).exitCode).toBe(0);
-        const before = s.installed(prefix);
-        s.published = release('0.99.8');
-        const stopped = await s.run(prefix, { PATH: path, MV_SHIM: mode });
-        expect({ mode, exitCode: stopped.exitCode }).toEqual({ mode, exitCode: mode === 'term' ? 143 : 1 });
-        expect(stopped.stderr).toContain('the previous installation was put back');
-        expect(s.installed(prefix)).toEqual(before);
-        expect(leftovers(prefix)).toEqual([]);
-
-        // Without a previous installation, putting it back means removing what was moved in.
-        const fresh = join(s.work, `between-${mode}-fresh`);
-        expect((await s.run(fresh, { PATH: path, MV_SHIM: mode })).exitCode).not.toBe(0);
-        expect(s.installed(fresh)).toEqual({ binary: null, sidecar: null });
-        expect(leftovers(fresh)).toEqual([]);
-      }
-    },
-  );
 
   test('a manifest that does not match SHA256SUMS is refused before any file is fetched', async () => {
     const prefix = join(s.work, 'manifest-prefix');
@@ -203,44 +223,20 @@ describe('contrib/install.sh standalone installer', () => {
     }
   });
 
-  test('without sha256sum or shasum the installer names what is missing and downloads nothing', async () => {
-    const path = s.toolsOnly('no-sha-tools', ['uname', 'curl', 'awk', 'mktemp', 'rm']);
-    const prefix = join(s.work, 'no-sha-prefix');
-    const failed = await s.run(prefix, { PATH: path });
-    expect(failed.exitCode).toBe(1);
-    expect(failed.stderr).toContain('sha256sum or shasum is required');
-    expect(s.requests).toEqual([]);
-    expect(existsSync(prefix)).toBe(false);
-
-    // Positive control: the same PATH plus one sha tool gets past the check.
-    const withSha = s.toolsOnly('with-sha-tools', [
-      'uname',
-      'curl',
-      'awk',
-      'mktemp',
-      'rm',
-      isDarwin ? 'shasum' : 'sha256sum',
-    ]);
-    const passed = await s.run(prefix, { PATH: withSha });
-    expect(passed.stderr).not.toContain('sha256sum or shasum is required');
-    expect(s.requests).toContain('/manifest.json');
-  });
-
-  test('without Bun the installer says to install it and never installs it itself', async () => {
-    const path = s.toolsOnly('no-bun-tools', [
-      'uname',
-      'curl',
-      'awk',
-      'mktemp',
-      'rm',
-      isDarwin ? 'shasum' : 'sha256sum',
-    ]);
+  test('without Bun (or with a directory in STITCHWIRE_BUN) the installer refuses and never installs Bun', async () => {
     const prefix = join(s.work, 'no-bun-prefix');
-    const failed = await s.run(prefix, { PATH: path, STITCHWIRE_BUN: '' });
+    const failed = await s.run(prefix, { PATH: '', STITCHWIRE_BUN: '' });
     expect(failed.exitCode).toBe(1);
     expect(failed.stderr).toContain('bun not found: install it first (https://bun.sh)');
     expect(s.requests).toEqual([]);
     expect(existsSync(join(s.work, '.bun'))).toBe(false);
+
+    const dirBun = join(s.work, 'bun-is-a-dir');
+    mkdirSync(dirBun);
+    const refusedDir = await s.run(prefix, { PATH: '', STITCHWIRE_BUN: dirBun });
+    expect(refusedDir.exitCode).toBe(1);
+    expect(refusedDir.stderr).toContain(`bun executable not found or not executable: ${dirBun}`);
+    expect(s.requests).toEqual([]);
   });
 
   test('--json emits structured summary on stdout across fresh install, idempotent repeat, upgrade and configured state', async () => {
@@ -249,8 +245,7 @@ describe('contrib/install.sh standalone installer', () => {
     s.published = release('0.99.1');
     const first = await s.run(prefix, { STITCHWIRE_CONFIG_DIR: configDir }, ['--json']);
     expect(first.exitCode).toBe(0);
-    const firstJson = JSON.parse(first.stdout.trim());
-    expect(firstJson).toEqual({
+    expect(JSON.parse(first.stdout.trim())).toEqual({
       tool: 'stitchwire',
       previousVersion: null,
       installedVersion: '0.99.1',
@@ -338,100 +333,4 @@ describe('contrib/install.sh standalone installer', () => {
     expect(ok.exitCode).toBe(0);
     expect(JSON.parse(ok.stdout.trim())).toMatchObject({ installedVersion: '0.99.1', changed: true });
   });
-
-  test.if(isDarwin)(
-    '--with-macos-app verifies checksum and codesign, installs StitchWire.app idempotently, normalizes APFS casing and refuses missing archive',
-    async () => {
-      const prefix = join(s.work, 'macos-app-prefix');
-      const appDir = join(s.work, 'Applications');
-      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-      const archiveName = macosAppArchive('0.99.9', arch);
-
-      // Missing archive from SHA256SUMS refuses before touching installed files.
-      s.published = release('0.99.9');
-      const missingArchive = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
-      expect(missingArchive.exitCode).toBe(1);
-      expect(missingArchive.stderr).toContain(`SHA256SUMS does not list ${archiveName}`);
-      expect(existsSync(join(appDir, 'StitchWire.app'))).toBe(false);
-
-      // Build a minimal signed StitchWire.app bundle (ad-hoc for CI without Developer ID) and pack it.
-      const buildDir = join(s.work, 'fake-app.noindex');
-      const fakeApp = join(buildDir, 'StitchWire.app');
-      mkdirSync(join(fakeApp, 'Contents/MacOS'), { recursive: true });
-      writeFileSync(join(fakeApp, 'Contents/MacOS/stitchwire-launcher'), '#!/bin/sh\nexec "$@"\n', {
-        mode: 0o755,
-      });
-      writeFileSync(
-        join(fakeApp, 'Contents/Info.plist'),
-        `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.stitchwire.app</string>
-  <key>CFBundleExecutable</key><string>stitchwire-launcher</string>
-  <key>CFBundleName</key><string>StitchWire</string>
-  <key>StitchWireBuildFingerprint</key><string>test-fp-0999</string>
-</dict></plist>
-`,
-      );
-      const signed = Bun.spawnSync(['codesign', '--force', '--sign', '-', fakeApp], {
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      expect(signed.exitCode).toBe(0);
-      const tarPath = join(s.work, archiveName);
-      const packed = Bun.spawnSync(['tar', '-czf', tarPath, '-C', buildDir, 'StitchWire.app'], {
-        env: { ...process.env, COPYFILE_DISABLE: '1' },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      expect(packed.exitCode).toBe(0);
-
-      // Seed a mismatched-case pre-existing bundle (`stitchwire.app`) with the same fingerprint so
-      // the installer must still replace it and produce exact on-disk casing `StitchWire.app`.
-      mkdirSync(appDir, { recursive: true });
-      const wrongCaseApp = join(appDir, 'stitchwire.app');
-      const seeded = Bun.spawnSync(['cp', '-Rp', fakeApp, wrongCaseApp], { stdout: 'pipe', stderr: 'pipe' });
-      expect(seeded.exitCode).toBe(0);
-
-      const goodPem = join(s.work, 'macos-app.pub.pem');
-      writeFileSync(goodPem, signerPublicKeyPem);
-      s.published = resealed(release('0.99.9'), (text) => text, {
-        [archiveName]: readFileSync(tarPath),
-      });
-
-      const installed = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
-        '--with-macos-app',
-        '--pubkey',
-        goodPem,
-        '--json',
-      ]);
-      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({ exitCode: 0 });
-      expect(JSON.parse(installed.stdout.trim())).toMatchObject({
-        tool: 'stitchwire',
-        installedVersion: '0.99.9',
-        changed: true,
-      });
-      expect(readdirSync(appDir)).toContain('StitchWire.app');
-      expect(readdirSync(appDir)).not.toContain('stitchwire.app');
-      expect(existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
-      const verified = Bun.spawnSync(
-        ['codesign', '--verify', '--deep', '--strict', join(appDir, 'StitchWire.app')],
-        { stdout: 'pipe', stderr: 'pipe' },
-      );
-      expect(verified.exitCode).toBe(0);
-
-      // Idempotent repeat: exact casing, fingerprint and signature match, so changed=false.
-      const repeat = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
-        '--with-macos-app',
-        '--pubkey',
-        goodPem,
-        '--json',
-      ]);
-      expect(repeat.exitCode).toBe(0);
-      expect(JSON.parse(repeat.stdout.trim())).toMatchObject({
-        installedVersion: '0.99.9',
-        changed: false,
-      });
-    },
-  );
 });

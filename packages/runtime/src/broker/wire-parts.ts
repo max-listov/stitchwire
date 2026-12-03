@@ -86,10 +86,11 @@ export function createWireParts(input: {
   );
   fleet.start();
 
-  const serviceGrants = new ServiceGrantRegistry(config);
+  const serviceGrants = new ServiceGrantRegistry(config, (node) => registry.isOuter(node));
   const serviceRouter = new ServiceRouter(
     () => serviceGrants.grants(),
     serviceSink(realtime, audit, registry),
+    (node) => registry.outerRefusal(node, 'call a service'),
   );
 
   return {

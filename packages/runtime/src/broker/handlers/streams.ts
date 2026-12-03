@@ -77,6 +77,11 @@ export function open(
     );
     return;
   }
+  const outer = deps.registry.outerRefusal(nodeId, 'open a stream');
+  if (outer !== null) {
+    refuse(policyRefusal(outer));
+    return;
+  }
   const sourceAllowed =
     request.source.kind === 'profile'
       ? deps.registry.mayPerform('stream', nodeId, request.to)

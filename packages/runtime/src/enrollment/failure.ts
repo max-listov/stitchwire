@@ -20,9 +20,10 @@ export class EnrollmentError extends Error {
 
 /**
  * The code of the refusal underneath, wherever along the causes it was measured: the operating
- * system's (`EACCES`), the runtime's (`ERR_INVALID_URL`) or the lock's (`LOCK_TIMEOUT`).
+ * system's (`EACCES`), the runtime's (`ERR_INVALID_URL`), the lock's (`LOCK_TIMEOUT`), or a proof
+ * check's (`PROOF_TIMEOUT`).
  */
-function systemCodeOf(error: unknown): string | null {
+export function systemCodeOf(error: unknown): string | null {
   let current = error;
   for (let depth = 0; current instanceof Error && depth < 8; depth++) {
     if ('code' in current && typeof current.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(current.code))

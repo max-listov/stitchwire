@@ -22,15 +22,16 @@ export interface WireDropInPathOptions extends WirePathOptions {
 export const NODE_CONFIG_FILE = 'node.json';
 
 /**
- * A path named for the agent's layout, which more than one process resolves: it must be absolute,
- * since a relative one would resolve against each process's own working directory — the writer's
- * and the agent's differ. A relative path is a `RangeError` naming `what`.
+ * A path named for the agent's layout, which more than one process resolves: it must be absolute
+ * and contain no NUL byte, since a relative one would resolve against each process's own working
+ * directory — the writer's and the agent's differ. Invalid paths throw a `RangeError` naming `what`.
  */
 export function absolutePath(what: string, path: string): string {
   if (!isAbsolute(path))
     throw new RangeError(
       `${what} must be an absolute path, not ${JSON.stringify(path.slice(0, 256))}: a relative one resolves against each process's own working directory`,
     );
+  if (path.includes('\0')) throw new RangeError(`${what} must not contain a NUL byte`);
   return path;
 }
 

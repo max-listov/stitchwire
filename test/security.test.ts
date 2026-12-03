@@ -50,7 +50,7 @@ test('a capability grant is operation-scoped and grants nothing beside itself', 
     ],
   });
   const registry = new Registry(broker);
-  expect(registry.authenticate('caller', TOKEN)).toBe(true);
+  expect(registry.authenticate('caller', TOKEN, null).ok).toBe(true);
   expect(registry.mayPerform('peer', 'caller', 'executor')).toBe(true);
   // Command execution is no longer implied by reachability: it is granted per command, and an
   // unnamed command is refused even to a caller that may observe the same node.
@@ -119,9 +119,9 @@ test('bounded two-digest rotation accepts either digest and rejects a third', ()
     nodes: [{ id: 'caller', tokenSha256s: [sha256(TOKEN), sha256(nextToken)] }],
   });
   const registry = new Registry(config);
-  expect(registry.authenticate('caller', TOKEN)).toBe(true);
-  expect(registry.authenticate('caller', nextToken)).toBe(true);
-  expect(registry.authenticate('caller', 'x'.repeat(40))).toBe(false);
+  expect(registry.authenticate('caller', TOKEN, null).ok).toBe(true);
+  expect(registry.authenticate('caller', nextToken, null).ok).toBe(true);
+  expect(registry.authenticate('caller', 'x'.repeat(40), null).ok).toBe(false);
   expect(() =>
     BrokerConfigSchema.parse({
       nodes: [

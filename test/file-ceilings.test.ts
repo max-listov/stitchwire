@@ -54,7 +54,7 @@ test('a kept copy between 1 and 16 MiB is the edition for the agent and for enro
   const copy = join(root, 'within-fleet.json');
   const manifest = FleetManifestSchema.parse({
     version: 1,
-    members: { reader: { copy: 'own' } },
+    members: { reader: { copy: 'own', zone: 'inner' } },
     access: [],
   });
   writeFileSync(copy, padded(key.edition(manifest, 7), WITHIN), { mode: 0o600 });
@@ -76,7 +76,7 @@ test('a kept copy above 16 MiB is refused by the agent and by enrollment', () =>
   const copy = join(root, 'above-fleet.json');
   const manifest = FleetManifestSchema.parse({
     version: 1,
-    members: { reader: { copy: 'own' } },
+    members: { reader: { copy: 'own', zone: 'inner' } },
     access: [],
   });
   writeFileSync(copy, padded(key.edition(manifest, 7), ABOVE), { mode: 0o600 });

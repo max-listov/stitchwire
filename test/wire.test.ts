@@ -7,17 +7,33 @@
  */
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { temporaryFile } from './temporary.ts';
+import { existsSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
+import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import { type AuditEvent, AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+import { temporaryFile } from './temporary.ts';
 
 const PORT = freePort();
 const TOKEN_A = 'a'.repeat(40);
 const TOKEN_B = 'b'.repeat(40);
+const auditPath = temporaryFile('wire-audit.jsonl');
+
+/** Read complete physical journal lines and decode each broker audit record via its frame schema. */
+function readAuditEvents(path: string): AuditEvent[] {
+  if (!existsSync(path)) return [];
+  const text = readFileSync(path, 'utf8');
+  return text
+    .slice(0, text.lastIndexOf('\n') + 1)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event));
+}
 
 let broker: Awaited<ReturnType<typeof startBroker>>;
 let alpha: Agent; // caller, and callable
@@ -29,6 +45,7 @@ beforeAll(async () => {
       { alpha: TOKEN_A, bravo: TOKEN_B, ghost: 'never-connects-'.padEnd(40, 'x') },
       {
         port: PORT,
+        auditPath,
         // bravo is deliberately absent: default-deny must be observable
         capabilities: { alpha: [{ operation: 'peer', targets: ['*'] }] },
         commandGrants: [
@@ -86,6 +103,7 @@ afterAll(async () => {
   await alpha?.stop();
   await bravo?.stop();
   await broker?.stop();
+  rmSync(auditPath, { force: true });
 });
 
 test('a call crosses the broker and returns the command’s own output and exit code', async () => {
@@ -127,10 +145,67 @@ test('policy is default-deny: a node with no ACL entry reaches nobody', async ()
 });
 
 test('a registered but absent node fails immediately, not at the deadline', async () => {
-  const started = Date.now();
+  // `timeoutMs` exceeds the 30-second suite hang ceiling, so waiting for the call deadline cannot pass;
+  // immediate offline refusal before dispatch is proven by the returned classification and broker audit.
   const r = await alpha.call({ to: 'ghost', argv: ['echo', 'hi'], stdin: null, timeoutMs: 60_000 });
-  expect(r.failure).toBe('offline');
-  expect(Date.now() - started).toBeLessThan(2_000);
+  // A pause after observing the answer must not alter the verdict: no wall-clock duration is asserted.
+  await Bun.sleep(20);
+  expect(r).toMatchObject({
+    from: 'broker',
+    failure: 'offline',
+    refusal: 'none',
+    transportCause: 'target-offline',
+  });
+
+  const hasOfflineRefusal = (id: string): boolean =>
+    readAuditEvents(auditPath).some(
+      (event) =>
+        event.kind === 'call' &&
+        event.id === id &&
+        event.from === 'alpha' &&
+        event.to === 'ghost' &&
+        event.accepted === false &&
+        event.failure === 'offline' &&
+        event.refusal === 'none' &&
+        event.transportCause === 'target-offline',
+    );
+
+  expect(await until(() => hasOfflineRefusal(r.id))).toBe(true);
+
+  // Positive/negative control: an accepted call to online `bravo` writes both `call` (accepted) and
+  // `result`, does not satisfy `hasOfflineRefusal`, and flushes behind `r.id` in the FIFO journal so
+  // checking zero `result` records for `r.id` afterwards proves `r` was never dispatched.
+  const online = await alpha.call({ to: 'bravo', argv: ['echo', 'online'], stdin: null });
+  expect(online.failure).toBe('none');
+  expect(
+    await until(() => {
+      const rows = readAuditEvents(auditPath).filter(
+        (event) => (event.kind === 'call' || event.kind === 'result') && event.id === online.id,
+      );
+      return (
+        rows.some((event) => event.kind === 'call' && event.accepted === true) &&
+        rows.some((event) => event.kind === 'result' && event.failure === 'none')
+      );
+    }),
+  ).toBe(true);
+  // Bounded 100ms negative-control ceiling: an online call never produces an offline refusal record.
+  expect(await until(() => hasOfflineRefusal(online.id), 100)).toBe(false);
+
+  const offlineEvents = readAuditEvents(auditPath).filter(
+    (event) => (event.kind === 'call' || event.kind === 'result') && event.id === r.id,
+  );
+  expect(offlineEvents).toHaveLength(1);
+  expect(offlineEvents[0]).toMatchObject({
+    kind: 'call',
+    id: r.id,
+    from: 'alpha',
+    to: 'ghost',
+    accepted: false,
+    failure: 'offline',
+    refusal: 'none',
+    transportCause: 'target-offline',
+  });
+  expect(offlineEvents.filter((event) => event.kind === 'result')).toHaveLength(0);
 });
 
 test('a command that overruns its deadline is killed and reported as a timeout', async () => {
@@ -171,7 +246,6 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
   const socketPath = temporaryFile('claim.sock');
   // A previous failed run may have left anything here — a regular file included, which the
   // framework rightly refuses to touch. The test owns this path; start from a clean one.
-  const { rmSync } = await import('node:fs');
   rmSync(socketPath, { force: true });
   const cfg = NodeConfigSchema.parse({
     brokers: [{ id: 'primary', url: `http://127.0.0.1:${PORT}`, token: TOKEN_A }],
@@ -183,27 +257,32 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
   try {
     // The framework's probe-then-unlink refuses a path answered by a live listener instead of
     // silently robbing it — the split-brain my hand-rolled claim used to allow.
-    const refusedAt = performance.now();
     const failure = await startAgent(cfg).then(
       () => undefined,
       (error: unknown) => error as Error,
     );
-    const refusalMs = performance.now() - refusedAt;
     // The journal's exclusive lock now catches a second agent BEFORE the socket claim does, and
     // says so in this fleet's words rather than as a syscall. The property under test is unchanged:
-    // a second agent is refused rather than allowed to rob a live one, and it is refused promptly.
+    // a second agent is refused rather than allowed to rob a live one.
     expect(failure?.message).toContain('locked by this machine');
-    // And it arrives PROMPTLY. stitchkit 0.61 made a failed startup roll back on the application's
-    // own shutdown budget, so on the framework defaults this refusal could take 35 seconds — during
-    // a rollout that reads as a hang rather than as the clean refusal it is. The declared budget is
-    // what keeps it immediate, and a number nobody asserts is a number that quietly stops being true.
-    expect(refusalMs).toBeLessThan(3_000);
     // And it arrives UNWRAPPED, which is the real assertion here. A resource becomes
     // rollback-eligible the moment its `start` is invoked, so every teardown callback must survive
     // a start that produced nothing. When one of ours did not, its own crash joined the rollback
     // and the honest "socket is in use" became an AggregateError about an undefined `shutdown` —
     // a diagnosis destroyed by the cleanup of the thing being diagnosed.
+    // Note: stitchkit 0.61 made a failed startup roll back on the application's own shutdown budget
+    // (35 seconds on framework defaults); the declared budget keeps rollback bounded, and a 35-second
+    // hang regression is caught by the suite's 30-second hang ceiling rather than a wall-clock assert
+    // (ADR 0012).
     expect(failure?.constructor.name).toBe('Error');
+    // Observable effect on the live owner: the refused second start leaves the first agent serving
+    // cleanly on the same Unix door.
+    const liveDoor = await fetch('http://localhost/wire/status', { unix: socketPath });
+    expect(liveDoor.status).toBe(200);
+    expect(LocalStatusSchema.parse(await liveDoor.json())).toMatchObject({
+      nodeId: 'alpha',
+      application: { ready: true },
+    });
   } finally {
     await first.stop();
   }
@@ -212,7 +291,6 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
   // hand-rolled claim it replaced, which would have deleted this file without asking.
   await Bun.write(socketPath, '');
   expect(startAgent(cfg)).rejects.toThrow('not a socket');
-  const { unlinkSync } = await import('node:fs');
   unlinkSync(socketPath);
 
   // A genuinely stale SOCKET — left by a SIGKILLed process — must be reclaimed without manual help.
@@ -221,7 +299,6 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
     '-e',
     `Bun.serve({ unix: ${JSON.stringify(socketPath)}, fetch: () => new Response('x') }); setTimeout(() => {}, 60_000);`,
   ]);
-  const { existsSync } = await import('node:fs');
   expect(await until(() => existsSync(socketPath))).toBe(true);
   holder.kill(9);
   await holder.exited;

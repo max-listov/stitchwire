@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FleetSyncAck } from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
+import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
-import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { fleetSigner } from './signed-fleet.ts';
 import { FleetFollower, type FleetLane } from '../packages/runtime/src/node/fleet-follower.ts';
+import { fleetSigner } from './signed-fleet.ts';
 import { until } from './support.ts';
 
 /**
@@ -41,7 +41,7 @@ test('a declined reload does not stop the follower from polling and asking again
   writeFileSync(configPath, JSON.stringify(base), { mode: 0o600 });
   const manifest = FleetManifestSchema.parse({
     version: 1,
-    members: { reader: { copy: 'own' }, peer: { copy: 'own' } },
+    members: { reader: { copy: 'own', zone: 'inner' }, peer: { copy: 'own', zone: 'inner' } },
     access: [],
     topics: { 'example.data': { producer: 'reader', subscribers: ['peer'], delivery: 'ordered' } },
   });
@@ -93,7 +93,7 @@ test('a broker whose reload was declined still adopts a newer edition', async ()
     key.edition(
       {
         version: 1,
-        members: { reader: { copy: 'full' }, peer: { copy: 'own' } },
+        members: { reader: { copy: 'full', zone: 'inner' }, peer: { copy: 'own', zone: 'inner' } },
         access: [],
         topics: {
           [`example.edition${serial}`]: { producer: 'reader', subscribers: ['peer'], delivery: 'ordered' },

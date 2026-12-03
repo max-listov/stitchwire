@@ -1,21 +1,15 @@
-import {
-  type BoundedChannel,
-  type BoundedOperationLease,
-  createBoundedAdmission,
-  createBoundedChannel,
-} from 'stitchkit/application';
+import { type BoundedOperationLease, createBoundedAdmission } from 'stitchkit/application';
 import type {
   EventAck,
   EventDeliveryAck,
   EventError,
   EventFrame,
-  EventGap,
   EventPublish,
   EventResume,
   EventSubscribe,
   EventUnsubscribe,
 } from '../../../contracts/src/protocol/event.ts';
-import { acceptedEventAck, eventGap, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
+import { acceptedEventAck, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
 import {
   capacityRefusal,
   policyRefusal,
@@ -27,27 +21,27 @@ import {
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type { TopicDeclaration } from '../../../contracts/src/protocol/topic.ts';
 import type { BrokerConfig } from '../config/broker.ts';
-import { eventDeliverySize } from '../event-delivery-size.ts';
+import {
+  buildEventGap,
+  createDeliveryChannel,
+  type EventDelivery,
+  enqueueFrame,
+  pushDelivery,
+  type SubscriptionQueueState,
+  seedSubscriptionResume,
+  transitionBoot,
+} from './event-delivery-queue.ts';
 import type { AnnouncedBoot, ResumePoint } from './event-topic-state.ts';
 
-export type EventDelivery =
-  | { kind: 'event'; value: EventFrame }
-  | { kind: 'gap'; value: EventGap }
-  | { kind: 'error'; value: EventError };
+export type { EventDelivery } from './event-delivery-queue.ts';
 
 export interface EventSink {
   deliver(socketId: string, delivery: EventDelivery, acknowledge: (ack: EventDeliveryAck) => void): void;
 }
 
-interface SubscriptionState {
+interface SubscriptionState extends SubscriptionQueueState {
   lease: BoundedOperationLease;
-  request: EventSubscribe;
   socketId: string;
-  topic: TopicDeclaration;
-  delivery: BoundedChannel<EventDelivery>;
-  latestSeq: number | null;
-  queuedGap: EventGap | null;
-  pendingGap: EventGap | null;
   inFlight: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -107,10 +101,13 @@ export class EventSubscriptions {
       request,
       socketId,
       topic,
-      delivery: this.deliveryChannel(topic),
+      delivery: createDeliveryChannel(topic),
       latestSeq: null,
       queuedGap: null,
       pendingGap: null,
+      pendingBootChange: null,
+      announcedBoot: null,
+      announcedSeq: 0,
       inFlight: false,
       timer: null,
     });
@@ -120,98 +117,35 @@ export class EventSubscriptions {
   }
 
   seedResume(subscriptionId: string, resume: EventResume | null, sequence: ResumePoint | undefined): void {
-    if (resume === null) return;
     const state = this.states.get(subscriptionId);
     if (state === undefined) return;
-    if (sequence === undefined) {
-      this.pushDelivery(state, {
-        kind: 'gap',
-        value: this.gap(state, resume.bootId, resume.afterSeq, resume.afterSeq, 'resume'),
-      });
-      this.schedule(state);
-      return;
-    }
-    if (sequence.bootId !== resume.bootId) {
-      this.pushDelivery(state, {
-        kind: 'gap',
-        value: this.gap(
-          state,
-          resume.bootId,
-          resume.afterSeq,
-          resume.afterSeq,
-          'boot-change',
-          sequence.bootId,
-        ),
-      });
-      this.schedule(state);
-      return;
-    }
-    const missingFrom = resume.afterSeq + 1;
-    if (missingFrom >= sequence.nextSeq) return;
-    const replay = sequence.retained
-      .filter((held) => held.publish.seq >= missingFrom)
-      .slice(-state.topic.queueDepth);
-    const firstReplaySeq = replay[0]?.publish.seq ?? sequence.nextSeq;
-    if (firstReplaySeq > missingFrom)
-      this.pushDelivery(state, {
-        kind: 'gap',
-        value: this.gap(
-          state,
-          resume.bootId,
-          missingFrom,
-          firstReplaySeq - 1,
-          state.topic.retain.maxBytes === 0 ? 'resume' : 'retention',
-        ),
-      });
-    for (const held of replay)
-      this.pushDelivery(state, {
-        kind: 'event',
-        value: { ...held.publish, subscriptionId: state.request.subscriptionId },
-      });
-    this.schedule(state);
+    if (seedSubscriptionResume(state, resume, sequence)) this.schedule(state);
   }
 
   publish(event: EventPublish, skipped: { fromSeq: number; toSeq: number } | null): void {
     for (const state of this.states.values()) {
       if (state.request.topic !== event.topic) continue;
       const frame: EventFrame = { ...event, subscriptionId: state.request.subscriptionId };
-      if (skipped !== null && state.topic.delivery !== 'latest-wins')
-        this.pushDelivery(state, {
+      if (state.announcedBoot !== null && state.announcedBoot !== event.bootId) {
+        transitionBoot(state, event.producer, state.announcedBoot, state.announcedSeq, event.bootId);
+      } else if (skipped !== null && state.topic.delivery !== 'latest-wins') {
+        pushDelivery(state, {
           kind: 'gap',
-          value: this.gap(state, event.bootId, skipped.fromSeq, skipped.toSeq, 'overflow'),
+          value: buildEventGap(state, event.bootId, skipped.fromSeq, skipped.toSeq, 'overflow'),
         });
-      this.enqueue(state, frame);
+      }
+      state.announcedBoot = event.bootId;
+      state.announcedSeq = Math.max(state.announcedSeq, event.seq);
+      enqueueFrame(state, frame);
+      this.schedule(state);
     }
   }
 
   onBootChange(topicName: string, producer: NodeId, previous: AnnouncedBoot, nextBootId: string): void {
     for (const state of this.states.values()) {
       if (state.request.topic !== topicName) continue;
-      const oldBoundary =
-        state.queuedGap?.reason === 'boot-change'
-          ? state.queuedGap
-          : state.pendingGap?.reason === 'boot-change'
-            ? state.pendingGap
-            : null;
-      state.delivery.close({ mode: 'discard' });
-      state.delivery = this.deliveryChannel(state.topic);
-      state.queuedGap = null;
-      // An overflow left over from the old boot goes with it: kept, it would turn the new boot's
-      // events into overflow gaps until the queue next emptied.
-      state.pendingGap = null;
-      state.latestSeq = null;
-      const gap = eventGap({
-        subscriptionId: state.request.subscriptionId,
-        topic: topicName,
-        producer,
-        bootId: oldBoundary?.bootId ?? previous.bootId,
-        fromSeq: oldBoundary?.fromSeq ?? Math.max(0, previous.nextSeq - 1),
-        toSeq: oldBoundary?.toSeq ?? Math.max(0, previous.nextSeq - 1),
-        reason: 'boot-change',
-        nextBootId,
-      });
-      if (state.topic.delivery === 'ordered') this.pushDelivery(state, { kind: 'gap', value: gap });
-      else state.pendingGap = gap;
+      transitionBoot(state, producer, previous.bootId, Math.max(0, previous.nextSeq - 1), nextBootId);
+      this.schedule(state);
     }
   }
 
@@ -261,16 +195,20 @@ export class EventSubscriptions {
     }
   }
 
-  unsubscribe(nodeId: NodeId, request: EventUnsubscribe): EventAck {
+  unsubscribe(socketId: string, nodeId: NodeId, request: EventUnsubscribe): EventAck {
     const state = this.states.get(request.subscriptionId);
     if (state === undefined) return rejectedEventAck(unclassifiedFailure('rejected', 'unknown subscription'));
     if (
+      state.socketId !== socketId ||
       state.request.subscriber !== nodeId ||
       request.subscriber !== nodeId ||
       request.topic !== state.request.topic
     )
       return rejectedEventAck(
-        unclassifiedFailure('rejected', 'only the authenticated subscriber may close this subscription'),
+        unclassifiedFailure(
+          'rejected',
+          'only the authenticated subscriber connection may close this subscription',
+        ),
       );
     this.remove(state);
     return acceptedEventAck();
@@ -311,90 +249,6 @@ export class EventSubscriptions {
       if (key <= minute - 60) this.admissionsByMinute.delete(key);
   }
 
-  private pushDelivery(
-    state: SubscriptionState,
-    delivery: { kind: 'event'; value: EventFrame } | { kind: 'gap'; value: EventGap },
-  ): void {
-    if (state.topic.delivery === 'latest-wins') {
-      if (delivery.kind === 'gap') state.pendingGap = delivery.value;
-      else {
-        state.delivery.offer(delivery);
-        state.latestSeq = delivery.value.seq;
-      }
-      return;
-    }
-    state.delivery.offer(delivery);
-    if (delivery.kind === 'gap') state.queuedGap = delivery.value;
-  }
-
-  private enqueue(state: SubscriptionState, frame: EventFrame): void {
-    if (state.topic.delivery === 'latest-wins') {
-      if (state.latestSeq !== null)
-        this.mergeGap(state, state.latestSeq, frame.seq - 1, 'latest-wins', frame.bootId);
-      state.delivery.offer({ kind: 'event', value: frame });
-      state.latestSeq = frame.seq;
-    } else if (state.pendingGap !== null) {
-      this.mergeGap(state, frame.seq, frame.seq, 'overflow', frame.bootId);
-    } else {
-      const eventCount = state.delivery.getSnapshot().queuedItems - (state.queuedGap === null ? 0 : 1);
-      if (eventCount >= state.topic.queueDepth)
-        this.mergeGap(state, frame.seq, frame.seq, 'overflow', frame.bootId);
-      else state.delivery.offer({ kind: 'event', value: frame });
-    }
-    this.schedule(state);
-  }
-
-  private mergeGap(
-    state: SubscriptionState,
-    fromSeq: number,
-    toSeq: number,
-    reason: EventGap['reason'],
-    bootId: string,
-  ): void {
-    if (toSeq < fromSeq) return;
-    const previous = state.pendingGap;
-    state.pendingGap =
-      previous?.bootId === bootId && previous.reason === reason
-        ? eventGap({
-            ...previous,
-            fromSeq: Math.min(previous.fromSeq, fromSeq),
-            toSeq: Math.max(previous.toSeq, toSeq),
-          })
-        : this.gap(state, bootId, fromSeq, toSeq, reason);
-  }
-
-  private gap(
-    state: SubscriptionState,
-    bootId: string,
-    fromSeq: number,
-    toSeq: number,
-    reason: EventGap['reason'],
-    nextBootId?: string,
-  ): EventGap {
-    return eventGap({
-      subscriptionId: state.request.subscriptionId,
-      topic: state.request.topic,
-      producer: state.topic.producer,
-      bootId,
-      fromSeq,
-      toSeq,
-      reason,
-      ...(nextBootId === undefined ? {} : { nextBootId }),
-    });
-  }
-
-  private deliveryChannel(topic: TopicDeclaration): BoundedChannel<EventDelivery> {
-    return createBoundedChannel<EventDelivery>({
-      policy: topic.delivery === 'latest-wins' ? 'latest' : 'ordered',
-      maxItems: topic.queueDepth + 1,
-      maxBytes: (topic.queueDepth + 1) * (topic.maxEventBytes * 2 + 8192),
-      sizeOf: (delivery) =>
-        Buffer.byteLength(JSON.stringify({ kind: delivery.kind, value: null })) -
-        4 +
-        eventDeliverySize(delivery.value),
-    });
-  }
-
   /** A state that was removed, or replaced under its id, must not act any more. */
   private live(state: SubscriptionState): boolean {
     return this.states.get(state.request.subscriptionId) === state;
@@ -409,19 +263,24 @@ export class EventSubscriptions {
   private async drain(state: SubscriptionState): Promise<void> {
     if (!this.live(state)) return;
     let delivery: EventDelivery | undefined;
-    if (state.topic.delivery === 'latest-wins') {
+    if (state.pendingBootChange !== null) {
+      delivery = { kind: 'gap', value: state.pendingBootChange };
+      state.pendingBootChange = null;
+    } else if (state.topic.delivery === 'latest-wins') {
       if (state.pendingGap !== null) {
         delivery = { kind: 'gap', value: state.pendingGap };
         state.pendingGap = null;
       } else if (state.delivery.getSnapshot().queuedItems > 0) {
         state.latestSeq = null;
-        delivery = await this.takeCurrent(state);
-        if (delivery === undefined && !this.live(state)) return;
+        const taken = await this.takeCurrent(state);
+        if (taken.kind === 'stopped' || taken.kind === 'replaced') return;
+        delivery = taken.value;
       }
     } else if (state.delivery.getSnapshot().queuedItems > 0) {
-      state.queuedGap = null;
-      delivery = await this.takeCurrent(state);
-      if (delivery === undefined && !this.live(state)) return;
+      const taken = await this.takeCurrent(state);
+      if (taken.kind === 'stopped' || taken.kind === 'replaced') return;
+      delivery = taken.value;
+      if (delivery?.kind === 'gap' && delivery.value === state.queuedGap) state.queuedGap = null;
     } else if (state.pendingGap !== null) {
       delivery = { kind: 'gap', value: state.pendingGap };
       state.pendingGap = null;
@@ -454,15 +313,19 @@ export class EventSubscriptions {
     });
   }
 
-  private async takeCurrent(state: SubscriptionState): Promise<EventDelivery | undefined> {
+  private async takeCurrent(
+    state: SubscriptionState,
+  ): Promise<
+    { kind: 'stopped' } | { kind: 'replaced' } | { kind: 'item'; value: EventDelivery | undefined }
+  > {
     const channel = state.delivery;
     const next = await channel.next();
-    if (!this.live(state)) return undefined;
+    if (!this.live(state)) return { kind: 'stopped' };
     if (channel !== state.delivery) {
       setTimeout(() => void this.drain(state), 0);
-      return undefined;
+      return { kind: 'replaced' };
     }
-    return next.done ? undefined : next.value;
+    return { kind: 'item', value: next.done ? undefined : next.value };
   }
 
   private terminate(state: SubscriptionState, refused: Refused): void {

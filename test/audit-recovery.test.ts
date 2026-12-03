@@ -10,12 +10,12 @@ import {
   LocalStatusSchema,
 } from '../packages/contracts/src/door/status.ts';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
-import { AuditRotationSchema } from '../packages/runtime/src/config/broker.ts';
 import { AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.ts';
 import { healthContract } from '../packages/runtime/src/broker/contracts.ts';
 import { auditChecks, doctorReport } from '../packages/runtime/src/cli/doctor-report.ts';
-import { status, cli } from './doctor-fixture.ts';
+import { AuditRotationSchema } from '../packages/runtime/src/config/broker.ts';
 import { withDoor } from './client-fixture.ts';
+import { cli, status } from './doctor-fixture.ts';
 
 const event = {
   kind: 'connect',
@@ -56,7 +56,9 @@ test('active recovery preserves bytes, appends readable frames and survives rest
         lastFailure: null,
         recovery: { filesChecked: 2, anomalies: 1, skippedBytes: 839 },
       });
-      expect(healthContract.endpoints.get.output.shape.audit.parse(observation)).toEqual(observation);
+      expect(healthContract.endpoints.get.output.options[0].shape.audit.parse(observation)).toEqual(
+        observation,
+      );
       expect(doctorReport('broker', auditChecks(observation))).toMatchObject({
         verdict: 'warn',
         exitCode: 1,

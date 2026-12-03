@@ -1,9 +1,14 @@
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { publishableClientManifest } from './build-client.ts';
+import { assertClientSupport, assertRootReadmeClientSupport } from './client-support.ts';
 import { buildRuntimePackageManifest } from './pack-runtime-package.ts';
 
 const SourceManifest = z.object({ name: z.string(), private: z.literal(true) });
+const ClientSupportFields = z.object({
+  engines: z.object({ node: z.string().min(1), bun: z.string().min(1) }),
+  peerDependencies: z.record(z.string(), z.string().min(1)),
+});
 const PublishableManifest = z
   .object({
     name: z.string(),
@@ -76,6 +81,7 @@ export async function assertPublicationBoundaries(root: string): Promise<void> {
   }
   const clientManifest = publishableClientManifest(await read('packages/client/package.json'));
   const client = PublishableManifest.parse(clientManifest);
+  const clientSupport = ClientSupportFields.parse(clientManifest);
   assertNoDevkitInDependencyFields(clientManifest, 'publishable @stitchwire/client', [
     'dependencies',
     'devDependencies',
@@ -95,6 +101,12 @@ export async function assertPublicationBoundaries(root: string): Promise<void> {
   ]);
   if (runtime.name !== 'stitchwire') throw new Error('The publishable runtime is stitchwire');
   await assertClientDocumentationCurrent(root);
+  const clientReadme = await Bun.file(resolve(root, 'packages/client/README.md')).text();
+  const rootReadme = await Bun.file(resolve(root, 'README.md')).text();
+  if (volatileDependencyClaim.test(rootReadme))
+    throw new Error('Root README must derive SDK and StitchKit versions from package metadata');
+  assertClientSupport(clientReadme, clientSupport);
+  assertRootReadmeClientSupport(rootReadme, clientSupport);
 }
 
 if (import.meta.main) {

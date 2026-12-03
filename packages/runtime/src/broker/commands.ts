@@ -80,12 +80,15 @@ export class CommandRouter {
   }
 
   /**
-   * A node answers a call. Only the node the call was dispatched to may: otherwise any authenticated
-   * node could answer any other node's call, which the audit journal would then record as truth.
+   * A node answers a call. Only the socket the call was dispatched to may: otherwise any
+   * authenticated node — or another connection of the same node — could answer a call it never
+   * received, which the audit journal would then record as truth.
    */
-  answer(nodeId: NodeId, result: Result): boolean {
+  answer(targetSocketId: string, nodeId: NodeId, result: Result): boolean {
     const entry = this.pending.get(result.id);
-    if (entry === undefined || entry.invocation.to !== nodeId) return false;
+    if (entry === undefined || entry.targetSocketId !== targetSocketId || entry.invocation.to !== nodeId) {
+      return false;
+    }
     this.settle(result.id, { ...result, from: nodeId });
     return true;
   }

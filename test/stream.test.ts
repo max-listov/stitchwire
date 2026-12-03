@@ -75,23 +75,23 @@ describe('bounded broker stream state', () => {
     const request = open();
     expect(router.open(request, 'caller-socket', 'producer-socket').accepted).toBe(true);
     expect(
-      router.window('caller', {
+      router.window('caller-socket', 'caller', {
         streamId: request.streamId,
         from: 'caller',
         creditBytes: 8,
       }).ok,
     ).toBe(true);
-    expect(router.chunk('producer', chunk(request.streamId, 0)).ok).toBe(true);
-    expect(router.chunk('producer', chunk(request.streamId, 0)).ok).toBe(false);
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(false);
     expect(router.status().active).toBe(0);
     expect(events.map((event) => event.kind)).toEqual(['invoke', 'window', 'chunk', 'error', 'cancel']);
   });
 
-  test('a node that is neither end of a stream cannot fail it, and the stream goes on', () => {
+  test('a non-participant node or sibling socket cannot fail a stream, and the stream goes on', () => {
     const { router, events } = routerFixture();
     const request = open();
     router.open(request, 'caller-socket', 'producer-socket');
-    router.window('caller', { streamId: request.streamId, from: 'caller', creditBytes: 8 });
+    router.window('caller-socket', 'caller', { streamId: request.streamId, from: 'caller', creditBytes: 8 });
     const end: StreamEnd = {
       streamId: request.streamId,
       from: 'stranger',
@@ -110,26 +110,50 @@ describe('bounded broker stream state', () => {
       reason: 'error',
       detail: 'not mine to fail',
     };
-    expect(router.chunk('stranger', { ...chunk(request.streamId, 0), from: 'stranger' }).ok).toBe(false);
-    expect(router.end('stranger', end).ok).toBe(false);
-    expect(router.error('stranger', failure).ok).toBe(false);
+    expect(
+      router.chunk('stranger-socket', 'stranger', { ...chunk(request.streamId, 0), from: 'stranger' }).ok,
+    ).toBe(false);
+    expect(router.end('stranger-socket', 'stranger', end).ok).toBe(false);
+    expect(router.error('stranger-socket', 'stranger', failure).ok).toBe(false);
+    // Sibling connections of the same caller or producer node are also non-participants.
+    expect(
+      router.window('other-caller-socket', 'caller', {
+        streamId: request.streamId,
+        from: 'caller',
+        creditBytes: 8,
+      }).ok,
+    ).toBe(false);
+    expect(router.chunk('other-producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(false);
+    expect(router.end('other-producer-socket', 'producer', { ...end, from: 'producer' }).ok).toBe(false);
+    expect(router.error('other-producer-socket', 'producer', { ...failure, from: 'producer' }).ok).toBe(
+      false,
+    );
+    expect(
+      router.cancel('other-caller-socket', 'caller', {
+        streamId: request.streamId,
+        from: 'caller',
+        reason: 'not my socket',
+      }).ok,
+    ).toBe(false);
     expect(router.status().active).toBe(1);
     expect(events.map((event) => event.kind)).toEqual(['invoke', 'window']);
-    // The producer is unaffected and still delivers.
-    expect(router.chunk('producer', chunk(request.streamId, 0)).ok).toBe(true);
+    // The bound producer socket is unaffected and still delivers.
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
   });
 
   test('credit exhaustion is fail-closed and never buffers an uncredited chunk', () => {
     const { router, events } = routerFixture();
     const request = open();
     router.open(request, 'caller-socket', 'producer-socket');
-    router.window('caller', {
+    router.window('caller-socket', 'caller', {
       streamId: request.streamId,
       from: 'caller',
       creditBytes: 4,
     });
-    expect(router.chunk('producer', chunk(request.streamId, 0)).ok).toBe(true);
-    expect(router.chunk('producer', chunk(request.streamId, 1)).detail).toContain('credit');
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 1)).detail).toContain(
+      'credit',
+    );
     expect(events.filter((event) => event.kind === 'chunk')).toHaveLength(1);
   });
 
@@ -138,15 +162,15 @@ describe('bounded broker stream state', () => {
     const request = open();
     router.open(request, 'caller-socket', 'producer-socket');
     const grant = () =>
-      router.window('caller', {
+      router.window('caller-socket', 'caller', {
         streamId: request.streamId,
         from: 'caller',
         creditBytes: 4,
       });
     expect(grant().ok).toBe(true);
-    expect(router.chunk('producer', chunk(request.streamId, 0)).ok).toBe(true);
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
     expect(grant().ok).toBe(true);
-    expect(router.chunk('producer', chunk(request.streamId, 1)).ok).toBe(true);
+    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 1)).ok).toBe(true);
     expect(events.filter((event) => event.kind === 'chunk')).toHaveLength(2);
   });
 

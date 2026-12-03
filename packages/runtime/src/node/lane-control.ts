@@ -1,6 +1,6 @@
+import type { FleetBundle } from '../../../contracts/src/fleet/bundle.ts';
 import type { EventDeclare } from '../../../contracts/src/protocol/topic.ts';
 import type { ServiceDeclare } from '../../../contracts/src/service/declaration.ts';
-import type { FleetBundle } from '../../../contracts/src/fleet/bundle.ts';
 import { wireLogger } from '../logger.ts';
 import { LANE_ACK_TIMEOUT_MS, type LaneClient } from './lane-contract.ts';
 
@@ -36,6 +36,8 @@ export function createLaneControl(client: LaneClient, lane: string, ackTimeoutMs
         () => client.request('fleet:publish', { bundle }, { timeoutMs: ackTimeoutMs }),
         'fleet bundle publication',
       ),
+    readBrokerHealth: () =>
+      request(() => client.request('broker:health', { timeoutMs: ackTimeoutMs }), 'broker health read'),
     onFleetOffer: (listener: (serial: number) => void): void => {
       fleetOffer = listener;
     },

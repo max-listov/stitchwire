@@ -1,19 +1,19 @@
 import { expect, test } from 'bun:test';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { z } from 'zod';
-import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
-import { LocalEventSubscriptionStateSchema } from '../packages/contracts/src/door/event-lifecycle.ts';
+import { createWireClient } from '../packages/client/src/index.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { LocalEventSubscriptionStateSchema } from '../packages/contracts/src/door/event-lifecycle.ts';
+import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import { PEER_FRESH_MS, PEER_WINDOW_MS } from '../packages/contracts/src/peer-contract.ts';
 import type { ServiceDiagnosticsSchema } from '../packages/contracts/src/service/diagnostics.ts';
 import {
-  readEventItem,
   PeerResultSchema,
+  readEventItem,
   readResponse,
   ServiceResultReaderSchema,
   StatusResultSchema,
 } from '../packages/local-client/src/readers.ts';
-import { PEER_FRESH_MS, PEER_WINDOW_MS } from '../packages/contracts/src/peer-contract.ts';
-import { createWireClient } from '../packages/client/src/index.ts';
 import { withDoor } from './client-fixture.ts';
 import { status as fixture } from './doctor-fixture.ts';
 
@@ -106,6 +106,7 @@ function populatedStatus() {
       },
       subscriptions: [{ subscriptionId: crypto.randomUUID(), topic: 'a.b' }],
       topics: [{ topic: 'a.b', activeSubscriptions: 1 }],
+      localDelivery: { accepted: 1, dropped: 0 },
     },
     services: {
       namespaces: ['owner.'],
@@ -140,6 +141,7 @@ function populatedStatus() {
         departure: null,
         versionSeenAt: now,
         observingSince: now,
+        zone: null,
       },
     ],
   });
@@ -288,4 +290,22 @@ test('the client returns the response and the failure of a service call whose do
       expect((await client.invokeService(call)).outcome).toEqual(result.outcome);
     });
   }
+});
+
+test('the client reads an offline event publish result whose door adds fields', async () => {
+  const ack = {
+    ok: true,
+    failure: 'none' as const,
+    refusal: 'none' as const,
+    retryAfterMs: null,
+    transportCause: null,
+    detail: 'offline: delivered to 1 local subscriber(s)',
+    localDelivery: { accepted: 1, dropped: 0 },
+  };
+  await withDoor(respondWith(withExtraFields(ack)), async (socketPath) => {
+    using client = createWireClient({ socketPath });
+    expect(await client.publish({ topic: 'a.b', bootId: crypto.randomUUID(), seq: 1, data: '{}' })).toEqual(
+      ack,
+    );
+  });
 });

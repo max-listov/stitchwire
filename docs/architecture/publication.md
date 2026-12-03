@@ -4,7 +4,7 @@ description: Product-only source selection, artifact integrity and explicit auth
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-27 16:15 +08:00
+updated: 2026-12-03 13:32 +08:00
 ---
 
 ## Source boundary
@@ -52,8 +52,10 @@ review entries; a package manifest license declaration is not independent legal 
 
 Permitted candidate outputs are the reviewed source snapshot, runtime, packed SDK, the runtime npm
 package (`dist/runtime-package/stitchwire-<version>.tgz`), LICENSE, THIRD_PARTY_NOTICES, dependency
-inventory and exact checksums. `contrib/install.sh` is source, fetched from the repository, and
-installs only assets listed in a release's `SHA256SUMS`. Installation tests must use those
+inventory and exact checksums. `contrib/install.sh` is a deterministic generated source artifact built
+from `scripts/installer/` by `bun run build:installer` (verified by `bun run check:installer`), fetched
+from the repository, and installs only signed assets listed in a release's `SHA256SUMS`. Installation
+tests must use those
 same bytes. Do not attach operator configuration, tokens, logs, rollback artifacts or unreviewed
 historical archives. A private rollback packet and a public release set are different outputs: a
 candidate directory holds them as `rollback/` and `release/`, each sealed by its own manifest and
@@ -101,7 +103,9 @@ Opening is a separate decision from a release, and it waits for all of these:
 In order. Each proves something different, and the last one is the one the decision turns on.
 
 1. `bun run verify` — typecheck, lint, the whole test suite, the runtime build, the packed client
-   installed and typechecked on both runtimes, the dependency inventory and the publication guard.
+   installed and typechecked on both runtimes, the dependency inventory, the publication guard, the
+   secret content audit, and `check:installer` (confirming `contrib/install.sh` matches
+   `scripts/installer/`).
    It proves the tree is internally consistent. It does **not** exercise two releases against each
    other, so a green `verify` is not a release decision.
 1b. **The content audit, and it runs BEFORE the tag exists.** `verify` cannot include it: the audit

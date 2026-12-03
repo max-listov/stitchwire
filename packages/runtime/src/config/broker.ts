@@ -14,7 +14,7 @@ import {
   MAX_TOPIC_RETAINED_BYTES,
 } from '../../../contracts/src/protocol/bounds.ts';
 import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
-import { CommandNameSchema, NodeIdSchema } from '../../../contracts/src/protocol/identity.ts';
+import { CommandNameSchema, NodeIdSchema, NodeZoneSchema } from '../../../contracts/src/protocol/identity.ts';
 import {
   isTopicInNamespace,
   MAX_DECLARED_TOPICS,
@@ -27,15 +27,31 @@ import { ServiceGrantsSchema } from '../../../contracts/src/service/policy-schem
 
 import { paths } from './paths.ts';
 
+const TokenDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/** A literal IPv4 or IPv6 address — the one fact about a connection its peer cannot copy with a file. */
+export const IpAddressSchema = z.union([z.ipv4(), z.ipv6()]);
+
 const BrokerNodeSchema = z
   .object({
     id: NodeIdSchema,
     /** At most two active digests permit a bounded overlap while a token is rotated. */
-    tokenSha256s: z
-      .array(z.string().regex(/^[0-9a-f]{64}$/))
-      .min(1)
-      .max(2),
+    tokenSha256s: z.array(TokenDigestSchema).min(1).max(2),
     note: z.string().default(''),
+    /**
+     * Which side of the trust boundary this node's machine stands on (`NodeZoneSchema`). A broker
+     * that keeps a fleet bundle writes it from the manifest. Absent, the roster has not been told:
+     * the node is served as inner, the way every node was before zones existed, and `/health` names
+     * it with `zone: null` so the gap is read rather than assumed.
+     */
+    zone: NodeZoneSchema.optional(),
+    /**
+     * The machine this credential belongs to, by address. Present, a handshake from any other
+     * address is refused even with a valid token: a token copied off the machine does not work from
+     * somewhere else. Absent, the credential is not bound — the right shape for a machine without a
+     * fixed address.
+     */
+    addresses: z.array(IpAddressSchema).min(1).max(16).optional(),
   })
   .strict();
 
@@ -206,6 +222,12 @@ export const BrokerConfigSchema = z
     port: z.number().int().min(1).max(65_535).default(8790),
     nodes: z.array(BrokerNodeSchema).min(1).max(MAX_NODES),
     /**
+     * Token digests this broker refuses whoever presents them, whatever the roster says. Revoking is
+     * adding the digest here: a roster rewritten later from what a node still holds cannot bring a
+     * revoked credential back, because this list wins.
+     */
+    revokedTokenSha256s: z.array(TokenDigestSchema).max(256).default([]),
+    /**
      * Who may do what to whom, per operation. Absent key = that node may do nothing.
      *
      * Default-deny is the whole point. A broker reachable from the internet with an open policy
@@ -236,6 +258,44 @@ export const BrokerConfigSchema = z
     if (ids.size !== config.nodes.length) {
       ctx.addIssue({ code: 'custom', path: ['nodes'], message: 'node ids must be unique' });
     }
+    // An outer node answers calls and reads only what it produces. A grant that makes it a caller,
+    // a prober or a reader of someone else is refused where it is written, not only where it is used.
+    const outer = new Set(config.nodes.filter((node) => node.zone === 'outer').map((node) => node.id));
+    const callerIssue = (node: string, path: Array<string | number>): void => {
+      if (outer.has(node))
+        ctx.addIssue({ code: 'custom', path, message: `'${node}' is an outer node: it is granted no calls` });
+    };
+    const readerIssue = (node: string, producer: string, path: Array<string | number>): void => {
+      if (outer.has(node) && node !== producer)
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `'${node}' is an outer node: it reads only what it produces`,
+        });
+    };
+    for (const [source, grants] of Object.entries(config.capabilities))
+      for (const [index, grant] of grants.entries()) {
+        const path = ['capabilities', source, index];
+        if (grant.operation === 'peer' || grant.operation === 'stream') callerIssue(source, path);
+        else if (grant.operation === 'subscribe')
+          for (const target of grant.targets) readerIssue(source, target, path);
+        else if (outer.has(source) && grant.targets.some((target) => target !== source))
+          ctx.addIssue({
+            code: 'custom',
+            path,
+            message: `'${source}' is an outer node: it publishes only its own topics`,
+          });
+      }
+    for (const [index, grant] of config.commandGrants.entries())
+      callerIssue(grant.caller, ['commandGrants', index, 'caller']);
+    for (const [index, grant] of config.serviceGrants.entries())
+      callerIssue(grant.caller, ['serviceGrants', index, 'caller']);
+    for (const [name, topic] of Object.entries(config.topics))
+      for (const subscriber of topic.subscribers)
+        readerIssue(subscriber, topic.producer, ['topics', name, 'subscribers']);
+    for (const [prefix, grant] of Object.entries(config.topicNamespaces))
+      for (const subscriber of grant.subscribers)
+        readerIssue(subscriber, grant.producer, ['topicNamespaces', prefix, 'subscribers']);
     const validatePolicy = (source: string, targets: string[], path: Array<string | number>): void => {
       if (!ids.has(source)) {
         ctx.addIssue({ code: 'custom', path, message: `policy source '${source}' is not registered` });

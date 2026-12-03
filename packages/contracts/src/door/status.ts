@@ -1,13 +1,14 @@
 import { z } from 'zod';
+import { FleetNodeStatusSchema } from '../fleet/status.ts';
 import { MAX_NODES } from '../protocol/bounds.ts';
-import { NodeIdSchema } from '../protocol/identity.ts';
 import { TopicNameSchema } from '../protocol/event.ts';
-import { EventDeclareRefusalSchema, TopicNamespaceSchema } from '../protocol/topic.ts';
-import { ServiceDeclareRefusalSchema, ServiceNamespaceSchema } from '../service/declaration.ts';
+import { NodeIdSchema } from '../protocol/identity.ts';
 import { PresenceSchema } from '../protocol/presence.ts';
 import { ReleaseStandingSchema } from '../protocol/release.ts';
+import { EventDeclareRefusalSchema, TopicNamespaceSchema } from '../protocol/topic.ts';
+import { ServiceDeclareRefusalSchema, ServiceNamespaceSchema } from '../service/declaration.ts';
 import { LocalVersionSchema } from './common.ts';
-import { FleetNodeStatusSchema } from '../fleet/status.ts';
+import { LocalEventDeliveryCountsSchema } from './results.ts';
 
 const ByteCountSchema = z.number().int().nonnegative();
 export const JournalAnomalySchema = z
@@ -197,6 +198,7 @@ export const EventsStatusSchema = z
     subscriptions: z.array(EventSubscriptionStatusSchema),
     topics: z.array(EventTopicSubscriptionsSchema),
     pendingPublishes: z.number().int().min(0),
+    localDelivery: LocalEventDeliveryCountsSchema.optional(),
   })
   .strict();
 

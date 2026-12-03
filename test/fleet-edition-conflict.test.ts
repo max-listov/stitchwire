@@ -7,8 +7,8 @@ import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { openBundle, reduceBundle } from '../packages/runtime/src/fleet/bundle.ts';
-import { fleetSigner } from './signed-fleet.ts';
 import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
+import { fleetSigner } from './signed-fleet.ts';
 
 const key = fleetSigner('fixture'),
   trust = key.trust;
@@ -16,7 +16,7 @@ const edition = (allow: boolean, serial = 123) =>
   key.edition(
     {
       version: 1,
-      members: { alpha: { copy: 'full' }, beta: { copy: 'own' } },
+      members: { alpha: { copy: 'full', zone: 'inner' }, beta: { copy: 'own', zone: 'inner' } },
       access: allow ? [{ from: 'alpha', to: 'beta', services: { 'example.catalog': ['service-read'] } }] : [],
     },
     serial,

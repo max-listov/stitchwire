@@ -1,12 +1,15 @@
 export { serviceDescriptorFromContract } from '../../contracts/src/service/contract-descriptor.ts';
 export {
   type BrokerHealthFetch,
+  type BrokerLiveness,
   DEFAULT_BROKER_HEALTH_MAX_BYTES,
   DEFAULT_BROKER_HEALTH_TIMEOUT_MS,
-  readBrokerHealth,
   type ReadBrokerHealthOptions,
+  readBrokerHealth,
+  readBrokerLiveness,
 } from './broker-health.ts';
 export {
+  type BrokerHealthRequest,
   type CallRequest,
   createWireClient,
   type PeerRequest,

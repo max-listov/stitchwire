@@ -1,8 +1,25 @@
-import type { z } from 'zod';
+import type { BrokerHealth } from '../../../contracts/src/protocol/broker-health.ts';
+import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
+import type { Presence } from '../../../contracts/src/protocol/presence.ts';
 import { behindBy } from '../../../contracts/src/protocol/release.ts';
-import type { PresenceSchema } from '../../../contracts/src/protocol/presence.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
-import type { Registry } from './registry.ts';
+import type { Registry, RegistryPresence } from './registry.ts';
+
+type StrandedVersions = ReadonlyMap<string, { version: string; at: string }>;
+
+function decoratePresence(entry: RegistryPresence, stranded: StrandedVersions): Presence {
+  const strandedEntry = stranded.get(entry.nodeId);
+  const version = entry.online ? entry.version : (strandedEntry?.version ?? entry.version);
+  return {
+    ...entry,
+    version,
+    behind: version === null ? null : behindBy(version, RELEASE_VERSION),
+    // When we learned it: the admission for a live node, the refusal for a stranded one. A
+    // build with no age attached is a verdict a reader cannot weigh — and a node upgraded and
+    // repointed elsewhere would otherwise be reported behind forever.
+    versionSeenAt: entry.online ? entry.since : (strandedEntry?.at ?? null),
+  };
+}
 
 /**
  * How the broker answers "what is the fleet running" — one projection, three readers.
@@ -10,26 +27,23 @@ import type { Registry } from './registry.ts';
  * They read `registry` and `stranded` and return a shape, so they stand apart from the socket
  * wiring and `/health`'s answer reads on its own.
  */
-export const presence = (
+export const presence = (registry: Registry, stranded: StrandedVersions): Presence[] =>
+  registry.presence().map((entry) => decoratePresence(entry, stranded));
+
+/** One registered node's decorated presence, or `undefined` when the id is not in the roster. */
+export const presenceOf = (
   registry: Registry,
-  stranded: ReadonlyMap<string, { version: string; at: string }>,
-): Array<z.infer<typeof PresenceSchema>> =>
-  registry.presence().map((entry) => {
-    const strandedEntry = stranded.get(entry.nodeId);
-    const version = entry.online ? entry.version : (strandedEntry?.version ?? entry.version);
-    return {
-      ...entry,
-      version,
-      behind: version === null ? null : behindBy(version, RELEASE_VERSION),
-      // When we learned it: the admission for a live node, the refusal for a stranded one. A
-      // build with no age attached is a verdict a reader cannot weigh — and a node upgraded and
-      // repointed elsewhere would otherwise be reported behind forever.
-      versionSeenAt: entry.online ? entry.since : (strandedEntry?.at ?? null),
-    };
-  });
+  stranded: StrandedVersions,
+  nodeId: NodeId,
+): Presence | undefined => {
+  const entry = registry.presenceOf(nodeId);
+  return entry === undefined ? undefined : decoratePresence(entry, stranded);
+};
 
 /**
- * Every machine's build, in one answer, with the reference the broker itself defines.
+ * Every machine's build, in one answer, with the reference the broker itself defines, projected
+ * from an already-computed presence list so snapshots carrying both `nodes` and `fleet` scan the
+ * roster once.
  *
  * `latest` is this broker's own release and not a poll of anything: a broker admits exactly one
  * version, so what it runs IS what the fleet must run. Classifying `behind` here rather than at
@@ -41,43 +55,23 @@ export const presence = (
  * and the answer was no. That is a different fact from a node nobody has heard from, which is
  * absent from `stranded` and appears only through the roster as offline.
  */
-export const fleetStanding = (
-  registry: Registry,
-  stranded: ReadonlyMap<string, { version: string; at: string }>,
-): {
-  latest: string;
-  latestAt: string | null;
-  machines: Array<{
-    nodeId: string;
-    online: boolean;
+export const fleetStandingOf = (nodes: readonly Presence[]): BrokerHealth['fleet'] => {
+  const machines = nodes.map((entry) => ({
+    nodeId: entry.nodeId,
+    online: entry.online,
     release: {
-      current: string | null;
-      latest: string | null;
-      latestAt: string | null;
-      checkedAt: string | null;
-      ok: boolean;
-    };
-    behind: 'patch' | 'minor' | 'major' | null;
-  }>;
-} => {
-  const machines = presence(registry, stranded).map((entry) => {
-    return {
-      nodeId: entry.nodeId,
-      online: entry.online,
-      release: {
-        // A build nobody has ever reported is not a build we can name.
-        current: entry.version,
-        // Confirmed only by being admitted. A refused node learned nothing, and a node that never
-        // appeared learned nothing either — both say null rather than the fleet's version.
-        latest: entry.online ? RELEASE_VERSION : null,
-        latestAt: null,
-        // Published for both states: an admitted node must not report `ok: true, checkedAt: null`
-        // — "the last attempt succeeded, and there was no attempt".
-        checkedAt: entry.versionSeenAt,
-        ok: entry.online,
-      },
-      behind: entry.behind,
-    };
-  });
+      // A build nobody has ever reported is not a build we can name.
+      current: entry.version,
+      // Confirmed only by being admitted. A refused node learned nothing, and a node that never
+      // appeared learned nothing either — both say null rather than the fleet's version.
+      latest: entry.online ? RELEASE_VERSION : null,
+      latestAt: null,
+      // Published for both states: an admitted node must not report `ok: true, checkedAt: null`
+      // — "the last attempt succeeded, and there was no attempt".
+      checkedAt: entry.versionSeenAt,
+      ok: entry.online,
+    },
+    behind: entry.behind,
+  }));
   return { latest: RELEASE_VERSION, latestAt: null, machines };
 };

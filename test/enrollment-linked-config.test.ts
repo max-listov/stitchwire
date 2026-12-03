@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createWireClient } from '../packages/local-client/src/client.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
 import { refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
 
 test(
   'an agent started through a link to its node.json has its drop-ins judged beside that spelling',
@@ -20,6 +20,7 @@ test(
       const live = join(dropIns, 'live.json');
       copyFileSync(stand.first.declarationPath, live);
       await stand.startWorker();
+      await stand.awaitProofRoute();
       expect((await client.status()).config?.path).toBe(stand.agentConfig);
 
       const refused = await stand.cli(stand.request, 'apply');

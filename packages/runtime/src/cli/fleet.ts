@@ -15,7 +15,13 @@ import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { firstIssue } from '../../../contracts/src/protocol/schema-parse.ts';
 import { type BrokerConfig, BrokerConfigSchema } from '../config/broker.ts';
 import { inspectConfig } from '../config/inspect.ts';
-import { anyJson, loadBrokerConfig, loadNodeConfig, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
+import {
+  anyJson,
+  loadBrokerConfig,
+  loadNodeConfig,
+  loadNodeConfigIfPresent,
+  MAX_CONFIG_FILE_BYTES,
+} from '../config/io.ts';
 import { type NodeConfig, NodeConfigSchema } from '../config/node.ts';
 import { paths } from '../config/paths.ts';
 import {
@@ -180,7 +186,7 @@ export async function runFleet(argv: string[]): Promise<number> {
 
   if (action === 'show') {
     const node = configPath ?? paths.nodeConfig;
-    const config = existsSync(node) ? loadNodeConfig(node) : null;
+    const config = loadNodeConfigIfPresent(node);
     const path = positional(rest)[0] ?? config?.fleet?.copy ?? paths.fleetCopy;
     const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
     if (reading.state !== 'read')

@@ -275,3 +275,33 @@ test('roster compare refuses a concurrent admission and preserves other owner fi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('revocation adds digests to the broker list once, keeps every other field, and is a broker operation', async () => {
+  const root = mkdtempSync('/tmp/wire-revoke-');
+  try {
+    const path = join(root, 'broker.json');
+    const initial = {
+      nodes: [{ id: 'worker', tokenSha256s: ['a'.repeat(64)], zone: 'outer', addresses: ['203.0.113.7'] }],
+      revokedTokenSha256s: ['c'.repeat(64)],
+      auditPath: join(root, 'audit.jsonl'),
+    };
+    writeFileSync(path, JSON.stringify(initial));
+    expect(
+      (await updateConfig('broker', path, { operation: 'revoke', tokenSha256s: ['a'.repeat(64)] })).state,
+    ).toBe('written');
+    expect(
+      (await updateConfig('broker', path, { operation: 'revoke', tokenSha256s: ['a'.repeat(64)] })).state,
+    ).toBe('unchanged');
+    const after = JSON.parse(readFileSync(path, 'utf8'));
+    expect(after.revokedTokenSha256s).toEqual(['c'.repeat(64), 'a'.repeat(64)]);
+    expect(after.nodes).toEqual(initial.nodes);
+    await expect(
+      updateConfig('node', path, { operation: 'revoke', tokenSha256s: ['a'.repeat(64)] }),
+    ).rejects.toThrow();
+    await expect(
+      updateConfig('broker', path, { operation: 'revoke', tokenSha256s: ['not-a-digest'] } as never),
+    ).rejects.toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -3,9 +3,15 @@ import type { EventDeliveryAck, EventPublish } from '../packages/contracts/src/p
 import { EventDeclareSchema } from '../packages/contracts/src/protocol/topic.ts';
 import type { EventDelivery as BrokerDelivery } from '../packages/runtime/src/broker/event-subscriptions.ts';
 import { EventRouter } from '../packages/runtime/src/broker/events.ts';
-import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
-import { type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
-import { acknowledgeEach, brokerConfig, until, waitConnected } from './support.ts';
+import { assertDeliveredEvent, type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
+import {
+  acknowledgeEach,
+  brokerConfig,
+  brokerHealth,
+  HANG_CEILING_MS,
+  until,
+  waitConnected,
+} from './support.ts';
 
 /**
  * An owner narrows who may read a topic by editing its own descriptor. What the broker granted under
@@ -21,50 +27,53 @@ describe('through a broker and its agents', () => {
   });
 
   test('a node the new allowlist drops is refused by policy, the one it keeps still receives', async () => {
-    stand = await startEventStand(['reader', 'other']);
-    const { producer } = stand;
-    const kept = stand.reader('reader');
-    const dropped = stand.reader('other');
-    expect(await stand.declared('')).toBe(true);
+    const activeStand = await startEventStand(['reader', 'other']);
+    stand = activeStand;
+    const { port, producer } = activeStand;
+    const kept = activeStand.reader('reader');
+    const dropped = activeStand.reader('other');
+    expect(await activeStand.declared('')).toBe(true);
     await waitConnected(kept, dropped);
     const keptFeed = kept.subscribeEvents({ topic: TOPIC, resume: null });
     const droppedFeed = dropped.subscribeEvents({ topic: TOPIC, resume: null });
+    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 2)).toBe(true);
 
     const boot = crypto.randomUUID();
     let seq = 0;
-    const publish = () => stand?.publish(boot, seq++);
-    // Both subscriptions may still be in flight; publish until each has heard one frame.
+    const initialSeq = seq++;
+    expect((await activeStand.publish(boot, initialSeq)).ok).toBe(true);
     for (const feed of [keptFeed, droppedFeed]) {
-      let frame: EventDelivery | 'timeout' = 'timeout';
-      for (let attempt = 0; frame === 'timeout' && attempt < 15; attempt += 1) {
-        await publish();
-        frame = await nextFrame(feed, 1_000);
-      }
-      expect(frame).toMatchObject({ topic: TOPIC });
+      assertDeliveredEvent(await nextFrame(feed, HANG_CEILING_MS), {
+        topic: TOPIC,
+        bootId: boot,
+        seq: initialSeq,
+        data: `event-${initialSeq}`,
+      });
     }
 
     const before = (await producer.status()).events.declarations.lanes[0]?.declaredAt ?? '';
-    stand.describe(['reader']);
-    expect(await stand.declared(before)).toBe(true);
+    activeStand.describe(['reader']);
+    expect(await activeStand.declared(before)).toBe(true);
 
     // Everything published from now on is published to a topic the dropped node may no longer read.
-    // The dropped node's feed must end with the refusal a new subscribe would get, whatever frames
-    // were already in flight when the owner's edit arrived.
-    let verdict: EventDelivery | 'timeout' = 'timeout';
-    for (let attempt = 0; attempt < 15; attempt += 1) {
-      await publish();
-      verdict = await nextFrame(droppedFeed, 1_000);
-      if (verdict === 'timeout' || 'failure' in verdict) break;
-    }
-    expect(verdict).toMatchObject({ failure: 'denied', refusal: 'policy', topic: TOPIC });
+    // The dropped node's feed must end with the refusal a new subscribe would get and then `eof`,
+    // while the kept node receives the post-redeclaration publication.
+    const afterSeq = seq++;
+    expect((await activeStand.publish(boot, afterSeq)).ok).toBe(true);
 
-    // The node the allowlist still names keeps its subscription and keeps receiving.
-    let frame: EventDelivery | 'timeout' = 'timeout';
-    for (let attempt = 0; frame === 'timeout' && attempt < 15; attempt += 1) {
-      await publish();
-      frame = await nextFrame(keptFeed, 1_000);
-    }
-    expect(frame).toMatchObject({ topic: TOPIC });
+    const verdict = await nextFrame(droppedFeed, HANG_CEILING_MS);
+    expect(verdict).toMatchObject({
+      kind: 'error',
+      frame: { failure: 'denied', refusal: 'policy', topic: TOPIC },
+    });
+    expect(await nextFrame(droppedFeed, HANG_CEILING_MS)).toEqual({ kind: 'eof' });
+
+    assertDeliveredEvent(await nextFrame(keptFeed, HANG_CEILING_MS), {
+      topic: TOPIC,
+      bootId: boot,
+      seq: afterSeq,
+      data: `event-${afterSeq}`,
+    });
     await keptFeed.return?.();
     await droppedFeed.return?.();
   }, 90_000);

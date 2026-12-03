@@ -170,6 +170,33 @@ export const BrokerHealthContractSchema = z.strictObject({
 export type BrokerHealth = z.infer<typeof BrokerHealthContractSchema>;
 
 /**
+ * What `/health` tells a reader that is not on the broker's own machine: that the broker is alive,
+ * which release it runs and which edition of the signed fleet bundle it serves — never who is in the
+ * fleet. Enough for a load balancer, an external probe, and a node's enrollment, which checks the
+ * release and the edition of every broker before it writes. The whole snapshot reaches a reader on
+ * the broker's machine, and a node over its own lane (`broker:health`).
+ */
+export const BrokerHealthWithheldSchema = z.strictObject({
+  ok: z.boolean(),
+  /** Always `true`: the snapshot exists and is not given to this reader. */
+  withheld: z.literal(true),
+  brokerVersion: z.string().min(1).max(64),
+  fleet: BrokerFleetStatusSchema.pick({ latest: true }),
+  bundle: FleetEditionStatusSchema.pick({ serial: true }),
+});
+export type BrokerHealthWithheld = z.infer<typeof BrokerHealthWithheldSchema>;
+
+/** The answer of `GET /health`: the whole snapshot or the withheld view, told apart by `withheld`. */
+export const BrokerHealthAnswerSchema = z.union([BrokerHealthContractSchema, BrokerHealthWithheldSchema]);
+
+/** A node's own lane asking for the whole snapshot; an outer node is refused with the reason. */
+export const BrokerHealthReadSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('read'), health: BrokerHealthContractSchema }),
+  z.strictObject({ status: z.literal('refused'), detail: z.string().min(1).max(512) }),
+]);
+export type BrokerHealthRead = z.infer<typeof BrokerHealthReadSchema>;
+
+/**
  * Derive the HTTP(S) `/health` endpoint URL from a broker lane URL (`ws://`, `wss://`, `http://`,
  * `https://`). The lane is judged by the one lane rule, `laneUrlRefusal`, so plain text outside
  * loopback is refused here as everywhere else; the error names the rule, never the URL.

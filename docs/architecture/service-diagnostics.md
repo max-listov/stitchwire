@@ -14,7 +14,9 @@ Every dispatch gets a new `requestId`; correlation also takes caller/target into
 `invokeService(input, {onTrace})` reports `start` before waiting and `result` when the
 outcome is received. `createServiceFetch(client, {...binding, onTrace})` reports start before reading the body
 and result when a unary call ends: with the outcome received, or without diagnostics when the body is refused
-or the client throws, so every start has its result. The observer is synchronous and must not throw. A stream
+or the client throws, so every start has its result. The observer is expected to be synchronous;
+any synchronous throw or rejected promise from `onTrace` is isolated by the SDK so telemetry never
+overwrites confirmed delivery or refusal verdicts and emits at most one `result` per call. A stream
 has a separate lifecycle.
 
 The SDK passes `x-stitchwire-trace-id` to the Unix Door, then Wire passes it to the owner HTTP.

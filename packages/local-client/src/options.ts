@@ -1,10 +1,10 @@
-import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import {
   DOOR_MAX_FRAME_BYTES,
   DOOR_MAX_RESPONSE_BYTES,
   MAX_STREAM_TIMEOUT_MS,
 } from '../../contracts/src/protocol/bounds.ts';
+import { UnixSocketPathSchema } from '../../contracts/src/protocol/paths.ts';
 import { WireClientError } from './errors.ts';
 
 export const COMMAND_RESULT_GRACE_MS = 10_000;
@@ -13,10 +13,7 @@ export const STREAM_TERMINAL_GRACE_MS = 10_000;
 
 export const ClientOptionsSchema = z
   .object({
-    socketPath: z
-      .string()
-      .min(1)
-      .refine((p) => isAbsolute(p) && !p.includes('\0'), 'absolute Unix socket path required'),
+    socketPath: UnixSocketPathSchema,
     timeoutMs: z.number().int().min(1_000).max(MAX_STREAM_TIMEOUT_MS).default(30_000),
     openTimeoutMs: z.number().int().min(1).max(60_000).default(10_000),
     maxConcurrentRequests: z.number().int().min(1).max(256).default(32),

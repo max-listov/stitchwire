@@ -38,13 +38,24 @@ describe('paths of the local layout are absolute or refused', () => {
     expect(defaultConfigDir({ ...home, env: { STITCHWIRE_CONFIG_DIR: '' } })).toBe(
       '/opt/u/.config/stitchwire',
     );
+    // An embedded NUL byte is refused even when the path starts with '/'.
+    expect(() => defaultConfigDir({ ...home, env: { STITCHWIRE_CONFIG_DIR: '/opt/conf\0bad' } })).toThrow(
+      RangeError,
+    );
+    expect(() => defaultStateDir({ ...home, env: { STITCHWIRE_STATE_DIR: '/opt/state\0bad' } })).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      defaultWireSocketPath({ ...home, env: { STITCHWIRE_AGENT_SOCKET: '/opt/agent\0.sock' } }),
+    ).toThrow(/STITCHWIRE_AGENT_SOCKET must not contain a NUL byte/);
   });
 
-  test('a relative configPath has no drop-in directory the agent shares', () => {
+  test('a relative or NUL-containing configPath has no drop-in directory the agent shares', () => {
     expect(() => defaultServiceDropInDir({ configPath: 'node.json' })).toThrow(
       /configPath must be an absolute path/,
     );
     expect(() => defaultEventDropInDir({ configPath: 'conf/node.json' })).toThrow(RangeError);
+    expect(() => defaultServiceDropInDir({ configPath: '/opt/custom\0/node.json' })).toThrow(RangeError);
     expect(defaultServiceDropInDir({ configPath: '/opt/custom/node.json' })).toBe('/opt/custom/services.d');
   });
 
@@ -69,7 +80,13 @@ describe('paths of the local layout are absolute or refused', () => {
         writeServiceDeclarationFile('owner', declaration, { dropInDir: 'relative/services.d' }),
       ).rejects.toMatchObject({ code: 'invalid-request', delivery: 'not-sent' });
       await expect(
+        writeServiceDeclarationFile('owner', declaration, { dropInDir: '/opt/bad\0/services.d' }),
+      ).rejects.toMatchObject({ code: 'invalid-request', delivery: 'not-sent' });
+      await expect(
         writeServiceDeclarationFile('owner', declaration, { configPath: 'node.json' }),
+      ).rejects.toMatchObject({ code: 'invalid-request', delivery: 'not-sent' });
+      await expect(
+        writeServiceDeclarationFile('owner', declaration, { configPath: '/opt/bad\0/node.json' }),
       ).rejects.toMatchObject({ code: 'invalid-request', delivery: 'not-sent' });
       expect(readdirSync(scratch)).toEqual([]);
     } finally {

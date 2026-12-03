@@ -6,7 +6,7 @@ import { TopicNamespaceSchema } from '../protocol/topic.ts';
 import { ServiceNamespaceSchema } from '../service/declaration.ts';
 import { ServiceGrantsSchema } from '../service/policy-schema.ts';
 import { FleetKeyIdSchema, FleetSerialSchema } from './identity.ts';
-import { FleetManifestSchema } from './manifest.ts';
+import { FleetKeptManifestSchema } from './manifest.ts';
 
 /**
  * The fleet bundle: the manifest, signed, in the form every node keeps a copy of.
@@ -74,7 +74,9 @@ export const FleetFullPayloadSchema = z.strictObject({
   kind: z.literal('full'),
   serial: FleetSerialSchema,
   issuedAt: z.iso.datetime(),
-  manifest: FleetManifestSchema,
+  // One-release cutover reader: accepts already-signed pre-zone bundles on disk during rollout;
+  // signing and publishing still enforce strict `FleetManifestSchema`.
+  manifest: FleetKeptManifestSchema,
 });
 
 export const FleetSlicePayloadSchema = z.strictObject({

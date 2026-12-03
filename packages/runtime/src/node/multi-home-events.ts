@@ -1,4 +1,4 @@
-import type { EventError, EventFrame, EventGap } from '../../../contracts/src/protocol/event.ts';
+import type { EventError, EventFrame, EventGap, EventResume } from '../../../contracts/src/protocol/event.ts';
 import { eventGap } from '../../../contracts/src/protocol/event.ts';
 import { transportFailure, unclassifiedFailure } from '../../../contracts/src/protocol/failure.ts';
 import type { EventDelivery } from './event-consumer.ts';
@@ -16,6 +16,8 @@ interface LaneSource {
    * decide when the subscription is over.
    */
   passive?: boolean;
+  /** Called if an `EventFrame` yielded by this source is dropped before reaching the consumer. */
+  onFrameDiscarded?: (frame: Pick<EventFrame, 'bootId' | 'seq'>) => void;
 }
 
 /**
@@ -30,8 +32,13 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
   private active: number;
   private terminal = false;
   private closing: Promise<void> | null = null;
-  private currentBoot: string | null = null;
-  private highSequence = -1;
+  /**
+   * Seeded from the consumer's resume cursor when present so a lagging lane still behind `afterSeq`
+   * has its stale frames and gaps dropped or trimmed here rather than forwarded past the client's
+   * sequence floor.
+   */
+  private currentBoot: string | null;
+  private highSequence: number;
   private nextBootId: string | null = null;
   private readonly terminalErrors: EventError[] = [];
   private readonly readyLanes = new Set<string>();
@@ -46,7 +53,10 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
     private readonly maxBuffered: number,
     private readonly onDone: () => void = () => {},
     private readonly lifecycle = false,
+    resume: EventResume | null = null,
   ) {
+    this.currentBoot = resume?.bootId ?? null;
+    this.highSequence = resume?.afterSeq ?? -1;
     this.active = sources.filter((source) => source.passive !== true).length;
     if (lifecycle) this.push(this.subscriptionState());
     for (const source of sources) void this.pump(source);
@@ -247,11 +257,26 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
         if (this.terminal) return;
         const next = await source.iterator.next();
         if (next.done) return;
-        const deliveries = this.normalize(next.value, source.id);
-        for (const delivery of deliveries) {
+        const incoming = next.value;
+        if (this.terminal) {
+          if ('seq' in incoming) source.onFrameDiscarded?.(incoming);
+          return;
+        }
+        const deliveries = this.normalize(incoming, source.id);
+        if ('seq' in incoming && !deliveries.some((delivery) => 'seq' in delivery)) {
+          source.onFrameDiscarded?.(incoming);
+        }
+        for (let index = 0; index < deliveries.length; index += 1) {
           await this.waitForCapacity();
-          if (this.terminal) return;
-          this.push(delivery);
+          if (this.terminal) {
+            for (let rest = index; rest < deliveries.length; rest += 1) {
+              const remaining = deliveries[rest];
+              if (remaining !== undefined && 'seq' in remaining) source.onFrameDiscarded?.(remaining);
+            }
+            return;
+          }
+          const delivery = deliveries[index];
+          if (delivery !== undefined) this.push(delivery);
         }
       }
     } finally {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { TopicNameSchema } from '../protocol/event.ts';
-import { CommandNameSchema, NodeIdSchema } from '../protocol/identity.ts';
 import { MAX_NODES, MAX_TOPIC_RETAINED_BYTES } from '../protocol/bounds.ts';
+import { TopicNameSchema } from '../protocol/event.ts';
+import { CommandNameSchema, NodeIdSchema, NodeZoneSchema } from '../protocol/identity.ts';
 import {
   MAX_DECLARED_TOPICS,
   namespacesOverlap,
@@ -76,19 +76,42 @@ const FleetAccessSchema = z
 /**
  * How much of the fleet a member keeps. `full` holds the whole signed bundle and can hand it to any
  * broker that lost it; `own` holds only its own signed part and never learns about the rest of the
- * fleet — the right shape for a machine the fleet does not fully trust.
+ * fleet.
  */
 export const FleetCopySchema = z.enum(['full', 'own']);
 
-export const FleetMemberSchema = z.strictObject({ copy: FleetCopySchema });
+/**
+ * A member: what it keeps, and which side of the trust boundary its machine stands on. The zone has
+ * no default — a machine nobody classified is not quietly inner. An outer member keeps only its own
+ * part: the whole manifest is the map of the fleet it must not hold.
+ */
+export const FleetMemberSchema = z
+  .strictObject({ copy: FleetCopySchema, zone: NodeZoneSchema })
+  .refine((member) => member.zone === 'inner' || member.copy === 'own', {
+    path: ['copy'],
+    message: "an outer member keeps only its own part ('copy: own')",
+  });
 
-export const FleetManifestSchema = z
-  .strictObject({
+/**
+ * One-release read schema for already-signed bundles on disk from before member zones existed.
+ * Authoring, signing and publishing still require `FleetManifestSchema` (`zone` mandatory); this
+ * schema only lets the upgraded runtime read the kept pre-zone edition until `--manifest-after-rollout`
+ * replaces it.
+ */
+export const FleetKeptMemberSchema = z
+  .strictObject({ copy: FleetCopySchema, zone: NodeZoneSchema.optional() })
+  .refine((member) => member.zone !== 'outer' || member.copy === 'own', {
+    path: ['copy'],
+    message: "an outer member keeps only its own part ('copy: own')",
+  });
+
+function fleetManifestShape<T extends z.ZodType>(memberSchema: T) {
+  return z.strictObject({
     version: z.literal(FLEET_MANIFEST_VERSION),
     // A fleet is bounded by the roster a broker accepts (`MAX_NODES`): a manifest naming more could
     // be signed and published but never projected into a broker configuration.
     members: z
-      .record(NodeIdSchema, FleetMemberSchema)
+      .record(NodeIdSchema, memberSchema)
       .refine((members) => Object.keys(members).length <= MAX_NODES, {
         message: `a fleet names at most ${MAX_NODES} nodes`,
       }),
@@ -96,63 +119,103 @@ export const FleetManifestSchema = z
     topics: z.record(TopicNameSchema, FleetTopicSchema).default({}),
     topicNamespaces: z.record(TopicNamespaceSchema, FleetTopicNamespaceSchema).default({}),
     serviceNamespaces: z.record(NodeIdSchema, z.array(ServiceNamespaceSchema).min(1).max(16)).default({}),
-  })
-  .superRefine((manifest, ctx) => {
-    const members = new Set(Object.keys(manifest.members));
-    if (members.size === 0)
-      ctx.addIssue({ code: 'custom', path: ['members'], message: 'a fleet has members' });
-    // A node named anywhere but not a member would receive nothing: its grants would read as
-    // authority and reach no machine. The line that names it is the one to fix.
-    const member = (node: string, path: Array<string | number>): void => {
-      if (!members.has(node)) ctx.addIssue({ code: 'custom', path, message: `'${node}' is not a member` });
-    };
-    const seen = new Set<string>();
-    for (const [index, entry] of manifest.access.entries()) {
-      member(entry.from, ['access', index, 'from']);
-      if (entry.to !== '*') member(entry.to, ['access', index, 'to']);
-      const key = `${entry.from} ${entry.to}`;
-      if (seen.has(key))
-        ctx.addIssue({ code: 'custom', path: ['access', index], message: 'duplicate access pair' });
-      seen.add(key);
-      for (const [service, scopes] of Object.entries(entry.services ?? {}))
-        if (new Set(scopes).size !== scopes.length)
-          ctx.addIssue({
-            code: 'custom',
-            path: ['access', index, 'services', service],
-            message: 'duplicate scope',
-          });
-      if (entry.commands && new Set(entry.commands).size !== entry.commands.length)
-        ctx.addIssue({ code: 'custom', path: ['access', index, 'commands'], message: 'duplicate command' });
-      // A pair that grants nothing is a line that reads as authority and carries none.
-      if (!entry.services && !entry.commands && !entry.peer && !entry.stream)
-        ctx.addIssue({ code: 'custom', path: ['access', index], message: 'access entry grants nothing' });
-    }
-    for (const [topic, declaration] of Object.entries(manifest.topics)) {
-      member(declaration.producer, ['topics', topic, 'producer']);
-      for (const subscriber of declaration.subscribers) member(subscriber, ['topics', topic, 'subscribers']);
-    }
-    const prefixes = Object.keys(manifest.topicNamespaces);
-    for (const [index, prefix] of prefixes.entries()) {
-      const grant = manifest.topicNamespaces[prefix];
-      if (grant === undefined) continue;
-      member(grant.producer, ['topicNamespaces', prefix, 'producer']);
-      for (const subscriber of grant.subscribers)
-        member(subscriber, ['topicNamespaces', prefix, 'subscribers']);
-      if (new Set(grant.subscribers).size !== grant.subscribers.length)
-        ctx.addIssue({ code: 'custom', path: ['topicNamespaces', prefix], message: 'duplicate subscriber' });
-      // The broker refuses overlap too; refusing it here names the manifest line, not a broker boot.
-      for (const other of prefixes.slice(index + 1))
-        if (namespacesOverlap(prefix, other))
-          ctx.addIssue({ code: 'custom', path: ['topicNamespaces', prefix], message: `overlaps '${other}'` });
-    }
-    for (const [node, granted] of Object.entries(manifest.serviceNamespaces)) {
-      member(node, ['serviceNamespaces', node]);
-      if (new Set(granted).size !== granted.length)
+  });
+}
+
+function refineFleetManifest(
+  manifest: {
+    members: Record<string, { copy: 'full' | 'own'; zone?: 'inner' | 'outer' }>;
+    access: Array<z.output<typeof FleetAccessSchema>>;
+    topics: Record<string, z.output<typeof FleetTopicSchema>>;
+    topicNamespaces: Record<string, z.output<typeof FleetTopicNamespaceSchema>>;
+    serviceNamespaces: Record<string, string[]>;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const members = new Set(Object.keys(manifest.members));
+  if (members.size === 0) ctx.addIssue({ code: 'custom', path: ['members'], message: 'a fleet has members' });
+  // A node named anywhere but not a member would receive nothing: its grants would read as
+  // authority and reach no machine. The line that names it is the one to fix.
+  const member = (node: string, path: Array<string | number>): void => {
+    if (!members.has(node)) ctx.addIssue({ code: 'custom', path, message: `'${node}' is not a member` });
+  };
+  // An outer node answers the calls inner nodes are granted and calls nobody, and it reads only
+  // what it produces itself: a line that says otherwise is refused here, where it was written.
+  const outer = (node: string): boolean => manifest.members[node]?.zone === 'outer';
+  const seen = new Set<string>();
+  for (const [index, entry] of manifest.access.entries()) {
+    member(entry.from, ['access', index, 'from']);
+    if (outer(entry.from))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['access', index, 'from'],
+        message: `'${entry.from}' is an outer node: it answers calls and is granted none`,
+      });
+    if (entry.to !== '*') member(entry.to, ['access', index, 'to']);
+    const key = `${entry.from} ${entry.to}`;
+    if (seen.has(key))
+      ctx.addIssue({ code: 'custom', path: ['access', index], message: 'duplicate access pair' });
+    seen.add(key);
+    for (const [service, scopes] of Object.entries(entry.services ?? {}))
+      if (new Set(scopes).size !== scopes.length)
         ctx.addIssue({
           code: 'custom',
-          path: ['serviceNamespaces', node],
-          message: 'duplicate service namespace',
+          path: ['access', index, 'services', service],
+          message: 'duplicate scope',
+        });
+    if (entry.commands && new Set(entry.commands).size !== entry.commands.length)
+      ctx.addIssue({ code: 'custom', path: ['access', index, 'commands'], message: 'duplicate command' });
+    // A pair that grants nothing is a line that reads as authority and carries none.
+    if (!entry.services && !entry.commands && !entry.peer && !entry.stream)
+      ctx.addIssue({ code: 'custom', path: ['access', index], message: 'access entry grants nothing' });
+  }
+  for (const [topic, declaration] of Object.entries(manifest.topics)) {
+    member(declaration.producer, ['topics', topic, 'producer']);
+    for (const subscriber of declaration.subscribers) {
+      member(subscriber, ['topics', topic, 'subscribers']);
+      if (outer(subscriber) && subscriber !== declaration.producer)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['topics', topic, 'subscribers'],
+          message: `'${subscriber}' is an outer node: it reads only what it produces`,
         });
     }
-  });
+  }
+  const prefixes = Object.keys(manifest.topicNamespaces);
+  for (const [index, prefix] of prefixes.entries()) {
+    const grant = manifest.topicNamespaces[prefix];
+    if (grant === undefined) continue;
+    member(grant.producer, ['topicNamespaces', prefix, 'producer']);
+    for (const subscriber of grant.subscribers) {
+      member(subscriber, ['topicNamespaces', prefix, 'subscribers']);
+      if (outer(subscriber) && subscriber !== grant.producer)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['topicNamespaces', prefix, 'subscribers'],
+          message: `'${subscriber}' is an outer node: it reads only what it produces`,
+        });
+    }
+    if (new Set(grant.subscribers).size !== grant.subscribers.length)
+      ctx.addIssue({ code: 'custom', path: ['topicNamespaces', prefix], message: 'duplicate subscriber' });
+    // The broker refuses overlap too; refusing it here names the manifest line, not a broker boot.
+    for (const other of prefixes.slice(index + 1))
+      if (namespacesOverlap(prefix, other))
+        ctx.addIssue({ code: 'custom', path: ['topicNamespaces', prefix], message: `overlaps '${other}'` });
+  }
+  for (const [node, granted] of Object.entries(manifest.serviceNamespaces)) {
+    member(node, ['serviceNamespaces', node]);
+    if (new Set(granted).size !== granted.length)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['serviceNamespaces', node],
+        message: 'duplicate service namespace',
+      });
+  }
+}
+
+export const FleetManifestSchema = fleetManifestShape(FleetMemberSchema).superRefine(refineFleetManifest);
 export type FleetManifest = z.output<typeof FleetManifestSchema>;
+
+export const FleetKeptManifestSchema =
+  fleetManifestShape(FleetKeptMemberSchema).superRefine(refineFleetManifest);
+export type FleetKeptManifest = z.output<typeof FleetKeptManifestSchema>;

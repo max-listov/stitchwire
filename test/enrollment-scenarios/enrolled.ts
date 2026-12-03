@@ -94,7 +94,10 @@ export async function madeReady(context: Enrolled, env: ScenarioEnv) {
     await stand.awaitProofRoute();
   }
   const ready = (await stand.cli(request, 'apply')).result;
-  assert(ready.status === 'ready', `ready: ${refusalOf(ready)?.code} at ${refusalOf(ready)?.phase}`);
+  assert(
+    ready.status === 'ready',
+    `ready: ${refusalOf(ready)?.code} at ${refusalOf(ready)?.phase} (${refusalOf(ready)?.systemCode ?? 'none'})`,
+  );
   return { admission, ready, credential: stand.config().brokers[0]?.token };
 }
 

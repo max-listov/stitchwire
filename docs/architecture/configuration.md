@@ -4,7 +4,7 @@ description: One file boundary, one identity and one lock for every reader and w
 type: architecture
 status: active
 created: 2026-11-16 17:20 +07:00
-updated: 2026-11-25 18:16 +08:00
+updated: 2026-12-03 14:24 +08:00
 ---
 
 ## The file boundary
@@ -75,6 +75,7 @@ command of the CLI.
 | --- | --- | --- |
 | `replace` | `expectedSha256`, `value` | The digest of the bytes actually read matches; the whole new configuration passes its schema |
 | `roster` | `expectedNodes`, `nodes` | A broker only; the current roster is the one that was read; every other raw field is kept |
+| `revoke` | `tokenSha256s` | A broker only; the digests join `revokedTokenSha256s` once, and every other raw field is kept |
 | `trust` | `trust` | The kept full bundle or own slices open under the proposed keys; a node has its own tables |
 
 Trust is checked by signature and key material. A matching key id does not permit replacing a public
@@ -145,10 +146,11 @@ A local stream admission timeout cancels a remote producer that may exist. A ter
 grants no credit on a late acknowledgement, and a cancel is not sent twice. A reconnect stop removes
 only the sessions of its own snapshot; a final shutdown closes admission.
 
-Checks: `config-update.test.ts`, `config-identity-links.test.ts`, `service-preflight.test.ts`,
-`service-activation-stream.test.ts`, `socket-ceiling.test.ts`, `topic-declaration-policy.test.ts`,
-`topic-aggregate-overflow.test.ts`, `producer-reconnect-stop.test.ts`, `drop-in-declarations.test.ts`,
-`drop-in-set.test.ts`, `lane-url-tls.test.ts` and the standalone runtime and enrollment checks.
+Checks: `config-update.test.ts`, `config-identity-links.test.ts`, `cli-door-path.test.ts`,
+`service-preflight.test.ts`, `service-activation-stream.test.ts`, `socket-ceiling.test.ts`,
+`topic-declaration-policy.test.ts`, `topic-aggregate-overflow.test.ts`, `producer-reconnect-stop.test.ts`,
+`drop-in-declarations.test.ts`, `drop-in-set.test.ts`, `lane-url-tls.test.ts` and the standalone runtime
+and enrollment checks.
 
 ## Editions of the signed policy
 
@@ -163,5 +165,7 @@ it waited for the configuration lock, and followed by a reload only when the tab
 runs differ from the file.
 
 A new enrollment artifact and unit are published by create-if-absent of the resource itself.
-Concurrent installations from different configuration roots keep the bytes that won; equal bytes
-let an interrupted installation continue, different ones are a conflict.
+Concurrent installations from different configuration roots keep the bytes that won; an existing
+regular file (never a symlink) with equal bytes and the exact expected mode (`0700` for the
+artifact, `0600` for the unit) lets an interrupted installation continue, while any other mode,
+file type or content is refused.
