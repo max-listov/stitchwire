@@ -1,6 +1,7 @@
 import { accessSync, constants } from 'node:fs';
 import { parseJsonBytes, readRegularFileSync } from 'stitchkit/files';
 import type { EnrollmentAdmissionRequest } from '../../../contracts/src/enrollment/request.ts';
+import { sameAddresses } from '../../../contracts/src/fleet/store.ts';
 import type { Sha256 } from '../../../contracts/src/protocol/paths.ts';
 import { type BrokerConfig, BrokerConfigSchema } from '../config/broker.ts';
 import { loadBrokerConfig, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
@@ -32,21 +33,25 @@ async function observe(request: EnrollmentAdmissionRequest) {
   // Revocation wins over the roster: a revoked digest is never admitted even while still listed on
   // the node's row, and enrollment refuses both revoked digests and any second digest for a listed node.
   const revoked = new Set(config.revokedTokenSha256s);
-  const listed = config.nodes.find((node) => node.id === request.nodeId)?.tokenSha256s ?? [];
+  const listedRow = config.nodes.find((node) => node.id === request.nodeId);
+  const listed = listedRow?.tokenSha256s ?? [];
   const admitted = listed.filter((digest) => !revoked.has(digest));
+  const addressesMatch =
+    request.addresses === undefined || sameAddresses(listedRow?.addresses, request.addresses);
   if (
     request.tokenSha256 !== undefined &&
     (revoked.has(request.tokenSha256) || (listed.length > 0 && !listed.includes(request.tokenSha256)))
   )
     throw new EnrollmentError('credential-conflict');
   const running = health.fleet.machines.some((node) => node.nodeId === request.nodeId);
-  return { config, opened, material, listed, admitted, running };
+  return { config, opened, material, listed, admitted, addressesMatch, running };
 }
 
 /** File publication is not runtime admission: the running broker must report this row too. */
 async function admittedByRuntime(request: EnrollmentAdmissionRequest) {
   const observed = await observe(request);
-  if (observed.admitted.length === 0 || !observed.running) throw new EnrollmentError('runtime-unavailable');
+  if (observed.admitted.length === 0 || !observed.addressesMatch || !observed.running)
+    throw new EnrollmentError('runtime-unavailable');
   return observed;
 }
 
@@ -70,20 +75,42 @@ function admit(
   const rawConfig = asJson(parseJsonBytes(currentBytes));
   // Gate row insertion on `listed`, never on `admitted`: a node whose listed digest(s) are all
   // revoked already owns a roster row and must never gain a duplicate `nodeId` entry.
+  const rawNodes = Array.isArray(rawConfig.nodes) ? rawConfig.nodes : config.nodes;
+  const requestedAddresses = request.addresses;
   const raw =
     observed.listed.length === 0
       ? {
           ...rawConfig,
-          nodes: [...config.nodes, { id: request.nodeId, tokenSha256s: [digest], note: '' }],
+          nodes: [
+            ...rawNodes,
+            {
+              id: request.nodeId,
+              tokenSha256s: [digest],
+              note: '',
+              ...(requestedAddresses === undefined ? {} : { addresses: [...requestedAddresses] }),
+            },
+          ],
         }
-      : rawConfig;
+      : requestedAddresses !== undefined && !observed.addressesMatch
+        ? {
+            ...rawConfig,
+            nodes: rawNodes.map((entry) => {
+              const row = asJson(entry);
+              return row.id === request.nodeId ? { ...row, addresses: [...requestedAddresses] } : row;
+            }),
+          }
+        : rawConfig;
   const projected = applyBrokerTables(raw, opened.manifest);
   BrokerConfigSchema.parse(projected);
   const body = `${JSON.stringify(projected, null, 2)}\n`;
   if (!Buffer.from(currentBytes).equals(Buffer.from(body))) writePrivate(request.config, projected);
   const reloaded = loadBrokerConfig(request.config);
   const confirmed = reloaded.nodes.find((node) => node.id === request.nodeId);
-  if (!confirmed?.tokenSha256s.includes(digest) || reloaded.revokedTokenSha256s.includes(digest))
+  if (
+    !confirmed?.tokenSha256s.includes(digest) ||
+    reloaded.revokedTokenSha256s.includes(digest) ||
+    (request.addresses !== undefined && !sameAddresses(confirmed.addresses, request.addresses))
+  )
     throw new EnrollmentError('credential-conflict');
 }
 
@@ -99,8 +126,8 @@ export const admissionFlow = {
     steps: Steps,
   ): Promise<Outcome> {
     const observed = await steps.run('preflight', () => observe(request));
-    const { material, admitted } = observed;
-    if (operation === 'plan' || admitted.length === 0)
+    const { material, admitted, addressesMatch } = observed;
+    if (operation === 'plan' || admitted.length === 0 || !addressesMatch)
       return { kind: 'admission', status: 'planned', material, admitted };
     const confirmed = await steps.run('admission', () => admittedByRuntime(request));
     return {

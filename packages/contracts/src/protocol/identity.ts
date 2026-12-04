@@ -20,6 +20,17 @@ export type NodeId = z.infer<typeof NodeIdSchema>;
 export const NodeZoneSchema = z.enum(['inner', 'outer']);
 export type NodeZone = z.infer<typeof NodeZoneSchema>;
 
+/** A literal IPv4 or IPv6 address — the one fact about a connection its peer cannot copy with a file. */
+export const IpAddressSchema = z.union([z.ipv4(), z.ipv6()]);
+export type IpAddress = z.infer<typeof IpAddressSchema>;
+
+/** Distinct literal IP addresses binding a node credential on brokers. */
+export const IpAddressesSchema = z
+  .array(IpAddressSchema)
+  .min(1)
+  .max(16)
+  .refine((values) => new Set(values).size === values.length, 'addresses must be unique');
+
 /** Brokers one node dials at most: each is a lane it authenticates on and keeps connected. */
 export const MAX_NODE_BROKERS = 8;
 

@@ -27,7 +27,7 @@ export function assertMainComposition(installed: string): void {
       ([, module]) => module ?? '',
     ),
   );
-  const enrollmentModule = /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest))/;
+  const enrollmentModule = /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
   // Positive control: the same scan finds the contract in the entry that does carry it.
   const own = readFileSync(join(installed, 'dist/enrollment.js'), 'utf8');
   if (
@@ -126,7 +126,7 @@ export function assertContractsComposition(installed: string): void {
       ([, module]) => module ?? '',
     ),
   );
-  const enrollmentModule = /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest))/;
+  const enrollmentModule = /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
   const leaked = modules.filter((module) => enrollmentModule.test(module));
   if (modules.length === 0 || leaked.length > 0) {
     throw new Error(

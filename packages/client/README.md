@@ -227,6 +227,14 @@ include it.
 import { EnrollmentNodeRequestSchema, EnrollmentResultSchema } from '@stitchwire/client/enrollment';
 ```
 
+## Fleet store contract
+
+`@stitchwire/client/fleet` is a separate contract-only entry (zero Node/Bun I/O, `zod` only) exporting the canonical schemas of the local-first operator fleet store (`fleet-access.json`, `fleet-replicas.json`, `fleet-trust.json`) — `FLEET_STORE_FILES`, `FleetManifestSchema`, `FleetInventorySchema`, `FleetReplicaSchema`, `FleetTrustFileSchema`, `AdmissionMarkerSchema`, `FleetBundleSchema` — plus pure consistency helpers (`hasEnrollingReplicas`, `fleetManifestMatchesBundle`, `sameAddresses`). External orchestrators and backup tools validate operator store files against these schemas without maintaining copies.
+
+```ts
+import { FleetInventorySchema, FleetManifestSchema, FleetTrustFileSchema } from '@stitchwire/client/fleet';
+```
+
 ## Quiet subscription readiness
 
 ```ts

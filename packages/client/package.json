@@ -1,6 +1,6 @@
 {
   "name": "@stitchwire/client",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "description": "Bounded typed client for the StitchWire local Unix door; no daemon or broker credentials.",
   "private": true,
   "type": "module",
@@ -41,6 +41,10 @@
     "./enrollment": {
       "types": "./dist/enrollment.d.ts",
       "import": "./dist/enrollment.js"
+    },
+    "./fleet": {
+      "types": "./dist/fleet.d.ts",
+      "import": "./dist/fleet.js"
     }
   },
   "files": [

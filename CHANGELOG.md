@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.62.0 — Fleet store contracts, outer admission addresses and private 0700 directories
+
+- Added the contract-only `@stitchwire/client/fleet` entry point in `@stitchwire/client` `0.34.0` (zero Node/Bun I/O, `zod` only), exporting canonical operator store schemas (`FLEET_STORE_FILES`, `FleetManifestSchema`, `FleetInventorySchema`, `FleetReplicaSchema`, `FleetTrustFileSchema`, `AdmissionMarkerSchema`, `FleetBundleSchema`) and consistency helpers (`hasEnrollingReplicas`, `fleetManifestMatchesBundle`, `sameAddresses`).
+- Extended `FleetAdmissionRequestSchema` (`zone: 'outer'` only), `EnrollmentAdmissionRequestSchema` and broker `enroll apply`/`status` with optional literal IP `addresses`, so outer nodes receive credential IP bindings on initial broker admission and drift is detected on `status`.
+- Hardened private directory creation (`0700` at birth) in `stitchwire fleet keygen`, atomic fleet config writes and state directory initialization.
+
 ## 0.61.2 — StitchKit 0.136.8
 
 - Updated `stitchkit` to `0.136.8` across the runtime and workspace packages. `@stitchwire/client` stays at `0.33.0` with unchanged public contracts.

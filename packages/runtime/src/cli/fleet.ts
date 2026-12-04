@@ -144,7 +144,7 @@ export async function runFleet(argv: string[]): Promise<number> {
     const keyPath = flagValue(rest, '--key') ?? paths.fleetSigningKey;
     if (existsSync(keyPath)) fail(`${keyPath} already exists — a signing key is never overwritten`);
     const { privateKeyPem, publicKey } = generateSigningKey();
-    mkdirSync(dirname(keyPath), { recursive: true });
+    mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
     writeFileAtomicSync(keyPath, privateKeyPem, { mode: 0o600, replace: false });
     console.log(`wrote ${keyPath} (mode 600): the private half, which never leaves this machine`);
     console.log(

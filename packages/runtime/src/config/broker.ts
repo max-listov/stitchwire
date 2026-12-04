@@ -14,7 +14,12 @@ import {
   MAX_TOPIC_RETAINED_BYTES,
 } from '../../../contracts/src/protocol/bounds.ts';
 import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
-import { CommandNameSchema, NodeIdSchema, NodeZoneSchema } from '../../../contracts/src/protocol/identity.ts';
+import {
+  CommandNameSchema,
+  IpAddressSchema,
+  NodeIdSchema,
+  NodeZoneSchema,
+} from '../../../contracts/src/protocol/identity.ts';
 import {
   isTopicInNamespace,
   MAX_DECLARED_TOPICS,
@@ -29,8 +34,7 @@ import { paths } from './paths.ts';
 
 const TokenDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** A literal IPv4 or IPv6 address — the one fact about a connection its peer cannot copy with a file. */
-export const IpAddressSchema = z.union([z.ipv4(), z.ipv6()]);
+export { IpAddressSchema };
 
 const BrokerNodeSchema = z
   .object({

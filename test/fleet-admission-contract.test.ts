@@ -11,6 +11,16 @@ test('the operator entry contract accepts its documented request and result shap
   expect(FleetAdmissionRequestSchema.safeParse(admissionRequestExample).success).toBe(true);
   const { credentials: _digests, ...first } = admissionRequestExample;
   expect(FleetAdmissionRequestSchema.safeParse(first).success).toBe(true);
+  expect(
+    FleetAdmissionRequestSchema.safeParse({
+      ...admissionRequestExample,
+      zone: 'outer',
+      addresses: ['203.0.113.7', '2001:db8::1'],
+    }).success,
+  ).toBe(true);
+  expect(FleetAdmissionRequestSchema.safeParse({ ...admissionRequestExample, zone: 'outer' }).success).toBe(
+    true,
+  );
   const result = FleetAdmissionResultSchema.safeParse(admissionResultExample);
   expect(result.success ? 'ok' : JSON.stringify(result.error.issues.slice(0, 3))).toBe('ok');
 });
@@ -54,6 +64,10 @@ test('the operator entry contract refuses other versions, extra fields, duplicat
       ...admissionRequestExample,
       credentials: [admissionRequestExample.credentials[0], admissionRequestExample.credentials[0]],
     },
+    { ...admissionRequestExample, zone: 'inner', addresses: ['192.0.2.1'] },
+    { ...admissionRequestExample, zone: 'outer', addresses: ['edge.example'] },
+    { ...admissionRequestExample, zone: 'outer', addresses: ['203.0.113.7', '203.0.113.7'] },
+    { ...admissionRequestExample, zone: 'outer', addresses: [] },
   ];
   for (const value of refused) expect(FleetAdmissionRequestSchema.safeParse(value).success).toBe(false);
   expect(FleetAdmissionResultSchema.safeParse({ ...admissionResultExample, v: 2 }).success).toBe(false);

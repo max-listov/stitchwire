@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { FleetBundleSchema, FleetTrustSchema } from '../fleet/bundle.ts';
-import { MAX_NODE_BROKERS, NodeIdSchema } from '../protocol/identity.ts';
+import { IpAddressesSchema, MAX_NODE_BROKERS, NodeIdSchema } from '../protocol/identity.ts';
 import { LaneUrlSchema } from '../protocol/lane-url.ts';
 import { AbsoluteFilePathSchema, Sha256Schema, UnixSocketPathSchema } from '../protocol/paths.ts';
 import { compareVersions, SEMVER } from '../protocol/release.ts';
@@ -143,6 +143,11 @@ export const EnrollmentAdmissionRequestSchema = z.strictObject({
   kind: z.literal('admission'),
   /** Required by `apply`; `plan` runs before the node has prepared its credential. */
   tokenSha256: Sha256Schema.optional(),
+  /**
+   * Literal IP addresses to bind on the node's broker roster row. Present, the broker restricts
+   * handshakes with this node's credential to these addresses from initial admission.
+   */
+  addresses: IpAddressesSchema.optional(),
 });
 export type EnrollmentAdmissionRequest = z.infer<typeof EnrollmentAdmissionRequestSchema>;
 export const EnrollmentRequestSchema = z.discriminatedUnion('kind', [

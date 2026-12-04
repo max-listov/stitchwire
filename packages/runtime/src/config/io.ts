@@ -82,7 +82,7 @@ export function loadNodeConfigIfPresent(path = paths.nodeConfig): NodeConfig | n
 }
 
 export function ensureStateDir(file: string): void {
-  mkdirSync(dirname(file), { recursive: true });
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
 }
 
 /** The one SHA-256 of this runtime, lowercase hexadecimal, of a text or of bytes. */

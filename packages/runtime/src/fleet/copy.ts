@@ -15,9 +15,9 @@ import { isRecord, type Json } from '../json.ts';
  * the path that exists to repair machines.
  */
 
-/** Atomic owner-preserving `0600` replace plus the directory a first write needs. */
+/** Atomic owner-preserving `0600` replace plus the private `0700` directory a first write needs. */
 export function writeFileAtomic(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writePrivateText(path, text);
 }
 

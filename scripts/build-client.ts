@@ -40,9 +40,9 @@ async function buildClient(root: string): Promise<string[]> {
   const output = resolve(root, 'packages/client/dist');
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
-  // Three entries, one shared chunk graph: `contracts` stays strictly browser-safe (zod only) and
-  // `enrollment` never enters the main entry.
-  const entries = ['index', 'contracts', 'enrollment'];
+  // Four entries, one shared chunk graph: `contracts` stays strictly browser-safe (zod only) and
+  // neither `enrollment` nor `fleet` enters the main entry.
+  const entries = ['index', 'contracts', 'enrollment', 'fleet'];
   const build = await Bun.build({
     entrypoints: entries.map((entry) => resolve(root, `packages/client/src/${entry}.ts`)),
     outdir: output,

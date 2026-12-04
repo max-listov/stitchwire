@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { FleetMemberSchema, FleetTopicGrantSchema, FleetTopicNamespaceSchema } from '../fleet/manifest.ts';
-import { MAX_NODE_BROKERS, NodeIdSchema, NodeZoneSchema } from '../protocol/identity.ts';
+import { IpAddressesSchema, MAX_NODE_BROKERS, NodeIdSchema, NodeZoneSchema } from '../protocol/identity.ts';
 import { UnixSocketPathSchema } from '../protocol/paths.ts';
 import { TopicNamespaceSchema } from '../protocol/topic.ts';
 import { ServiceNamespaceSchema } from '../service/declaration.ts';
@@ -48,25 +48,36 @@ const FleetAdmissionGrantsSchema = z.strictObject({
 });
 export type FleetAdmissionGrants = z.infer<typeof FleetAdmissionGrantsSchema>;
 
-export const FleetAdmissionRequestSchema = z.strictObject({
-  v: z.literal(1),
-  requestId: z.uuid(),
-  nodeId: NodeIdSchema,
-  target: FleetAdmissionTargetSchema,
-  /**
-   * The zone the fleet's book of machines gives this machine. It becomes the member's zone, and the
-   * operator checks it against the label the machine carries before it writes anything.
-   */
-  zone: NodeZoneSchema,
-  grants: FleetAdmissionGrantsSchema,
-  /** The digests of the node's `enroll prepare`, one per broker the node dials; never a token. */
-  credentials: z
-    .array(EnrollmentCredentialSchema)
-    .min(1)
-    .max(MAX_NODE_BROKERS)
-    .refine((rows) => unique(rows.map((row) => row.broker)), 'one digest per broker')
-    .optional(),
-});
+export const FleetAdmissionRequestSchema = z
+  .strictObject({
+    v: z.literal(1),
+    requestId: z.uuid(),
+    nodeId: NodeIdSchema,
+    target: FleetAdmissionTargetSchema,
+    /**
+     * The zone the fleet's book of machines gives this machine. It becomes the member's zone, and the
+     * operator checks it against the label the machine carries before it writes anything.
+     */
+    zone: NodeZoneSchema,
+    /**
+     * Literal IP addresses this outer node's credential is bound to on every broker. Carried top-down
+     * from the orchestrator so brokers bind the credential during initial admission without calling
+     * back into an external inventory. Only valid when `zone` is `'outer'`.
+     */
+    addresses: IpAddressesSchema.optional(),
+    grants: FleetAdmissionGrantsSchema,
+    /** The digests of the node's `enroll prepare`, one per broker the node dials; never a token. */
+    credentials: z
+      .array(EnrollmentCredentialSchema)
+      .min(1)
+      .max(MAX_NODE_BROKERS)
+      .refine((rows) => unique(rows.map((row) => row.broker)), 'one digest per broker')
+      .optional(),
+  })
+  .refine((request) => request.zone === 'outer' || request.addresses === undefined, {
+    path: ['addresses'],
+    message: 'only an outer node binds credential addresses',
+  });
 export type FleetAdmissionRequest = z.infer<typeof FleetAdmissionRequestSchema>;
 
 export const FleetAdmissionPhaseSchema = z.enum([
