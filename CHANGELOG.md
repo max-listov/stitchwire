@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.61.2 — StitchKit 0.136.8
+
+- Updated `stitchkit` to `0.136.8` across the runtime and workspace packages. `@stitchwire/client` stays at `0.33.0` with unchanged public contracts.
+
 ## 0.61.1 — Kept full-bundle node enrollment and StitchKit 0.136.5
 
 - Node enrollment (`plan`, `apply`, `status`, `detach`) without external `material` now accepts a member's kept `copy: full` fleet bundle at `fleet.copy` when `manifest.members[nodeId].copy === 'full'`, without modifying `fleet.copy` and while preserving `own`-only enforcement for external `material`, broker admission, `copy: own` / `outer` nodes, and fresh node config creation (`material-required`).
