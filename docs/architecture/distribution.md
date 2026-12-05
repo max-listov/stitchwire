@@ -213,7 +213,7 @@ in the consumer project after its imports are gone. Wire does not deploy or migr
 
 The [publication input contract](publication.md) defines the history-free product snapshot, which
 artifacts may enter a reviewed release packet and what must be true before the repository opens.
-Public releases never attach private rollback packets: `scripts/publish-release.ts` uploads the
+Public releases never attach private rollback packets: release publication uploads only the
 candidate's `release/` set, including the detached signature of its checksum manifest.
 
 The publisher uploads the sealed assets to a GitHub Release draft. It checks the names and

@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseBunTestReceipt } from '../scripts/clean-build-receipt.ts';
-import { verifyUploadedAssets } from '../scripts/publish-upload-check.ts';
 import {
   aggregateShardReceipts,
   dealShares,
@@ -123,69 +122,4 @@ test('aggregateShardReceipts sums exact counts, handles assert-only shards, form
       1,
     ),
   ).toThrow('ran 3 test(s) vs 2 accounted');
-});
-
-test('verifyUploadedAssets runs bounded parallel digest verification and fails closed on unexpected, missing, or altered assets', async () => {
-  const expected = new Map<string, string>();
-  const names: string[] = [];
-  for (let i = 0; i < 14; i += 1) {
-    const name = `asset-${i}.tgz`;
-    names.push(name);
-    expected.set(name, `sha-${i}`);
-  }
-
-  let active = 0;
-  let peak = 0;
-  const seen: string[] = [];
-  await verifyUploadedAssets(
-    names,
-    expected,
-    async (name) => {
-      active += 1;
-      peak = Math.max(peak, active);
-      seen.push(name);
-      await Bun.sleep(5);
-      active -= 1;
-      return { digest: expected.get(name) ?? 'missing' };
-    },
-    4,
-  );
-  expect(peak).toBeGreaterThan(1);
-  expect(peak).toBeLessThanOrEqual(4);
-  expect(seen.sort()).toEqual([...names].sort());
-
-  // Negative control 1: unexpected asset fails before calling `fetchDigest`.
-  let downloads = 0;
-  await expect(
-    verifyUploadedAssets(
-      ['asset-0.tgz', 'rogue.tgz'],
-      expected,
-      async () => {
-        downloads += 1;
-        return { digest: 'sha-0' };
-      },
-      4,
-    ),
-  ).rejects.toThrow('unexpected release asset: rogue.tgz');
-  expect(downloads).toBe(0);
-
-  // Negative control 2: digest mismatch refuses publication.
-  await expect(
-    verifyUploadedAssets(
-      ['asset-0.tgz', 'asset-1.tgz'],
-      expected,
-      async (name) => ({ digest: name === 'asset-1.tgz' ? 'tampered' : 'sha-0' }),
-      4,
-    ),
-  ).rejects.toThrow('uploaded asset-1.tgz differs from candidate');
-
-  // Negative control 3: download problem propagates clearly.
-  await expect(
-    verifyUploadedAssets(
-      ['asset-0.tgz'],
-      expected,
-      async () => ({ problem: 'could not be downloaded: gh exited 1' }),
-      4,
-    ),
-  ).rejects.toThrow('asset-0.tgz: could not be downloaded: gh exited 1');
 });

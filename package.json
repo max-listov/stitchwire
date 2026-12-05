@@ -47,7 +47,6 @@
     "check:runtime": "bun scripts/check-runtime.ts",
     "check:enrollment": "bun scripts/check-enrollment.ts --artifact dist/stitchwire",
     "smoke": "bun scripts/release-smoke.ts",
-    "publish:release": "bun scripts/publish-release.ts",
     "observe:publication": "bun scripts/observe-publication.ts",
     "benchmark:client": "bun scripts/benchmark-client.ts",
     "benchmark:lane": "bun scripts/benchmark-lane.ts",
@@ -84,7 +83,7 @@
     "@biomejs/biome": "^2.6.10",
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
-    "stitchdevkit": "0.303.0",
+    "stitchdevkit": "0.303.2",
     "typescript": "^7.0.2"
   }
 }

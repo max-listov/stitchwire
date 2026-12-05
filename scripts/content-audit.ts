@@ -231,7 +231,7 @@ const SKIPPED = new Map<string, string>([
   ],
   [
     'dist',
-    'derived from the source this same walk covers — and audited directly, as the candidate, by publish-release before anything leaves',
+    'derived from the source this same walk covers — and audited directly, as the candidate, by the release publisher before anything leaves',
   ],
   [
     '.DS_Store',

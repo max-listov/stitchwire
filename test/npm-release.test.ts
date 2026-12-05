@@ -6,7 +6,6 @@ import {
   NpmPublicationError,
   sha512Integrity,
   type TrustedNpmPackageSubject,
-  type TrustedNpmSource,
 } from 'stitchdevkit/release/npm';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { auditContent } from '../scripts/content-audit.ts';
@@ -17,12 +16,6 @@ import {
   verifyPublishedPackages,
 } from '../scripts/npm-release.ts';
 import { assertPublicationBoundaries } from '../scripts/publication-guard.ts';
-import type { PublishedRelease } from '../scripts/published-sdk.ts';
-import {
-  certifyNpmPublication,
-  parseDispatchedRunId,
-  prepareVerifiableSubjects,
-} from '../scripts/workflow-publication.ts';
 
 const name = '@stitchwire/client';
 const version = '1.2.3';
@@ -128,127 +121,15 @@ test('buildReleasePublishSource enforces signed schema-4 manifest and GitHub OID
   ).toThrow(NpmPublicationError);
 });
 
-test('workflow certification attaches reused SDK origin tags, honors v0.58.0 exception only, and guards retries', async () => {
-  const currentSha = '1'.repeat(40);
-  const earlierSha = '2'.repeat(40);
-  const source: TrustedNpmSource = {
-    repository: 'example/project',
-    tag: 'v0.61.0',
-    sha: currentSha,
-    workflowPath: RELEASE_WORKFLOW_PATH,
-  };
-  const runtime: TrustedNpmPackageSubject = {
-    name: 'stitchwire',
-    version: '0.61.0',
-    archivePath: '/tmp/stitchwire-0.61.0.tgz',
-    bytes: 10,
-    sha256: 'a'.repeat(64),
-  };
-  const reusedSdk: TrustedNpmPackageSubject = {
-    name: '@stitchwire/client',
-    version: '0.32.1',
-    archivePath: '/tmp/stitchwire-client-0.32.1.tgz',
-    bytes: 12,
-    sha256: 'b'.repeat(64),
-  };
-  const catalog: PublishedRelease[] = [
-    {
-      tag_name: 'v0.60.0',
-      draft: false,
-      assets: [{ name: 'stitchwire-client-0.32.1.tgz' }],
-    },
-  ];
-
-  const subjects = await prepareVerifiableSubjects(
-    [runtime, reusedSdk],
-    source,
-    catalog,
-    async (_repo, tag) => {
-      expect(tag).toBe('v0.60.0');
-      return earlierSha;
-    },
-  );
-  expect(subjects).toEqual([runtime, { ...reusedSdk, source: { tag: 'v0.60.0', sha: earlierSha } }]);
-
-  // Historical v0.58.0 exception applies only to the exact first public release pair.
-  const initialPair: TrustedNpmPackageSubject[] = [
-    { ...runtime, version: '0.58.0', archivePath: '/tmp/stitchwire-0.58.0.tgz' },
-    { ...reusedSdk, version: '0.31.0', archivePath: '/tmp/stitchwire-client-0.31.0.tgz' },
-  ];
-  expect(
-    await prepareVerifiableSubjects(initialPair, { ...source, tag: 'v0.58.0' }, [], async () => currentSha),
-  ).toEqual([]);
-  expect(
-    await prepareVerifiableSubjects(
-      [{ ...reusedSdk, version: '0.31.1', archivePath: '/tmp/stitchwire-client-0.31.1.tgz' }],
-      { ...source, tag: 'v0.58.0' },
-      [],
-      async () => currentSha,
-    ),
-  ).toHaveLength(1);
-
-  // Missing archive under verify-only refuses without dispatching.
-  let dispatched = 0;
-  await expect(
-    certifyNpmPublication([runtime, reusedSdk], source, 'c'.repeat(64), catalog, false, {
-      inspectPresent: async (pkg) => pkg.name === reusedSdk.name,
-      dispatchWorkflow: async () => {
-        dispatched += 1;
-      },
-    }),
-  ).rejects.toThrow('npm lacks a sealed release archive');
-  expect(dispatched).toBe(0);
-
-  // Partial retry verifies already-present sibling BEFORE dispatching workflow.
-  const order: string[] = [];
-  let runtimePresent = false;
-  await certifyNpmPublication([runtime, reusedSdk], source, 'c'.repeat(64), catalog, true, {
-    inspectPresent: async (pkg) => (pkg.name === reusedSdk.name ? true : runtimePresent),
-    resolveCommit: async () => earlierSha,
-    dispatchWorkflow: async () => {
-      order.push('dispatch');
-      runtimePresent = true;
-    },
-    verifyProvenance: async ({ packages }) => {
-      order.push(`verify:${packages.map((pkg) => pkg.name).join(',')}`);
-      return packages.map((pkg) => ({
-        name: pkg.name,
-        version: pkg.version,
-        integrity: `sha512-${'A'.repeat(86)}==`,
-        sha512: 'f'.repeat(128),
-        invocationId: 'https://github.com/example/project/actions/runs/1/attempts/1',
-        attestationUrl: `https://registry.npmjs.org/-/npm/v1/attestations/${pkg.name}@${pkg.version}`,
-        repository: source.repository,
-        workflowPath: RELEASE_WORKFLOW_PATH,
-        workflowRef: `refs/tags/${pkg.source?.tag ?? source.tag}`,
-        sha: pkg.source?.sha ?? source.sha,
-      }));
-    },
-  });
-  expect(order).toEqual(['verify:@stitchwire/client', 'dispatch', 'verify:stitchwire,@stitchwire/client']);
-});
-
 test('stitchdevkit stays in root devDependencies only and passes publication boundaries', async () => {
   const root = resolve(import.meta.dir, '..');
   const rootManifest = (await Bun.file(join(root, 'package.json')).json()) as {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.303.0');
+  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.303.2');
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
-});
-
-test('parseDispatchedRunId validates repository origin and parses numeric run ids via stitchdevkit', () => {
-  expect(
-    parseDispatchedRunId('https://github.com/example/project/actions/runs/987654321\n', 'example/project'),
-  ).toBe(987654321);
-  expect(() =>
-    parseDispatchedRunId('https://github.com/other/project/actions/runs/987654321', 'example/project'),
-  ).toThrow('missing dispatched workflow run URL');
-  expect(() =>
-    parseDispatchedRunId('https://github.com/example/project/actions/runs/not-a-number', 'example/project'),
-  ).toThrow();
 });
 
 test('the release audit inspects package entries inside nested dist directories', async () => {
