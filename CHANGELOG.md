@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.64.1 — Library publication primitive, StitchDevKit 0.303.2 and rolling N/N-1 release smoke
+
+- Adopted `stitchdevkit` `0.303.2` (root `devDependencies` only) and retired the repository's legacy GitHub/npm release wrapper scripts (`scripts/publish-release.ts`, `scripts/workflow-publication.ts`, `scripts/publish-upload-check.ts`, `scripts/published-sdk.ts`, `test/published-sdk-env.test.ts`, and the `publish:release` script) in favor of `stitchdevkit/release/library`.
+- Switched `scripts/release-smoke.ts` to `MIXED_PROTOCOL_MODE = 'compatible'` against `0.64.0`, verifying bidirectional `N` / `N-1` wire protocol `v1` rolling-upgrade interoperability in release smoke. `@stitchwire/client` stays at `0.36.0` with unchanged public contracts.
+
 ## 0.64.0 — Protocol-version rolling upgrades, service-stream self-loopback and StitchDevKit 0.303.0
 
 - Decoupled wire handshake admission from release convergence to enable zero-downtime `N` / `N-1` rolling upgrades (ADR 0014, superseding ADR 0007):
