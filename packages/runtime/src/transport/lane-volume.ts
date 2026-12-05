@@ -49,10 +49,24 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.length <= 128 ? value : null;
 }
 
+const NULL_KEY = Symbol('null');
+type NullableKey = string | typeof NULL_KEY;
+type TopicMap = Map<NullableKey, PendingRow>;
+type ServiceMap = Map<NullableKey, TopicMap>;
+type EventMap = Map<string, ServiceMap>;
+type DirectionMaps = { in?: EventMap; out?: EventMap };
+type NodeMap = Map<string, DirectionMaps>;
+
 /** Bounded, periodic packet accounting. Payload content never enters the journal. */
 export class LaneVolumeMeter {
-  private readonly groups = new Map<string, PendingRow>();
-  private readonly routes = new Map<string, Route>();
+  // Nested maps index `(connection, nodeId, direction, event, service, topic)` without allocating
+  // concatenated key strings per frame; `NULL_KEY` keeps `null` strictly distinct from every string.
+  private readonly groups = new Map<string, NodeMap>();
+  // Flat list of pending rows mirroring `groups` for O(n) flush iteration and O(1) `MAX_GROUPS` checks.
+  private readonly groupList: PendingRow[] = [];
+  private readonly routes = new Map<string, Map<string, Route>>();
+  // Total remembered route entries across all connections for O(1) `MAX_ROUTES` eviction checks.
+  private routeCount = 0;
   private flushedAt = Date.now();
   constructor(private readonly write: (volume: LaneVolume) => void) {}
 
@@ -63,6 +77,76 @@ export class LaneVolumeMeter {
   record(connection: string, nodeId: string, direction: 'in' | 'out', frame: unknown): void {
     const facts = laneFrameFacts(frame);
     if (facts !== undefined) this.recordFacts(connection, nodeId, direction, facts);
+  }
+
+  private lookupRoute(connection: string, id: string, now: number): string | null {
+    const route = this.routes.get(connection)?.get(id);
+    return route !== undefined && route.expires > now ? route.service : null;
+  }
+
+  private rememberRoute(connection: string, id: string, service: string, expires: number): void {
+    let byId = this.routes.get(connection);
+    const exists = byId?.has(id) ?? false;
+    if (!exists && this.routeCount >= MAX_ROUTES) {
+      const oldestConn = this.routes.entries().next().value;
+      if (oldestConn !== undefined) {
+        const [connKey, connRoutes] = oldestConn;
+        const oldestId = connRoutes.keys().next().value;
+        if (oldestId !== undefined) {
+          connRoutes.delete(oldestId);
+          this.routeCount -= 1;
+        }
+        if (connRoutes.size === 0) this.routes.delete(connKey);
+      }
+      byId = this.routes.get(connection);
+    }
+    if (byId === undefined) {
+      byId = new Map();
+      this.routes.set(connection, byId);
+    }
+    if (!byId.has(id)) this.routeCount += 1;
+    byId.set(id, { service, expires });
+  }
+
+  private lookupGroup(
+    connection: string,
+    nodeId: string,
+    direction: 'in' | 'out',
+    event: string,
+    serviceKey: NullableKey,
+    topicKey: NullableKey,
+  ): PendingRow | undefined {
+    return this.groups.get(connection)?.get(nodeId)?.[direction]?.get(event)?.get(serviceKey)?.get(topicKey);
+  }
+
+  private insertGroup(row: PendingRow, serviceKey: NullableKey, topicKey: NullableKey): void {
+    let byNode = this.groups.get(row.connection);
+    if (byNode === undefined) {
+      byNode = new Map();
+      this.groups.set(row.connection, byNode);
+    }
+    let byDir = byNode.get(row.nodeId);
+    if (byDir === undefined) {
+      byDir = {};
+      byNode.set(row.nodeId, byDir);
+    }
+    let byEvent = byDir[row.direction];
+    if (byEvent === undefined) {
+      byEvent = new Map();
+      byDir[row.direction] = byEvent;
+    }
+    let byService = byEvent.get(row.event);
+    if (byService === undefined) {
+      byService = new Map();
+      byEvent.set(row.event, byService);
+    }
+    let byTopic = byService.get(serviceKey);
+    if (byTopic === undefined) {
+      byTopic = new Map();
+      byService.set(serviceKey, byTopic);
+    }
+    byTopic.set(topicKey, row);
+    this.groupList.push(row);
   }
 
   private recordFacts(
@@ -80,26 +164,17 @@ export class LaneVolumeMeter {
     const payload: unknown = Array.isArray(data) ? data[1] : undefined;
     const routePayload: unknown = field(payload, 'open') ?? payload;
     const id = text(field(routePayload, 'id')) ?? text(field(routePayload, 'streamId'));
-    const routeKey = id === null ? null : JSON.stringify([connection, id]);
     let service = text(field(routePayload, 'service'));
     if (service === null) service = text(field(field(routePayload, 'source'), 'service'));
-    if (routeKey !== null && service !== null) {
-      if (this.routes.size >= MAX_ROUTES) {
-        const oldest = this.routes.keys().next().value;
-        if (oldest !== undefined) this.routes.delete(oldest);
-      }
-      this.routes.set(routeKey, { service, expires: now + ROUTE_TTL_MS });
-    }
-    if (routeKey !== null && service === null) {
-      const route = this.routes.get(routeKey);
-      if (route !== undefined && route.expires > now) service = route.service;
-    }
+    if (id !== null && service !== null) this.rememberRoute(connection, id, service, now + ROUTE_TTL_MS);
+    if (id !== null && service === null) service = this.lookupRoute(connection, id, now);
     const topic = text(field(payload, 'topic'));
-    const key = JSON.stringify([connection, nodeId, direction, event, service, topic]);
-    if (!this.groups.has(key) && this.groups.size >= MAX_GROUPS) this.flush();
-    const row =
-      this.groups.get(key) ??
-      ({
+    const serviceKey: NullableKey = service ?? NULL_KEY;
+    const topicKey: NullableKey = topic ?? NULL_KEY;
+    let row = this.lookupGroup(connection, nodeId, direction, event, serviceKey, topicKey);
+    if (row === undefined) {
+      if (this.groupList.length >= MAX_GROUPS) this.flush();
+      row = {
         connection,
         nodeId,
         direction,
@@ -112,23 +187,28 @@ export class LaneVolumeMeter {
         decodedBytes: 0,
         startedAt: now,
         endedAt: now,
-      } satisfies PendingRow);
+      };
+      this.insertGroup(row, serviceKey, topicKey);
+    }
     row.frames += 1;
     row.compressedFrames += Number(facts.compressed);
     row.encodedBytes += facts.encodedBytes;
     row.decodedBytes += facts.decodedBytes;
     row.endedAt = now;
-    this.groups.set(key, row);
   }
 
   flush(): void {
-    const batches = new Map<string, LaneVolume>();
-    for (const row of this.groups.values()) {
-      const key = JSON.stringify([row.connection, row.nodeId]);
-      let batch = batches.get(key);
+    const batches = new Map<string, Map<string, LaneVolume>>();
+    for (const row of this.groupList) {
+      let byNode = batches.get(row.connection);
+      if (byNode === undefined) {
+        byNode = new Map();
+        batches.set(row.connection, byNode);
+      }
+      let batch = byNode.get(row.nodeId);
       if (batch === undefined) {
         batch = { kind: 'lane-volume', connection: row.connection, nodeId: row.nodeId, rows: [] };
-        batches.set(key, batch);
+        byNode.set(row.nodeId, batch);
       }
       const { connection: _connection, nodeId: _nodeId, startedAt, endedAt, ...counts } = row;
       batch.rows.push({
@@ -138,13 +218,24 @@ export class LaneVolumeMeter {
       });
       if (batch.rows.length === MAX_LANE_VOLUME_BATCH_ROWS) {
         this.write(batch);
-        batches.delete(key);
+        byNode.delete(row.nodeId);
       }
     }
-    for (const batch of batches.values()) this.write(batch);
+    for (const byNode of batches.values()) {
+      for (const batch of byNode.values()) this.write(batch);
+    }
     this.groups.clear();
+    this.groupList.length = 0;
     this.flushedAt = Date.now();
-    for (const [id, route] of this.routes) if (route.expires <= this.flushedAt) this.routes.delete(id);
+    for (const [connKey, byId] of this.routes) {
+      for (const [id, route] of byId) {
+        if (route.expires <= this.flushedAt) {
+          byId.delete(id);
+          this.routeCount -= 1;
+        }
+      }
+      if (byId.size === 0) this.routes.delete(connKey);
+    }
   }
 }
 

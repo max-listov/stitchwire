@@ -67,8 +67,8 @@ export class FleetFollower {
   start(): void {
     this.reconciler.start();
     if (this.settings === undefined) return;
-    this.poll();
-    this.timer = backgroundInterval(() => this.poll(), this.settings.pollMs);
+    void this.poll();
+    this.timer = backgroundInterval(() => void this.poll(), this.settings.pollMs);
   }
 
   stop(): void {
@@ -99,13 +99,19 @@ export class FleetFollower {
     };
   }
 
-  private poll(): void {
+  /**
+   * Read the kept copy and configured sources, reconcile the configuration against the kept
+   * edition, and retry unanswered broker questions. Usable directly before `start()` without
+   * arming a timer so callers can await one complete poll pass.
+   */
+  async poll(): Promise<void> {
     const settings = this.settings;
-    if (settings === undefined || this.reconciler.reloading) return;
+    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped) return;
     this.readSource(settings.copy, true);
     for (const source of settings.sources) this.readSource(source, false);
-    void this.checkConfig();
+    const reconciled = this.checkConfig();
     this.retryUnanswered(settings.pollMs);
+    await reconciled;
   }
 
   /**

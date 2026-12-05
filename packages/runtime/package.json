@@ -11,7 +11,7 @@
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
     "socket.io-parser": "^4.2.7",
-    "stitchkit": "0.136.8",
+    "stitchkit": "0.138.0",
     "zod": "^4.6.7"
   }
 }

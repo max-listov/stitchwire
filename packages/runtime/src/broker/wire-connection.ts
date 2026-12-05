@@ -1,11 +1,12 @@
 import { FleetPublishAckSchema, FleetSyncAckSchema } from '../../../contracts/src/fleet/bundle.ts';
 import type { BrokerHealth } from '../../../contracts/src/protocol/broker-health.ts';
-import { EventErrorSchema, EventFrameSchema, EventGapSchema } from '../../../contracts/src/protocol/event.ts';
 import type { Failure, Refusal, TransportCause } from '../../../contracts/src/protocol/failure.ts';
 import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
-import { type Presence, PresenceSchema } from '../../../contracts/src/protocol/presence.ts';
-import { type Invocation, InvocationSchema } from '../../../contracts/src/protocol/rpc.ts';
+import type { Presence } from '../../../contracts/src/protocol/presence.ts';
+import type { Invocation } from '../../../contracts/src/protocol/rpc.ts';
+import { isValidJson } from '../../../contracts/src/service/contracts.ts';
 import { ServiceDeclareAckSchema } from '../../../contracts/src/service/declaration.ts';
+import { wireLogger } from '../logger.ts';
 import { observeLaneVolume } from '../transport/lane-volume.ts';
 import type { Audit } from './audit.ts';
 import * as eventPlane from './handlers/events.ts';
@@ -75,8 +76,7 @@ export function bindConnections(input: {
     registry,
     calls,
     commands,
-    dispatch: (socketId, invocation) =>
-      realtime.to(socketId).emit('rpc:invoke', InvocationSchema.parse(invocation)),
+    dispatch: (socketId, invocation) => realtime.to(socketId).emit('rpc:invoke', invocation),
     auditCall,
   };
   const eventPlaneDeps: eventPlane.EventPlaneDeps = { audit, registry, eventsRouter };
@@ -97,28 +97,56 @@ export function bindConnections(input: {
    */
   const announce = (nodeId: string): void => {
     const row = presenceOf(nodeId);
-    if (row !== undefined) realtime.to(PRESENCE_ROOM).emit('node:presence', PresenceSchema.parse(row));
+    if (row !== undefined) realtime.to(PRESENCE_ROOM).emit('node:presence', row);
   };
 
   realtime.onConnection(({ raw, events }) => {
     const { nodeId, serves, version } = raw.data;
     const stopVolume = observeLaneVolume(raw.id, nodeId, raw.conn, transportObservation.volume);
     const since = nowIso();
-    events.on('service:call', (call) => serviceRouter.call(raw.id, nodeId, call));
-    events.on('service:result', (result) => serviceRouter.result(raw.id, result));
+    const outer = registry.isOuter(nodeId);
+    events.on('service:call', (call) => {
+      // Inner nodes validate request JSON at their own local door; outer nodes are untrusted wire
+      // peers so the broker enforces JSON syntax before routing or emitting policy replies.
+      if (outer && !isValidJson(call.payload)) {
+        wireLogger.error('[wire] realtime event rejected', {
+          direction: 'server-inbound',
+          event: 'service:call',
+          nodeId,
+          detail: 'outer node sent non-JSON service request payload',
+        });
+        audit.write({ kind: 'protocol-rejected', direction: 'server-inbound', event: 'service:call' });
+        return;
+      }
+      serviceRouter.call(raw.id, nodeId, call);
+    });
+    events.on('service:result', (result) => {
+      // Inner executors validate owner response JSON with ServiceOutcomeSchema before emitting;
+      // outer nodes are untrusted wire peers so the broker refuses non-JSON response payloads here.
+      if (outer && result.outcome.status === 'response' && !isValidJson(result.outcome.payload)) {
+        wireLogger.error('[wire] realtime event rejected', {
+          direction: 'server-inbound',
+          event: 'service:result',
+          nodeId,
+          detail: 'outer node sent non-JSON service response payload',
+        });
+        audit.write({ kind: 'protocol-rejected', direction: 'server-inbound', event: 'service:result' });
+        return;
+      }
+      serviceRouter.result(raw.id, result);
+    });
     events.on('service:cancel', (cancel) => serviceRouter.cancel(raw.id, cancel.id, cancel.origin));
 
     registry.attach(raw.id, { socketId: raw.id, nodeId, serves, version, since });
     // Joined before the first announcement, so an inner node hears its own arrival like everyone's.
-    const outer = registry.isOuter(nodeId);
     if (!outer) void raw.join(PRESENCE_ROOM);
     eventTargets.set(raw.id, (delivery, acknowledge) => {
       if (delivery.kind === 'event') {
-        events.emit('event:event', EventFrameSchema.parse(delivery.value), acknowledge);
+        events.emit('event:event', delivery.value, acknowledge);
       } else if (delivery.kind === 'gap') {
-        events.emit('event:gap', EventGapSchema.parse(delivery.value), acknowledge);
+        events.emit('event:gap', delivery.value, acknowledge);
       } else {
-        events.emit('event:error', EventErrorSchema.parse(delivery.value), acknowledge);
+        events.emit('event:error', delivery.value, acknowledge);
       }
     });
     audit.write({ kind: 'connect', nodeId, serves, version });
@@ -148,10 +176,10 @@ export function bindConnections(input: {
     events.on('nodes:list', (acknowledge) => {
       if (outer) {
         const own = presenceOf(nodeId);
-        acknowledge(own === undefined ? [] : [PresenceSchema.parse(own)]);
+        acknowledge(own === undefined ? [] : [own]);
         return;
       }
-      acknowledge(presence().map((row) => PresenceSchema.parse(row)));
+      acknowledge(presence());
     });
 
     // The whole snapshot is the fleet's map: an inner node reads it over its own lane, an outer one

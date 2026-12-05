@@ -51,8 +51,8 @@ export class FleetKeeper {
   start(): void {
     this.reconciler.start();
     if (this.settings === undefined) return;
-    this.poll();
-    this.timer = backgroundInterval(() => this.poll(), this.settings.pollMs);
+    void this.poll();
+    this.timer = backgroundInterval(() => void this.poll(), this.settings.pollMs);
   }
 
   stop(): void {
@@ -134,9 +134,13 @@ export class FleetKeeper {
     };
   }
 
-  private poll(): void {
+  /**
+   * Read the kept bundle copy and reconcile the broker configuration against the kept edition.
+   * Usable directly before `start()` without arming a timer so callers can await one complete pass.
+   */
+  async poll(): Promise<void> {
     const settings = this.settings;
-    if (settings === undefined || this.reconciler.reloading) return;
+    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped) return;
     const reading = this.file?.read();
     if (reading === undefined) return;
     if (reading.state === 'read' && reading.text !== this.seen) {
@@ -162,7 +166,7 @@ export class FleetKeeper {
     } else if (reading.state !== 'read' && reading.state !== 'missing' && this.opened === null) {
       this.reconciler.explain(`the kept copy ${settings.copy} is unreadable: ${reading.detail}`);
     }
-    void this.checkConfig();
+    await this.checkConfig();
   }
 
   /** The manifest of the kept edition, projected onto this broker's own configuration. */

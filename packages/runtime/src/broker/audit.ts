@@ -8,9 +8,17 @@ import { ensureStateDir } from '../config/io.ts';
 import { wireLogger } from '../logger.ts';
 import { describeLock } from './audit-lock.ts';
 import { AuditRecordSchema, type AuditEvent } from './audit-schema.ts';
+import { PublicationPhaseBatchRecordSchema, publicationTraceRecords } from '../node/publication-trace.ts';
 import { ServiceAuditBatchSchema } from '../service/audit-schema.ts';
+import { ServicePhaseBatchRecordSchema, serviceTraceRecords } from '../service/trace.ts';
 import { ServiceAuditBatcher, serviceAuditRecords } from './service-audit.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+
+/** Pre-flush hook registered by lossless trace batchers sharing one audit writer. */
+export interface AuditBatchHook {
+  flush(): void;
+  pendingCount(): number;
+}
 
 /** Bounded append-only broker decisions. StitchKit owns storage, queueing, rotation and locking. */
 export interface Audit {
@@ -19,6 +27,14 @@ export interface Audit {
   flush(): Promise<void>;
   /** Drain pending facts and release the exclusive writer lock. */
   close(): Promise<void>;
+  /** Configured journal queue ceiling (`maxPendingItems`). */
+  readonly queueLimit?: number;
+  /** Configured active file rotation ceiling in bytes (`maxFileBytes`). */
+  readonly maxFileBytes?: number;
+  /** Whether `close()` has begun so callers can bypass batching and observe post-close refusals synchronously. */
+  readonly closed?: boolean;
+  /** Register a trace batcher so `flush()`, `close()`, and `status().queued` include buffered phases. */
+  registerBatcher?(hook: AuditBatchHook): void;
 }
 
 const DEFAULT_ROTATION: AuditRotation = { maxBytes: 64 * 1024 * 1024, keep: 7 };
@@ -49,6 +65,7 @@ export async function createAudit(
   path: string,
   queueLimit = 4_096,
   rotation: AuditRotation = DEFAULT_ROTATION,
+  eventSchema: z.ZodType = AuditRecordSchema,
 ): Promise<Audit> {
   ensureStateDir(path);
   // Storage mode applies only when creating files; existing journals must also be private.
@@ -62,7 +79,7 @@ export async function createAudit(
   }
   let lastFailure: string | null = null;
   const journal = await openJournal(path, {
-    eventSchema: AuditRecordSchema,
+    eventSchema,
     path,
     // `keep` counts ROLLED generations; `maxFiles` counts every retained file including the active
     // one. The schema keeps `keep` at one or more because tail recovery needs a generation to move
@@ -91,22 +108,47 @@ export async function createAudit(
   let closed = false;
   let serviceOrdinal = 0;
   let extraDropped = 0;
-  const submit = (record: Parameters<typeof journal.submit>[0]): void => {
+  const batchers: AuditBatchHook[] = [];
+  const flushBatchers = (): void => {
+    for (const batcher of batchers) batcher.flush();
+  };
+  const maxRecordBytes = Math.min(MAX_AUDIT_EVENT_BYTES, rotation.maxBytes);
+  const submit = (record: z.input<typeof AuditRecordSchema>): void => {
     // Compaction must not turn individually admissible facts into an oversized frame. Reserve
-    // bounded envelope headroom; the journal remains the authority on its own physical ceiling.
-    if (
-      record.kind === 'service-batch' &&
-      Buffer.byteLength(JSON.stringify(record)) + 512 > Math.min(MAX_AUDIT_EVENT_BYTES, rotation.maxBytes)
-    ) {
-      const parsed = ServiceAuditBatchSchema.safeParse(record);
-      if (parsed.success) {
-        for (const fact of serviceAuditRecords(parsed.data)) submit(fact);
-        return;
+    // bounded envelope headroom; skip the extra pre-serialization on ordinary small phase batches
+    // when the configured file ceiling is far above their maximum size.
+    const needsSizeGuard =
+      record.kind === 'service-batch'
+        ? maxRecordBytes < 16_384 || record.rows.length > 8
+        : record.kind === 'service-phase-batch' || record.kind === 'publication-phase-batch'
+          ? maxRecordBytes < 16_384 || record.phases.length > 16
+          : false;
+    if (needsSizeGuard && Buffer.byteLength(JSON.stringify(record)) + 512 > maxRecordBytes) {
+      if (record.kind === 'service-batch') {
+        const parsed = ServiceAuditBatchSchema.safeParse(record);
+        if (parsed.success) {
+          for (const fact of serviceAuditRecords(parsed.data)) submit(fact);
+          return;
+        }
+      } else if (record.kind === 'service-phase-batch') {
+        const parsed = ServicePhaseBatchRecordSchema.safeParse(record);
+        if (parsed.success) {
+          for (const fact of serviceTraceRecords([parsed.data])) submit(fact);
+          return;
+        }
+      } else {
+        const parsed = PublicationPhaseBatchRecordSchema.safeParse(record);
+        if (parsed.success) {
+          for (const fact of publicationTraceRecords([parsed.data])) submit(fact);
+          return;
+        }
       }
     }
     const submitted = journal.submit(record);
     if (submitted.outcome === 'refused') {
-      if (record.kind === 'service-batch') extraDropped += record.rows.length - 1;
+      if (record.kind === 'service-batch') extraDropped += Math.max(0, record.rows.length - 1);
+      else if (record.kind === 'service-phase-batch' || record.kind === 'publication-phase-batch')
+        extraDropped += Math.max(0, record.phases.length - 1);
       lastFailure = `audit record refused: ${submitted.reason}`;
       wireLogger.error('[wire] audit record refused', { reason: submitted.reason });
     }
@@ -115,6 +157,14 @@ export async function createAudit(
     submit(record.kind === 'service-batch' ? { ...record, ts: nowIso() } : record),
   );
   return {
+    queueLimit,
+    maxFileBytes: rotation.maxBytes,
+    get closed() {
+      return closed;
+    },
+    registerBatcher(hook) {
+      batchers.push(hook);
+    },
     write(event) {
       // Observation time belongs to the writer, independently of caller-provided timestamps.
       const record = { ...event, ts: nowIso() };
@@ -126,8 +176,9 @@ export async function createAudit(
     },
     status() {
       const journalStatus = journal.getStatus();
+      const pendingBatchPhases = batchers.reduce((total, batcher) => total + batcher.pendingCount(), 0);
       return {
-        queued: journalStatus.pendingItems + services.pendingRows,
+        queued: journalStatus.pendingItems + services.pendingRows + pendingBatchPhases,
         dropped: journalStatus.refused + extraDropped,
         writeFailures: journalStatus.failedRecords + journalStatus.rotationFailures,
         lastFailure,
@@ -144,11 +195,13 @@ export async function createAudit(
       };
     },
     async flush() {
+      flushBatchers();
       services.flush();
       await journal.flush();
     },
     async close() {
       closed = true;
+      flushBatchers();
       services.flush();
       await journal.close();
     },

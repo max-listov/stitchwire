@@ -3,14 +3,7 @@ import { createBoundedAdmission } from 'stitchkit/application';
 import type { LocalEventSubscribe, LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
 import { type EventAck, type EventPublish, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
-import { nowIso } from '../../../contracts/src/protocol/identity.ts';
-import {
-  StreamCancelSchema,
-  StreamChunkSchema,
-  StreamEndSchema,
-  StreamErrorSchema,
-  StreamWindowSchema,
-} from '../../../contracts/src/protocol/stream.ts';
+import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { wireContract } from '../../../contracts/src/realtime-contract.ts';
 import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
@@ -36,6 +29,15 @@ import { publicationRequestObserver, type TracePublication } from './publication
 import type { StreamConsumer, StreamConsumerEvent } from './stream-consumer.ts';
 import { StreamProducerManager } from './stream-producer.ts';
 
+export interface LaneRttObserver {
+  /** Measured `caller <-> broker` baseline RTT (ms) from the `nodes:list` acknowledgement. */
+  onLaneRtt?: (rttMs: number) => void;
+  /** Measured `(lane, target)` transport-only RTT (ms) from `service:result` with target time subtracted. */
+  onTargetRtt?: (target: NodeId, rttMs: number) => void;
+  /** Fired on broker disconnect so stale RTT estimates for this lane are cleared immediately. */
+  onDisconnect?: () => void;
+}
+
 export function createLaneAgent(
   config: LaneConfig,
   executionAdmission: ExecutionAdmission,
@@ -45,6 +47,7 @@ export function createLaneAgent(
   serviceExecutor: ServiceExecutor,
   trace?: TracePublication,
   traceService?: TraceService,
+  rttObserver?: LaneRttObserver,
 ): LaneAgent {
   const presence = new LanePresence();
   const consumers = new Map<string, StreamConsumer>();
@@ -118,6 +121,7 @@ export function createLaneAgent(
       },
     },
     traceService,
+    rttObserver?.onTargetRtt,
   );
   client.on('service:invoke', (call) => services.invoke(call));
   client.on('service:result', (result) => services.result(result));
@@ -127,12 +131,9 @@ export function createLaneAgent(
   const producers = new StreamProducerManager(
     config,
     {
-      chunk: (chunk) =>
-        laneStreamAck((resolve) => client.emit('stream:chunk', StreamChunkSchema.parse(chunk), resolve)),
-      end: (end) =>
-        laneStreamAck((resolve) => client.emit('stream:end', StreamEndSchema.parse(end), resolve)),
-      error: (error) =>
-        laneStreamAck((resolve) => client.emit('stream:error', StreamErrorSchema.parse(error), resolve)),
+      chunk: (chunk) => laneStreamAck((resolve) => client.emit('stream:chunk', chunk, resolve)),
+      end: (end) => laneStreamAck((resolve) => client.emit('stream:end', end, resolve)),
+      error: (error) => laneStreamAck((resolve) => client.emit('stream:error', error, resolve)),
     },
     streamAdmission,
     serviceExecutor,
@@ -144,9 +145,28 @@ export function createLaneAgent(
   const control = createLaneControl(client, config.id);
   bindLaneStreams(client, consumers, producers);
   bindLaneEventDelivery(client, eventConsumers);
+  // Incremented on every connection state transition so a late `nodes:list` acknowledgement from
+  // a previous session cannot inject stale RTT samples after disconnect or reconnect.
+  let presenceGeneration = 0;
   client.onConnectionChange((connected, reason) => {
-    if (connected) presence.connect((accept) => client.emit('nodes:list', accept));
-    else presence.disconnect();
+    presenceGeneration += 1;
+    const generation = presenceGeneration;
+    if (connected) {
+      presence.connect((accept) => {
+        const started = performance.now();
+        return client.emit('nodes:list', (nodes) => {
+          // Record the broker-leg RTT before handing the snapshot to `presence` so the lane
+          // already carries its baseline estimate the moment `TargetLaneSelector` sees it ready.
+          if (generation === presenceGeneration && client.connected) {
+            rttObserver?.onLaneRtt?.(Math.max(0, performance.now() - started));
+          }
+          accept(nodes);
+        });
+      });
+    } else {
+      rttObserver?.onDisconnect?.();
+      presence.disconnect();
+    }
     // Every attempt is stamped, success or failure. `latest` is set only on success, and it is the
     // one thing an admitted node may conclude: a broker admits nothing but its own version, so
     // being let in IS confirmation of what the fleet runs. A refusal teaches nothing — the
@@ -203,10 +223,8 @@ export function createLaneAgent(
       consumers,
       streamSlots,
       {
-        window: (window) =>
-          laneStreamAck((resolve) => client.emit('stream:window', StreamWindowSchema.parse(window), resolve)),
-        cancel: (cancel) =>
-          laneStreamAck((resolve) => client.emit('stream:cancel', StreamCancelSchema.parse(cancel), resolve)),
+        window: (window) => laneStreamAck((resolve) => client.emit('stream:window', window, resolve)),
+        cancel: (cancel) => laneStreamAck((resolve) => client.emit('stream:cancel', cancel, resolve)),
         open: (message, acknowledge) => client.emit('stream:open', message, acknowledge),
       },
       request,

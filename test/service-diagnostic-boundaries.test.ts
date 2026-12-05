@@ -2,8 +2,13 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
-import { serviceTrace, ServiceTraceSchema } from '../packages/runtime/src/service/trace.ts';
+import {
+  serviceTrace,
+  serviceTraceRecords,
+  ServiceTraceSchema,
+} from '../packages/runtime/src/service/trace.ts';
 import { createLocalServiceRoute } from '../packages/runtime/src/service/local.ts';
+import { SERVICE_MAX_INFLIGHT } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDiagnosticsSchema } from '../packages/contracts/src/service/diagnostics.ts';
 
 test('service journal drops visibly, rotates boundedly and excludes payload across all generations', async () => {
@@ -34,11 +39,15 @@ test('service journal drops visibly, rotates boundedly and excludes payload acro
       expect((await stat(`${root}/${file}`)).size).toBeLessThanOrEqual(2048);
       const text = await readFile(`${root}/${file}`, 'utf8');
       expect(text).not.toContain('SECRET-SENTINEL');
-      for (const line of text.trim().split('\n')) {
-        const row = z
-          .object({ event: ServiceTraceSchema.extend({ ts: z.iso.datetime() }) })
-          .parse(JSON.parse(line));
-        expect(row.event.traceId).toBe(input.traceId);
+      const events = serviceTraceRecords(
+        text
+          .trim()
+          .split('\n')
+          .map((line) => z.object({ event: z.unknown() }).parse(JSON.parse(line)).event),
+      );
+      expect(events.length).toBeGreaterThan(0);
+      for (const event of events) {
+        expect(event.traceId).toBe(input.traceId);
       }
     }
     const diagnostics = {
@@ -83,7 +92,7 @@ test('raw door records body wait, departure and capacity before typed dispatch',
   );
   const controllers: AbortController[] = [];
   const pending: Promise<Response>[] = [];
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < SERVICE_MAX_INFLIGHT; i++) {
     const controller = new AbortController();
     controllers.push(controller);
     const request = new Request(`http://wire.invalid${route.path}`, {
@@ -95,7 +104,7 @@ test('raw door records body wait, departure and capacity before typed dispatch',
     pending.push(Promise.resolve(route.handler(request, { params: {} })));
   }
   try {
-    expect(rows.filter((row) => row.phase === 'door-entry')).toHaveLength(32);
+    expect(rows.filter((row) => row.phase === 'door-entry')).toHaveLength(SERVICE_MAX_INFLIGHT);
     const refused = await route.handler(
       new Request(`http://wire.invalid${route.path}`, { method: 'POST', body: '{}' }),
       { params: {} },
@@ -106,7 +115,7 @@ test('raw door records body wait, departure and capacity before typed dispatch',
     for (const controller of controllers) controller.abort();
     await Promise.all(pending);
     const departed = rows.filter((row) => row.origin === 'door-disconnect');
-    expect(departed).toHaveLength(32);
+    expect(departed).toHaveLength(SERVICE_MAX_INFLIGHT);
     expect(departed.every((row) => row.elapsed >= 10)).toBe(true);
     expect(dispatches).toBe(0);
   } finally {

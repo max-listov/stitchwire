@@ -75,6 +75,9 @@ import {
   type ServiceEffect,
   ServiceEffectSchema,
   ServiceLimitsSchema,
+  type ServiceStreamLimits,
+  ServiceStreamLimitsSchema,
+  ServiceStreamOperationLimitsSchema,
 } from '../../contracts/src/service/policy-schema.ts';
 import {
   SERVICE_DEFAULT_REQUEST_BYTES,
@@ -153,6 +156,9 @@ export {
   ServiceNamespaceSchema,
   type ServiceOutcome,
   type ServicePhase,
+  type ServiceStreamLimits,
+  ServiceStreamLimitsSchema,
+  ServiceStreamOperationLimitsSchema,
   serviceInNamespace,
   TOPIC_MAX_DESCRIPTOR_BYTES,
   type TopicAccessMode,

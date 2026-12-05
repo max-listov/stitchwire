@@ -11,6 +11,41 @@ const FramedChunkSchema = z
   })
   .strict();
 
+/** Sentinel returned when a speculative microtask peek sees no queued chunk ready yet. */
+const NOT_READY = Symbol('not-ready');
+
+function awaitReadWithIdleTimeout<T>(read: Promise<T>, idleTimeoutMs?: number): Promise<T> {
+  if (idleTimeoutMs === undefined || idleTimeoutMs === 0) return read;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new ProducerFailure('timeout', 'owner stream idle timeout')),
+      idleTimeoutMs,
+    );
+    read.then(
+      (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function concatChunks(parts: readonly Uint8Array[], totalBytes: number): Uint8Array {
+  const [only] = parts;
+  if (parts.length === 1 && only !== undefined) return only;
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const part of parts) {
+    merged.set(part, offset);
+    offset += part.byteLength;
+  }
+  return merged;
+}
+
 export class ProducerSourceReader {
   constructor(
     private readonly invoke: StreamInvoke,
@@ -27,42 +62,80 @@ export class ProducerSourceReader {
     idleTimeoutMs?: number,
   ): Promise<void> {
     if (stream === null) return;
+    const chunkLimit = Math.min(this.invoke.limits.maxChunkBytes, this.invoke.limits.maxWindowBytes);
     const reader = stream.getReader();
+    // Unsettled speculative read preserved across outer iterations so interactive streams keep
+    // reading the exact same promise under `idleTimeoutMs` without creating duplicate reads.
+    let pendingRead: ReturnType<typeof reader.read> | null = null;
+    // Leftover bytes when a read overflows `chunkLimit`, emitted ahead of any further reads.
+    let carry: Uint8Array | null = null;
+    // Set when a speculative peek observes EOF so the buffered batch flushes before returning.
+    let eof = false;
     try {
       for (;;) {
-        const { done, value } =
-          idleTimeoutMs === undefined || idleTimeoutMs === 0
-            ? await reader.read()
-            : await new Promise<Awaited<ReturnType<typeof reader.read>>>((resolve, reject) => {
-                const timer = setTimeout(
-                  () => reject(new ProducerFailure('timeout', 'owner stream idle timeout')),
-                  idleTimeoutMs,
-                );
-                reader.read().then(
-                  (result) => {
-                    clearTimeout(timer);
-                    resolve(result);
-                  },
-                  (error) => {
-                    clearTimeout(timer);
-                    reject(error);
-                  },
-                );
-              });
-        if (done) return;
-        if (value === undefined) continue;
-        let offset = 0;
-        while (offset < value.byteLength) {
-          const size = Math.min(
-            this.invoke.limits.maxChunkBytes,
-            this.invoke.limits.maxWindowBytes,
-            value.byteLength - offset,
-          );
-          await this.send(channel, value.subarray(offset, offset + size), null);
-          offset += size;
+        let initial: Uint8Array;
+        if (carry !== null) {
+          initial = carry;
+          carry = null;
+        } else {
+          if (eof) return;
+          const read = pendingRead ?? reader.read();
+          pendingRead = null;
+          const { done, value } = await awaitReadWithIdleTimeout(read, idleTimeoutMs);
+          if (done) return;
+          if (value === undefined || value.byteLength === 0) continue;
+          initial = value;
         }
+
+        // Fast path: a full chunk or more needs neither coalescing nor a copy.
+        if (initial.byteLength >= chunkLimit) {
+          const frame = initial.subarray(0, chunkLimit);
+          carry = initial.byteLength === chunkLimit ? null : initial.subarray(chunkLimit);
+          await this.send(channel, frame, null);
+          continue;
+        }
+
+        const parts: Uint8Array[] = [initial];
+        let buffered = initial.byteLength;
+        while (buffered < chunkLimit && !eof) {
+          const nextRead = reader.read();
+          // Mark rejections observed on the derived promise so an upstream abort during `send()`
+          // or lock release never triggers an unhandled rejection while preserving the error on
+          // `nextRead` itself when awaited on the next iteration.
+          nextRead.catch(() => {});
+          pendingRead = nextRead;
+          // Two microtask hops allow a synchronous `ReadableStream` `pull()` to enqueue into
+          // `nextRead`, while still stopping with zero timer delay on interactive streams.
+          let peek: Awaited<ReturnType<typeof reader.read>> | typeof NOT_READY;
+          try {
+            peek = await Promise.race([nextRead, Promise.resolve().then((): typeof NOT_READY => NOT_READY)]);
+          } catch {
+            // Leave `pendingRead` intact so already-buffered bytes flush first and the next outer
+            // iteration surfaces the stream error in causal order.
+            break;
+          }
+          if (peek === NOT_READY) break;
+          pendingRead = null;
+          if (peek.done) {
+            eof = true;
+            break;
+          }
+          if (peek.value === undefined || peek.value.byteLength === 0) continue;
+          const remaining = chunkLimit - buffered;
+          if (peek.value.byteLength > remaining) {
+            parts.push(peek.value.subarray(0, remaining));
+            carry = peek.value.subarray(remaining);
+            buffered = chunkLimit;
+            break;
+          }
+          parts.push(peek.value);
+          buffered += peek.value.byteLength;
+        }
+
+        await this.send(channel, concatChunks(parts, buffered), null);
       }
     } finally {
+      pendingRead?.catch(() => {});
       reader.releaseLock();
     }
   }

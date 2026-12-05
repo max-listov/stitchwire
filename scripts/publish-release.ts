@@ -29,6 +29,7 @@ import {
   verifyPublishedPackages,
 } from './npm-release.ts';
 import { assertPublishedSdkIdentity, publishedReleases } from './published-sdk.ts';
+import { verifyUploadedAssets } from './publish-upload-check.ts';
 
 function argument(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -153,22 +154,17 @@ async function refuseOnFindings(what: string, extra: string[]): Promise<void> {
   if (audit.code !== 0) throw new Error(`content audit refused ${what}:\n${audit.out}${audit.err}`);
 }
 
-await refuseOnFindings('this tree', ['--secrets']);
-
 /**
- * And the ARTIFACT, which the tree audit does not reach.
+ * Audit both the working tree and the compiled/packed release artifact set in parallel.
  *
- * The walker skips `dist/` as derived — correct for a daily gate and wrong at exactly this moment,
- * because these are the bytes that leave. A check that judges everything except the thing being
- * published is the shape a neighbouring project found in its own lint rule today: it excluded the
- * file it was written to police.
- *
- * Verified rather than assumed: a control token appended to a copy of the 1.6MB binary is FOUND —
- * the walker reads compiled artifacts as text and an ASCII run survives the decode — and the same
- * run is silent once the copy is removed. Credentials are asked for here too, because one compiled
- * into a release asset is the worst version of this.
+ * The tree walker skips `dist/` as derived — correct for a daily gate and wrong at publication,
+ * because the release set carries the exact bytes that leave. Running both audits concurrently
+ * preserves identical fail-closed coverage while trimming wall-clock time.
  */
-await refuseOnFindings('the release set about to be published', ['--root', dir, '--secrets', '--packed']);
+await Promise.all([
+  refuseOnFindings('this tree', ['--secrets']),
+  refuseOnFindings('the release set about to be published', ['--root', dir, '--secrets', '--packed']),
+]);
 
 if (tag !== `v${manifest.candidate.version}`) throw new Error('tag and candidate version differ');
 
@@ -241,12 +237,7 @@ if (!verifyOnly && packages.length !== 2) throw new Error('a new release must se
 const existing = catalog.find((release) => release.tag_name === tag);
 
 async function checkUploaded(names: string[]): Promise<void> {
-  for (const name of names) {
-    if (!expected.has(name)) throw new Error(`unexpected release asset: ${name}`);
-    const result = await fetchPublishedDigest(tag as string, name);
-    if ('problem' in result) throw new Error(`${name}: ${result.problem}`);
-    if (expected.get(name) !== result.digest) throw new Error(`uploaded ${name} differs from candidate`);
-  }
+  await verifyUploadedAssets(names, expected, (name) => fetchPublishedDigest(tag as string, name));
 }
 
 async function changeRelease(args: string[]): Promise<void> {

@@ -89,10 +89,11 @@ export class FleetConfigReconciler<T> {
   private state: FleetConfigState;
   private why: string | null;
   private checked: string | null = null;
-  private checking = false;
+  /** Active reconciliation pass, if one is running; concurrent callers join it instead of returning early. */
+  private inflight: Promise<void> | null = null;
   private reloadRequested = false;
   /** An awaited config transaction must not request a reload after its owner has stopped. */
-  private stopped = false;
+  private stopRequested = false;
 
   constructor(
     private readonly path: string | undefined,
@@ -127,23 +128,39 @@ export class FleetConfigReconciler<T> {
     return this.reloadRequested;
   }
 
+  /** Whether the owner has stopped and no further source reads or reconciliations may run. */
+  get stopped(): boolean {
+    return this.stopRequested;
+  }
+
   start(): void {
-    this.stopped = false;
+    this.stopRequested = false;
   }
 
   stop(): void {
-    this.stopped = true;
+    this.stopRequested = true;
   }
 
   /**
    * Hold the configuration to the edition its owner keeps now: one reconciliation at a time, run
    * again when the owner received another edition while this one waited for the configuration lock,
-   * and followed by a reload when the tables the process runs differ from the file.
+   * and followed by a reload when the tables the process runs differ from the file. Callers that
+   * arrive while a pass is already running join that pass instead of resolving before it settles.
    */
-  async follow<Edition extends { serial: number }>(source: EditionSource<T, Edition>): Promise<void> {
-    if (!this.owner.configured || this.reloadRequested || this.checking || this.stopped) return;
-    this.checking = true;
-    try {
+  follow<Edition extends { serial: number }>(source: EditionSource<T, Edition>): Promise<void> {
+    if (!this.owner.configured || this.reloadRequested || this.stopRequested) return Promise.resolve();
+    if (this.inflight !== null) return this.inflight;
+    const run = this.reconcileLoop(source).finally(() => {
+      if (this.inflight === run) this.inflight = null;
+    });
+    this.inflight = run;
+    return run;
+  }
+
+  private async reconcileLoop<Edition extends { serial: number }>(
+    source: EditionSource<T, Edition>,
+  ): Promise<void> {
+    while (!this.stopRequested && !this.reloadRequested) {
       this.checked = nowIso();
       const edition = source.kept();
       const projection = edition === null ? null : source.projection(edition);
@@ -154,14 +171,11 @@ export class FleetConfigReconciler<T> {
       }
       const { process, reloadKey, rewritten, ...input } = projection;
       const verdict = await this.verdict(
-        { ...input, path: this.path, isCurrent: () => source.kept() === edition && !this.stopped },
+        { ...input, path: this.path, isCurrent: () => source.kept() === edition && !this.stopRequested },
         { serial: edition.serial, process, reloadKey, canReload: this.owner.reload !== undefined, rewritten },
       );
-      if (this.stopped) return;
-      if (source.kept() !== edition) {
-        queueMicrotask(() => void this.follow(source));
-        return;
-      }
+      if (this.stopRequested) return;
+      if (source.kept() !== edition) continue;
       this.state = verdict.config;
       this.why = verdict.detail;
       const reload = this.owner.reload;
@@ -171,8 +185,7 @@ export class FleetConfigReconciler<T> {
       requestSelfReload(reload, () => {
         this.reloadRequested = false;
       });
-    } finally {
-      this.checking = false;
+      return;
     }
   }
 

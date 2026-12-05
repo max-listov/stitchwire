@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, expect, test, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { PublicationTraceSchema } from '../packages/runtime/src/node/publication-trace.ts';
+import { publicationTraceRecords } from '../packages/runtime/src/node/publication-trace.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -140,7 +140,7 @@ test('SDK publication arrives through subscribed door; cancellation frees real a
   expect(await until(async () => (await publisher.status()).publicationAudit?.queued === 0)).toBe(true);
   if (!audit) throw new Error('publication audit missing');
   const lines = (await readFile(audit.journal.path, 'utf8')).trim().split('\n');
-  const phases = lines.map((line) => PublicationTraceSchema.strip().parse(JSON.parse(line).event));
+  const phases = publicationTraceRecords(lines.map((line) => JSON.parse(line).event));
   expect(phases.map((record) => record.phase)).toEqual([
     'door-received',
     'lane-dispatch',

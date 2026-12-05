@@ -70,6 +70,16 @@ export class ProducerSession {
   private producerMaxBytes: number;
   /** stdout and stderr are read concurrently, but the wire is one ordered sequence. */
   private sendTail: Promise<void> = Promise.resolve();
+  /** Chunks already dispatched on the wire whose broker ACKs have not yet settled. */
+  private readonly inFlight = new Set<Promise<void>>();
+  /**
+   * First rejected or failed chunk ACK observed while pipelining. Stored separately from
+   * `cancelled` so an ACK failure halts reading without suppressing `sendError()` in the session's
+   * catch block or overwriting an external reported cancellation (`timeout`/`limit`).
+   */
+  private firstAckError: ProducerFailure | null = null;
+  /** Wakes `drainInFlight()` immediately on a chunk ACK failure or external cancellation. */
+  private readonly drainWake = Promise.withResolvers<void>();
 
   constructor(
     private readonly invoke: StreamInvoke,
@@ -101,15 +111,8 @@ export class ProducerSession {
     this.reportCancellation = report;
     this.cancellationReason = reason;
     this.credit.cancel(reason);
-    // A cleanup that fails is logged here: callers do not await a cancellation, so a rejection would
-    // otherwise end the agent as an unhandled one.
-    await this.command?.stop().catch((error: unknown) =>
-      wireLogger.error('[wire] a stream producer command did not stop cleanly', {
-        streamId: this.invoke.open.streamId,
-        error: String(error),
-      }),
-    );
-    await this.serviceSource?.cancel();
+    this.drainWake.resolve();
+    await this.stopSources();
   }
 
   async run(): Promise<void> {
@@ -168,21 +171,32 @@ export class ProducerSession {
           ? this.reader.readFramed(command.stdout, this.profile.format.stableCursor)
           : this.reader.readRaw(command.stdout, 'stdout');
       await Promise.all([command.result, stdoutRun, this.reader.readRaw(command.stderr, 'stderr')]);
+      if (!this.cancelled) {
+        await this.sendTail;
+        await this.drainInFlight();
+      }
       const code = await leaderStatus;
       if (this.cancelled) {
-        if (this.reportCancellation) await this.sendEnd(code, this.cancellationReason);
+        if (this.reportCancellation) {
+          this.reportCancellation = false;
+          await this.sendEnd(code, this.cancellationReason);
+        }
         return;
       }
       await this.sendEnd(code, 'completed');
     } catch (error) {
       if (!this.cancelled) {
-        if (error instanceof NativeCommandError && error.code === 'COMMAND_UNAVAILABLE') {
-          await this.sendError('error', unclassifiedFailure('exec', startFailure(this.profile.bin, error)));
+        const effectiveError = this.firstAckError ?? error;
+        if (effectiveError instanceof NativeCommandError && effectiveError.code === 'COMMAND_UNAVAILABLE') {
+          await this.sendError(
+            'error',
+            unclassifiedFailure('exec', startFailure(this.profile.bin, effectiveError)),
+          );
           return;
         }
-        const reason = error instanceof ProducerFailure ? error.reason : 'error';
+        const reason = effectiveError instanceof ProducerFailure ? effectiveError.reason : 'error';
         await this.cancel(reason, false);
-        await this.sendError(reason, producerRefusal(reason, String(error)));
+        await this.sendError(reason, producerRefusal(reason, String(effectiveError)));
         // A reported timeout or credit cancellation must still emit a terminal frame when it
         // wakes the credit wait by throwing before the normal completion branch.
       } else if (this.reportCancellation) {
@@ -223,16 +237,32 @@ export class ProducerSession {
           ? dispatched.resolved.operation.response.idleTimeoutMs
           : undefined,
       );
-      await this.sendTail;
-      if (!this.cancelled) await this.sendEnd(0, 'completed');
+      if (!this.cancelled) {
+        await this.sendTail;
+        await this.drainInFlight();
+      }
+      if (!this.cancelled) {
+        await this.sendEnd(0, 'completed');
+      } else if (this.reportCancellation) {
+        this.reportCancellation = false;
+        await this.sendEnd(0, this.cancellationReason);
+      }
     } catch (error) {
       if (!this.cancelled) {
-        const reason = this.serviceSource.timedOut()
-          ? 'timeout'
-          : error instanceof ProducerFailure
-            ? error.reason
-            : 'error';
-        await this.sendError(reason, serviceStreamFailure(reason, String(error)));
+        const effectiveError = this.firstAckError ?? error;
+        const reason =
+          this.firstAckError !== null
+            ? this.firstAckError.reason
+            : this.serviceSource.timedOut()
+              ? 'timeout'
+              : effectiveError instanceof ProducerFailure
+                ? effectiveError.reason
+                : 'error';
+        await this.cancel(reason, false);
+        await this.sendError(reason, serviceStreamFailure(reason, String(effectiveError)));
+      } else if (this.reportCancellation) {
+        this.reportCancellation = false;
+        await this.sendEnd(0, this.cancellationReason);
       }
     } finally {
       await this.serviceSource.close();
@@ -245,6 +275,7 @@ export class ProducerSession {
     bytes: Uint8Array,
     cursor: string | null,
   ): Promise<void> {
+    if (this.firstAckError !== null) return Promise.reject(this.firstAckError);
     const queued = this.sendTail.then(() => this.sendBytes(channel, bytes, cursor));
     this.sendTail = queued.catch(() => {});
     return queued;
@@ -255,27 +286,97 @@ export class ProducerSession {
     bytes: Uint8Array,
     cursor: string | null,
   ): Promise<void> {
-    await this.credit.wait(bytes.byteLength);
+    if (this.firstAckError !== null) throw this.firstAckError;
+    try {
+      await this.credit.wait(bytes.byteLength);
+    } catch (error) {
+      if (this.firstAckError !== null) throw this.firstAckError;
+      throw error;
+    }
+    if (this.firstAckError !== null) throw this.firstAckError;
     const maxTotal = Math.min(this.producerMaxBytes, this.invoke.limits.maxStreamBytes);
     if (this.totalBytes + bytes.byteLength > maxTotal) {
       throw new ProducerFailure('limit', 'producer exceeded the stream total byte ceiling');
     }
+    // Account credit, totals, sequence and cursor strictly before dispatching so the next
+    // pipelined chunk cannot reuse credit or sequence numbers while this ACK is in flight.
+    this.credit.consume(bytes.byteLength);
+    this.totalBytes += bytes.byteLength;
+    const seq = this.seq;
+    this.seq += 1;
+    if (cursor !== null) this.lastCursor = cursor;
     const chunk: StreamChunk = {
       streamId: this.invoke.open.streamId,
       from: this.invoke.open.to,
-      seq: this.seq,
+      seq,
       channel,
       encoding: 'base64',
       data: Buffer.from(bytes).toString('base64'),
       bytes: bytes.byteLength,
       cursor,
     };
-    const ack = await this.transport.chunk(chunk);
-    if (!ack.ok) throw new ProducerFailure('error', `broker rejected stream chunk: ${ack.detail}`);
-    this.credit.consume(bytes.byteLength);
-    this.totalBytes += bytes.byteLength;
-    this.seq += 1;
-    if (cursor !== null) this.lastCursor = cursor;
+    const pending = this.transport
+      .chunk(chunk)
+      .then(
+        (ack) => {
+          if (!ack.ok) {
+            this.recordAckFailure(
+              new ProducerFailure('error', `broker rejected stream chunk: ${ack.detail}`),
+            );
+          }
+        },
+        (error: unknown) => {
+          const failure =
+            error instanceof ProducerFailure
+              ? error
+              : new ProducerFailure('error', `stream chunk transport failed: ${String(error)}`);
+          if (!(error instanceof ProducerFailure)) failure.cause = error;
+          this.recordAckFailure(failure);
+        },
+      )
+      .finally(() => {
+        this.inFlight.delete(pending);
+      });
+    this.inFlight.add(pending);
+  }
+
+  /** Wait for every dispatched chunk ACK to settle before emitting `stream:end`. */
+  private async drainInFlight(): Promise<void> {
+    while (this.inFlight.size > 0 && this.firstAckError === null && !this.cancelled) {
+      await Promise.race([Promise.all([...this.inFlight]), this.drainWake.promise]);
+    }
+    if (!this.cancelled && this.firstAckError !== null) throw this.firstAckError;
+  }
+
+  private recordAckFailure(failure: ProducerFailure): void {
+    // External cancellation (`timeout`, over-grant `limit`, or consumer `cancel`) owns the terminal
+    // outcome; late chunk rejections from an already-cancelled stream must not replace it.
+    if (this.cancelled) return;
+    if (this.firstAckError === null) {
+      this.firstAckError = failure;
+      this.drainWake.resolve();
+    }
+    this.credit.cancel('error');
+    // Stop reading immediately without setting `this.cancelled`: the run loop still needs its
+    // catch branch to emit `sendError()` for this local ACK failure.
+    void this.stopSources();
+  }
+
+  private async stopSources(): Promise<void> {
+    // A cleanup that fails is logged here: callers do not await a cancellation, so a rejection would
+    // otherwise end the agent as an unhandled one.
+    await this.command?.stop().catch((error: unknown) =>
+      wireLogger.error('[wire] a stream producer command did not stop cleanly', {
+        streamId: this.invoke.open.streamId,
+        error: String(error),
+      }),
+    );
+    await this.serviceSource?.cancel().catch((error: unknown) =>
+      wireLogger.error('[wire] a service stream source did not stop cleanly', {
+        streamId: this.invoke.open.streamId,
+        error: String(error),
+      }),
+    );
   }
 
   private async sendEnd(code: number, reason: StreamTerminalReason): Promise<void> {

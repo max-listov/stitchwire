@@ -176,7 +176,7 @@ const BrokerAdmissionSchema = z
       .int()
       .min(1_024)
       .max(MAX_STREAM_WINDOW_BYTES)
-      .default(256 * 1024),
+      .default(MAX_STREAM_WINDOW_BYTES),
     maxStreamBytes: z
       .number()
       .int()
@@ -190,6 +190,10 @@ const BrokerAdmissionSchema = z
      *  against measured fleet behaviour — a live node sits near 180/min — so the ceiling bounds a
      *  runaway without refusing anything real on the day it ships. */
     maxEventSubscribesPerMinute: z.number().int().min(1).max(60_000).default(600),
+    /** Broker-wide cap on concurrent in-flight unary service calls across the fleet. */
+    maxServiceCallsTotal: z.number().int().min(1).max(4_096).default(256),
+    /** Per-caller cap on concurrent in-flight unary service calls so one node cannot starve others. */
+    maxServiceCallsPerCaller: z.number().int().min(1).max(1_024).default(64),
     /** The ceiling on every topic ring added together — the one place that answers "how much memory
      *  can retention cost this broker" without reading every topic. */
     maxRetainedBytesTotal: z

@@ -1,13 +1,5 @@
 import type { RealtimeContract } from 'stitchkit';
 import type { RealtimeServer } from 'stitchkit/server';
-import {
-  StreamCancelSchema,
-  StreamChunkSchema,
-  StreamEndSchema,
-  StreamErrorSchema,
-  StreamInvokeSchema,
-  StreamWindowSchema,
-} from '../../../contracts/src/protocol/stream.ts';
 import type { wireContract } from '../../../contracts/src/realtime-contract.ts';
 import type { ServiceSink } from '../service/broker.ts';
 import type { Audit } from './audit.ts';
@@ -25,22 +17,22 @@ export type WireRealtime =
 export function streamSink(realtime: WireRealtime, audit: Audit): StreamSink {
   return {
     invoke: (socketId, invocation) => {
-      realtime.to(socketId).emit('stream:invoke', StreamInvokeSchema.parse(invocation));
+      realtime.to(socketId).emit('stream:invoke', invocation);
     },
     chunk: (socketId, chunk) => {
-      realtime.to(socketId).emit('stream:chunk', StreamChunkSchema.parse(chunk));
+      realtime.to(socketId).emit('stream:chunk', chunk);
     },
     window: (socketId, window) => {
-      realtime.to(socketId).emit('stream:window', StreamWindowSchema.parse(window));
+      realtime.to(socketId).emit('stream:window', window);
     },
     cancel: (socketId, cancel) => {
-      realtime.to(socketId).emit('stream:cancel', StreamCancelSchema.parse(cancel));
+      realtime.to(socketId).emit('stream:cancel', cancel);
     },
     end: (socketId, end) => {
-      realtime.to(socketId).emit('stream:end', StreamEndSchema.parse(end));
+      realtime.to(socketId).emit('stream:end', end);
     },
     error: (socketId, error) => {
-      realtime.to(socketId).emit('stream:error', StreamErrorSchema.parse(error));
+      realtime.to(socketId).emit('stream:error', error);
     },
     terminal: (event) => audit.write({ kind: 'stream-terminal', ...event }),
   };

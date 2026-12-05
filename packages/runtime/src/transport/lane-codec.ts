@@ -1,20 +1,18 @@
 import { EventEmitter } from 'node:events';
 import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { Decoder as MessageDecoder, Encoder as MessageEncoder } from '@msgpack/msgpack';
-import { z } from 'zod';
 import { MAX_FRAME_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 
 export const LANE_FRAME_HEADER_BYTES = 8;
 const MAGIC = Buffer.from([0x53, 0x57, 1]);
 const COMPRESSION_THRESHOLD = 1024;
 
-const PacketSchema = z.object({
-  type: z.number().int().min(0).max(4),
-  nsp: z.literal('/'),
-  id: z.number().int().nonnegative().optional(),
-  data: z.unknown().optional(),
-});
-export type LanePacket = z.infer<typeof PacketSchema>;
+export interface LanePacket {
+  type: number;
+  nsp: '/';
+  id?: number | undefined;
+  data?: unknown;
+}
 const RESERVED = new Set([
   'connect',
   'connect_error',
@@ -25,6 +23,20 @@ const RESERVED = new Set([
 ]);
 const BINARY_BODY_EVENTS = new Set(['event:publish', 'event:event', 'stream:chunk']);
 
+/**
+ * Encode uses Bun's native zstd compressor when running under Bun because it avoids node:zlib's
+ * wrapper overhead, falling back to node:zlib on Node.js. Decode stays on node:zlib so
+ * `maxOutputLength` and `ZSTD_d_windowLogMax` remain enforced against compression bombs.
+ */
+const compressZstd: (plain: Uint8Array) => Uint8Array =
+  typeof Bun !== 'undefined' && typeof Bun.zstdCompressSync === 'function'
+    ? (plain) => Bun.zstdCompressSync(plain, { level: 1 })
+    : (plain) => zstdCompressSync(plain, { params: { [constants.ZSTD_c_compressionLevel]: 1 } });
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /** Base64 is the JSON door representation; the binary lane carries the original bytes. */
 function binaryBody(packet: LanePacket, direction: 'encode' | 'decode'): LanePacket {
   if (packet.type !== 2 || !Array.isArray(packet.data)) return packet;
@@ -32,9 +44,7 @@ function binaryBody(packet: LanePacket, direction: 'encode' | 'decode'): LanePac
   if (
     typeof event !== 'string' ||
     !BINARY_BODY_EVENTS.has(event) ||
-    typeof payload !== 'object' ||
-    payload === null ||
-    Array.isArray(payload) ||
+    !isRecord(payload) ||
     Reflect.get(payload, 'encoding') !== 'base64'
   )
     return packet;
@@ -43,27 +53,41 @@ function binaryBody(packet: LanePacket, direction: 'encode' | 'decode'): LanePac
     direction === 'encode' && typeof data === 'string'
       ? Buffer.from(data, 'base64')
       : direction === 'decode' && data instanceof Uint8Array
-        ? Buffer.from(data).toString('base64')
+        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64')
         : null;
   if (converted === null) return packet;
   return { ...packet, data: [event, { ...payload, data: converted }, ...rest] };
 }
 
+/**
+ * Manual packet guard replacing schema parsing on the hot lane path. Validates every Socket.IO
+ * packet bound and strips unknown keys by returning a fresh plain object with only known fields.
+ */
 function validatePacket(value: unknown): LanePacket {
-  const packet = PacketSchema.parse(value);
-  const data = packet.data;
-  const record = typeof data === 'object' && data !== null && !Array.isArray(data);
+  if (!isRecord(value)) throw new Error('invalid lane packet');
+  const type = value.type;
+  if (typeof type !== 'number' || !Number.isInteger(type) || type < 0 || type > 4)
+    throw new Error('invalid lane packet');
+  if (value.nsp !== '/') throw new Error('invalid lane packet');
+  const id = value.id;
+  if (id !== undefined && (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0))
+    throw new Error('invalid lane packet');
+  const data = value.data;
+  const record = isRecord(data);
   const valid =
-    packet.type === 0
+    type === 0
       ? data === undefined || record
-      : packet.type === 1
+      : type === 1
         ? data === undefined
-        : packet.type === 2
+        : type === 2
           ? Array.isArray(data) && typeof data[0] === 'string' && !RESERVED.has(data[0])
-          : packet.type === 3
+          : type === 3
             ? Array.isArray(data)
             : typeof data === 'string' || record;
   if (!valid) throw new Error('invalid lane packet');
+  const packet: LanePacket = { type, nsp: '/' };
+  if (id !== undefined) packet.id = id;
+  if (data !== undefined) packet.data = data;
   return packet;
 }
 
@@ -92,10 +116,7 @@ export function createLaneCodec(maxFrameBytes = MAX_FRAME_BYTES) {
       const packet = validatePacket(input);
       const plain = this.encoder.encodeSharedRef(binaryBody(packet, 'encode'));
       if (plain.byteLength > maxFrameBytes) throw new Error('lane frame exceeds decoded byte limit');
-      const candidate =
-        plain.byteLength >= COMPRESSION_THRESHOLD
-          ? zstdCompressSync(plain, { params: { [constants.ZSTD_c_compressionLevel]: 1 } })
-          : plain;
+      const candidate = plain.byteLength >= COMPRESSION_THRESHOLD ? compressZstd(plain) : plain;
       const compressed = candidate.byteLength < plain.byteLength;
       const body = compressed ? candidate : plain;
       const frame = Buffer.allocUnsafe(LANE_FRAME_HEADER_BYTES + body.byteLength);
@@ -140,6 +161,9 @@ export function createLaneCodec(maxFrameBytes = MAX_FRAME_BYTES) {
         throw new Error('lane frame exceeds decoded byte limit');
       const compressed = frame[3] === 1;
       const body = frame.subarray(LANE_FRAME_HEADER_BYTES);
+      // Decode intentionally uses node:zlib's zstdDecompressSync rather than Bun.zstdDecompressSync:
+      // Bun's zstd decompress helper does not enforce output-size bounds, whereas node:zlib enforces
+      // both maxOutputLength and ZSTD_d_windowLogMax to stop zstd compression bombs before OOM.
       const plain = compressed
         ? zstdDecompressSync(body, {
             maxOutputLength: decodedBytes,

@@ -34,21 +34,39 @@ export interface ServiceSink {
   ): void;
 }
 
+/** Default broker-wide and per-caller ceilings when `ServiceRouter` is built without explicit admission. */
+const DEFAULT_MAX_SERVICE_CALLS_TOTAL = 256;
+const DEFAULT_MAX_SERVICE_CALLS_PER_CALLER = 64;
+
+export interface ServiceRouterAdmission {
+  readonly maxServiceCallsTotal?: number;
+  readonly maxServiceCallsPerCaller?: number;
+  readonly declaredNodes?: number;
+}
+
 export class ServiceRouter {
   private readonly pending = new Map<string, Pending>();
-  private readonly admission = createBoundedAdmission({
-    policy: {
-      global: { maxConcurrent: SERVICE_MAX_INFLIGHT },
-      perKey: { maxConcurrent: 8, maxKeys: SERVICE_MAX_INFLIGHT },
-    },
-  });
+  private readonly admission;
   constructor(
     /** Read on every call: nodes declare grants for their owners' services while the broker runs. */
     private readonly grants: () => readonly ServiceGrant[],
     private readonly io: ServiceSink,
     /** Why this caller may call no service at all (an outer node), or null; read before any grant. */
     private readonly callerRefusal: (node: string) => string | null,
-  ) {}
+    admission?: ServiceRouterAdmission,
+  ) {
+    // Keyed admission sizes `maxKeys` to the authenticated roster (`declaredNodes`) so large fleets
+    // do not reject distinct callers on key-table capacity while staying strictly bounded.
+    this.admission = createBoundedAdmission({
+      policy: {
+        global: { maxConcurrent: admission?.maxServiceCallsTotal ?? DEFAULT_MAX_SERVICE_CALLS_TOTAL },
+        perKey: {
+          maxConcurrent: admission?.maxServiceCallsPerCaller ?? DEFAULT_MAX_SERVICE_CALLS_PER_CALLER,
+          maxKeys: Math.max(1, admission?.declaredNodes ?? SERVICE_MAX_INFLIGHT),
+        },
+      },
+    });
+  }
   call(caller: string, node: string, input: ServiceRoute): void {
     const started = performance.now();
     const facts = (

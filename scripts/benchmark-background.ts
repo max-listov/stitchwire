@@ -126,16 +126,12 @@ try {
     () => {},
     () => {},
   );
-  await measure('fleet-agent-poll', 3000, () => {
-    follower.start();
-    follower.stop();
-  });
+  await measure('fleet-agent-poll', 3000, () => follower.poll());
   if (follower.snapshot().config !== 'aligned') throw new Error('agent poll did not reconcile');
-  await measure('fleet-broker-poll', 3000, () => {
-    keeper.start();
-    keeper.stop();
-  });
+  follower.stop();
+  await measure('fleet-broker-poll', 3000, () => keeper.poll());
   if (keeper.health().config !== 'aligned') throw new Error('broker poll did not reconcile');
+  keeper.stop();
 
   const declarations = Array.from({ length: 6 }, (_, i) => {
     const path = join(root, `service${i}.json`);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_STREAM_TIMEOUT_MS, MAX_STREAM_TOTAL_BYTES } from '../protocol/bounds.ts';
 import { NodeIdSchema } from '../protocol/identity.ts';
 import { AbsoluteFilePathSchema, UnixSocketPathSchema } from '../protocol/paths.ts';
 import {
@@ -17,6 +18,27 @@ export const ServiceLimitsSchema = z.strictObject({
   responseBytes: z.number().int().min(1).max(SERVICE_MAX_RESPONSE_BYTES),
   timeoutMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS),
 });
+export type ServiceLimits = z.infer<typeof ServiceLimitsSchema>;
+/**
+ * Operation-level ceilings for streaming responses: the total payload can span up to the wire
+ * stream ceiling (`MAX_STREAM_TOTAL_BYTES`), while `timeoutMs` still bounds only opening/header
+ * wait (`SERVICE_MAX_TIMEOUT_MS`) so an unresponsive owner fails fast before headers arrive.
+ */
+export const ServiceStreamOperationLimitsSchema = z.strictObject({
+  requestBytes: z.number().int().min(1).max(SERVICE_MAX_REQUEST_BYTES),
+  responseBytes: z.number().int().min(1).max(MAX_STREAM_TOTAL_BYTES),
+  timeoutMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS),
+});
+export type ServiceStreamOperationLimits = z.infer<typeof ServiceStreamOperationLimitsSchema>;
+/**
+ * Optional service-binding ceiling dedicated to streaming operations (`response.kind === 'stream'`),
+ * decoupling multi-megabyte and multi-minute streams from the unary `limits` ceiling.
+ */
+export const ServiceStreamLimitsSchema = z.strictObject({
+  responseBytes: z.number().int().min(1).max(MAX_STREAM_TOTAL_BYTES),
+  lifetimeMs: z.number().int().min(1).max(MAX_STREAM_TIMEOUT_MS),
+});
+export type ServiceStreamLimits = z.infer<typeof ServiceStreamLimitsSchema>;
 const inflight = z.number().int().min(1).max(SERVICE_MAX_INFLIGHT);
 /**
  * What an operation does to the owner's state, in the only two words the fleet uses.
@@ -30,20 +52,34 @@ const inflight = z.number().int().min(1).max(SERVICE_MAX_INFLIGHT);
  */
 export const ServiceEffectSchema = z.enum(['read', 'write']);
 export type ServiceEffect = z.infer<typeof ServiceEffectSchema>;
-export const ServiceOperationSchema = z.strictObject({
-  id: ServiceOperationIdSchema,
-  path: OwnerRoutePathSchema,
-  effect: ServiceEffectSchema,
-  limits: ServiceLimitsSchema,
-  response: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('unary') }),
-    z.strictObject({
-      kind: z.literal('stream'),
-      lifetimeMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS).optional(),
-      idleTimeoutMs: z.number().int().min(0).max(SERVICE_MAX_TIMEOUT_MS).optional(),
-    }),
-  ]),
-});
+export const ServiceOperationSchema = z
+  .strictObject({
+    id: ServiceOperationIdSchema,
+    path: OwnerRoutePathSchema,
+    effect: ServiceEffectSchema,
+    limits: ServiceStreamOperationLimitsSchema,
+    response: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('unary') }),
+      z.strictObject({
+        kind: z.literal('stream'),
+        lifetimeMs: z.number().int().min(1).max(MAX_STREAM_TIMEOUT_MS).optional(),
+        idleTimeoutMs: z.number().int().min(0).max(MAX_STREAM_TIMEOUT_MS).optional(),
+      }),
+    ]),
+  })
+  .superRefine((operation, ctx) => {
+    if (operation.response.kind !== 'unary') return;
+    const unary = ServiceLimitsSchema.safeParse(operation.limits);
+    if (!unary.success) {
+      for (const issue of unary.error.issues) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['limits', ...issue.path],
+          message: issue.message,
+        });
+      }
+    }
+  });
 export const ServiceDescriptorSchema = z
   .strictObject({
     service: ServiceIdSchema,
@@ -78,6 +114,8 @@ export const ServiceBindingSchema = z.strictObject({
   endpointPath: OwnerRoutePathSchema,
   maxInflight: inflight,
   limits: ServiceLimitsSchema,
+  /** Optional ceiling for streaming operations; absent falls back to `limits` without rewriting existing bindings. */
+  streamLimits: ServiceStreamLimitsSchema.optional(),
 });
 export type ServiceBinding = z.infer<typeof ServiceBindingSchema>;
 

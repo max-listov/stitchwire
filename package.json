@@ -1,6 +1,6 @@
 {
   "name": "stitchwire",
-  "version": "0.62.0",
+  "version": "0.63.0",
   "description": "Broker-mediated typed RPC, bounded streams and volatile events between machines that cannot reach each other directly.",
   "license": "MIT",
   "author": "Max Listov",
@@ -38,9 +38,9 @@
     "build:installer": "bun scripts/build-installer.ts",
     "check:installer": "bun scripts/build-installer.ts --check",
     "check": "bun run typecheck && bun run lint && bun run test",
-    "lint": "bun x --no-install biome lint packages scripts examples test && bun x --no-install biome format packages scripts examples test",
+    "lint": "bun x --no-install biome check --assist-enabled=false packages scripts examples test",
     "format": "bun x --no-install biome format --write packages scripts examples test",
-    "verify": "bun run check && bun run build && bun run check:runtime && bun run check:enrollment && bun run check:client-package && bun scripts/dependency-inventory.ts && bun run check:runtime-package && bun scripts/publication-guard.ts && bun run audit:content && bun run check:installer",
+    "verify": "bun scripts/verify.ts",
     "audit:content": "bun scripts/content-audit.ts --secrets",
     "pack:runtime": "bun scripts/pack-runtime-package.ts",
     "check:runtime-package": "bun scripts/check-runtime-package.ts",
@@ -57,6 +57,7 @@
     "benchmark:service-audit": "bun scripts/benchmark-service-audit.ts",
     "benchmark:presence": "bun scripts/benchmark-presence.ts",
     "benchmark:utf8-length": "bun scripts/benchmark-utf8-length.ts",
+    "benchmark:throughput": "bun scripts/benchmark-throughput.ts",
     "profile:background": "bun scripts/profile-background.ts",
     "soak:memory": "bun scripts/soak-memory.ts",
     "memory:compare": "bun scripts/memory/compare.ts",
@@ -67,8 +68,8 @@
     "example:stream": "bun examples/stream/run.ts",
     "example:events": "bun examples/events/run.ts",
     "check:client-package": "bun scripts/check-client-package.ts",
-    "typecheck": "tsc --noEmit && bun run check:client && bun run --cwd packages/contracts check && bun run --cwd packages/runtime check",
-    "test": "bun test --timeout 30000",
+    "typecheck": "bun scripts/run-typecheck.ts",
+    "test": "bun scripts/test-shards.ts",
     "dev:broker": "bun run packages/runtime/src/cli/main.ts broker",
     "dev:agent": "bun run packages/runtime/src/cli/main.ts agent"
   },
@@ -76,7 +77,7 @@
     "@socket.io/bun-engine": "^0.1.2",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
-    "stitchkit": "0.136.8",
+    "stitchkit": "0.138.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

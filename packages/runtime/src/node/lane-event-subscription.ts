@@ -113,12 +113,16 @@ export function openLaneEventSubscription(
       () => {},
     );
   }, config.ackTimeoutMs ?? LANE_ACK_TIMEOUT_MS);
+  // Advertise up to half of the local consumer buffer (capped at 32) so ordered topics pipeline
+  // across RTT while keeping headroom before a slow consumer would refuse a frame with `capacity`.
+  const maxInFlight = Math.min(32, Math.max(1, Math.floor(config.maxBuffered / 2)));
   const handed = transport.subscribe(
     {
       subscriptionId,
       topic: request.topic,
       subscriber: config.nodeId,
       resume: request.resume,
+      maxInFlight,
     },
     (ack) => {
       clearTimeout(admissionTimer);

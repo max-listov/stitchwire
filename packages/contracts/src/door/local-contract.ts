@@ -10,11 +10,9 @@ import { LOCAL_CALL_ENVELOPE_BYTES } from './request-bounds.ts';
 import { LocalCallSchema } from './requests.ts';
 import {
   type LocalEventDelivery,
-  LocalEventDeliverySchema,
   type LocalResult,
   LocalResultSchema,
   type LocalStreamEvent,
-  LocalStreamEventSchema,
 } from './results.ts';
 import { LocalStatusSchema } from './status.ts';
 
@@ -29,11 +27,13 @@ export function toLocalResult(result: Result): LocalResult {
 }
 
 export function toLocalStreamEvent(event: StreamConsumerFrame): LocalStreamEvent {
-  return LocalStreamEventSchema.parse({ ...event, v: LOCAL_API_VERSION });
+  // The door's stream handler validates every yielded item against `LocalStreamEventSchema`.
+  return { ...event, v: LOCAL_API_VERSION };
 }
 
 export function toLocalEventDelivery(delivery: EventDeliveryFrame): LocalEventDelivery {
-  return LocalEventDeliverySchema.parse({ ...delivery, v: LOCAL_API_VERSION });
+  // The door's event stream handler validates every yielded item against `LocalEventDeliverySchema`.
+  return { ...delivery, v: LOCAL_API_VERSION };
 }
 
 export const localContract = defineContract(

@@ -41,7 +41,7 @@ for (const schema of [
 assert.equal(SERVICE_MAX_REQUEST_BYTES, 1_048_576);
 assert.equal(SERVICE_MAX_RESPONSE_BYTES, 1_048_576);
 assert.equal(SERVICE_MAX_TIMEOUT_MS, 30_000);
-assert.equal(SERVICE_MAX_INFLIGHT, 32);
+assert.equal(SERVICE_MAX_INFLIGHT, 128);
 assert.equal(SERVICE_MAX_DECLARATION_BYTES, 65_536);
 assert.equal(SERVICE_MAX_DESCRIPTOR_BYTES, 262_144);
 assert.ok(SERVICE_DEFAULT_REQUEST_BYTES < SERVICE_MAX_REQUEST_BYTES);
@@ -59,7 +59,7 @@ for (const [binding, field] of [
   [{ endpointPath: '/a//b' }, 'binding.endpointPath'],
   [{ endpointPath: '/a/../b' }, 'binding.endpointPath'],
   [{ socketPath: 'owner.sock' }, 'binding.socketPath'],
-  [{ maxInflight: 40 }, 'binding.maxInflight'],
+  [{ maxInflight: SERVICE_MAX_INFLIGHT + 1 }, 'binding.maxInflight'],
   [{ limits: { ...limits, timeoutMs: 60_000 } }, 'binding.limits.timeoutMs'],
 ]) {
   const refused = parseServiceDeclaration(declaration(binding));

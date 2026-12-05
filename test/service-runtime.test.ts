@@ -13,7 +13,7 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { isPrivateUnixEndpoint, ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
 import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
-import { ServiceTraceSchema } from '../packages/runtime/src/service/trace.ts';
+import { serviceTraceRecords } from '../packages/runtime/src/service/trace.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 const ownerContract = defineContract(
@@ -336,10 +336,12 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
     owner.stop(true);
     const audit = await readFile(`${root}/worker.sock.service-audit.jsonl`, 'utf8');
     expect(audit).not.toContain('private-payload-sentinel');
-    const events = audit
-      .trim()
-      .split('\n')
-      .map((line) => ServiceTraceSchema.extend({ ts: z.iso.datetime() }).parse(JSON.parse(line).event));
+    const events = serviceTraceRecords(
+      audit
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).event),
+    );
     expect(events.some((event) => event.phase === 'http-start')).toBe(true);
     expect(events.some((event) => event.phase === 'terminal')).toBe(true);
     expect(

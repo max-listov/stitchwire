@@ -14,11 +14,11 @@ import type { NodeConfig } from '../config/node.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
 import { wireLogger } from '../logger.ts';
 import { createLocalServiceRoute } from '../service/local.ts';
-import { serviceTrace } from '../service/trace.ts';
+import { ServiceTraceJournalEventSchema, serviceTrace } from '../service/trace.ts';
 import type { Agent, AgentHandle, ConfigOrigin, LaneHealth } from './agent-contract.ts';
 import { createEventDoorService } from './event-local.ts';
 import { createAgent } from './multi-home-agent.ts';
-import { publicationTrace } from './publication-trace.ts';
+import { PublicationTraceJournalEventSchema, publicationTrace } from './publication-trace.ts';
 import { createStreamDoorService } from './stream-local.ts';
 export async function startAgent(
   config: NodeConfig,
@@ -39,12 +39,23 @@ export async function startAgent(
   const publicationAuditResource = defineManagedResource({
     id: 'publication-audit',
     start: async (context) => {
-      publicationAudit = await createAudit(`${config.agentSocket}.publication-audit.jsonl`, 256, {
-        maxBytes: 8 * 1024 * 1024,
-        keep: 2,
-      });
+      // 2048 queued frames with lossless per-publication batching absorbs publish bursts without drops.
+      publicationAudit = await createAudit(
+        `${config.agentSocket}.publication-audit.jsonl`,
+        2048,
+        {
+          maxBytes: 8 * 1024 * 1024,
+          keep: 2,
+        },
+        PublicationTraceJournalEventSchema,
+      );
       reportAuditHealth = (healthy) => context.reportHealth(healthy ? 'healthy' : 'unhealthy');
-      return { value: publicationAudit };
+      return {
+        value: {
+          audit: publicationAudit,
+          trace: publicationTrace(publicationAudit, config.nodeId),
+        },
+      };
     },
     close: async () => {
       await publicationAudit?.flush();
@@ -55,12 +66,23 @@ export async function startAgent(
   const serviceAuditResource = defineManagedResource({
     id: 'service-audit',
     start: async (context) => {
-      serviceAudit = await createAudit(`${config.agentSocket}.service-audit.jsonl`, 256, {
-        maxBytes: 8 * 1024 * 1024,
-        keep: 2,
-      });
+      // 2048 queued frames with lossless per-trace batching absorbs concurrent RPC bursts without drops.
+      serviceAudit = await createAudit(
+        `${config.agentSocket}.service-audit.jsonl`,
+        2048,
+        {
+          maxBytes: 8 * 1024 * 1024,
+          keep: 2,
+        },
+        ServiceTraceJournalEventSchema,
+      );
       reportServiceAuditHealth = (healthy) => context.reportHealth(healthy ? 'healthy' : 'unhealthy');
-      return { value: serviceAudit };
+      return {
+        value: {
+          audit: serviceAudit,
+          trace: serviceTrace(serviceAudit, config.nodeId),
+        },
+      };
     },
     close: async () => {
       await serviceAudit?.flush();
@@ -75,7 +97,8 @@ export async function startAgent(
       reportLaneHealth = ({ connected, total }) => {
         context.reportHealth(connected === 0 ? 'unhealthy' : connected < total ? 'degraded' : 'healthy');
       };
-      const audit = context.use(publicationAuditResource);
+      const publication = context.use(publicationAuditResource);
+      const service = context.use(serviceAuditResource);
       agent = createAgent(
         config,
         origin,
@@ -85,9 +108,9 @@ export async function startAgent(
           // after startup so an offline node can still serve its local status door.
           if (startupComplete) reportLaneHealth?.(health);
         },
-        publicationTrace(audit, config.nodeId),
+        publication.trace,
         reload,
-        serviceTrace(context.use(serviceAuditResource), config.nodeId),
+        service.trace,
       );
       return { value: agent };
     },
@@ -103,14 +126,15 @@ export async function startAgent(
     dependsOn: [lanesResource, publicationAuditResource, serviceAuditResource],
     start: (context) => {
       const node = context.use(lanesResource);
-      const audit = context.use(publicationAuditResource);
+      const publication = context.use(publicationAuditResource);
+      const serviceAuditState = context.use(serviceAuditResource);
       const service = implement(localContract, {
         peerObservation: (ctx) => node.observePeer(ctx.input),
         brokerHealth: (ctx) => node.brokerHealth(ctx.input),
         call: async (ctx) => toLocalResult(await node.call(ctx.input, ctx.signal)),
         status: async () => {
-          const publicationAudit = audit.status();
-          const serviceAudit = context.use(serviceAuditResource).status();
+          const publicationAudit = publication.audit.status();
+          const serviceAudit = serviceAuditState.audit.status();
           reportServiceAuditHealth(serviceAudit.dropped === 0 && serviceAudit.writeFailures === 0);
           reportAuditHealth(publicationAudit.dropped === 0 && publicationAudit.writeFailures === 0);
           return { ...(await node.status()), application: projection(), publicationAudit, serviceAudit };
@@ -120,8 +144,8 @@ export async function startAgent(
         value: {
           node,
           service,
-          trace: publicationTrace(audit, config.nodeId),
-          serviceTrace: serviceTrace(context.use(serviceAuditResource), config.nodeId),
+          trace: publication.trace,
+          serviceTrace: serviceAuditState.trace,
         },
       };
     },

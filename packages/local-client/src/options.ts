@@ -16,7 +16,8 @@ export const ClientOptionsSchema = z
     socketPath: UnixSocketPathSchema,
     timeoutMs: z.number().int().min(1_000).max(MAX_STREAM_TIMEOUT_MS).default(30_000),
     openTimeoutMs: z.number().int().min(1).max(60_000).default(10_000),
-    maxConcurrentRequests: z.number().int().min(1).max(256).default(32),
+    /** Default concurrent door requests per client, aligned with the broker per-caller service limit. */
+    maxConcurrentRequests: z.number().int().min(1).max(256).default(64),
     maxResponseBytes: z.number().int().min(1).max(DOOR_MAX_RESPONSE_BYTES).default(DOOR_MAX_RESPONSE_BYTES),
     maxFrameBytes: z.number().int().min(1).max(DOOR_MAX_FRAME_BYTES).default(DOOR_MAX_FRAME_BYTES),
   })

@@ -9,16 +9,14 @@ import {
   type Refused,
   refusalRefinement,
 } from './failure.ts';
-import { base64PayloadRefinement, utf8ByteLength } from './payload.ts';
+import { base64PayloadRefinement } from './payload.ts';
 import { MAX_EVENT_BYTES, MAX_TOPIC_NAME_BYTES } from './bounds.ts';
+// ASCII-only regex ensures 1 UTF-8 byte per char, so `.max(MAX_TOPIC_NAME_BYTES)` enforces the
+// exact byte bound without a `.superRefine` check (keeping diagnostic journal schemas idempotent).
 export const TopicNameSchema = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9._:-]{0,127}$/)
-  .superRefine((topic, ctx) => {
-    if (utf8ByteLength(topic) > MAX_TOPIC_NAME_BYTES) {
-      ctx.addIssue({ code: 'custom', message: `topic exceeds ${MAX_TOPIC_NAME_BYTES} bytes` });
-    }
-  });
+  .max(MAX_TOPIC_NAME_BYTES)
+  .regex(/^[a-z0-9][a-z0-9._:-]{0,127}$/);
 
 /**
  * What a returning subscriber knows: the producer boot it was following and the last sequence it
@@ -36,6 +34,11 @@ export const EventSubscribeSchema = z
     subscriber: NodeIdSchema,
     /** Null is a first subscription: start live, claim nothing about the past. */
     resume: EventResumeSchema.nullable(),
+    /**
+     * Maximum unacknowledged deliveries the broker may keep in flight for this subscription on an
+     * ordered topic. Omitting it defaults to 1 (stop-and-wait); latest-wins topics always stay at 1.
+     */
+    maxInFlight: z.number().int().min(1).max(64).optional(),
   })
   .strict();
 export type EventSubscribe = z.infer<typeof EventSubscribeSchema>;

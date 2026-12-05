@@ -85,11 +85,21 @@ duration, while `ts` is UTC for correlation. Broker audit independently records 
 startedAt/elapsedMs/headersMs/timeoutMs/phase/callerAborted under `metadata.timing`.
 No retries, timeout increases or new polling timer are introduced.
 
-The node journal is asynchronous,256 queued records,8 MiB per generation and two old
-generations, mode 0600. It uses the existing rotating audit writer. Payload, cursor value,
+The node journal is asynchronous, 2048 queued frames, 8 MiB per generation and two old
+generations, mode 0600. It uses the existing rotating audit writer with one shared lossless
+per-publication batcher across the door and lane resources. Multi-phase publications write
+`publication-phase-batch` records (up to 32 phases per frame; single-phase flushes write
+`publication-phase`), normalized by `publicationTraceRecords` with every phase's exact
+timestamp and metadata intact. Completed publications flush synchronously on
+`door-response-ready` (or immediately on refusal, failure, caller abort, or non-door
+`lane-result`), with a 4096-entry pending-trace cap, an unreferenced 1000 ms flush timer for
+incomplete traces, oversized-batch splitting under tight rotation ceilings, and direct
+single-record writes when `queueLimit <= 2`. Payload, cursor value,
 headers, credentials and owner DTOs are excluded. `publicationAudit` in local status
-reports bounds, queued/dropped/writeFailures; status marks lifecycle health unhealthy on
-lost diagnostics. The audit resource closes after lanes and flushes actual pending writes.
+reports bounds, queued/dropped/writeFailures (counting buffered phases in `queued` and all
+logical phases of any refused batch in `dropped`); status marks lifecycle health unhealthy on
+lost diagnostics. The audit resource closes after lanes and flushes buffered trace batches
+and pending journal writes.
 
 A consuming service retains caller failure metadata; its restart defines a new observation epoch,
 not a transport fix. Historical unknown outcomes cannot be retrospectively attributed

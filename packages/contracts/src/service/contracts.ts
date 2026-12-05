@@ -20,7 +20,8 @@ import {
 export const SERVICE_MAX_RESPONSE_BYTES = 1_048_576;
 export const SERVICE_MAX_ENVELOPE_BYTES = 8_388_608;
 export const SERVICE_MAX_TIMEOUT_MS = 30_000;
-export const SERVICE_MAX_INFLIGHT = 32;
+/** Per-node / per-service ceiling on concurrent in-flight service calls across door, lane and executor. */
+export const SERVICE_MAX_INFLIGHT = 128;
 /**
  * The largest descriptor file a node reads, and the only bound on how many operations a descriptor
  * holds. An operation projected from an owner contract takes a few hundred bytes, so this admits
@@ -42,32 +43,64 @@ export const ServiceRevisionSchema = z
   .max(64)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 
+/** Returns whether `text` parses as one valid JSON document. */
+export function isValidJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * UTF-8 byte-bounded payload schema without `JSON.parse`, used on already-validated internal wire
+ * hops and agent door output so large JSON payloads are not re-parsed on every hop.
+ */
+function utf8BoundedText(maxBytes: number) {
+  return z
+    .string()
+    .max(maxBytes)
+    .superRefine((text, ctx) => {
+      // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes, so shorter strings cannot exceed maxBytes.
+      if (text.length * 3 > maxBytes && utf8ByteLength(text) > maxBytes) {
+        ctx.addIssue({ code: 'custom', message: `JSON payload exceeds ${maxBytes} UTF-8 bytes` });
+      }
+    });
+}
+
 function jsonText(maxBytes: number) {
   return z
     .string()
     .max(maxBytes)
     .superRefine((text, ctx) => {
-      if (utf8ByteLength(text) > maxBytes) {
+      // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes, so shorter strings cannot exceed maxBytes.
+      if (text.length * 3 > maxBytes && utf8ByteLength(text) > maxBytes) {
         ctx.addIssue({ code: 'custom', message: `JSON payload exceeds ${maxBytes} UTF-8 bytes` });
         return;
       }
-      try {
-        JSON.parse(text);
-      } catch {
+      if (!isValidJson(text)) {
         ctx.addIssue({ code: 'custom', message: 'payload must be one JSON document' });
       }
     });
 }
 export const ServiceRequestPayloadSchema = jsonText(SERVICE_MAX_REQUEST_BYTES);
 export const ServiceResponsePayloadSchema = jsonText(SERVICE_MAX_RESPONSE_BYTES);
-export const ServiceCallSchema = z.strictObject({
+export const WireServiceRequestPayloadSchema = utf8BoundedText(SERVICE_MAX_REQUEST_BYTES);
+export const WireServiceResponsePayloadSchema = utf8BoundedText(SERVICE_MAX_RESPONSE_BYTES);
+
+const serviceCallFields = {
   traceId: z.uuid().optional(),
   to: NodeIdSchema,
   service: ServiceIdSchema,
   revision: ServiceRevisionSchema,
   operation: ServiceOperationIdSchema,
-  payload: ServiceRequestPayloadSchema,
   timeoutMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS),
+};
+
+export const ServiceCallSchema = z.strictObject({
+  ...serviceCallFields,
+  payload: ServiceRequestPayloadSchema,
 });
 export type ServiceCall = z.infer<typeof ServiceCallSchema>;
 
@@ -76,6 +109,14 @@ export const ServiceRouteSchema = ServiceCallSchema.extend({
   from: NodeIdSchema,
 });
 export type ServiceRoute = z.infer<typeof ServiceRouteSchema>;
+
+/** Wire-hop counterpart of `ServiceRouteSchema`: enforces shape and UTF-8 byte ceiling without re-parsing JSON. */
+export const WireServiceRouteSchema = z.strictObject({
+  ...serviceCallFields,
+  payload: WireServiceRequestPayloadSchema,
+  id: z.uuid(),
+  from: NodeIdSchema,
+});
 
 // Payload remains a separate string: it cannot overwrite authenticated envelope fields.
 // Strict, bounded ASCII metadata plus a byte-bounded payload fit the Unix envelope budget.
@@ -146,27 +187,48 @@ export const ServiceFailureOutcomeSchema = z
         message: 'retryAfterMs requires capacity refusal',
       });
   });
+const serviceResponseFields = {
+  status: z.literal('response'),
+  delivery: z.literal('received'),
+  httpStatus: z
+    .number()
+    .int()
+    .min(200)
+    .max(599)
+    .refine((code) => code < 300 || code >= 400),
+  diagnostics: ServiceDiagnosticsSchema.optional(),
+};
+
 export const ServiceOutcomeSchema = z.discriminatedUnion('status', [
   z.strictObject({
-    status: z.literal('response'),
-    delivery: z.literal('received'),
-    httpStatus: z
-      .number()
-      .int()
-      .min(200)
-      .max(599)
-      .refine((code) => code < 300 || code >= 400),
+    ...serviceResponseFields,
     payload: ServiceResponsePayloadSchema,
-    diagnostics: ServiceDiagnosticsSchema.optional(),
   }),
   ServiceFailureOutcomeSchema,
 ]);
 export type ServiceOutcome = z.infer<typeof ServiceOutcomeSchema>;
+
+/** Wire-hop counterpart of `ServiceOutcomeSchema`: enforces shape and UTF-8 byte ceiling without re-parsing JSON. */
+export const WireServiceOutcomeSchema = z.discriminatedUnion('status', [
+  z.strictObject({
+    ...serviceResponseFields,
+    payload: WireServiceResponsePayloadSchema,
+  }),
+  ServiceFailureOutcomeSchema,
+]);
+
 // The field bounds imply the envelope ceiling without serializing the document during validation.
 export const ServiceResultSchema = z.strictObject({
   id: z.uuid(),
   from: NodeIdSchema,
   outcome: ServiceOutcomeSchema,
+});
+
+/** Wire-hop counterpart of `ServiceResultSchema` without redundant `JSON.parse` on internal hops. */
+export const WireServiceResultSchema = z.strictObject({
+  id: z.uuid(),
+  from: NodeIdSchema,
+  outcome: WireServiceOutcomeSchema,
 });
 
 export const ServiceCancelSchema = z.strictObject({
@@ -178,6 +240,13 @@ export type ServiceResult = z.infer<typeof ServiceResultSchema>;
 export const LocalServiceResultSchema = z.strictObject({
   v: LocalVersionSchema,
   outcome: ServiceOutcomeSchema,
+  traceId: z.uuid().optional(),
+});
+
+/** Agent door output counterpart of `LocalServiceResultSchema`: owner/broker already verified JSON syntax. */
+export const LocalServiceWireResultSchema = z.strictObject({
+  v: LocalVersionSchema,
+  outcome: WireServiceOutcomeSchema,
   traceId: z.uuid().optional(),
 });
 export function serviceFailure(

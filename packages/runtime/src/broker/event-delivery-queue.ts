@@ -24,6 +24,12 @@ export interface SubscriptionQueueState {
   delivery: BoundedChannel<EventDelivery>;
   latestSeq: number | null;
   queuedGap: EventGap | null;
+  /**
+   * Ordered-mode gap already dequeued from `delivery` while earlier frames were still in flight.
+   * Held until `inFlight` empties so the gap is neither lost nor dispatched ahead of prior ACKs,
+   * and discarded (or folded into the new boundary if `boot-change`) by `transitionBoot`.
+   */
+  deferredGap: EventGap | null;
   pendingGap: EventGap | null;
   /**
    * Dedicated slot for a `boot-change` marker in `latest-wins` mode. Drained strictly before
@@ -43,15 +49,16 @@ export interface SubscriptionQueueState {
   announcedSeq: number;
 }
 
+/** Exact UTF-8 byte length of `{"kind":"","value":}` surrounding `delivery.kind` and `delivery.value`. */
+const DELIVERY_ENVELOPE_WRAPPER_BYTES = 20;
+
 export function createDeliveryChannel(topic: TopicDeclaration): BoundedChannel<EventDelivery> {
   return createBoundedChannel<EventDelivery>({
     policy: topic.delivery === 'latest-wins' ? 'latest' : 'ordered',
     maxItems: topic.queueDepth + 1,
     maxBytes: (topic.queueDepth + 1) * (topic.maxEventBytes * 2 + 8192),
     sizeOf: (delivery) =>
-      Buffer.byteLength(JSON.stringify({ kind: delivery.kind, value: null })) -
-      4 +
-      eventDeliverySize(delivery.value),
+      DELIVERY_ENVELOPE_WRAPPER_BYTES + delivery.kind.length + eventDeliverySize(delivery.value),
   });
 }
 
@@ -143,10 +150,15 @@ export function transitionBoot(
   nextBootId: string,
 ): void {
   const oldBoundary =
-    state.pendingBootChange ?? (state.queuedGap?.reason === 'boot-change' ? state.queuedGap : null);
+    state.pendingBootChange ??
+    (state.deferredGap?.reason === 'boot-change' ? state.deferredGap : null) ??
+    (state.queuedGap?.reason === 'boot-change' ? state.queuedGap : null);
   state.delivery.close({ mode: 'discard' });
   state.delivery = createDeliveryChannel(state.topic);
   state.queuedGap = null;
+  // A deferred gap from the discarded epoch goes with it; any `boot-change` boundary it held was
+  // already folded into `oldBoundary` above.
+  state.deferredGap = null;
   // An overflow left over from the old boot goes with it: kept, it would turn the new boot's
   // events into overflow gaps until the queue next emptied.
   state.pendingGap = null;
@@ -229,4 +241,28 @@ export function seedSubscriptionResume(
       value: { ...held.publish, subscriptionId: state.request.subscriptionId },
     });
   return true;
+}
+
+/** Max unacknowledged deliveries permitted in flight for one subscription. */
+export function deliveryWindowSize(state: Pick<SubscriptionQueueState, 'request' | 'topic'>): number {
+  // Latest-wins topics coalesce bursts between deliveries, so strictly one frame in flight
+  // preserves coalescing regardless of the subscriber's advertised window.
+  if (state.topic.delivery === 'latest-wins') return 1;
+  // Cap by both the subscriber's advertised headroom and the topic's declared queue depth.
+  return Math.min(state.request.maxInFlight ?? 1, state.topic.queueDepth);
+}
+
+/** True when a subscription has an eligible next frame/gap respecting in-flight and gap barriers. */
+export function canDispatchDelivery(
+  state: SubscriptionQueueState & { inFlight: { readonly size: number }; gapInFlight: boolean },
+): boolean {
+  if (state.gapInFlight) return false;
+  if (state.pendingBootChange !== null || state.deferredGap !== null) return state.inFlight.size === 0;
+  if (state.topic.delivery === 'latest-wins') {
+    if (state.inFlight.size >= 1) return false;
+    return state.pendingGap !== null || state.delivery.getSnapshot().queuedItems > 0;
+  }
+  if (state.inFlight.size >= deliveryWindowSize(state)) return false;
+  if (state.delivery.getSnapshot().queuedItems > 0) return true;
+  return state.pendingGap !== null && state.inFlight.size === 0;
 }

@@ -65,9 +65,11 @@ export function createServiceIngress(options: {
   // The node's agent refuses a call whose timeoutMs exceeds its operation's budget, so no live call
   // outlasts the largest budget the descriptor declares (a stream's lifetime counts as its budget); an
   // envelope that has not been read by then belongs to no call, which makes it the default read deadline.
+  // A 15-minute streaming `lifetimeMs` bounds post-header streaming only and must never stretch the
+  // initial POST envelope read deadline past `SERVICE_MAX_TIMEOUT_MS` (30 s).
   const bodyTimeoutMs =
     options.bodyTimeoutMs === undefined
-      ? Math.max(...descriptor.operations.map(serviceOperationTimeout))
+      ? Math.min(SERVICE_MAX_TIMEOUT_MS, Math.max(...descriptor.operations.map(serviceOperationTimeout)))
       : BodyTimeoutSchema.parse(options.bodyTimeoutMs);
   const operations = new Map(descriptor.operations.map((operation) => [operation.id, operation]));
   // The envelope is read before any field is trusted, so its ceiling is the widest the descriptor declares.

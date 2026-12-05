@@ -34,13 +34,13 @@ import {
   StreamWindowSchema,
 } from './protocol/stream.ts';
 import { EventDeclareAckSchema, EventDeclareSchema } from './protocol/topic.ts';
-import { ServiceCancelSchema, ServiceResultSchema, ServiceRouteSchema } from './service/contracts.ts';
+import { ServiceCancelSchema, WireServiceResultSchema, WireServiceRouteSchema } from './service/contracts.ts';
 import { ServiceDeclareAckSchema, ServiceDeclareSchema } from './service/declaration.ts';
 
 export const wireContract = defineRealtimeContract({
   serverToClient: {
-    'service:invoke': { args: z.tuple([ServiceRouteSchema]) },
-    'service:result': { args: z.tuple([ServiceResultSchema]) },
+    'service:invoke': { args: z.tuple([WireServiceRouteSchema]) },
+    'service:result': { args: z.tuple([WireServiceResultSchema]) },
     'service:cancel': { args: z.tuple([ServiceCancelSchema]) },
     'peer:echo': { args: z.tuple([PeerEchoSchema]) },
     'peer:result': { args: z.tuple([PeerReplySchema]) },
@@ -65,8 +65,8 @@ export const wireContract = defineRealtimeContract({
     'fleet:offer': { args: z.tuple([FleetOfferSchema]) },
   },
   clientToServer: {
-    'service:call': { args: z.tuple([ServiceRouteSchema]) },
-    'service:result': { args: z.tuple([ServiceResultSchema]) },
+    'service:call': { args: z.tuple([WireServiceRouteSchema]) },
+    'service:result': { args: z.tuple([WireServiceResultSchema]) },
     'service:cancel': { args: z.tuple([ServiceCancelSchema]) },
     'peer:probe': { args: z.tuple([PeerProbeSchema]) },
     'peer:echo': { args: z.tuple([PeerEchoSchema]) },

@@ -9,27 +9,68 @@ const UTF8_SLICE_UNITS = Math.floor(utf8Scratch.length / 3);
 
 /**
  * The UTF-8 byte length of a string, as an encoder writes it (a lone surrogate is U+FFFD, three
- * bytes). Browser-safe, no `Buffer`. It encodes slice by slice into one reused buffer instead of
- * encoding the whole string: the schemas count every command's output, up to megabytes, and a copy
- * per count is garbage of that size (`benchmark:utf8-length` measures both).
+ * bytes). Browser-safe, no `Buffer`. Strings up to `UTF8_SLICE_UNITS` encode in one call with zero
+ * slicing; larger strings encode slice by slice into one reused buffer instead of encoding the
+ * whole string: the schemas count every command's output, up to megabytes, and a copy per count is
+ * garbage of that size (`benchmark:utf8-length` measures both).
  */
 export function utf8ByteLength(value: string): number {
+  const len = value.length;
+  if (len === 0) return 0;
+  // Every UTF-16 unit encodes to at most 3 UTF-8 bytes, so one slice fits inside `utf8Scratch`.
+  if (len <= UTF8_SLICE_UNITS) return utf8Encoder.encodeInto(value, utf8Scratch).written;
   let bytes = 0;
-  for (let start = 0; start < value.length; ) {
-    let end = Math.min(value.length, start + UTF8_SLICE_UNITS);
+  for (let start = 0; start < len; ) {
+    let end = Math.min(len, start + UTF8_SLICE_UNITS);
     // A slice never ends between the two halves of a surrogate pair, which would count each as lone.
     const last = value.charCodeAt(end - 1);
-    if (end < value.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    if (end < len && last >= 0xd800 && last <= 0xdbff) end -= 1;
     bytes += utf8Encoder.encodeInto(value.slice(start, end), utf8Scratch).written;
     start = end;
   }
   return bytes;
 }
 
-function canonicalBase64ByteLength(data: string): number {
-  if (data.length === 0) return 0;
-  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
-  return (data.length / 4) * 3 - padding;
+/**
+ * ASCII lookup table mapping canonical RFC 4648 base64 characters to their 6-bit value (`0..63`),
+ * or `-1` for any non-base64 byte. Used for O(1) canonical trailing-bit verification.
+ */
+const BASE64_VALUES = new Int8Array(128).fill(-1);
+for (let i = 0; i < 26; i += 1) {
+  BASE64_VALUES[65 + i] = i;
+  BASE64_VALUES[97 + i] = 26 + i;
+}
+for (let i = 0; i < 10; i += 1) BASE64_VALUES[48 + i] = 52 + i;
+BASE64_VALUES[43] = 62;
+BASE64_VALUES[47] = 63;
+
+/**
+ * Non-backtracking RFC 4648 base64 alphabet and trailing-padding gate (rejects whitespace,
+ * URL-safe `-`/`_`, mid-string `=`, three or more `=`, and non-ASCII without group backtracking).
+ */
+const CANONICAL_BASE64_SHAPE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Returns the exact decoded byte count of a canonical RFC 4648 base64 string, or `-1` when invalid
+ * or non-canonical (including malformed padding, whitespace, URL-safe alphabet, or non-zero trailing
+ * pad bits such as `AR==` or `AAB=`). Zero allocations, browser-safe.
+ */
+export function canonicalBase64ByteLength(data: string): number {
+  const len = data.length;
+  if (len === 0) return 0;
+  if ((len & 3) !== 0) return -1;
+  if (!CANONICAL_BASE64_SHAPE.test(data)) return -1;
+  const pad = data.charCodeAt(len - 1) === 61 ? (data.charCodeAt(len - 2) === 61 ? 2 : 1) : 0;
+  if (pad === 2) {
+    // Two `=` pads leave 4 unused trailing bits in the preceding 6-bit symbol; canonical base64 zeroes them.
+    const value = BASE64_VALUES[data.charCodeAt(len - 3)] ?? -1;
+    if ((value & 0x0f) !== 0) return -1;
+  } else if (pad === 1) {
+    // One `=` pad leaves 2 unused trailing bits in the preceding 6-bit symbol; canonical base64 zeroes them.
+    const value = BASE64_VALUES[data.charCodeAt(len - 2)] ?? -1;
+    if ((value & 0x03) !== 0) return -1;
+  }
+  return (len >>> 2) * 3 - pad;
 }
 
 /** One argument of a command or stream profile: non-empty, within the argument byte bound. */
@@ -37,11 +78,12 @@ export const BoundedArgSchema = z.string().min(1).max(MAX_ARG_BYTES);
 
 /** `data` must be canonical base64 of exactly `bytes` bytes: what is declared is what was sent. */
 export function base64PayloadRefinement(value: { data: string; bytes: number }, ctx: z.RefinementCtx): void {
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.data)) {
+  const decodedBytes = canonicalBase64ByteLength(value.data);
+  if (decodedBytes < 0) {
     ctx.addIssue({ code: 'custom', path: ['data'], message: 'data must be canonical base64' });
     return;
   }
-  if (canonicalBase64ByteLength(value.data) !== value.bytes) {
+  if (decodedBytes !== value.bytes) {
     ctx.addIssue({ code: 'custom', path: ['bytes'], message: 'bytes must match decoded data length' });
   }
 }

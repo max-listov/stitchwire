@@ -53,21 +53,45 @@ try {
     listing.exited,
   ]);
   if (code !== 0) throw new Error('Cannot inventory local candidate');
-  for (const file of new Set(output.split('\0').filter(Boolean))) {
-    const source = resolve(root, file);
-    if (!source.startsWith(`${root}/`)) throw new Error('Invalid candidate path');
-    let info: Awaited<ReturnType<typeof lstat>>;
-    try {
-      info = await lstat(source);
-    } catch (error) {
-      if (errnoOf(error) === 'ENOENT') continue;
-      throw error;
-    }
-    if (!info.isFile()) throw new Error('Candidate contains an unreviewed non-file');
-    const destination = join(scratch, file);
-    await mkdir(dirname(destination), { recursive: true });
-    await copyFile(source, destination);
-  }
+  const candidateFiles = [...new Set(output.split('\0').filter(Boolean))];
+  const toCopy: Array<{ source: string; destination: string }> = [];
+  const directories = new Set<string>();
+  const COPY_CONCURRENCY = 32;
+  let inspectCursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(COPY_CONCURRENCY, candidateFiles.length) }, async () => {
+      while (inspectCursor < candidateFiles.length) {
+        const file = candidateFiles[inspectCursor];
+        inspectCursor += 1;
+        if (file === undefined) return;
+        const source = resolve(root, file);
+        if (!source.startsWith(`${root}/`)) throw new Error('Invalid candidate path');
+        let info: Awaited<ReturnType<typeof lstat>>;
+        try {
+          info = await lstat(source);
+        } catch (error) {
+          if (errnoOf(error) === 'ENOENT') continue;
+          throw error;
+        }
+        if (!info.isFile()) throw new Error('Candidate contains an unreviewed non-file');
+        const destination = join(scratch, file);
+        directories.add(dirname(destination));
+        toCopy.push({ source, destination });
+      }
+    }),
+  );
+  await Promise.all([...directories].map((dir) => mkdir(dir, { recursive: true })));
+  let copyCursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(COPY_CONCURRENCY, toCopy.length) }, async () => {
+      while (copyCursor < toCopy.length) {
+        const entry = toCopy[copyCursor];
+        copyCursor += 1;
+        if (entry === undefined) return;
+        await copyFile(entry.source, entry.destination);
+      }
+    }),
+  );
   await run(['bun', 'install', '--frozen-lockfile', '--ignore-scripts']);
   const verification = await run(['bun', 'run', 'verify']);
   const tests = parseBunTestReceipt(verification);

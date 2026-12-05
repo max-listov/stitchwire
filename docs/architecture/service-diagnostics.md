@@ -64,10 +64,29 @@ the consumer keeps onTrace itself.
 ## Bounded journal
 
 The agent writes `${agentSocket}.service-audit.jsonl` separately from publication history:
-8 MiB per file, two rolled generations, 256 pending records and a shared byte ceiling
-of the diagnostic journal. `status.serviceAudit` shows drops/write failures.
-Only fixed identifiers, phases, durations, outcome code and cancellationOrigin
-are projected; payload, arbitrary headers and AbortSignal.reason are not written.
+8 MiB per file, two rolled generations, 2048 pending frames and a shared byte ceiling
+of the diagnostic journal. `status.serviceAudit` shows drops/write failures and counts both
+queued journal frames and buffered trace phases in `queued` (and all logical phases of any
+refused batch in `dropped`). Only fixed identifiers, phases, durations, outcome code and
+`cancellationOrigin` are projected; payload, arbitrary headers and `AbortSignal.reason` are
+not written.
+
+To avoid losing phase records during concurrent call bursts, the agent shares one lossless
+per-trace batcher across its door and lane resources. Multi-phase traces are written as
+`service-phase-batch` records (up to 32 phases per frame, with single-phase traces written as
+individual `service-phase` records); `serviceTraceRecords` expands both forms into flat
+per-phase records while preserving every phase's exact timestamp, elapsed offset, outcome,
+`cancellationOrigin`, and field absence before body parsing. Target phases share
+`(node, traceId, requestId, target, service, operation)` on the batch header, while caller
+phases retain per-phase route fields only on phases where those fields are known. A trace
+batch flushes synchronously on terminal or failure phases (`terminal`, `door-terminal`, any
+failure outcome, or non-door `lane-result`/`door-result`), when hitting its row or byte
+budget, on an unreferenced 1000 ms timer for slow or abandoned traces, and before
+`audit.flush()` or `audit.close()`. The pending-trace map is bounded at 4096 entries
+(flushing the oldest trace on overflow). Under tight rotation ceilings, a batch that would
+exceed the active file or event byte limit is split into smaller frames or individual
+`service-phase` records rather than refused. Tiny queue ceilings (`queueLimit <= 2`) bypass
+batching so per-record refusal bounds remain directly observable.
 The broker service audit contains traceId, requestId and its own terminal observation.
 
 ### Journal recovery and reading

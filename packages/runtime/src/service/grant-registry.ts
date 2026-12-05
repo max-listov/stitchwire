@@ -23,6 +23,11 @@ import { ownEntry } from '../json.ts';
  */
 export class ServiceGrantRegistry {
   private readonly declared = new Map<NodeId, ServiceGrant[]>();
+  /**
+   * Frozen snapshot combining configured and declared grants. Kept stable across reads so
+   * downstream WeakMap grant indexes stay warm and external callers cannot mutate the indexed
+   * array; cleared on every declaration mutation.
+   */
   private cached: readonly ServiceGrant[] | null = null;
 
   constructor(
@@ -32,7 +37,11 @@ export class ServiceGrantRegistry {
   ) {}
 
   grants(): readonly ServiceGrant[] {
-    this.cached ??= [...this.config.serviceGrants, ...[...this.declared.values()].flat()];
+    if (this.cached === null) {
+      const combined = [...this.config.serviceGrants];
+      for (const entries of this.declared.values()) combined.push(...entries);
+      this.cached = Object.freeze(combined);
+    }
     return this.cached;
   }
 

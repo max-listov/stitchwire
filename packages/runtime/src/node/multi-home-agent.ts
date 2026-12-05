@@ -93,6 +93,9 @@ export function createAgent(
     timing.declarationPollMs,
     dropIn.services,
   );
+  // Holds the selector once built below so lane RTT callbacks registered during construction
+  // never observe a TDZ while still routing passive RTT updates and disconnects into it.
+  let activeSelector: TargetLaneSelector<LaneAgent> | undefined;
   const lanes: BrokerLane[] = config.brokers.map((endpoint) => ({
     endpoint,
     agent: createLaneAgent(
@@ -110,6 +113,11 @@ export function createAgent(
       serviceExecutor,
       trace,
       traceService,
+      {
+        onLaneRtt: (rttMs) => activeSelector?.recordLaneRtt(endpoint.id, rttMs),
+        onTargetRtt: (target, rttMs) => activeSelector?.recordTargetRtt(endpoint.id, target, rttMs),
+        onDisconnect: () => activeSelector?.clearLane(endpoint.id),
+      },
     ),
   }));
   for (const lane of lanes) {
@@ -124,10 +132,13 @@ export function createAgent(
   // Stated once at construction: a lane that never manages to connect never fires a connection
   // change either, so without this a node that reached nothing would have nothing to report.
   report();
+  const laneIds = new Map<LaneAgent, string>(lanes.map((lane) => [lane.agent, lane.endpoint.id]));
   const selector = new TargetLaneSelector(
     lanes.map((lane) => lane.agent),
     availability,
+    { laneId: (agent) => laneIds.get(agent) },
   );
+  activeSelector = selector;
   const peerObserver = new PeerObserver(config.nodeId);
   const observePeer = async (request: PeerRequest): Promise<PeerObservation> => {
     const candidates = lanes.filter(
@@ -139,12 +150,29 @@ export function createAgent(
       candidates.find((lane) => lane.agent.connected && lane.agent.presence.serves(request.to)) ??
       candidates.find((lane) => lane.agent.connected);
     if (!lane) return peerObserver.unavailable(request.to, 'offline');
-    return peerObserver.read(request, {
+    let probed = false;
+    const observation = await peerObserver.read(request, {
       id: lane.endpoint.id,
       url: lane.endpoint.url,
       epoch: (target) => lane.agent.presence.epoch(target),
-      probe: (target) => lane.agent.probePeer(target),
+      probe: (target) => {
+        probed = true;
+        return lane.agent.probePeer(target);
+      },
     });
+    // Passively feed fresh successful peer probes into the selector without double-counting
+    // cached reads or single-flight coalesced readers, and skip if the lane disconnected
+    // while awaiting the probe so stale RTT is never re-inserted after `clearLane()`.
+    if (
+      probed &&
+      lane.agent.connected &&
+      observation.outcome === 'ok' &&
+      observation.route !== null &&
+      observation.latestMs !== null
+    ) {
+      selector.recordTargetRtt(observation.route.id, request.to, observation.latestMs);
+    }
+    return observation;
   };
   /** One broker's whole health snapshot, asked over this node's own lane to it. */
   const brokerHealth = async ({ lane: id }: LocalBrokerHealthRequest): Promise<LocalBrokerHealth> => {

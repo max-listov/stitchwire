@@ -8,6 +8,7 @@ import { SERVICE_TRACE_HEADER } from '../../../contracts/src/service/diagnostics
 import { serviceContract } from '../../../contracts/src/service/service-contract.ts';
 import type { TraceService } from './trace.ts';
 import {
+  SERVICE_MAX_INFLIGHT,
   SERVICE_MAX_TIMEOUT_MS,
   type ServiceCall,
   type ServiceOutcome,
@@ -21,7 +22,9 @@ export function createLocalServiceRoute(
   },
   trace?: TraceService,
 ): RawRoute {
-  const admission = createBoundedAdmission({ policy: { global: { maxConcurrent: 32 } } });
+  // Bound local door admission to the contract service concurrency ceiling (`SERVICE_MAX_INFLIGHT`)
+  // so the Unix door, lane and executor enforce one synchronized cap.
+  const admission = createBoundedAdmission({ policy: { global: { maxConcurrent: SERVICE_MAX_INFLIGHT } } });
   const observations = new WeakMap<Request, { traceId: string; started: number; outcome?: ServiceOutcome }>();
   const handler = createHandler({
     services: [

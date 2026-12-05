@@ -1,5 +1,6 @@
 import { wireLogger } from '../logger.ts';
 import { createBoundedAdmission } from 'stitchkit/application';
+import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
   SERVICE_MAX_INFLIGHT,
   type ServiceCall,
@@ -29,6 +30,7 @@ export class ServiceLane {
       result(result: ServiceResult): void;
     },
     private readonly trace?: TraceService,
+    private readonly onTransportRtt?: (target: NodeId, rttMs: number) => void,
   ) {}
 
   call(input: ServiceCall, signal?: AbortSignal): Promise<ServiceOutcome> {
@@ -48,7 +50,15 @@ export class ServiceLane {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
         lease.lease.release();
-        this.trace?.(route, 'lane-result', performance.now() - started, outcome);
+        const laneElapsedMs = performance.now() - started;
+        this.trace?.(route, 'lane-result', laneElapsedMs, outcome);
+        const terminal = outcome.diagnostics?.phases.find((phase) => phase.phase === 'terminal');
+        if (terminal !== undefined) {
+          // Only record transport RTT when the target emitted a `terminal` phase (proving the call
+          // crossed the broker to the target and back), subtracting target execution time so slow
+          // owner handlers never contaminate broker latency estimates.
+          this.onTransportRtt?.(input.to, Math.max(0, laneElapsedMs - terminal.elapsedMs));
+        }
         resolve(outcome);
       };
       const cancel = (code: 'cancelled' | 'timeout') => {

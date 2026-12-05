@@ -4,11 +4,8 @@ import type {
   LocalEventDeliveryCounts,
   LocalEventPublishResult,
 } from '../../../contracts/src/door/results.ts';
-import {
-  type EventAck,
-  EventPublishSchema,
-  rejectedEventAck,
-} from '../../../contracts/src/protocol/event.ts';
+import { MAX_EVENT_BYTES } from '../../../contracts/src/protocol/bounds.ts';
+import { type EventAck, type EventPublish, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
 import {
   capacityRefusal,
   transportFailure,
@@ -22,15 +19,24 @@ import type { LocalEventBus } from './local-events.ts';
 import { firstAcceptedPublish } from './publish-fanout.ts';
 
 /** One checked envelope is reused by every physical lane and the local source. */
-export function prepareEventPublish(nodeId: string, request: LocalEventPublish) {
+export function prepareEventPublish(nodeId: string, request: LocalEventPublish): EventPublish {
   const bytes = Buffer.from(request.data, 'utf8');
-  return EventPublishSchema.parse({
-    ...request,
+  // `LocalEventPublishSchema` already validated request fields at door ingress; enforce the exact
+  // UTF-8 byte bounds here so direct callers cannot construct empty or oversized wire frames.
+  if (bytes.byteLength < 1 || bytes.byteLength > MAX_EVENT_BYTES) {
+    throw new RangeError(`event payload byte length ${bytes.byteLength} outside 1..${MAX_EVENT_BYTES}`);
+  }
+  return {
+    topic: request.topic,
     producer: nodeId,
+    bootId: request.bootId,
+    seq: request.seq,
+    observedAt: request.observedAt,
+    cursor: request.cursor,
     encoding: 'base64',
     data: bytes.toString('base64'),
     bytes: bytes.byteLength,
-  });
+  };
 }
 
 /** The caller withdrew before the event left this node. */

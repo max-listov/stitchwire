@@ -4,9 +4,9 @@ import {
   RefusalSchema,
   TransportCauseSchema,
 } from '../../../contracts/src/protocol/failure.ts';
-import { PublicationTraceSchema } from '../node/publication-trace.ts';
+import { PublicationPhaseBatchSchema, PublicationTraceSchema } from '../node/publication-trace.ts';
 import { LaneVolumeSchema } from '../transport/lane-volume.ts';
-import { ServiceTraceSchema } from '../service/trace.ts';
+import { ServicePhaseBatchSchema, ServiceTraceSchema } from '../service/trace.ts';
 import { StallAuditSchema } from './stall-audit.ts';
 import { ServiceAuditSchema, ServiceAuditBatchSchema } from '../service/audit-schema.ts';
 
@@ -16,7 +16,9 @@ const refusalFields = { refusal: RefusalSchema, detail: z.string() };
 const AuditEventSchema = z.discriminatedUnion('kind', [
   LaneVolumeSchema,
   PublicationTraceSchema,
+  PublicationPhaseBatchSchema,
   ServiceTraceSchema,
+  ServicePhaseBatchSchema,
   ServiceAuditSchema,
   ServiceAuditBatchSchema,
   z.object({ kind: z.literal('connect'), nodeId: z.string(), serves: z.boolean(), version: z.string() }),

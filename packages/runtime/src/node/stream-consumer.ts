@@ -28,6 +28,12 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
   private terminal = false;
   private started = false;
   private cancellation: Promise<StreamAck> | undefined;
+  /** Negotiated stream credit ceiling (`min(maxBufferedBytes, limits.maxWindowBytes)`). */
+  private windowBytes = 0;
+  /** Minimum consumed bytes accumulated before sending a batched `stream:window` grant. */
+  private replenishThreshold = 1;
+  /** Consumed chunk bytes not yet returned to the broker as credit. */
+  private pendingCredit = 0;
 
   constructor(
     readonly streamId: string,
@@ -47,11 +53,19 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
   async start(limits: StreamLimits): Promise<void> {
     if (this.terminal || this.started) return;
     this.started = true;
-    const creditBytes = Math.min(this.maxBufferedBytes, limits.maxWindowBytes);
+    this.windowBytes = Math.min(this.maxBufferedBytes, limits.maxWindowBytes);
+    // Batch replenishments up to 1/4 of the negotiated window while keeping at least one full
+    // chunk of unconsumed headroom (`windowBytes - pendingCredit >= maxChunkBytes`), so a fast
+    // reader never starves producer credit or triggers the broker's zero-credit slow-consumer timer.
+    // Small windows (`windowBytes <= maxChunkBytes`) clamp to 1 and replenish every chunk.
+    this.replenishThreshold = Math.max(
+      1,
+      Math.min(Math.floor(this.windowBytes / 4), this.windowBytes - limits.maxChunkBytes),
+    );
     const ack = await this.transport.window({
       streamId: this.streamId,
       from: this.nodeId,
-      creditBytes,
+      creditBytes: this.windowBytes,
     });
     if (!ack.ok) {
       this.failLocal(
@@ -140,10 +154,14 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
   private replenish(event: StreamConsumerEvent): void {
     if (!('seq' in event)) return;
     if (this.terminal) return;
+    this.pendingCredit += event.bytes;
+    if (this.pendingCredit < this.replenishThreshold) return;
+    const creditBytes = this.pendingCredit;
+    this.pendingCredit = 0;
     void this.transport.window({
       streamId: this.streamId,
       from: this.nodeId,
-      creditBytes: event.bytes,
+      creditBytes,
     });
   }
 

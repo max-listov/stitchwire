@@ -91,6 +91,11 @@ export function createWireParts(input: {
     () => serviceGrants.grants(),
     serviceSink(realtime, audit, registry),
     (node) => registry.outerRefusal(node, 'call a service'),
+    {
+      maxServiceCallsTotal: config.admission.maxServiceCallsTotal,
+      maxServiceCallsPerCaller: config.admission.maxServiceCallsPerCaller,
+      declaredNodes: config.nodes.length,
+    },
   );
 
   return {

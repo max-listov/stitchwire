@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import * as browserContracts from '../packages/client/src/contracts.ts';
 import {
   parseServiceDeclaration,
   SERVICE_DEFAULT_REQUEST_BYTES,
@@ -11,6 +12,9 @@ import {
   ServiceDeclarationSchema,
   ServiceDescriptorSchema,
   ServiceLimitsSchema,
+  type ServiceStreamLimits,
+  ServiceStreamLimitsSchema,
+  ServiceStreamOperationLimitsSchema,
 } from '../packages/client/src/index.ts';
 import { catalogDescriptor, catalogOperation, startServiceStand } from './service-stand.ts';
 import { CALL_POLL_MS, until } from './support.ts';
@@ -43,8 +47,31 @@ describe('the client publishes the declaration contract under the names the runt
       ServiceBindingSchema,
       ServiceDescriptorSchema,
       ServiceLimitsSchema,
+      ServiceStreamLimitsSchema,
+      ServiceStreamOperationLimitsSchema,
     ])
       expect(typeof exported.safeParse).toBe('function');
+    expect(browserContracts.ServiceStreamLimitsSchema).toBe(ServiceStreamLimitsSchema);
+    expect(browserContracts.ServiceStreamOperationLimitsSchema).toBe(ServiceStreamOperationLimitsSchema);
+    const streamLimits: ServiceStreamLimits = ServiceStreamLimitsSchema.parse({
+      responseBytes: 4 * 1024 * 1024,
+      lifetimeMs: 120_000,
+    });
+    expect(streamLimits).toEqual({ responseBytes: 4 * 1024 * 1024, lifetimeMs: 120_000 });
+    expect(
+      ServiceStreamOperationLimitsSchema.safeParse({
+        requestBytes: 1024,
+        responseBytes: 4 * 1024 * 1024,
+        timeoutMs: SERVICE_MAX_TIMEOUT_MS,
+      }).success,
+    ).toBe(true);
+    expect(
+      ServiceStreamOperationLimitsSchema.safeParse({
+        requestBytes: 1024,
+        responseBytes: 4 * 1024 * 1024,
+        timeoutMs: SERVICE_MAX_TIMEOUT_MS + 1,
+      }).success,
+    ).toBe(false);
     expect(SERVICE_MAX_REQUEST_BYTES).toBe(1_048_576);
     expect(SERVICE_DEFAULT_REQUEST_BYTES).toBeLessThan(SERVICE_MAX_REQUEST_BYTES);
     expect(SERVICE_MAX_DECLARATION_BYTES).toBe(65_536);
@@ -84,7 +111,11 @@ describe('parseServiceDeclaration gives the verdict the node agent gives', () =>
     ['an endpoint with a parent segment', declaration({ endpointPath: '/a/../b' }), 'binding.endpointPath'],
     ['an endpoint with a trailing slash', declaration({ endpointPath: '/wire/' }), 'binding.endpointPath'],
     ['a relative socket path', declaration({ socketPath: 'owner.sock' }), 'binding.socketPath'],
-    ['more in flight than a node serves', declaration({ maxInflight: 40 }), 'binding.maxInflight'],
+    [
+      'more in flight than a node serves',
+      declaration({ maxInflight: SERVICE_MAX_INFLIGHT + 1 }),
+      'binding.maxInflight',
+    ],
     [
       'a timeout above the ceiling',
       declaration({ limits: { ...limits, timeoutMs: 60_000 } }),

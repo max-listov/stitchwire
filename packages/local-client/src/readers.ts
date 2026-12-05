@@ -10,6 +10,7 @@ import {
   LocalStreamErrorSchema,
 } from '../../contracts/src/door/results.ts';
 import { refusalRefinement } from '../../contracts/src/protocol/failure.ts';
+import { canonicalBase64ByteLength } from '../../contracts/src/protocol/payload.ts';
 import { LocalServiceResultSchema, ServiceOutcomeSchema } from '../../contracts/src/service/contracts.ts';
 import { ServiceDiagnosticsSchema, ServicePhaseSchema } from '../../contracts/src/service/diagnostics.ts';
 import {
@@ -64,15 +65,46 @@ export function readResponse<T>(schema: z.ZodType<T>, value: unknown, versioned 
   return parsed.data;
 }
 
+type NativeFromBase64 = (
+  input: string,
+  options?: {
+    alphabet?: 'base64' | 'base64url';
+    lastChunkHandling?: 'loose' | 'strict' | 'stop-before-partial';
+  },
+) => Uint8Array;
+
+const nativeFromBase64: NativeFromBase64 | undefined = (
+  Uint8Array as Uint8ArrayConstructor & { fromBase64?: NativeFromBase64 }
+).fromBase64;
+
+function invalidWireDataError(): WireClientError {
+  return new WireClientError('invalid-response', 'Wire payload encoding or byte count is invalid', 'unknown');
+}
+
 export function decodeWireData(frame: { data: string; bytes: number }): Uint8Array {
-  const decoded = Buffer.from(frame.data, 'base64');
-  if (decoded.byteLength !== frame.bytes || decoded.toString('base64') !== frame.data) {
-    throw new WireClientError(
-      'invalid-response',
-      'Wire payload encoding or byte count is invalid',
-      'unknown',
-    );
+  const { data, bytes } = frame;
+  const len = data.length;
+  if (nativeFromBase64 !== undefined) {
+    if ((len & 3) !== 0) throw invalidWireDataError();
+    const pad =
+      len === 0 ? 0 : data.charCodeAt(len - 1) === 61 ? (data.charCodeAt(len - 2) === 61 ? 2 : 1) : 0;
+    const expectedBytes = len === 0 ? 0 : (len >>> 2) * 3 - pad;
+    if (expectedBytes !== bytes) throw invalidWireDataError();
+    if (len === 0) return new Uint8Array(0);
+    let decoded: Uint8Array;
+    try {
+      decoded = nativeFromBase64(data, { alphabet: 'base64', lastChunkHandling: 'strict' });
+    } catch {
+      throw invalidWireDataError();
+    }
+    // Matching `decoded.byteLength === bytes` against `(len >>> 2) * 3 - pad` proves zero skipped
+    // ASCII whitespace in addition to strict RFC 4648 alphabet, padding and zero trailing bits.
+    if (decoded.byteLength !== bytes) throw invalidWireDataError();
+    return decoded;
   }
+  if (canonicalBase64ByteLength(data) !== bytes) throw invalidWireDataError();
+  const decoded = Buffer.from(data, 'base64');
+  if (decoded.byteLength !== bytes) throw invalidWireDataError();
   return decoded;
 }
 

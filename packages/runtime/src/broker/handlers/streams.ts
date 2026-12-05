@@ -6,11 +6,7 @@ import {
   unclassifiedFailure,
 } from '../../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../../contracts/src/protocol/identity.ts';
-import {
-  type StreamAdmission,
-  StreamAdmissionSchema,
-  type StreamOpen,
-} from '../../../../contracts/src/protocol/stream.ts';
+import type { StreamAdmission, StreamOpen } from '../../../../contracts/src/protocol/stream.ts';
 import type { ServiceGrant } from '../../../../contracts/src/service/policy-schema.ts';
 import { authorizeServiceRoute } from '../../service/policy.ts';
 import type { Audit } from '../audit.ts';
@@ -69,7 +65,7 @@ export function open(
       transportCause: refused.transportCause,
       detail: refused.detail,
     });
-    acknowledge(StreamAdmissionSchema.parse({ accepted: false, ...refused, limits: null }));
+    acknowledge({ accepted: false, ...refused, limits: null });
   };
   if (request.from !== nodeId) {
     refuse(
@@ -110,11 +106,9 @@ export function open(
     return;
   }
   record({ accepted: true, refusal: 'none', transportCause: null, detail: '' });
-  acknowledge(
-    StreamAdmissionSchema.parse({
-      accepted: true,
-      ...NOT_REFUSED,
-      limits: decision.limits,
-    }),
-  );
+  acknowledge({
+    accepted: true,
+    ...NOT_REFUSED,
+    limits: decision.limits,
+  });
 }

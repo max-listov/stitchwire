@@ -2,7 +2,11 @@ import { writeFile } from 'node:fs/promises';
 import { parseJsonBytes, readJsonFileSync, readRegularFileSync } from 'stitchkit/files';
 import { z } from 'zod';
 import { serviceOperationTimeout } from '../packages/contracts/src/service/budgets.ts';
-import { SERVICE_MAX_DESCRIPTOR_BYTES } from '../packages/contracts/src/service/contracts.ts';
+import {
+  SERVICE_MAX_DESCRIPTOR_BYTES,
+  SERVICE_MAX_RESPONSE_BYTES,
+  SERVICE_MAX_TIMEOUT_MS,
+} from '../packages/contracts/src/service/contracts.ts';
 import {
   ServiceDescriptorSchema,
   ServiceGrantSchema,
@@ -87,20 +91,40 @@ if (one('--kind') === 'node') {
   if (targets.length !== 1 || targets[0] !== config.nodeId)
     throw Error('Target does not match node identity');
   const limits = descriptor.operations.map((op) => op.limits);
+  const unaryOps = descriptor.operations.filter((op) => op.response.kind === 'unary');
+  const streamOps = descriptor.operations.filter((op) => op.response.kind === 'stream');
+  const streamResponseBytes =
+    streamOps.length > 0 ? Math.max(...streamOps.map((op) => op.limits.responseBytes)) : 0;
+  const streamLifetimeMs = streamOps.length > 0 ? Math.max(...streamOps.map(serviceOperationTimeout)) : 0;
+  // Emit dedicated `streamLimits` only when a streaming operation exceeds unary `ServiceLimitsSchema`
+  // bounds, keeping unary-bounded descriptors in their minimal binding shape while allowing
+  // multi-megabyte and multi-minute streams to validate against `NodeConfigSchema`.
+  const needsStreamLimits =
+    streamResponseBytes > SERVICE_MAX_RESPONSE_BYTES || streamLifetimeMs > SERVICE_MAX_TIMEOUT_MS;
+  const bindingLimits = {
+    requestBytes: Math.max(...limits.map((x) => x.requestBytes)),
+    responseBytes: needsStreamLimits
+      ? unaryOps.length > 0
+        ? Math.max(...unaryOps.map((op) => op.limits.responseBytes))
+        : Math.min(SERVICE_MAX_RESPONSE_BYTES, streamResponseBytes)
+      : Math.max(...limits.map((x) => x.responseBytes)),
+    timeoutMs: needsStreamLimits
+      ? Math.min(SERVICE_MAX_TIMEOUT_MS, Math.max(...limits.map((limit) => limit.timeoutMs)))
+      : Math.max(
+          ...limits.map((limit) => limit.timeoutMs),
+          ...descriptor.operations.map(serviceOperationTimeout),
+        ),
+  };
   const binding = {
     service: descriptor.service,
     descriptorPath: one('--descriptor'),
     socketPath: one('--socket'),
     endpointPath: one('--endpoint'),
     maxInflight: descriptor.maxInflight,
-    limits: {
-      requestBytes: Math.max(...limits.map((x) => x.requestBytes)),
-      responseBytes: Math.max(...limits.map((x) => x.responseBytes)),
-      timeoutMs: Math.max(
-        ...limits.map((limit) => limit.timeoutMs),
-        ...descriptor.operations.map(serviceOperationTimeout),
-      ),
-    },
+    limits: bindingLimits,
+    ...(needsStreamLimits
+      ? { streamLimits: { responseBytes: streamResponseBytes, lifetimeMs: streamLifetimeMs } }
+      : {}),
   };
   next = {
     ...raw,

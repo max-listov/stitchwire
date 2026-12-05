@@ -21,9 +21,12 @@ import {
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type { TopicDeclaration } from '../../../contracts/src/protocol/topic.ts';
 import type { BrokerConfig } from '../config/broker.ts';
+import { wireLogger } from '../logger.ts';
 import {
   buildEventGap,
+  canDispatchDelivery,
   createDeliveryChannel,
+  deliveryWindowSize,
   type EventDelivery,
   enqueueFrame,
   pushDelivery,
@@ -39,16 +42,39 @@ export interface EventSink {
   deliver(socketId: string, delivery: EventDelivery, acknowledge: (ack: EventDeliveryAck) => void): void;
 }
 
+interface InFlightDelivery {
+  /** Monotonic timestamp (`performance.now()`) when the delivery was handed to the sink. */
+  sentAt: number;
+}
+
 interface SubscriptionState extends SubscriptionQueueState {
   lease: BoundedOperationLease;
   socketId: string;
-  inFlight: boolean;
+  /**
+   * Unacknowledged deliveries keyed by monotonic per-subscription id. Map iteration order is FIFO,
+   * so the first entry is always the oldest unacknowledged frame driving `state.timer`.
+   */
+  inFlight: Map<number, InFlightDelivery>;
+  /** Monotonic per-subscription counter assigning ids to `inFlight` entries. */
+  nextDeliveryId: number;
+  /**
+   * True while an unacknowledged `gap` frame is in `inFlight`. Gaps act as strict barriers: no
+   * following frame is dispatched until the gap itself is acknowledged.
+   */
+  gapInFlight: boolean;
+  /** True while a microtask drain is queued for this subscription (coalesces synchronous bursts). */
+  drainScheduled: boolean;
+  /** True while `drain()` holds the single-reader loop on `state.delivery`. */
+  draining: boolean;
+  /** Single `subscriberIdleMs` deadline timer armed for the oldest entry in `inFlight`. */
   timer: ReturnType<typeof setTimeout> | null;
 }
 
 /** Owns subscription admission, replay, queues and acknowledgement lifetimes. */
 export class EventSubscriptions {
   private readonly states = new Map<string, SubscriptionState>();
+  /** Topic-keyed index of live subscriptions for O(1) lookup on publish, boot change, and policy updates. */
+  private readonly byTopic = new Map<string, Set<SubscriptionState>>();
   private readonly admission;
   private readonly admissionsByMinute = new Map<number, number>();
   private accepted = 0;
@@ -96,7 +122,7 @@ export class EventSubscriptions {
           admitted.retryAfterMs ?? null,
         ),
       );
-    this.states.set(request.subscriptionId, {
+    const state: SubscriptionState = {
       lease: admitted.lease,
       request,
       socketId,
@@ -104,13 +130,25 @@ export class EventSubscriptions {
       delivery: createDeliveryChannel(topic),
       latestSeq: null,
       queuedGap: null,
+      deferredGap: null,
       pendingGap: null,
       pendingBootChange: null,
       announcedBoot: null,
       announcedSeq: 0,
-      inFlight: false,
+      inFlight: new Map(),
+      nextDeliveryId: 0,
+      gapInFlight: false,
+      drainScheduled: false,
+      draining: false,
       timer: null,
-    });
+    };
+    this.states.set(request.subscriptionId, state);
+    let bucket = this.byTopic.get(request.topic);
+    if (bucket === undefined) {
+      bucket = new Set();
+      this.byTopic.set(request.topic, bucket);
+    }
+    bucket.add(state);
     this.accepted += 1;
     this.recordAdmission(Date.now());
     return acceptedEventAck();
@@ -123,8 +161,9 @@ export class EventSubscriptions {
   }
 
   publish(event: EventPublish, skipped: { fromSeq: number; toSeq: number } | null): void {
-    for (const state of this.states.values()) {
-      if (state.request.topic !== event.topic) continue;
+    const subscribers = this.byTopic.get(event.topic);
+    if (subscribers === undefined) return;
+    for (const state of subscribers) {
       const frame: EventFrame = { ...event, subscriptionId: state.request.subscriptionId };
       if (state.announcedBoot !== null && state.announcedBoot !== event.bootId) {
         transitionBoot(state, event.producer, state.announcedBoot, state.announcedSeq, event.bootId);
@@ -142,8 +181,9 @@ export class EventSubscriptions {
   }
 
   onBootChange(topicName: string, producer: NodeId, previous: AnnouncedBoot, nextBootId: string): void {
-    for (const state of this.states.values()) {
-      if (state.request.topic !== topicName) continue;
+    const subscribers = this.byTopic.get(topicName);
+    if (subscribers === undefined) return;
+    for (const state of subscribers) {
       transitionBoot(state, producer, previous.bootId, Math.max(0, previous.nextSeq - 1), nextBootId);
       this.schedule(state);
     }
@@ -155,12 +195,16 @@ export class EventSubscriptions {
    * holding a slot on a name nobody publishes.
    */
   withdraw(topics: readonly string[]): void {
-    for (const state of [...this.states.values()]) {
-      if (!topics.includes(state.request.topic)) continue;
-      this.terminate(
-        state,
-        transportFailure('target-offline', `topic '${state.request.topic}' was withdrawn by its producer`),
-      );
+    for (const topic of topics) {
+      const subscribers = this.byTopic.get(topic);
+      if (subscribers === undefined) continue;
+      // Snapshot because `terminate -> remove` deletes from the topic's set while iterating.
+      for (const state of [...subscribers]) {
+        this.terminate(
+          state,
+          transportFailure('target-offline', `topic '${state.request.topic}' was withdrawn by its producer`),
+        );
+      }
     }
   }
 
@@ -175,8 +219,10 @@ export class EventSubscriptions {
    * again and resumes into a queue of the right shape; narrowing needs no new queue.
    */
   reauthorize(topicName: string, declaration: TopicDeclaration): void {
-    for (const state of [...this.states.values()]) {
-      if (state.request.topic !== topicName) continue;
+    const subscribers = this.byTopic.get(topicName);
+    if (subscribers === undefined) return;
+    // Snapshot because `terminate -> remove` deletes from the topic's set while iterating.
+    for (const state of [...subscribers]) {
       if (!declaration.subscribers.includes(state.request.subscriber)) {
         this.terminate(state, policyRefusal('subscriber is outside the topic allowlist'));
         continue;
@@ -255,51 +301,94 @@ export class EventSubscriptions {
   }
 
   private schedule(state: SubscriptionState): void {
-    if (!this.live(state) || state.inFlight) return;
-    state.inFlight = true;
-    setTimeout(() => void this.drain(state), 0);
+    if (!this.live(state) || state.drainScheduled || state.draining) return;
+    state.drainScheduled = true;
+    // Defer via microtask so synchronous publish bursts coalesce before draining, synchronous
+    // mock sinks cannot recurse back into `drain`, and pipelined frames avoid per-frame timer ticks.
+    queueMicrotask(() => void this.drain(state));
   }
 
   private async drain(state: SubscriptionState): Promise<void> {
-    if (!this.live(state)) return;
-    let delivery: EventDelivery | undefined;
-    if (state.pendingBootChange !== null) {
-      delivery = { kind: 'gap', value: state.pendingBootChange };
-      state.pendingBootChange = null;
-    } else if (state.topic.delivery === 'latest-wins') {
-      if (state.pendingGap !== null) {
-        delivery = { kind: 'gap', value: state.pendingGap };
-        state.pendingGap = null;
-      } else if (state.delivery.getSnapshot().queuedItems > 0) {
-        state.latestSeq = null;
-        const taken = await this.takeCurrent(state);
-        if (taken.kind === 'stopped' || taken.kind === 'replaced') return;
-        delivery = taken.value;
+    state.drainScheduled = false;
+    if (!this.live(state) || state.draining) return;
+    state.draining = true;
+    try {
+      while (this.live(state)) {
+        // An unacknowledged gap holds an exclusive barrier so subsequent frames wait for its ACK.
+        if (state.gapInFlight) break;
+        let delivery: EventDelivery | undefined;
+        if (state.pendingBootChange !== null) {
+          // Hold boot-change boundaries until all prior deliveries are acknowledged.
+          if (state.inFlight.size > 0) break;
+          delivery = { kind: 'gap', value: state.pendingBootChange };
+          state.pendingBootChange = null;
+        } else if (state.deferredGap !== null) {
+          // Hold a previously dequeued gap until all prior deliveries are acknowledged.
+          if (state.inFlight.size > 0) break;
+          delivery = { kind: 'gap', value: state.deferredGap };
+          state.deferredGap = null;
+        } else if (state.topic.delivery === 'latest-wins') {
+          if (state.inFlight.size >= 1) break;
+          if (state.pendingGap !== null) {
+            delivery = { kind: 'gap', value: state.pendingGap };
+            state.pendingGap = null;
+          } else if (state.delivery.getSnapshot().queuedItems > 0) {
+            state.latestSeq = null;
+            const taken = await this.takeCurrent(state);
+            if (taken.kind === 'stopped') return;
+            if (taken.kind === 'replaced') continue;
+            delivery = taken.value;
+          }
+        } else {
+          if (state.inFlight.size >= deliveryWindowSize(state)) break;
+          if (state.delivery.getSnapshot().queuedItems > 0) {
+            const taken = await this.takeCurrent(state);
+            if (taken.kind === 'stopped') return;
+            if (taken.kind === 'replaced') continue;
+            delivery = taken.value;
+            if (delivery?.kind === 'gap' && delivery.value === state.queuedGap) state.queuedGap = null;
+            if (delivery?.kind === 'gap' && state.inFlight.size > 0) {
+              // Stash the dequeued gap so it waits for all prior in-flight frames without being lost.
+              state.deferredGap = delivery.value;
+              break;
+            }
+          } else if (state.pendingGap !== null) {
+            // Overflow gaps wait for all earlier queued and in-flight frames to be acknowledged.
+            if (state.inFlight.size > 0) break;
+            delivery = { kind: 'gap', value: state.pendingGap };
+            state.pendingGap = null;
+          }
+        }
+        if (delivery === undefined) break;
+        this.dispatch(state, delivery);
       }
-    } else if (state.delivery.getSnapshot().queuedItems > 0) {
-      const taken = await this.takeCurrent(state);
-      if (taken.kind === 'stopped' || taken.kind === 'replaced') return;
-      delivery = taken.value;
-      if (delivery?.kind === 'gap' && delivery.value === state.queuedGap) state.queuedGap = null;
-    } else if (state.pendingGap !== null) {
-      delivery = { kind: 'gap', value: state.pendingGap };
-      state.pendingGap = null;
+    } catch (error) {
+      wireLogger.error('[wire] event delivery drain failed', {
+        subscriptionId: state.request.subscriptionId,
+        topic: state.request.topic,
+        error: String(error),
+      });
+      this.terminate(state, unclassifiedFailure('transport', 'event delivery dispatch failed'));
+    } finally {
+      state.draining = false;
+      if (this.live(state) && canDispatchDelivery(state)) this.schedule(state);
     }
-    if (delivery === undefined) {
-      state.inFlight = false;
-      return;
-    }
-    let settled = false;
-    state.timer = setTimeout(() => {
-      if (settled || !this.live(state)) return;
-      settled = true;
-      this.terminate(state, unclassifiedFailure('timeout', 'subscriber delivery acknowledgement timed out'));
-    }, state.topic.subscriberIdleMs);
+  }
+
+  private dispatch(state: SubscriptionState, delivery: EventDelivery): void {
+    const deliveryId = state.nextDeliveryId;
+    state.nextDeliveryId += 1;
+    const isGap = delivery.kind === 'gap';
+    state.inFlight.set(deliveryId, { sentAt: performance.now() });
+    if (isGap) state.gapInFlight = true;
+    // Arm the single idle timer when this frame becomes the oldest unacknowledged delivery.
+    if (state.timer === null) this.armOldestTimer(state);
+
     this.sink.deliver(state.socketId, delivery, (ack) => {
-      if (settled || !this.live(state)) return;
-      settled = true;
-      if (state.timer !== null) clearTimeout(state.timer);
-      state.timer = null;
+      if (!state.inFlight.has(deliveryId) || !this.live(state)) return;
+      const wasOldest = state.inFlight.keys().next().value === deliveryId;
+      state.inFlight.delete(deliveryId);
+      if (isGap) state.gapInFlight = false;
       if (!ack.accepted) {
         this.terminate(
           state,
@@ -309,8 +398,33 @@ export class EventSubscriptions {
         );
         return;
       }
-      setTimeout(() => void this.drain(state), 0);
+      if (wasOldest) this.armOldestTimer(state);
+      this.schedule(state);
     });
+  }
+
+  /**
+   * Arm the single `subscriberIdleMs` deadline for the oldest unacknowledged entry in `inFlight`.
+   * Map order is FIFO, so the first entry is always the oldest in O(1); clearing and re-arming when
+   * it leaves ensures a newer ACK can never mask an older stalled frame.
+   */
+  private armOldestTimer(state: SubscriptionState): void {
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    const oldest = state.inFlight.values().next().value;
+    if (oldest === undefined) return;
+    // Clamp remaining budget to at least 1 ms so an already-elapsed frame fires on the next tick.
+    const remainingMs = Math.max(
+      1,
+      Math.ceil(state.topic.subscriberIdleMs - (performance.now() - oldest.sentAt)),
+    );
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (!this.live(state) || state.inFlight.size === 0) return;
+      this.terminate(state, unclassifiedFailure('timeout', 'subscriber delivery acknowledgement timed out'));
+    }, remainingMs);
   }
 
   private async takeCurrent(
@@ -321,10 +435,7 @@ export class EventSubscriptions {
     const channel = state.delivery;
     const next = await channel.next();
     if (!this.live(state)) return { kind: 'stopped' };
-    if (channel !== state.delivery) {
-      setTimeout(() => void this.drain(state), 0);
-      return { kind: 'replaced' };
-    }
+    if (channel !== state.delivery) return { kind: 'replaced' };
     return { kind: 'item', value: next.done ? undefined : next.value };
   }
 
@@ -336,23 +447,45 @@ export class EventSubscriptions {
       from: 'broker',
       ...refused,
     };
-    this.sink.deliver(state.socketId, { kind: 'error', value: error }, () => {});
-    this.remove(state);
+    try {
+      this.sink.deliver(state.socketId, { kind: 'error', value: error }, () => {});
+    } catch (deliveryError) {
+      wireLogger.error('[wire] event error delivery failed during termination', {
+        subscriptionId: state.request.subscriptionId,
+        topic: state.request.topic,
+        error: String(deliveryError),
+      });
+    } finally {
+      this.remove(state);
+    }
   }
 
   private remove(state: SubscriptionState): void {
     const subscriptionId = state.request.subscriptionId;
     if (!this.live(state)) return;
     this.states.delete(subscriptionId);
-    if (state.timer !== null) clearTimeout(state.timer);
+    const bucket = this.byTopic.get(state.request.topic);
+    if (bucket !== undefined) {
+      bucket.delete(state);
+      if (bucket.size === 0) this.byTopic.delete(state.request.topic);
+    }
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.inFlight.clear();
+    state.gapInFlight = false;
+    state.deferredGap = null;
     state.delivery.close({ mode: 'discard' });
     state.lease.release();
   }
 
   private subscribersOf(topic: string): Set<NodeId> {
     const nodes = new Set<NodeId>();
-    for (const state of this.states.values())
-      if (state.request.topic === topic) nodes.add(state.request.subscriber);
+    const subscribers = this.byTopic.get(topic);
+    if (subscribers !== undefined) {
+      for (const state of subscribers) nodes.add(state.request.subscriber);
+    }
     return nodes;
   }
 }

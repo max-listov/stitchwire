@@ -7,7 +7,7 @@ import { createHandlerTestClient } from 'stitchkit/testing';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import {
   publicationTrace,
-  PublicationTraceSchema,
+  publicationTraceRecords,
   publicationRequestObserver,
 } from '../packages/runtime/src/node/publication-trace.ts';
 import { createEventDoorService } from '../packages/runtime/src/node/event-local.ts';
@@ -40,9 +40,12 @@ test('publication evidence retains tuple and stages but never payload or cursor;
   expect(bytes).not.toContain('PRIVATE-');
   // Records are framed by the journal now: `{ schemaVersion, epoch, sequence, event }`. The event
   // is what this project writes; the frame is what makes the file ordered and resumable.
-  const parsed = PublicationTraceSchema.strip().parse(
-    JSON.parse(bytes.trim().split('\n')[0] ?? 'null').event,
-  );
+  const parsed = publicationTraceRecords(
+    bytes
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).event),
+  )[0];
   expect(parsed).toMatchObject({
     producer: 'worker',
     topic: request.topic,
@@ -80,7 +83,7 @@ test('request observer is absent without tracing and snapshots only bounded tupl
   await audit.close();
   const bytes = await readFile(path, 'utf8');
   expect(bytes).not.toContain('PAYLOAD-SENTINEL');
-  expect(JSON.parse(bytes).event).toMatchObject({
+  expect(publicationTraceRecords([JSON.parse(bytes).event])[0]).toMatchObject({
     seq: 1,
     requestId: phase.requestId,
     phase: 'engine-handoff',

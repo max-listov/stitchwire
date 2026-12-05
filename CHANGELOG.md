@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.63.0 — Transport acceleration, StitchKit 0.138.0 keep-alive and parallel verification
+
+- Accelerated WAN and local transport throughput across streams, ordered events and multi-broker lanes:
+  - Added stream pipelining with configurable `chunkSize` and `maxInflightChunks`, write coalescing and batched `stream:window` credit acknowledgements across producers, brokers and consumers.
+  - Added windowed ordered event delivery with broker `byTopic` subscription indexing and configurable `eventDelivery` inflight bounds.
+  - Added latency-aware broker lane selection using EWMA probe RTT with healthy-lane stickiness and immediate failover.
+  - Raised service descriptor concurrency and stream bounds (`ServiceDescriptorSchema`, `ServiceStreamLimitsSchema`), cached parsed descriptors by file stat in `DescriptorStore`, batched agent audit writes and replaced linear broker grant/volume lookups with indexed maps and a direct lane codec.
+  - Eliminated redundant wire JSON parsing and byte-by-byte base64 encoding across contracts, local client and runtime (`@stitchwire/client` `0.35.0`, preserving `peerDependencies.stitchkit: ">=0.127.0 <1"`).
+- Adopted `stitchkit` `0.138.0` across the runtime and workspace packages:
+  - Pooled agent-to-owner Unix socket calls over `stitchkit/local` HTTP/1.1 keep-alive connections (`UnixTransportPool` with `withOptions` and `rejectWorldAccessible: true`, preserving owner uid/gid checks and `UNIX_TARGET_REFUSED` denial).
+  - Narrowed agent trace journal schemas (`ServiceTraceJournalEventSchema`, `PublicationTraceJournalEventSchema`) and ASCII `TopicNameSchema` to unlock `stitchkit` single-pass diagnostic journal validation.
+- Added reproducible transport throughput benchmarks (`benchmark:throughput`, `scripts/bench-delay-relay.ts`) and fixed `benchmark:background` for async `FleetConfigReconciler`.
+- Accelerated repository verification and release publication with adaptive sharded testing (`scripts/test-shards.ts`), parallel `typecheck`/`verify` waves (`scripts/run-typecheck.ts`, `scripts/verify.ts`), concurrent clean-build staging (`scripts/check-clean-build.ts`) and bounded parallel release-asset verification (`scripts/publish-upload-check.ts`).
+
 ## 0.62.0 — Fleet store contracts, outer admission addresses and private 0700 directories
 
 - Added the contract-only `@stitchwire/client/fleet` entry point in `@stitchwire/client` `0.34.0` (zero Node/Bun I/O, `zod` only), exporting canonical operator store schemas (`FLEET_STORE_FILES`, `FleetManifestSchema`, `FleetInventorySchema`, `FleetReplicaSchema`, `FleetTrustFileSchema`, `AdmissionMarkerSchema`, `FleetBundleSchema`) and consistency helpers (`hasEnrollingReplicas`, `fleetManifestMatchesBundle`, `sameAddresses`).

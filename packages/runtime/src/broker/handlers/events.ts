@@ -1,6 +1,5 @@
 import {
   type EventAck,
-  EventAckSchema,
   type EventPublish,
   type EventSubscribe,
   type EventUnsubscribe,
@@ -13,11 +12,7 @@ import {
   unclassifiedFailure,
 } from '../../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../../contracts/src/protocol/identity.ts';
-import {
-  type EventDeclare,
-  type EventDeclareAck,
-  EventDeclareAckSchema,
-} from '../../../../contracts/src/protocol/topic.ts';
+import type { EventDeclare, EventDeclareAck } from '../../../../contracts/src/protocol/topic.ts';
 import type { Audit } from '../audit.ts';
 import type { EventRouter } from '../events.ts';
 import type { Registry } from '../registry.ts';
@@ -81,7 +76,7 @@ export function subscribe(
       transportCause: refused.transportCause,
       detail: refused.detail,
     });
-    acknowledge(EventAckSchema.parse(rejectedEventAck(refused)));
+    acknowledge(rejectedEventAck(refused));
   };
   if (request.subscriber !== nodeId) {
     refuse(unclassifiedFailure('rejected', 'subscription identity does not match the authenticated socket'));
@@ -115,7 +110,7 @@ export function subscribe(
     transportCause: decision.transportCause ?? null,
     detail: decision.detail,
   });
-  acknowledge(EventAckSchema.parse(decision));
+  acknowledge(decision);
 }
 
 export function unsubscribe(
@@ -125,7 +120,7 @@ export function unsubscribe(
   request: EventUnsubscribe,
   acknowledge: (ack: EventAck) => void,
 ): void {
-  acknowledge(EventAckSchema.parse(deps.eventsRouter.unsubscribe(socketId, nodeId, request)));
+  acknowledge(deps.eventsRouter.unsubscribe(socketId, nodeId, request));
 }
 
 export function publish(
@@ -155,7 +150,7 @@ export function publish(
       transportCause: refused.transportCause,
       detail: refused.detail,
     });
-    acknowledge(EventAckSchema.parse(rejectedEventAck(refused)));
+    acknowledge(rejectedEventAck(refused));
   };
   if (event.producer !== nodeId) {
     refuse(unclassifiedFailure('rejected', 'publisher identity does not match the authenticated socket'));
@@ -186,7 +181,7 @@ export function publish(
     transportCause: decision.transportCause ?? null,
     detail: decision.detail,
   });
-  acknowledge(EventAckSchema.parse(decision));
+  acknowledge(decision);
 }
 
 /** A producer states the complete set of topics its owner declares; each name gets its verdict. */
@@ -207,5 +202,5 @@ export function declare(
       .map((refusal) => `${refusal.topic}: ${refusal.detail}`)
       .join('; '),
   });
-  acknowledge(EventDeclareAckSchema.parse(ack));
+  acknowledge(ack);
 }
