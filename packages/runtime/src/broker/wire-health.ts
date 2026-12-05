@@ -2,6 +2,10 @@ import { implement } from 'stitchkit/server';
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import type { BrokerHealth, BrokerHealthWithheld } from '../../../contracts/src/protocol/broker-health.ts';
 import type { Presence } from '../../../contracts/src/protocol/presence.ts';
+import {
+  DEFAULT_WIRE_PROTOCOL_WINDOW,
+  type ProtocolWindow,
+} from '../../../contracts/src/protocol/protocol-version.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
@@ -36,19 +40,24 @@ export function healthService(input: {
   transportObservation: BrokerTransportObservation;
   projection: () => ApplicationStatus;
   presence: () => Presence[];
+  protocolWindow?: ProtocolWindow;
+  brokerVersion?: string;
 }) {
   const { config, registry, audit, parts, transportObservation, projection } = input;
+  const protocolWindow = input.protocolWindow ?? DEFAULT_WIRE_PROTOCOL_WINDOW;
+  const brokerVersion = input.brokerVersion ?? RELEASE_VERSION;
   const { fleet, streams, eventsRouter } = parts;
   const ok = () => audit.status().writeFailures === 0 && audit.status().dropped === 0;
   const snapshot = (): BrokerHealth => {
     const nodes = input.presence();
     return {
       ok: ok(),
-      brokerVersion: RELEASE_VERSION,
+      brokerVersion,
+      protocol: protocolWindow,
       nodes,
       observingSince: registry.observingSince,
       transport: transportObservation.snapshot(),
-      fleet: fleetStandingOf(nodes),
+      fleet: fleetStandingOf(nodes, brokerVersion),
       application: projection(),
       bundle: fleet.health(),
       audit: audit.status(),
@@ -70,8 +79,8 @@ export function healthService(input: {
   const withheld = (): BrokerHealthWithheld => ({
     ok: ok(),
     withheld: true,
-    brokerVersion: RELEASE_VERSION,
-    fleet: { latest: RELEASE_VERSION },
+    brokerVersion,
+    fleet: { latest: brokerVersion },
     bundle: { serial: fleet.health().serial },
   });
   return {

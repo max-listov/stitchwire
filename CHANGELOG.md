@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.64.0 — Protocol-version rolling upgrades, service-stream self-loopback and StitchDevKit 0.303.0
+
+- Decoupled wire handshake admission from release convergence to enable zero-downtime `N` / `N-1` rolling upgrades (ADR 0014, superseding ADR 0007):
+  - Added browser-safe wire protocol contracts (`WIRE_PROTOCOL_VERSION = 1`, `MIN_SUPPORTED_WIRE_PROTOCOL_VERSION = 1`, `ProtocolWindowSchema`, `ProtocolWindowReaderSchema`, `BrokerWelcomeSchema`, `isProtocolVersionSupported`, `formatProtocolMismatchDetail`, `isProtocolMismatchDetail`) and optional `protocolVersion` on `HandshakeSchema`.
+  - Broker admission now validates `protocolVersion` against the supported window `[min, current]`, sends point-to-point `broker:welcome` (`brokerVersion`, `protocolVersion`) before presence announcement, publishes `/health.protocol: { current, min }` and records audited `connect-refused` + `stranded` sightings for unversioned or out-of-window peers while preserving bad-token precedence.
+  - Agents track observed broker releases via `ReleaseWelcomeTracker`, `stitchwire status` explicitly distinguishes all six release states (including `AHEAD` and `not comparable`), `stitchwire doctor` and `enrollment` remain strict on release convergence, and `scripts/release-smoke.ts` supports both `MIXED_PROTOCOL_MODE = 'refused'` (for pre-protocol predecessors) and two-way `MIXED_PROTOCOL_MODE = 'compatible'` rolling probes (`scripts/smoke/rolling-pair.ts`).
+  - Published `@stitchwire/client` `0.36.0` with forward-compatible optional `protocol?: { current, min }` on `BrokerHealthSchema` (`ProtocolWindowReaderSchema`, stripping additive fields and accepting pre-protocol `/health` payloads).
+- Added local self-loopback for `service-stream` (`LocalServiceStreamCoordinator`):
+  - Serving nodes (`serves: true`) now route self-addressed `source.kind === 'service'` streams directly through local `StreamConsumer`, `ProducerSession` and `ServiceExecutor` without crossing a broker lane, while keeping `serves: false`, remote targets and `profile` streams on the broker path.
+  - Shared `maxStreamConsumers` admission slots across local and broker lanes, unified `DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS`, added post-`open()` cancellation guarding in `ProducerSession.runService()`, and ensured synchronous `drainLocal()` cancellation with `no-connected-lane` (`delivery: 'not-dispatched'`) for post-drain opens.
+- Updated `stitchdevkit` (root `devDependencies` only) to `0.303.0` and migrated `scripts/workflow-publication.ts` from `gh run watch` to bounded REST polling via `watchWorkflowRun` and `parseWorkflowRunId` from `stitchdevkit/release/library`.
+
 ## 0.63.0 — Transport acceleration, StitchKit 0.138.0 keep-alive and parallel verification
 
 - Accelerated WAN and local transport throughput across streams, ordered events and multi-broker lanes:

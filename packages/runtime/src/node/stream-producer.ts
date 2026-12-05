@@ -6,6 +6,9 @@ import type { ServiceExecutor } from '../service/executor.ts';
 import type { ExecutionAdmission } from './admission.ts';
 import { ProducerSession, type ProducerTransport } from './stream-producer-session.ts';
 
+/** Admission key shared by brokered and loopback service-stream producers. */
+export const serviceStreamAdmissionKey = (service: string): string => `service:${service}`;
+
 export class StreamProducerManager {
   private readonly sessions = new Map<string, ProducerSession>();
   private closed = false;
@@ -40,7 +43,8 @@ export class StreamProducerManager {
       });
       return;
     }
-    const admissionKey = source.kind === 'profile' ? source.profile : `service:${source.service}`;
+    const admissionKey =
+      source.kind === 'profile' ? source.profile : serviceStreamAdmissionKey(source.service);
     const lease = this.admission.acquire(admissionKey);
     if (!lease.accepted) {
       void this.transport.error({

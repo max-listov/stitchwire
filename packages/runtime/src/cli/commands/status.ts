@@ -1,10 +1,36 @@
 import { LOCAL_API_VERSION } from '../../../../contracts/src/door/common.ts';
-import { behindBy } from '../../../../contracts/src/protocol/release.ts';
+import {
+  behindBy,
+  comparableVersions,
+  compareVersions,
+  type ReleaseStanding,
+} from '../../../../contracts/src/protocol/release.ts';
 import { declarationChecks } from '../declaration-checks.ts';
 import { localClient } from '../door.ts';
 import { out } from '../io.ts';
 import { renderNodes } from '../render.ts';
 import { subscriptionChecks } from '../subscription-checks.ts';
+
+/**
+ * Formats an agent's release standing line for `stitchwire status`.
+ *
+ * Explicitly distinguishes unconfirmed, level, behind, unrankable and ahead builds so a canary
+ * build running ahead of an older compatible broker never reads as "level with the fleet".
+ */
+export function formatReleaseStanding(r: ReleaseStanding): string {
+  if (r.latest === null) {
+    return r.checkedAt === null
+      ? 'nothing has tried to confirm the fleet release yet'
+      : `NOT CONFIRMED — the last check failed at ${r.checkedAt}`;
+  }
+  if (r.current === r.latest) return 'level with the fleet';
+  const behind = behindBy(r.current ?? '', r.latest);
+  if (behind !== null) return `${behind.toUpperCase()} BEHIND ${r.latest}`;
+  if (!comparableVersions(r.current, r.latest)) return `not comparable with ${r.latest}`;
+  return compareVersions(r.current ?? '', r.latest) > 0
+    ? `AHEAD of observed fleet ${r.latest}`
+    : 'level with the fleet';
+}
 
 /** `stitchwire nodes` and `stitchwire status`: what the local agent reports about itself and the fleet. */
 export async function runStatus(cmd: 'nodes' | 'status', json: boolean): Promise<number> {
@@ -47,24 +73,12 @@ export async function runStatus(cmd: 'nodes' | 'status', json: boolean): Promise
   for (const check of subscriptionChecks(status)) console.log(`${check.code} ${check.detail}`);
   for (const check of declarationChecks(status)) console.log(`${check.code} ${check.detail}`);
   console.log(`event pubs  ${status.events.pendingPublishes} pending`);
-  // Two numbers, deliberately separate: the agent's release and the door's own version. The wire has
-  // no version of its own — the handshake matches on the release — so a disagreement here is a
-  // half-finished rollout, and it reads that way at a glance.
+  // Two numbers, deliberately separate: the agent's release and the door's own version. A node on
+  // a compatible wire protocol version stays connected during a rolling upgrade, while its release
+  // standing below reports whether it is level, behind, or ahead of the observed broker release.
   console.log(`version     agent ${status.version}, door v${LOCAL_API_VERSION}`);
-  {
-    const r = status.release;
-    // Three states, three different sentences. "Up to date" is never printed for a node that
-    // merely failed to ask: that is the one reading which looks healthiest exactly when nothing
-    // has verified it.
-    const standing =
-      r.latest === null
-        ? r.checkedAt === null
-          ? 'nothing has tried to confirm the fleet release yet'
-          : `NOT CONFIRMED — the last check failed at ${r.checkedAt}`
-        : behindBy(r.current ?? '', r.latest) === null
-          ? 'level with the fleet'
-          : `${String(behindBy(r.current ?? '', r.latest)).toUpperCase()} BEHIND ${r.latest}`;
-    console.log(`release     ${r.current ?? 'unknown'} — ${standing}`);
-  }
+  console.log(
+    `release     ${status.release.current ?? 'unknown'} — ${formatReleaseStanding(status.release)}`,
+  );
   return status.connected ? 0 : 1;
 }

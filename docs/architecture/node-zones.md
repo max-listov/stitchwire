@@ -91,6 +91,8 @@ credential copied to another machine, not against the broker's own host.
 
 - The zone is what the deployment states. The wire does not inspect a machine; a deployment that
   keeps its own record of machines checks the manifest against it.
-- An outer node still runs the fleet's release: broker and agent versions must match.
+- An outer node is admitted under the same wire protocol window (`N` / `N-1`) as any other node and
+  receives only the broker's point-to-point `broker:welcome` release/protocol frame (never roster
+  presence); release verification still requires convergence onto the target fleet release.
 - Revocation and roster changes take effect when the broker restarts; a connection already open
   under a revoked credential is closed by that restart.

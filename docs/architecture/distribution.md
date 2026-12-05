@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 13:50 +08:00
+updated: 2026-12-05 17:13 +04:00
 ---
 
 ## Artifacts
@@ -120,12 +120,14 @@ Release checksum trust root for consumer pinning:
   published releases remain signed under the key that sealed them, and consumers pinning `--pubkey`
   update their pinned PEM before accepting releases signed by the successor key.
 
-For flag-day safety, `manifest.json` declares `flagDay: true` and
-`runtimeContract: "exact release; operator acceptance is separate"`. Brokers expose their exact
-running release as top-level `brokerVersion` on `/health` — in the whole snapshot
-(`BrokerHealthSchema`) and in the withheld view any reader gets — and in
-`stitchwire doctor --broker <url> --json`, allowing callers to fail closed and refuse upgrading a
-node ahead of its broker.
+Candidate `manifest.json` retains `flagDay: true` and
+`runtimeContract: "exact release; operator acceptance is separate"` for manifest-schema continuity.
+Brokers expose their exact running release as top-level `brokerVersion` on `/health` — in the whole
+snapshot (`BrokerHealthSchema`) and in the withheld view any reader gets — and in
+`stitchwire doctor --broker <url> --json`. The full `/health` snapshot also carries the broker's
+supported wire protocol window (`protocol: { current, min }`), allowing rolling upgrades across
+compatible protocol windows while still refusing incompatible protocols and verifying full release
+convergence.
 
 It downloads via native Bun `fetch()` over https only (a `STITCHWIRE_RELEASE_BASE` of plain `http:` is
 accepted on strict loopback `localhost`, `[::1]`, or `127.0.0.0/8` alone), rejects credentials in base

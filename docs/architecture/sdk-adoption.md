@@ -4,7 +4,7 @@ description: Package identity, exact door contract and artifact installation wit
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 16:10 +08:00
+updated: 2026-12-05 17:13 +04:00
 ---
 
 ## Release inputs
@@ -14,8 +14,9 @@ StitchKit range the SDK accepts are read from the root and package manifests; th
 copy their changing values.
 Source or locally packed bytes are not a replacement for an immutable published archive.
 Local package checks do not authorize consumer installation.
-The local door version is exported as `LOCAL_API_VERSION`; runtime broker/agent handshakes require
-identical runtime releases. The SDK is tested separately against that explicit door boundary,
+The local door version is exported as `LOCAL_API_VERSION`; runtime broker/agent handshakes gate
+admission by wire protocol version (`N` / `N-1` rolling window) while tracking exact release versions
+for fleet convergence. The SDK is tested separately against that explicit door boundary,
 without requiring client and daemon package versions to be equal.
 
 The Door version number is defined once, in `packages/contracts/src/door/common.ts`. Unit fixtures
@@ -63,7 +64,7 @@ large feeds, strict sequence/outcome validation and both owner-client compositio
 | Valid frames carrying the SDK's exported local door version | SDK accepts additive object fields and validates required classifications |
 | Missing classification or broken cross-frame sequence | SDK rejects explicitly; do not weaken schema to keep malformed producers |
 | SDK and runtime with different local door versions | named `version` error; coordinated SDK/runtime cutover |
-| Mixed runtime releases | refused by exact-version handshake; coordinated update/rollback |
+| Mixed runtime releases | admitted across compatible wire protocol window (`N` / `N-1`); incompatible protocols refused at handshake; `doctor` and release verification still require convergence |
 | Package installation | `@stitchwire/client` from npm and from GitHub Releases (`SHA256SUMS`) |
 
 SDK-only changes do not require daemon restart. Runtime releases that change the local door revision

@@ -1,9 +1,10 @@
 import { createRealtimeClient } from 'stitchkit';
-import { createBoundedAdmission } from 'stitchkit/application';
+import { type BoundedAdmission, createBoundedAdmission } from 'stitchkit/application';
 import type { LocalEventSubscribe, LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
 import { type EventAck, type EventPublish, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
 import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
+import { WIRE_PROTOCOL_VERSION } from '../../../contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../../../contracts/src/realtime-contract.ts';
 import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
@@ -26,6 +27,7 @@ import { LaneRpc } from './lane-rpc.ts';
 import { laneStatus } from './lane-status.ts';
 import { bindLaneStreams, openLaneStream } from './lane-stream.ts';
 import { publicationRequestObserver, type TracePublication } from './publication-trace.ts';
+import { ReleaseWelcomeTracker } from './release-welcome.ts';
 import type { StreamConsumer, StreamConsumerEvent } from './stream-consumer.ts';
 import { StreamProducerManager } from './stream-producer.ts';
 
@@ -42,6 +44,7 @@ export function createLaneAgent(
   config: LaneConfig,
   executionAdmission: ExecutionAdmission,
   streamAdmission: ExecutionAdmission,
+  streamSlots: BoundedAdmission,
   origin: ConfigOrigin | undefined,
   onConnectionChange: () => void,
   serviceExecutor: ServiceExecutor,
@@ -52,15 +55,12 @@ export function createLaneAgent(
   const presence = new LanePresence();
   const consumers = new Map<string, StreamConsumer>();
   const eventConsumers = new Map<string, EventConsumer>();
-  const streamSlots = createBoundedAdmission({
-    policy: { global: { maxConcurrent: config.admission.maxStreamConsumers } },
-  });
   const eventSlots = createBoundedAdmission({
     policy: { global: { maxConcurrent: config.admission.maxEventSubscriptions } },
   });
   const publishAdmission = new PublishAdmission(config.admission);
-  /** Null until the first connection attempt settles. */
-  let lastCheck: { at: string; ok: boolean; latest: string | null } | null = null;
+  /** Null until the first connection attempt settles or `broker:welcome` arrives. */
+  const releaseWelcome = new ReleaseWelcomeTracker();
   let lastFailure: { at: string; reason: string; refused: boolean } | null = null;
   // Refusal can be transient during a version cutover, so it uses the same configured
   // backoff bounds as transport recovery rather than permanently disabling the lane.
@@ -80,6 +80,7 @@ export function createLaneAgent(
       token: config.token,
       serves: config.serves,
       version: RELEASE_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION,
     }),
     withCredentials: false,
     transports: ['websocket', 'polling'],
@@ -95,7 +96,7 @@ export function createLaneAgent(
     },
     onConnectError: (error) => {
       // A failed dial is a settled release check, not an unobserved state.
-      lastCheck = { at: nowIso(), ok: false, latest: null };
+      releaseWelcome.onConnectError();
       // A dial that never lands produces no disconnect event, so its reason is recorded here.
       lastFailure = { at: nowIso(), reason: error.message, refused: error.terminal };
       onConnectionChange();
@@ -148,6 +149,7 @@ export function createLaneAgent(
   // Incremented on every connection state transition so a late `nodes:list` acknowledgement from
   // a previous session cannot inject stale RTT samples after disconnect or reconnect.
   let presenceGeneration = 0;
+  client.on('broker:welcome', (welcome) => releaseWelcome.onWelcome(welcome, client.connected));
   client.onConnectionChange((connected, reason) => {
     presenceGeneration += 1;
     const generation = presenceGeneration;
@@ -167,11 +169,7 @@ export function createLaneAgent(
       rttObserver?.onDisconnect?.();
       presence.disconnect();
     }
-    // Every attempt is stamped, success or failure. `latest` is set only on success, and it is the
-    // one thing an admitted node may conclude: a broker admits nothing but its own version, so
-    // being let in IS confirmation of what the fleet runs. A refusal teaches nothing — the
-    // handshake gives an unauthenticated peer no text — so the knowledge stays null.
-    lastCheck = { at: nowIso(), ok: connected, latest: connected ? RELEASE_VERSION : null };
+    releaseWelcome.onConnectionChange(connected);
     // A lost connection is never a refusal: socket.io keeps dialing. `refused` belongs to a handshake,
     // which arrives through `onConnectError` and not here.
     lastFailure = connected ? null : { at: nowIso(), reason: reason ?? 'unknown', refused: false };
@@ -278,7 +276,7 @@ export function createLaneAgent(
       config,
       origin,
       connected: client.connected,
-      lastCheck,
+      lastCheck: releaseWelcome.current,
       lastFailure,
       notConnectedSince,
       eventConsumers: eventConsumers.values(),

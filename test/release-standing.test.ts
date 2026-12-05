@@ -103,10 +103,13 @@ test('a node that reached no broker says so, and is not drawn as current', async
   expect(release.checkedAt).not.toBeNull();
 });
 
-test('a connected node confirms the fleet release by having been admitted', async () => {
-  const response = await fetch('http://localhost/wire/status', { unix: join(root, 'worker.sock') });
-  const status = LocalStatusSchema.parse(await response.json());
-  // Being let in IS the confirmation: a broker admits its own version and refuses every other.
+test('a connected node confirms the fleet release via broker:welcome after admission', async () => {
+  const readStatus = async () => {
+    const response = await fetch('http://localhost/wire/status', { unix: join(root, 'worker.sock') });
+    return LocalStatusSchema.parse(await response.json());
+  };
+  expect(await until(async () => (await readStatus()).release?.latest !== null)).toBe(true);
+  const status = await readStatus();
   expect(status.release?.latest).toBe(RELEASE_VERSION);
   expect(status.release?.ok).toBe(true);
   expect(status.release?.latestAt).toBeNull();

@@ -58,9 +58,8 @@ export const PresenceSchema = z
      * ahead of it, or unrankable — never "probably fine".
      *
      * Required, not defaulted. A default would have saved two literals at the two sites that emit a
-     * presence notice, and bought a silent acceptance of a future omission — against this project's
-     * own rule that no wire field is optional for a peer's sake, because one fleet runs one version
-     * and a missing field is our bug rather than someone else's age.
+     * presence notice, and bought a silent acceptance of a future omission — every broker speaking
+     * this protocol version always computes `behind` from its own release.
      */
     behind: BehindBySchema,
     /**

@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { FleetTrustSchema } from '../../../contracts/src/fleet/bundle.ts';
 import {
+  DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS,
   MAX_AUDIT_FILE_BYTES,
   MAX_AUDIT_GENERATIONS,
   MAX_FRAME_BYTES,
@@ -183,7 +184,12 @@ const BrokerAdmissionSchema = z
       .min(1_024)
       .max(MAX_STREAM_TOTAL_BYTES)
       .default(64 * 1024 * 1024),
-    streamSlowConsumerTimeoutMs: z.number().int().min(1_000).max(300_000).default(30_000),
+    streamSlowConsumerTimeoutMs: z
+      .number()
+      .int()
+      .min(1_000)
+      .max(300_000)
+      .default(DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS),
     maxTopics: z.number().int().min(1).max(4_096).default(256),
     maxEventSubscriptionsTotal: z.number().int().min(1).max(65_536).default(1_024),
     /** How often one node may OPEN a subscription, as opposed to how many it may hold. Sized

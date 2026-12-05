@@ -436,6 +436,101 @@ describe('stream pipelining and credit accounting', () => {
       }
     }
   });
+
+  test('ProducerSession.runService honors cancellation recorded while serviceSource.open() is in flight', async () => {
+    const limits: StreamLimits = {
+      maxChunkBytes: 1_024,
+      maxWindowBytes: 4_096,
+      maxStreamBytes: 16_384,
+      slowConsumerTimeoutMs: 10_000,
+    };
+
+    for (const scenario of [
+      { reason: 'cancelled' as const, report: false, expectedEnds: 0 },
+      { reason: 'timeout' as const, report: true, expectedEnds: 1 },
+    ]) {
+      const openGate = Promise.withResolvers<void>();
+      let bodyRead = false;
+      let closed = false;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull() {
+            bodyRead = true;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const getReaderSpy = spyOn(body, 'getReader');
+      const executor: Pick<ServiceExecutor, 'openStream'> = {
+        openStream: async (call) => {
+          await openGate.promise;
+          return {
+            accepted: true,
+            response: new Response(body, { status: 200 }),
+            resolved: {
+              accepted: true,
+              binding: {
+                service: 'example.pipe',
+                descriptorPath: '/unused/descriptor.json',
+                socketPath: '/unused/owner.sock',
+                endpointPath: '/invoke',
+                maxInflight: 4,
+                limits: { requestBytes: 1024, responseBytes: 16_384, timeoutMs: 30_000 },
+              },
+              operation: {
+                id: 'feed',
+                path: '/feed',
+                effect: 'read',
+                limits: { requestBytes: 1024, responseBytes: 16_384, timeoutMs: 30_000 },
+                response: { kind: 'stream' },
+              },
+              effect: 'read',
+              limits: { requestBytes: 1024, responseBytes: 16_384, timeoutMs: 30_000, maxInflight: 4 },
+              ingress: {
+                v: 1,
+                id: call.id,
+                caller: call.from,
+                service: call.service,
+                revision: call.revision,
+                operation: call.operation,
+                payload: call.payload,
+              },
+            },
+            timedOut: () => false,
+            close: async () => {
+              closed = true;
+              await body.cancel().catch(() => {});
+            },
+          };
+        },
+      };
+
+      const spy = createDeferredTransport();
+      const session = new ProducerSession(
+        makeServiceInvoke(limits),
+        null,
+        executor,
+        spy.transport,
+        () => {},
+        () => {},
+      );
+      const runPromise = session.run();
+      session.addCredit(4_096);
+      await settle();
+
+      const cancelPromise = session.cancel(scenario.reason, scenario.report);
+      openGate.resolve();
+      await Promise.all([runPromise, cancelPromise]);
+
+      expect(closed).toBe(true);
+      expect(bodyRead).toBe(false);
+      expect(getReaderSpy).not.toHaveBeenCalled();
+      expect(spy.sent).toHaveLength(0);
+      expect(spy.errors).toHaveLength(0);
+      expect(spy.ends).toHaveLength(scenario.expectedEnds);
+      if (scenario.expectedEnds === 1) expect(spy.ends[0]?.reason).toBe(scenario.reason);
+    }
+  });
 });
 
 describe('StreamConsumer window batching and 1 MiB ceiling', () => {

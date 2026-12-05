@@ -13,6 +13,9 @@ import { LANE_ACK_TIMEOUT_MS, type LaneClient } from './lane-contract.ts';
 import { StreamConsumer, type StreamConsumerEvent } from './stream-consumer.ts';
 import type { StreamProducerManager } from './stream-producer.ts';
 
+/** Refusal detail shared by brokered lanes and local service-stream loopback on consumer capacity. */
+export const LOCAL_STREAM_CONSUMER_LIMIT_DETAIL = 'node local stream consumer limit reached';
+
 /** Realtime validates incoming frames before handing them to lane-local stream owners. */
 export function bindLaneStreams(
   client: LaneClient,
@@ -64,7 +67,7 @@ export function openLaneStream(
     consumer.pushFailure({
       streamId,
       from: 'broker',
-      ...capacityRefusal('node local stream consumer limit reached'),
+      ...capacityRefusal(LOCAL_STREAM_CONSUMER_LIMIT_DETAIL),
       reason: 'limit',
     });
     return consumer;

@@ -16,6 +16,7 @@
 import { expect, test } from 'bun:test';
 import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import type { Departure, Presence } from '../packages/contracts/src/protocol/presence.ts';
+import { DEFAULT_WIRE_PROTOCOL_WINDOW } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { classifyDeparture, Registry } from '../packages/runtime/src/broker/registry.ts';
 import { brokerChecks } from '../packages/runtime/src/cli/doctor-broker.ts';
 import { renderNodes } from '../packages/runtime/src/cli/render.ts';
@@ -127,6 +128,7 @@ test('the broker states how far back a missing departure is worth anything', () 
   const health = BrokerHealthContractSchema.parse({
     ok: true,
     brokerVersion: RELEASE_VERSION,
+    protocol: DEFAULT_WIRE_PROTOCOL_WINDOW,
     nodes: [],
     observingSince: '2026-09-02T06:01:40.000Z',
     transport: {

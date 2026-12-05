@@ -5,6 +5,7 @@ import { MAX_NODES } from './bounds.ts';
 import { NodeIdSchema } from './identity.ts';
 import { laneUrlRefusal } from './lane-url.ts';
 import { PresenceSchema } from './presence.ts';
+import { ProtocolWindowSchema } from './protocol-version.ts';
 import { BehindBySchema, ReleaseStandingSchema } from './release.ts';
 
 /** `maxMs` is the worst delay inside the trailing `windowMs`, not since the broker started. */
@@ -46,10 +47,10 @@ export const BrokerFleetMachineSchema = z.strictObject({
  * Which build every machine on this wire carries, and how far behind it is.
  *
  * The broker is the only party that can answer this. It is the reference by construction — it
- * admits its own version and nothing else — and it is the only one that ever sees the build of a
- * node it REFUSED, in the instant before refusing it. Without this, a node left on an older
- * artifact reads as `offline`, the same word a broken network earns, and the two need opposite
- * repairs.
+ * computes `behind` for every admitted node against its own release, and it is the only one that
+ * ever sees the build of a node it REFUSED for protocol mismatch, in the instant before refusing
+ * it. Without this, a node left on an older artifact reads as `offline`, the same word a broken
+ * network earns, and the two need opposite repairs.
  */
 export const BrokerFleetStatusSchema = z.strictObject({
   latest: z.string().max(64),
@@ -138,11 +139,13 @@ export const BrokerAdmissionHealthSchema = z.strictObject({
 export const BrokerHealthContractSchema = z.strictObject({
   ok: z.boolean(),
   /**
-   * The exact runtime release this broker executes. Under flag-day compatibility, agents must match
-   * this release, so callers inspecting `/health` can fail closed before upgrading a node ahead of
-   * its broker.
+   * The exact runtime release this broker executes. Under `N` / `N-1` rolling upgrades, agents
+   * speaking a supported wire protocol version stay connected while `/health` exposes the broker's
+   * release and supported protocol window so rollout tooling can verify convergence.
    */
   brokerVersion: z.string().min(1).max(64),
+  /** Supported wire protocol version window (`[min, current]`) admitted at this broker's handshake. */
+  protocol: ProtocolWindowSchema,
   nodes: z.array(PresenceSchema).max(MAX_NODES),
   /**
    * Since when this broker can answer "did that node leave, and how".

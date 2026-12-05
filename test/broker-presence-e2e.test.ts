@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { createRealtimeClient } from 'stitchkit';
 import { BrokerHealthWithheldSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import type { Presence } from '../packages/contracts/src/protocol/presence.ts';
+import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import * as fleetHealth from '../packages/runtime/src/broker/health.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -43,7 +44,13 @@ describe('live broker presence announcements, nodes:list and /health agreement',
     const client = createRealtimeClient(wireContract, {
       url: `http://127.0.0.1:${port}`,
       peers: { client: loadLanePeer },
-      auth: () => ({ nodeId, token: tokens[nodeId], serves, version: RELEASE_VERSION }),
+      auth: () => ({
+        nodeId,
+        token: tokens[nodeId],
+        serves,
+        version: RELEASE_VERSION,
+        protocolVersion: WIRE_PROTOCOL_VERSION,
+      }),
       withCredentials: false,
       transports: ['websocket'],
     });

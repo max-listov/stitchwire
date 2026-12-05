@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 
 /**
- * The release gate: does this artifact work, does it refuse a fleet that is not itself, and does the
- * release it replaces still run if we have to go back. Not a conformance matrix — there are no
- * dialects to reconcile, only one version at a time and a way home.
+ * The release gate: does this artifact work, does it match the pinned mixed-release protocol
+ * expectation against its predecessor (`MIXED_PROTOCOL_MODE`: `'refused'` for incompatible or
+ * unversioned predecessors, `'compatible'` for rolling-upgrade `N` / `N-1` pairs in both
+ * directions), and does the release it replaces still run cleanly if we have to go back.
  *
  * The harness (`smoke/harness.ts`) runs the packed artifacts as processes and the probes
  * (`smoke/door-probes.ts`) ask a running node through its door; the scenarios are here.
@@ -40,6 +41,14 @@ import {
   writeConfig,
 } from './smoke/harness.ts';
 import { halfFinishedRollout, rollbackPair } from './smoke/pairs.ts';
+import { rollingUpgradePair } from './smoke/rolling-pair.ts';
+
+/**
+ * Explicit mixed-release protocol expectation between the pinned candidate and rollback artifacts.
+ * `'refused'` proves incompatible or unversioned handshakes are rejected; `'compatible'` proves
+ * both `N` / `N-1` rolling-upgrade directions interoperate while reporting accurate release lag.
+ */
+const MIXED_PROTOCOL_MODE = 'refused' as 'refused' | 'compatible';
 
 function argument(name: string): string {
   const index = process.argv.indexOf(name);
@@ -298,13 +307,17 @@ try {
   };
   const candidateVersion = await version(binaries.candidate);
   const rollbackVersion = await version(binaries.rollback);
-  // Pinned on purpose, and now permanently on the refusal question: one fleet runs one version, so
-  // "do these two interoperate" has one answer for every release and the matrix asserts it rather
-  // than re-deciding it. Bump both pins at release time; never loosen the guard.
-  if (candidateVersion !== '0.63.0' || rollbackVersion !== '0.62.0') {
+  // Pinned on purpose so every release explicitly states which predecessor it smokes against and
+  // whether the pair shares a wire protocol (`MIXED_PROTOCOL_MODE`). Bump pins at release time;
+  // never loosen the guard.
+  if (candidateVersion !== '0.64.0' || rollbackVersion !== '0.63.0') {
     throw new Error('conformance harness received unexpected artifact versions');
   }
-  await halfFinishedRollout(binaries, root);
+  if (MIXED_PROTOCOL_MODE === 'compatible') {
+    await rollingUpgradePair(binaries, root);
+  } else {
+    await halfFinishedRollout(binaries, root);
+  }
   await allNew(binaries, root);
   await singleHomedTarget(binaries.candidate, root);
   await malformedFails(binaries.candidate, root);
@@ -320,7 +333,10 @@ try {
     JSON.stringify({
       candidateVersion,
       rollbackVersion,
-      halfFinishedRolloutRefused: 'GO',
+      mixedProtocolMode: MIXED_PROTOCOL_MODE,
+      ...(MIXED_PROTOCOL_MODE === 'compatible'
+        ? { rollingUpgradeBothDirections: 'GO' }
+        : { halfFinishedRolloutRefused: 'GO' }),
       allNewClassifiedRpcStreamEventResume: 'GO',
       restartReconnectRpc: 'GO',
       nativePeerRtt: 'GO',

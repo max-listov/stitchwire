@@ -2,6 +2,7 @@ import { test } from 'bun:test';
 import { join } from 'node:path';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { DEFAULT_WIRE_PROTOCOL_WINDOW } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 
 const CLI =
@@ -150,6 +151,7 @@ export function brokerHealth() {
   return {
     ok: true,
     brokerVersion: RELEASE_VERSION,
+    protocol: DEFAULT_WIRE_PROTOCOL_WINDOW,
     nodes: [],
     observingSince: '2026-09-02T06:01:40.000Z',
     transport: {

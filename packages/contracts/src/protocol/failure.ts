@@ -81,7 +81,7 @@ export const NOT_REFUSED = {
   detail: '',
 } as const;
 
-/** The required classification carried by every exact-version wire envelope that can say "no". */
+/** The required classification carried by every wire envelope that can say "no". */
 export const RefusalFields = {
   refusal: RefusalSchema,
   /** Set only where the limit is a known-length window (a per-minute rate). An inflight or

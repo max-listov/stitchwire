@@ -12,10 +12,10 @@ import { z } from 'zod';
  *   attempt; `latest` describes the knowledge. A node that cannot connect still reports honestly
  *   that it does not know, stamped with a failed attempt.
  *
- * A node learns `latest` in exactly one way, and it is worth stating because it looks like a
- * tautology and is not: **being admitted proves the broker runs this version**, since a broker
- * admits nothing else. Refusal teaches it nothing at all — the handshake deliberately gives an
- * unauthenticated peer no error text — so a refused node says `latest: null`, which is the truth.
+ * A node learns `latest` explicitly from the broker's `broker:welcome` frame sent immediately
+ * after admission: under `N` / `N-1` rolling upgrades a compatible agent may run a different
+ * release than its broker, so admission alone no longer implies `latest === ownVersion`. Refusal
+ * teaches an unauthenticated peer nothing at all — so a refused node keeps `latest: null`.
  */
 export const ReleaseStandingSchema = z
   .object({
@@ -37,6 +37,7 @@ export const ReleaseStandingSchema = z
     ok: z.boolean(),
   })
   .strict();
+export type ReleaseStanding = z.infer<typeof ReleaseStandingSchema>;
 
 /** How far a build is behind another. Null = level, ahead, or nothing to compare against. */
 export const BehindBySchema = z.enum(['patch', 'minor', 'major']).nullable();

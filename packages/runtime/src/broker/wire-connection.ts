@@ -3,10 +3,15 @@ import type { BrokerHealth } from '../../../contracts/src/protocol/broker-health
 import type { Failure, Refusal, TransportCause } from '../../../contracts/src/protocol/failure.ts';
 import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { Presence } from '../../../contracts/src/protocol/presence.ts';
+import {
+  DEFAULT_WIRE_PROTOCOL_WINDOW,
+  type ProtocolWindow,
+} from '../../../contracts/src/protocol/protocol-version.ts';
 import type { Invocation } from '../../../contracts/src/protocol/rpc.ts';
 import { isValidJson } from '../../../contracts/src/service/contracts.ts';
 import { ServiceDeclareAckSchema } from '../../../contracts/src/service/declaration.ts';
 import { wireLogger } from '../logger.ts';
+import { RELEASE_VERSION } from '../release-version.ts';
 import { observeLaneVolume } from '../transport/lane-volume.ts';
 import type { Audit } from './audit.ts';
 import * as eventPlane from './handlers/events.ts';
@@ -66,8 +71,14 @@ export function bindConnections(input: {
   presenceOf: (nodeId: NodeId) => Presence | undefined;
   /** The whole `/health` snapshot, as a reader on this machine gets it. */
   health: () => BrokerHealth;
+  /** Effective broker release version announced in `broker:welcome`. */
+  brokerVersion?: string;
+  /** Supported protocol window announced in `broker:welcome`. */
+  protocolWindow?: ProtocolWindow;
 }): void {
   const { realtime, registry, audit, parts, transportObservation, presence, presenceOf, health } = input;
+  const brokerVersion = input.brokerVersion ?? RELEASE_VERSION;
+  const protocolWindow = input.protocolWindow ?? DEFAULT_WIRE_PROTOCOL_WINDOW;
   const { calls, peers, streams, eventTargets, eventsRouter, commands, fleet, serviceGrants, serviceRouter } =
     parts;
 
@@ -101,7 +112,7 @@ export function bindConnections(input: {
   };
 
   realtime.onConnection(({ raw, events }) => {
-    const { nodeId, serves, version } = raw.data;
+    const { nodeId, serves, version, protocolVersion } = raw.data;
     const stopVolume = observeLaneVolume(raw.id, nodeId, raw.conn, transportObservation.volume);
     const since = nowIso();
     const outer = registry.isOuter(nodeId);
@@ -138,6 +149,13 @@ export function bindConnections(input: {
     events.on('service:cancel', (cancel) => serviceRouter.cancel(raw.id, cancel.id, cancel.origin));
 
     registry.attach(raw.id, { socketId: raw.id, nodeId, serves, version, since });
+    // Tell the admitted node this broker's release and protocol version synchronously before any
+    // presence broadcast or `nodes:list` acknowledgement so its release standing settles promptly.
+    // Sent point-to-point (never to `PRESENCE_ROOM`) so outer nodes learn zero roster topology.
+    events.emit('broker:welcome', {
+      brokerVersion,
+      protocolVersion: protocolWindow.current,
+    });
     // Joined before the first announcement, so an inner node hears its own arrival like everyone's.
     if (!outer) void raw.join(PRESENCE_ROOM);
     eventTargets.set(raw.id, (delivery, acknowledge) => {
@@ -149,7 +167,7 @@ export function bindConnections(input: {
         events.emit('event:error', delivery.value, acknowledge);
       }
     });
-    audit.write({ kind: 'connect', nodeId, serves, version });
+    audit.write({ kind: 'connect', nodeId, serves, version, protocolVersion });
     announce(nodeId);
 
     events.on('peer:probe', (request) => {

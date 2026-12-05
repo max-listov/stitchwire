@@ -215,6 +215,13 @@ export class ProducerSession {
     if (this.serviceSource === null) throw new Error('service stream execution is not configured');
     try {
       const dispatched = await this.serviceSource.open();
+      if (this.cancelled) {
+        if (this.reportCancellation) {
+          this.reportCancellation = false;
+          await this.sendEnd(0, this.cancellationReason);
+        }
+        return;
+      }
       if (!dispatched.accepted) {
         const refused = serviceOutcomeRefusal(dispatched.outcome);
         await this.sendError(

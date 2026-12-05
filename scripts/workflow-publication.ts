@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { parseWorkflowRunId, watchWorkflowRun } from 'stitchdevkit/release/library';
 import {
   type NpmPublicationDependencies,
   type TrustedNpmPackageSubject,
@@ -9,6 +10,16 @@ import {
 import { runBounded, saidLast } from './bounded-command.ts';
 import { registryHasArchive } from './npm-release.ts';
 import type { PublishedRelease } from './published-sdk.ts';
+
+/** Extract the numeric workflow run id from a `gh workflow run` URL, bound to `repository`. */
+export function parseDispatchedRunId(url: string, repository: string): number {
+  const trimmed = url.trim();
+  const prefix = `https://github.com/${repository}/actions/runs/`;
+  if (!trimmed.startsWith(prefix)) {
+    throw new Error(`missing dispatched workflow run URL: ${trimmed}`);
+  }
+  return parseWorkflowRunId(trimmed);
+}
 
 /** Dispatch the exact tag and wait for this run, even when another operator is publishing. */
 async function dispatch(source: TrustedNpmSource, digest: string): Promise<void> {
@@ -26,18 +37,22 @@ async function dispatch(source: TrustedNpmSource, digest: string): Promise<void>
   if (started.exitCode !== 0)
     throw new Error(`release workflow dispatch failed: ${saidLast(started.stderr)}`);
   const url = new TextDecoder().decode(started.stdout).trim();
-  const prefix = `https://github.com/${source.repository}/actions/runs/`,
-    id = url.slice(prefix.length);
-  if (!url.startsWith(prefix) || !/^\d+$/.test(id))
-    throw new Error(`missing dispatched workflow run URL: ${url}`);
+  const runId = parseDispatchedRunId(url, source.repository);
   console.log(`npm publisher: ${url}`);
-  const job = await runBounded(
-    'gh',
-    ['run', 'watch', id, '--repo', source.repository, '--interval', '5', '--exit-status'],
-    { timeoutMs: 25 * 60_000 },
-  );
-  if (job.exitCode !== 0)
-    throw new Error(`npm publication failed at ${url}: ${saidLast(job.stdout, 900)} ${saidLast(job.stderr)}`);
+  try {
+    // Poll GitHub Actions REST API instead of `gh run watch` so long multi-job runs never hit
+    // redraw output budgets and early post-dispatch HTTP 404 responses retry cleanly.
+    await watchWorkflowRun({
+      runId,
+      cwd: process.cwd(),
+      repository: source.repository,
+      timeoutMs: 25 * 60_000,
+      pollMs: 5_000,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`npm publication failed at ${url}: ${detail}`, { cause: error });
+  }
 }
 
 /** An independently versioned SDK retains the tag and commit of its first publication. */

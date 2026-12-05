@@ -7,13 +7,17 @@ import type { Registry, RegistryPresence } from './registry.ts';
 
 type StrandedVersions = ReadonlyMap<string, { version: string; at: string }>;
 
-function decoratePresence(entry: RegistryPresence, stranded: StrandedVersions): Presence {
+function decoratePresence(
+  entry: RegistryPresence,
+  stranded: StrandedVersions,
+  brokerVersion: string = RELEASE_VERSION,
+): Presence {
   const strandedEntry = stranded.get(entry.nodeId);
   const version = entry.online ? entry.version : (strandedEntry?.version ?? entry.version);
   return {
     ...entry,
     version,
-    behind: version === null ? null : behindBy(version, RELEASE_VERSION),
+    behind: version === null ? null : behindBy(version, brokerVersion),
     // When we learned it: the admission for a live node, the refusal for a stranded one. A
     // build with no age attached is a verdict a reader cannot weigh — and a node upgraded and
     // repointed elsewhere would otherwise be reported behind forever.
@@ -27,17 +31,21 @@ function decoratePresence(entry: RegistryPresence, stranded: StrandedVersions): 
  * They read `registry` and `stranded` and return a shape, so they stand apart from the socket
  * wiring and `/health`'s answer reads on its own.
  */
-export const presence = (registry: Registry, stranded: StrandedVersions): Presence[] =>
-  registry.presence().map((entry) => decoratePresence(entry, stranded));
+export const presence = (
+  registry: Registry,
+  stranded: StrandedVersions,
+  brokerVersion: string = RELEASE_VERSION,
+): Presence[] => registry.presence().map((entry) => decoratePresence(entry, stranded, brokerVersion));
 
 /** One registered node's decorated presence, or `undefined` when the id is not in the roster. */
 export const presenceOf = (
   registry: Registry,
   stranded: StrandedVersions,
   nodeId: NodeId,
+  brokerVersion: string = RELEASE_VERSION,
 ): Presence | undefined => {
   const entry = registry.presenceOf(nodeId);
-  return entry === undefined ? undefined : decoratePresence(entry, stranded);
+  return entry === undefined ? undefined : decoratePresence(entry, stranded, brokerVersion);
 };
 
 /**
@@ -45,17 +53,18 @@ export const presenceOf = (
  * from an already-computed presence list so snapshots carrying both `nodes` and `fleet` scan the
  * roster once.
  *
- * `latest` is this broker's own release and not a poll of anything: a broker admits exactly one
- * version, so what it runs IS what the fleet must run. Classifying `behind` here rather than at
- * each machine is the same rule the shape's author gave — a machine that computed its own
- * distance from its own idea of the newest release would understate it precisely when it is cut
- * off, which is the reassuring direction and the costly one.
+ * `latest` is this broker's own release and not a poll of anything: compatible `N` / `N-1` nodes
+ * stay connected while their lag is classified here against this broker's release so lagging builds
+ * remain visible until the rollout converges.
  *
  * A stranded node appears with the build it brought and `ok: false`: it asked, it was answered,
  * and the answer was no. That is a different fact from a node nobody has heard from, which is
  * absent from `stranded` and appears only through the roster as offline.
  */
-export const fleetStandingOf = (nodes: readonly Presence[]): BrokerHealth['fleet'] => {
+export const fleetStandingOf = (
+  nodes: readonly Presence[],
+  brokerVersion: string = RELEASE_VERSION,
+): BrokerHealth['fleet'] => {
   const machines = nodes.map((entry) => ({
     nodeId: entry.nodeId,
     online: entry.online,
@@ -64,7 +73,7 @@ export const fleetStandingOf = (nodes: readonly Presence[]): BrokerHealth['fleet
       current: entry.version,
       // Confirmed only by being admitted. A refused node learned nothing, and a node that never
       // appeared learned nothing either — both say null rather than the fleet's version.
-      latest: entry.online ? RELEASE_VERSION : null,
+      latest: entry.online ? brokerVersion : null,
       latestAt: null,
       // Published for both states: an admitted node must not report `ok: true, checkedAt: null`
       // — "the last attempt succeeded, and there was no attempt".
@@ -73,5 +82,5 @@ export const fleetStandingOf = (nodes: readonly Presence[]): BrokerHealth['fleet
     },
     behind: entry.behind,
   }));
-  return { latest: RELEASE_VERSION, latestAt: null, machines };
+  return { latest: brokerVersion, latestAt: null, machines };
 };

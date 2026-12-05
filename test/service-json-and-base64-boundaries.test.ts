@@ -16,6 +16,7 @@ import {
   utf8ByteLength,
 } from '../packages/contracts/src/protocol/payload.ts';
 import { StreamChunkSchema } from '../packages/contracts/src/protocol/stream.ts';
+import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { serviceDescriptorFromContract } from '../packages/contracts/src/service/contract-descriptor.ts';
 import {
@@ -294,7 +295,13 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
     const edgeLane = createRealtimeClient(wireContract, {
       url: `http://127.0.0.1:${port}`,
       peers: { client: loadLanePeer },
-      auth: () => ({ nodeId: 'edge', token: tokens.edge, serves: true, version: RELEASE_VERSION }),
+      auth: () => ({
+        nodeId: 'edge',
+        token: tokens.edge,
+        serves: true,
+        version: RELEASE_VERSION,
+        protocolVersion: WIRE_PROTOCOL_VERSION,
+      }),
       withCredentials: false,
       transports: ['websocket'],
     });

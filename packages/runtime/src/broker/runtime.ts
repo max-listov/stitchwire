@@ -1,7 +1,13 @@
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
+import {
+  DEFAULT_WIRE_PROTOCOL_WINDOW,
+  type ProtocolWindow,
+  ProtocolWindowSchema,
+} from '../../../contracts/src/protocol/protocol-version.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
+import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import { startBrokerApplication } from './broker-application.ts';
 import type { BrokerHandle } from './contracts.ts';
@@ -19,12 +25,21 @@ interface BrokerStartOptions {
   configPath?: string;
   /** Restart from that file; asked for after a rewrite changed what this broker runs. */
   reload?: SelfReload;
+  /** Supported wire protocol window (`[min, current]`); injectable for rolling-upgrade tests. */
+  protocolWindow?: ProtocolWindow;
+  /** Effective broker release version; defaults to `RELEASE_VERSION` (injectable for mixed-release tests). */
+  brokerVersion?: string;
 }
 
 export async function startBroker(
   config: BrokerConfig,
   options: BrokerStartOptions = {},
 ): Promise<BrokerHandle> {
+  const protocolWindow =
+    options.protocolWindow === undefined
+      ? DEFAULT_WIRE_PROTOCOL_WINDOW
+      : ProtocolWindowSchema.parse(options.protocolWindow);
+  const brokerVersion = options.brokerVersion ?? RELEASE_VERSION;
   const registry = new Registry(config);
   const stranded: StrandedNodes = new Map();
 
@@ -39,7 +54,14 @@ export async function startBroker(
     transportObservation: BrokerTransportObservation,
     projection: () => ApplicationStatus,
   ) => {
-    const { socket, realtime } = await openWireSocket(config, registry, stranded, audit);
+    const { socket, realtime } = await openWireSocket(
+      config,
+      registry,
+      stranded,
+      audit,
+      protocolWindow,
+      brokerVersion,
+    );
     const parts = createWireParts({
       config,
       registry,
@@ -56,6 +78,8 @@ export async function startBroker(
       transportObservation,
       projection,
       presence,
+      protocolWindow,
+      brokerVersion,
     });
     bindConnections({
       realtime,
@@ -66,6 +90,8 @@ export async function startBroker(
       presence,
       presenceOf,
       health: health.snapshot,
+      brokerVersion,
+      protocolWindow,
     });
     return {
       serverOptions: { services: [health.service], socket, port: config.port, hostname: config.host },
@@ -81,8 +107,8 @@ export async function startBroker(
    * brought. Putting it back here means `nodes:list`, `/health.nodes` and the fleet aggregate all
    * answer the same thing, instead of three views that agree until they do not.
    */
-  const presence = () => fleetHealth.presence(registry, stranded);
-  const presenceOf = (nodeId: NodeId) => fleetHealth.presenceOf(registry, stranded, nodeId);
+  const presence = () => fleetHealth.presence(registry, stranded, brokerVersion);
+  const presenceOf = (nodeId: NodeId) => fleetHealth.presenceOf(registry, stranded, nodeId, brokerVersion);
 
   return startBrokerApplication(config, buildWire);
 }

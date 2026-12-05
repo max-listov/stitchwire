@@ -1,4 +1,4 @@
-import { createRevisionSignal } from 'stitchkit/application';
+import { createBoundedAdmission, createRevisionSignal } from 'stitchkit/application';
 import type {
   LocalBrokerHealth,
   LocalBrokerHealthRequest,
@@ -31,6 +31,7 @@ import { FleetFollower } from './fleet-follower.ts';
 import type { LaneRetryPolicy } from './lane-event-iterator.ts';
 import { TargetLaneSelector } from './lane-routing.ts';
 import { LocalEventBus } from './local-events.ts';
+import { LocalServiceStreamCoordinator } from './local-service-stream.ts';
 import { MultiHomePublisher } from './multi-home-publisher.ts';
 import { PeerObserver } from './peer-observation.ts';
 import { mergePresence } from './presence.ts';
@@ -47,6 +48,8 @@ interface AgentTiming {
   declarationPollMs?: number;
   /** The pause policy of an event subscription that lost its lane. */
   subscriptionRetry?: LaneRetryPolicy;
+  /** Producer slow-consumer credit timeout override for local service-stream loopback tests. */
+  streamSlowConsumerTimeoutMs?: number;
 }
 /** Why nothing could be dispatched: no lane was connected, or presence never became authoritative. */
 function noLaneFailure(cause: 'no-connected-lane' | 'presence-pending-timeout'): Refused {
@@ -80,6 +83,18 @@ export function createAgent(
   const serviceExecutor = new ServiceExecutor(config.services, config.nodeId, undefined, traceService);
   const executionAdmission = new ExecutionAdmission(config.admission, config.allow);
   const streamAdmission = streamExecutionAdmission(config, dropIn.services !== undefined);
+  // Shared across every broker lane and local service-stream loopback so `maxStreamConsumers`
+  // enforces one node-wide ceiling on active consumer iterators.
+  const streamConsumerSlots = createBoundedAdmission({
+    policy: { global: { maxConcurrent: config.admission.maxStreamConsumers } },
+  });
+  const localServiceStreams = new LocalServiceStreamCoordinator(
+    config,
+    serviceExecutor,
+    streamConsumerSlots,
+    streamAdmission,
+    timing.streamSlowConsumerTimeoutMs,
+  );
   const availability = createRevisionSignal({ maxWaiters: 4_096 });
   const report = (): void =>
     onLaneHealth({ connected: lanes.filter((lane) => lane.agent.connected).length, total: lanes.length });
@@ -102,6 +117,7 @@ export function createAgent(
       { ...config, ...endpoint },
       executionAdmission,
       streamAdmission,
+      streamConsumerSlots,
       origin,
       () => {
         report();
@@ -232,6 +248,19 @@ export function createAgent(
     };
   }
   const openStream = (request: LocalStreamRequest): AsyncIterableIterator<StreamConsumerEvent> => {
+    /**
+     * A service stream addressed to THIS serving node runs locally through `ServiceExecutor` and
+     * `StreamConsumer` instead of crossing a broker lane — the same reasoning as unary self-call
+     * below. `serves: false` and profile streams stay on the broker path deliberately.
+     */
+    if (
+      request.to === config.nodeId &&
+      config.serves &&
+      'source' in request &&
+      request.source.kind === 'service'
+    ) {
+      return localServiceStreams.open(request);
+    }
     const budgetMs = request.timeoutMs ?? config.defaultTimeoutMs;
     const deadline = new RequestDeadline(budgetMs);
     const controller = new AbortController();
@@ -382,21 +411,28 @@ export function createAgent(
     drainLocal: async () => {
       executionAdmission.stopAdmission();
       streamAdmission.stopAdmission();
+      streamConsumerSlots.stopAdmission();
       publisher.stopAdmission();
       declarer.stop();
       serviceDeclarer.stop();
       fleet.stop();
       availability.close();
-      // Cancel every lane synchronously before yielding: executor completion must not
-      // publish a result through a lane still waiting for unrelated subscription cleanup.
+      // Cancel every lane and active loopback stream synchronously before yielding: executor
+      // completion must not publish a result through a lane still waiting for unrelated cleanup.
+      const localStreamDrain = localServiceStreams.drain();
       const laneDrains = lanes.map((lane) => lane.agent.drainLocal());
       const serviceDrain = serviceExecutor.drain();
-      await Promise.all([serviceDrain, ...laneDrains, subscriptions.drain()]);
+      await Promise.all([localStreamDrain, serviceDrain, ...laneDrains, subscriptions.drain()]);
     },
     stop: async () => {
       await multiHome.drainLocal();
       await Promise.all(lanes.map((lane) => lane.agent.stop()));
-      await Promise.all([executionAdmission.drain(), streamAdmission.drain(), publisher.drain()]);
+      await Promise.all([
+        executionAdmission.drain(),
+        streamAdmission.drain(),
+        streamConsumerSlots.drain(),
+        publisher.drain(),
+      ]);
     },
   };
   return multiHome;

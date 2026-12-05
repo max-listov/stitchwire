@@ -12,6 +12,7 @@ import {
   type StreamOpen,
   type StreamWindow,
 } from '../packages/contracts/src/protocol/stream.ts';
+import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
@@ -42,7 +43,13 @@ async function connectLane(nodeId: keyof typeof TOKENS, serves: boolean): Promis
   const client = createRealtimeClient(wireContract, {
     url: `http://127.0.0.1:${port}`,
     peers: { client: loadLanePeer },
-    auth: () => ({ nodeId, token: TOKENS[nodeId], serves, version: RELEASE_VERSION }),
+    auth: () => ({
+      nodeId,
+      token: TOKENS[nodeId],
+      serves,
+      version: RELEASE_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION,
+    }),
     withCredentials: false,
     transports: ['websocket'],
   });

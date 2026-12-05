@@ -21,6 +21,7 @@ import {
   EventUnsubscribeSchema,
 } from './protocol/event.ts';
 import { PresenceSchema } from './protocol/presence.ts';
+import { BrokerWelcomeSchema } from './protocol/protocol-version.ts';
 import { AdmissionSchema, CancelSchema, InvocationSchema, ResultSchema } from './protocol/rpc.ts';
 import {
   StreamAckSchema,
@@ -39,6 +40,8 @@ import { ServiceDeclareAckSchema, ServiceDeclareSchema } from './service/declara
 
 export const wireContract = defineRealtimeContract({
   serverToClient: {
+    /** Broker → newly admitted node: the broker's own release and wire protocol version. */
+    'broker:welcome': { args: z.tuple([BrokerWelcomeSchema]) },
     'service:invoke': { args: z.tuple([WireServiceRouteSchema]) },
     'service:result': { args: z.tuple([WireServiceResultSchema]) },
     'service:cancel': { args: z.tuple([ServiceCancelSchema]) },

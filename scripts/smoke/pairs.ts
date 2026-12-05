@@ -1,13 +1,15 @@
 /**
- * Scenarios of one broker and two nodes whose versions differ or whose executables are the rollback's:
- * a fleet that is half rolled out must refuse the node it was not rolled out to, and the release it
- * replaces must still run the same scenario if the fleet has to go back.
+ * Scenarios of one broker and two nodes whose wire protocols are incompatible or whose executables
+ * are the rollback's: a peer outside the broker's admitted protocol window (including an unversioned
+ * predecessor) must be refused explicitly, and the release it replaces must still run cleanly if the
+ * fleet has to go back.
  */
 
 import { chmodSync, copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import { z } from 'zod';
+import { isProtocolMismatchDetail } from '../../packages/contracts/src/protocol/protocol-version.ts';
 import { sha256 } from '../../packages/runtime/src/config/io.ts';
 import { freePort, until } from '../../test/support.ts';
 import { rpc } from './door-probes.ts';
@@ -121,7 +123,6 @@ function verifyRefusalEvidence(input: RefusalEvidenceInput): void {
     throw new Error(`${marker}: a node on the other wire protocol was admitted`);
   }
 
-  const expectedDetail = `node runs ${oddVersion}, this broker runs ${brokerVersion}`;
   const refusals = auditEvents.filter(
     (event): event is Extract<AuditConnectionEvent, { kind: 'connect-refused' }> =>
       event.kind === 'connect-refused',
@@ -150,11 +151,13 @@ function verifyRefusalEvidence(input: RefusalEvidenceInput): void {
     );
   }
 
-  const hasVersionRefusal = refusals.some((event) => event.detail === expectedDetail);
+  const hasVersionRefusal = refusals.some((event) =>
+    isProtocolMismatchDetail(event.detail, oddVersion, brokerVersion),
+  );
   if (!hasVersionRefusal) {
     const details = [...new Set(refusals.map((event) => event.detail))].join('; ');
     throw new Error(
-      `${marker}: broker recorded a non-version refusal for executor (${details}); expected "${expectedDetail}"`,
+      `${marker}: broker recorded a non-version refusal for executor (${details}); expected protocol refusal for ${oddVersion} against broker ${brokerVersion}`,
     );
   }
 
@@ -431,19 +434,18 @@ export async function rollbackPair(
 }
 
 /**
- * The version assertion, and the reason this file exists in its current shape.
+ * The incompatible-protocol assertion, used when candidate and rollback do not share a wire
+ * protocol (for example, an unversioned predecessor or a protocol window bump).
  *
- * One fleet runs one version, so "does a mixed pair still work" is not a question this project
- * asks. What matters is whether a mismatch **presents itself**: the handshake matches on the
- * release, so a peer on another build is refused at the gate rather than admitted into a fleet that
- * then looks healthy and behaves oddly.
- *
- * What must hold, and each part matters on its own:
- *  - the broker is healthy and its OWN-version node connects, so a failure below is the mismatch
+ * Compatible `N` / `N-1` releases are exercised by `rollingUpgradePair` instead. When a pair IS
+ * incompatible, the mismatch must present itself explicitly at the gate rather than silently
+ * failing or admitting a mismatched peer:
+ *  - the broker is healthy and its OWN-protocol node connects, so a failure below is the mismatch
  *    and not a broken harness;
- *  - the broker refuses the other-version node specifically for its version — proven by both a
- *    `connect-refused` record naming both versions in `audit.jsonl` and a stranded sighting in
- *    `/health` (`online: false`, `version`, non-null `versionSeenAt`), not mere absence of traffic;
+ *  - the broker refuses the incompatible node specifically for its wire protocol — proven by both a
+ *    `connect-refused` record matching `isProtocolMismatchDetail` in `audit.jsonl` and a stranded
+ *    sighting in `/health` (`online: false`, `version`, non-null `versionSeenAt`), not mere absence
+ *    of traffic;
  *  - that node never connects and its local door stays open reporting `connected: false` with
  *    `lanes[0].lastFailure.refused === true` — the difference between a node that reports its
  *    refusal and one that hangs, never dials, or hits a transport error.

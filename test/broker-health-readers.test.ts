@@ -18,6 +18,7 @@ function fromNextRelease() {
   return {
     ...health,
     addedByNextRelease: { meaning: 'unknown here' },
+    protocol: { ...health.protocol, addedField: 'x' },
     transport: { ...health.transport, addedField: 1 },
     fleet: { ...health.fleet, addedField: true },
     events: { ...health.events, recent: { ...health.events.recent, addedField: 0 } },
@@ -55,12 +56,33 @@ test('tolerant broker health reader accepts both explicit brokerVersion and pre-
   answer = brokerHealth();
   const current = await readBrokerHealth(lane);
   expect(current.brokerVersion).toBe(RELEASE_VERSION);
+  expect(current.protocol).toEqual(brokerHealth().protocol);
 
-  const { brokerVersion: _omitted, ...olderBroker } = brokerHealth();
+  const { brokerVersion: _omitted, protocol: _omittedProtocol, ...olderBroker } = brokerHealth();
   answer = olderBroker;
   const legacy = await readBrokerHealth(lane);
   expect(legacy.brokerVersion).toBeUndefined();
+  expect(legacy.protocol).toBeUndefined();
   expect(legacy.fleet.latest).toBe(RELEASE_VERSION);
+
+  // Additive fields inside `protocol` are stripped by the reader while rejected by the strict writer.
+  const withExtraProtocol = {
+    ...brokerHealth(),
+    protocol: { ...brokerHealth().protocol, futureCap: 'x' },
+  };
+  expect(BrokerHealthContractSchema.safeParse(withExtraProtocol).success).toBe(false);
+  answer = withExtraProtocol;
+  const parsed = await readBrokerHealth(lane);
+  expect(parsed.protocol).toEqual(brokerHealth().protocol);
+  expect(parsed.protocol !== undefined && Object.hasOwn(parsed.protocol, 'futureCap')).toBe(false);
+
+  // Strict writer rejects missing `protocol`, and both writer and reader reject `min > current`.
+  const { protocol: _missingProtocol, ...withoutProtocol } = brokerHealth();
+  expect(BrokerHealthContractSchema.safeParse(withoutProtocol).success).toBe(false);
+  const invertedProtocol = { ...brokerHealth(), protocol: { min: 3, current: 2 } };
+  expect(BrokerHealthContractSchema.safeParse(invertedProtocol).success).toBe(false);
+  answer = invertedProtocol;
+  await expectInvalidResponse('inverted protocol window', 'readBrokerHealth', () => readBrokerHealth(lane));
 });
 
 test('doctor and enrollment read a broker of the next release without refusing it', async () => {

@@ -17,6 +17,7 @@ import {
   EventLoopDelaySnapshotSchema,
   TransportObservationSnapshotSchema,
 } from '../../contracts/src/protocol/broker-health.ts';
+import { ProtocolWindowReaderSchema } from '../../contracts/src/protocol/protocol-version.ts';
 import { NodeZoneSchema } from '../../contracts/src/protocol/identity.ts';
 import {
   DepartureKindSchema,
@@ -184,12 +185,14 @@ const brokerEvents = BrokerHealthContractSchema.shape.events;
 const brokerTopic = BrokerHealthContractSchema.shape.topics.element;
 
 /**
- * Forward-compatible reader for the broker `/health` response. The `transport`, `application`,
- * `bundle` and `admission` blocks are optional: a broker of an earlier release that does not write
- * one is still read, and a check that needs the block reports it unknown.
+ * Forward-compatible reader for the broker `/health` response. The `brokerVersion`, `protocol`,
+ * `transport`, `application`, `bundle` and `admission` blocks are optional: a broker of an earlier
+ * release that does not write one is still read, and a check that needs the block reports it
+ * unknown. Nested objects strip additive fields written by newer releases.
  */
 export const BrokerHealthSchema = BrokerHealthContractSchema.extend({
   brokerVersion: BrokerHealthContractSchema.shape.brokerVersion.optional(),
+  protocol: ProtocolWindowReaderSchema.optional(),
   nodes: z.array(PresenceReaderSchema),
   transport: TransportObservationReaderSchema.optional(),
   audit: AuditStatusSchema,

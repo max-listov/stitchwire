@@ -4,7 +4,7 @@ description: Payload, encoded envelope and admission limits for JSON service req
 type: architecture
 status: active
 created: 2026-09-10 08:20 +07:00
-updated: 2026-12-03 12:59 +08:00
+updated: 2026-12-05 17:13 +04:00
 ---
 
 Service requests contain one JSON document of at most 1,048,576 UTF-8 bytes. This ceiling
@@ -60,6 +60,15 @@ hitting a mid-flight stream limit after the owner has been invoked reports `inva
 `capacity` for local consumer buffer overflow) with `delivery: 'unknown'` and `refusal: 'none'`,
 never `invalid-request` or `not-dispatched`.
 
+Service streams addressed to the same serving node (`serves: true`) run locally through the
+node's `ServiceExecutor` and `StreamConsumer` without crossing a broker lane, enforcing the same
+grants, descriptor preflight, private Unix socket checks, opening and lifetime timeouts,
+shared `maxStreamConsumers` and `maxStreamProducers` admission slots, credit backpressure and
+synchronous shutdown draining. The local stream ceiling delegates to the service policy up to
+`MAX_STREAM_TOTAL_BYTES` (256 MiB, whereas a broker defaults to 64 MiB unless configured higher).
+`serves: false` nodes and profile streams remain on the broker path.
+
 The expanded range requires a coordinated runtime upgrade before consumers opt in to larger
-descriptors. Runtime peers retain their exact-version handshake. No mixed-version fallback is
-provided. Source readiness does not activate consumer configuration or publish a release.
+descriptors. Runtime peers authenticate by wire protocol version (`N` / `N-1` rolling window)
+while still exposing exact release versions on `/health` and `doctor` until the fleet converges.
+Source readiness does not activate consumer configuration or publish a release.

@@ -4,7 +4,7 @@ description: Product-only source selection, artifact integrity and explicit auth
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 13:32 +08:00
+updated: 2026-12-05 17:13 +04:00
 ---
 
 ## Source boundary
@@ -135,10 +135,13 @@ is kept so the NEXT release has something to run against. `dist/retained/stitchw
 that place. A release that ships without retaining its own artifact leaves the following release
 unable to run this gate at all.
 
-**Both version pins move at release time.** The script asserts the exact candidate and rollback
-versions it was given and throws otherwise. The pin is deliberate — one fleet runs one version, so
-"do these two interoperate" has a single answer per release and the matrix asserts it rather than
-re-deciding it. Bump both; never loosen the guard to make a run pass.
+**Both version pins and the protocol compatibility mode move at release time.** The script asserts
+the exact candidate and rollback versions it was given and declares an explicit `MIXED_PROTOCOL_MODE`
+(`'refused'` on a protocol-bump cutover, `'compatible'` when candidate and rollback share a wire
+protocol window). Under `'refused'` it proves incompatible handshakes are audited and stranded; under
+`'compatible'` it exercises both rolling-upgrade directions (`N` broker + `N-1` agent and `N-1`
+broker + `N` agent) alongside release-lag reporting. Bump the pins and mode intentionally; never
+loosen the guard to make a run pass.
 
 **There is no NO-GO branch.** The ten `GO` values in the final JSON are constants: a failing
 scenario throws, and the absence of an exception is the verdict. Read it as "nothing refused",

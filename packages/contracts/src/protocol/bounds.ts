@@ -12,6 +12,8 @@ export const MAX_STREAM_CHUNK_BYTES = 32 * 1024;
 /** One MiB keeps WAN pipelines saturated while the consumer's buffer cap bounds agent memory. */
 export const MAX_STREAM_WINDOW_BYTES = 1024 * 1024;
 export const MAX_STREAM_TOTAL_BYTES = 256 * 1024 * 1024;
+/** Default ceiling a producer waits for consumer credit replenishment before terminating as slow-consumer. */
+export const DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS = 30_000;
 export const MAX_EVENT_BYTES = 256 * 1024;
 /** Retention is a memory cost the broker pays for a topic nobody may be listening to, so the ceiling
  *  is the protocol's business and not a per-deployment opinion. Minutes and megabytes, not days. */

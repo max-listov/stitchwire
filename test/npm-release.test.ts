@@ -18,7 +18,11 @@ import {
 } from '../scripts/npm-release.ts';
 import { assertPublicationBoundaries } from '../scripts/publication-guard.ts';
 import type { PublishedRelease } from '../scripts/published-sdk.ts';
-import { certifyNpmPublication, prepareVerifiableSubjects } from '../scripts/workflow-publication.ts';
+import {
+  certifyNpmPublication,
+  parseDispatchedRunId,
+  prepareVerifiableSubjects,
+} from '../scripts/workflow-publication.ts';
 
 const name = '@stitchwire/client';
 const version = '1.2.3';
@@ -230,9 +234,21 @@ test('stitchdevkit stays in root devDependencies only and passes publication bou
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.298.1');
+  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.303.0');
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
+});
+
+test('parseDispatchedRunId validates repository origin and parses numeric run ids via stitchdevkit', () => {
+  expect(
+    parseDispatchedRunId('https://github.com/example/project/actions/runs/987654321\n', 'example/project'),
+  ).toBe(987654321);
+  expect(() =>
+    parseDispatchedRunId('https://github.com/other/project/actions/runs/987654321', 'example/project'),
+  ).toThrow('missing dispatched workflow run URL');
+  expect(() =>
+    parseDispatchedRunId('https://github.com/example/project/actions/runs/not-a-number', 'example/project'),
+  ).toThrow();
 });
 
 test('the release audit inspects package entries inside nested dist directories', async () => {

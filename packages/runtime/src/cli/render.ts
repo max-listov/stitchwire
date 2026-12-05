@@ -82,7 +82,7 @@ export function renderNodes(nodes: StatusResult['nodes']): void {
         ? `  BEHIND the fleet by a step this release does not recognize${seen}`
         : n.behind !== null
           ? `  ${n.behind.toUpperCase()} BEHIND the fleet${seen}`
-          : n.online || n.version === null
+          : n.version === null
             ? ''
             : comparableVersions(n.version, RELEASE_VERSION)
               ? ''

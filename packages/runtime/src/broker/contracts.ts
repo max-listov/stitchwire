@@ -25,6 +25,7 @@ export interface WireIdentity {
   nodeId: string;
   serves: boolean;
   version: string;
+  protocolVersion: number;
 }
 
 export const healthContract = defineContract(

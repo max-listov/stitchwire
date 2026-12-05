@@ -516,8 +516,13 @@ test('a protocol mismatch is refused at the handshake instead of being dropped m
     version: '0.8.0',
   };
   expect(HandshakeSchema.safeParse({ ...handshake }).success).toBe(true);
-  // A protocol-1 node cannot reach the contract layer of a protocol-2 broker: it is turned away at
-  // connect time, loudly, instead of having its frames dropped later without a word.
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 1 }).success).toBe(true);
+  // Invalid protocolVersion shapes are rejected by the schema before reaching admitNode.
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 0 }).success).toBe(false);
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: -1 }).success).toBe(false);
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 1.5 }).success).toBe(false);
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: '1' }).success).toBe(false);
+  // Unknown top-level fields remain refused by `.strict()`.
   expect(HandshakeSchema.safeParse({ v: 1, ...handshake }).success).toBe(false);
 });
 

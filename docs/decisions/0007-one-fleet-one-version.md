@@ -2,10 +2,12 @@
 title: "ADR 0007: one fleet, one version"
 description: Remove the protocol number and every form of backward compatibility; the handshake matches on the release, and a mismatch is refused where it can be seen.
 type: decision
-status: accepted
+status: superseded
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-05 17:13 +04:00
 ---
+
+> Superseded by [ADR 0014: protocol-version rolling upgrades](0014-protocol-version-rolling-upgrade.md).
 
 # ADR 0007: one fleet, one version
 

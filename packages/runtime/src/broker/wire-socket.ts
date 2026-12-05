@@ -1,4 +1,8 @@
 import { bindRealtimeServer, createSocketIOServer } from 'stitchkit/server';
+import {
+  DEFAULT_WIRE_PROTOCOL_WINDOW,
+  type ProtocolWindow,
+} from '../../../contracts/src/protocol/protocol-version.ts';
 import { HandshakeSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { wireContract } from '../../../contracts/src/realtime-contract.ts';
 import type { BrokerConfig } from '../config/broker.ts';
@@ -19,6 +23,8 @@ export async function openWireSocket(
   registry: Registry,
   stranded: StrandedNodes,
   audit: Audit,
+  protocolWindow: ProtocolWindow = DEFAULT_WIRE_PROTOCOL_WINDOW,
+  brokerVersion?: string,
 ) {
   const socket = await createSocketIOServer({
     /** The standalone artifact carries the Socket.IO peers it loads at runtime. */
@@ -38,7 +44,14 @@ export async function openWireSocket(
     },
     handshake: {
       schema: HandshakeSchema,
-      verify: admitNode(registry, audit, stranded, isLoopbackHost(config.host)),
+      verify: admitNode(
+        registry,
+        audit,
+        stranded,
+        isLoopbackHost(config.host),
+        protocolWindow,
+        brokerVersion,
+      ),
     },
   });
 

@@ -1,4 +1,5 @@
 import { createRealtimeClient } from 'stitchkit';
+import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { loadLanePeer } from '../packages/runtime/src/transport/lane-peer.ts';
@@ -25,7 +26,13 @@ export async function rawLane(
   const client = createRealtimeClient(wireContract, {
     url: `http://127.0.0.1:${port}`,
     peers: { client: loadLanePeer },
-    auth: () => ({ nodeId, token, serves: false, version: RELEASE_VERSION }),
+    auth: () => ({
+      nodeId,
+      token,
+      serves: false,
+      version: RELEASE_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION,
+    }),
     withCredentials: false,
     transports: ['websocket'],
     extraHeaders,

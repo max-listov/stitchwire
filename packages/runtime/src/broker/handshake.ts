@@ -1,5 +1,11 @@
 import type { z } from 'zod';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import {
+  DEFAULT_WIRE_PROTOCOL_WINDOW,
+  formatProtocolMismatchDetail,
+  isProtocolVersionSupported,
+  type ProtocolWindow,
+} from '../../../contracts/src/protocol/protocol-version.ts';
 import type { HandshakeSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
@@ -27,6 +33,10 @@ export function admitNode(
   stranded: StrandedNodes,
   /** The broker listens on loopback, behind the proxy that terminates TLS (`peerAddress`). */
   listensOnLoopback: boolean,
+  /** Supported wire protocol window (`[min, current]`); injectable for `N` / `N-1` tests. */
+  protocolWindow: ProtocolWindow = DEFAULT_WIRE_PROTOCOL_WINDOW,
+  /** Effective broker release version; defaults to `RELEASE_VERSION` (injectable for mixed-release tests). */
+  brokerVersion: string = RELEASE_VERSION,
 ): (parsed: z.infer<typeof HandshakeSchema>, context: { handshake: PeerHandshake }) => WireIdentity | null {
   return (parsed, { handshake }) => {
     const address = peerAddress(handshake.address, handshake.headers['x-forwarded-for'], listensOnLoopback);
@@ -35,19 +45,30 @@ export function admitNode(
       audit.write({ kind: 'connect-refused', nodeId: parsed.nodeId, detail: authentication.detail });
       return null;
     }
-    // One fleet runs one version; an explicit mismatch remains distinct from authentication.
-    if (parsed.version !== RELEASE_VERSION) {
+    // Protocol version governs wire admission (`N` / `N-1` rolling window); release version is
+    // recorded on the connection so operators still see lagging builds on `/health` and `doctor`.
+    if (!isProtocolVersionSupported(parsed.protocolVersion, protocolWindow)) {
       audit.write({
         kind: 'connect-refused',
         nodeId: parsed.nodeId,
-        detail: `node runs ${parsed.version}, this broker runs ${RELEASE_VERSION}`,
+        detail: formatProtocolMismatchDetail(
+          parsed.version,
+          parsed.protocolVersion,
+          brokerVersion,
+          protocolWindow,
+        ),
       });
-      // A refused handshake is the only observation of the version that node brought.
+      // A refused handshake is the only observation of the build an incompatible node brought.
       stranded.set(parsed.nodeId, { version: parsed.version, at: nowIso() });
       return null;
     }
     stranded.delete(parsed.nodeId);
-    return { nodeId: parsed.nodeId, serves: parsed.serves, version: parsed.version };
+    return {
+      nodeId: parsed.nodeId,
+      serves: parsed.serves,
+      version: parsed.version,
+      protocolVersion: parsed.protocolVersion,
+    };
   };
 }
 

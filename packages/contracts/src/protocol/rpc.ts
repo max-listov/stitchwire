@@ -42,9 +42,12 @@ export const AdmissionSchema = z
 export type Admission = z.infer<typeof AdmissionSchema>;
 
 /**
- * The one place a version is checked. `version` is the node's release, and the broker refuses a
- * socket that does not match its own — so a half-finished rollout presents itself as a refusal on
- * the machine that was missed, rather than as unexplained behaviour on a fleet that looks healthy.
+ * The connection handshake validated at the broker gate.
+ *
+ * `protocolVersion` governs wire compatibility (`N` / `N-1` rolling window); `version` carries
+ * the node's installed release for fleet visibility (`behindBy`, `doctor`, release verification).
+ * `protocolVersion` stays optional in the schema so unversioned legacy peers still pass through
+ * authentication and receive an explicit audited protocol refusal and `stranded` sighting.
  */
 export const HandshakeSchema = z
   .object({
@@ -52,6 +55,7 @@ export const HandshakeSchema = z
     token: z.string().min(16).max(256),
     serves: z.boolean(),
     version: z.string().min(1).max(64),
+    protocolVersion: z.number().int().min(1).max(1_000_000).optional(),
   })
   .strict();
 export type Handshake = z.infer<typeof HandshakeSchema>;

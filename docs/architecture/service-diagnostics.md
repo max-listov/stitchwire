@@ -2,7 +2,8 @@
 # Unary service call diagnostics
 
 Door version 7 accepts an optional `traceId` and journal recovery status; the SDK requires runtime Door 7,
-with no fallback to the old strict schema. Runtime peers require the same release.
+with no fallback to the old strict schema. Runtime peers admit compatible wire protocol versions
+(`N` / `N-1` rolling window) while reporting their installed release versions on `/health` and `doctor`.
 Owner ingress JSON does not change: `id` remains the unique transport request ID.
 
 ## Correlation and phases
@@ -51,9 +52,10 @@ caller-side causes at the authenticated boundary. The first abort is kept; clean
 does not override it.
 
 An origin does not replace delivery certainty: after dispatch, cancellation does not prove that the
-owner stopped or that a write did not happen. No retry is added. Executor shutdown
-stops admission, cancels and waits for active unary calls, including loopback;
-the terminal trace is written before the service audit closes.
+owner stopped or that a write did not happen. No retry is added. Agent and executor shutdown
+stops admission, cancels and waits for active unary calls and local loopback service streams;
+the terminal unary trace is written before the service audit closes (service streams, both
+brokered and loopback, stay outside the unary service-audit lifecycle).
 
 After an external abort, late target phases cannot be delivered to a caller that is gone.
 The consumer keeps local facts and the traceId; remote facts are available in the received outcome

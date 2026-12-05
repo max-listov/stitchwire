@@ -8,8 +8,13 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
+import {
+  formatProtocolMismatchDetail,
+  WIRE_PROTOCOL_VERSION,
+} from '../packages/contracts/src/protocol/protocol-version.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { refusedPair } from '../scripts/smoke/pairs.ts';
+import { compatiblePair } from '../scripts/smoke/rolling-pair.ts';
 import { freePort } from './support.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
@@ -18,6 +23,7 @@ const REALTIME_CONTRACT = resolve(REPO_ROOT, 'packages/contracts/src/realtime-co
 const LANE_PEER = resolve(REPO_ROOT, 'packages/runtime/src/transport/lane-peer.ts');
 const STITCHKIT_ENTRY = Bun.fileURLToPath(import.meta.resolve('stitchkit'));
 const ODD_VERSION = RELEASE_VERSION === '0.60.0' ? '0.59.0' : '0.60.0';
+const AHEAD_VERSION = RELEASE_VERSION === '0.99.0' ? '0.99.1' : '0.99.0';
 
 /**
  * Bounded observation ceiling for negative controls in this suite. Positive controls settle as
@@ -44,7 +50,14 @@ interface ProbeAgentSpec {
   cliVersion: string;
   mode:
     | { kind: 'silent' }
-    | { kind: 'dial'; handshakeVersion: string; overrideUrl?: string; overrideToken?: string };
+    | {
+        kind: 'dial';
+        handshakeVersion: string;
+        protocolVersion?: number;
+        overrideUrl?: string;
+        overrideToken?: string;
+        answerEcho?: boolean;
+      };
 }
 
 /**
@@ -65,6 +78,7 @@ import { loadLanePeer } from ${JSON.stringify(LANE_PEER)};
     spec.mode.kind === 'silent'
       ? 'const stopClient = () => {};'
       : `const lane = config.brokers[0];
+let welcomeVersion = null;
 const client = createRealtimeClient(wireContract, {
   peers: { client: loadLanePeer },
   url: ${spec.mode.overrideUrl === undefined ? 'lane.url' : JSON.stringify(spec.mode.overrideUrl)},
@@ -72,7 +86,9 @@ const client = createRealtimeClient(wireContract, {
     nodeId: config.nodeId,
     token: ${spec.mode.overrideToken === undefined ? 'lane.token' : JSON.stringify(spec.mode.overrideToken)},
     serves: true,
-    version: ${JSON.stringify(spec.mode.handshakeVersion)},
+    version: ${JSON.stringify(spec.mode.handshakeVersion)},${
+      spec.mode.protocolVersion === undefined ? '' : `\n    protocolVersion: ${spec.mode.protocolVersion},`
+    }
   }),
   withCredentials: false,
   transports: ['websocket'],
@@ -83,10 +99,36 @@ const client = createRealtimeClient(wireContract, {
     lastFailure = { at: new Date().toISOString(), reason: error.message, refused: error.terminal };
   },
 });
+client.on('broker:welcome', (welcome) => {
+  welcomeVersion = welcome.brokerVersion;
+});
+${
+  spec.mode.answerEcho
+    ? `client.on('rpc:invoke', (inv) => {
+  client.emit('rpc:result', {
+    id: inv.id,
+    ts: new Date().toISOString(),
+    from: config.nodeId,
+    code: 0,
+    stdout: (inv.argv.slice(1).join(' ') + '\\n'),
+    stderr: '',
+    failure: 'none',
+    refusal: 'none',
+    retryAfterMs: null,
+    transportCause: null,
+    detail: '',
+    truncated: false,
+  }, () => {});
+});`
+    : ''
+}
 client.onConnectionChange((isConnected, reason) => {
   connected = isConnected;
   if (isConnected) lastFailure = null;
-  else lastFailure = { at: new Date().toISOString(), reason: reason ?? 'disconnected', refused: false };
+  else {
+    welcomeVersion = null;
+    lastFailure = { at: new Date().toISOString(), reason: reason ?? 'disconnected', refused: false };
+  }
 });
 client.connect();
 const stopClient = () => client.disconnect();`;
@@ -118,6 +160,13 @@ const server = Bun.serve({
       return Response.json({
         connected,
         lanes: [{ id: 'primary', connected, lastFailure }],
+        release: {
+          current: ${JSON.stringify(spec.cliVersion)},
+          latest: ${spec.mode.kind === 'silent' ? 'null' : 'welcomeVersion'},
+          latestAt: null,
+          checkedAt: new Date().toISOString(),
+          ok: ${spec.mode.kind === 'silent' ? 'false' : 'connected && welcomeVersion !== null'},
+        },
       });
     }
     return new Response('not found', { status: 404 });
@@ -185,7 +234,7 @@ test('passes when compatible caller connects and mismatched executor is refused 
       (event) =>
         event.kind === 'connect-refused' &&
         event.nodeId === 'executor' &&
-        event.detail === `node runs ${ODD_VERSION}, this broker runs ${RELEASE_VERSION}`,
+        event.detail === formatProtocolMismatchDetail(ODD_VERSION, undefined, RELEASE_VERSION),
     ),
   ).toBe(true);
   expect(auditEvents.some((event) => event.kind === 'connect' && event.nodeId === 'executor')).toBe(false);
@@ -297,7 +346,11 @@ test('fails immediately when an odd binary is actually admitted by the broker', 
   const admittedAgent = writeProbeAgent({
     name: 'admitted-agent.ts',
     cliVersion: ODD_VERSION,
-    mode: { kind: 'dial', handshakeVersion: RELEASE_VERSION },
+    mode: {
+      kind: 'dial',
+      handshakeVersion: RELEASE_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION,
+    },
   });
 
   const message = await failureMessage(() =>
@@ -312,4 +365,69 @@ test('fails immediately when an odd binary is actually admitted by the broker', 
   );
 
   expect(message).toMatch(/was admitted/i);
+});
+
+test('compatiblePair passes in both rolling directions: lagging peer (behind!=null) and ahead peer (behind===null)', async () => {
+  const laggingPeer = writeProbeAgent({
+    name: 'rolling-peer-agent.ts',
+    cliVersion: ODD_VERSION,
+    mode: {
+      kind: 'dial',
+      handshakeVersion: ODD_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION,
+      answerEcho: true,
+    },
+  });
+  await compatiblePair(
+    { candidate: realCli, rollback: laggingPeer },
+    root,
+    realCli,
+    laggingPeer,
+    'pos-rolling-lagging',
+  );
+
+  // Reverse direction: a newer peer running ahead of the broker connects, reports `behind: null`,
+  // receives `broker:welcome`, and executes end-to-end RPC.
+  const aheadPeer = writeProbeAgent({
+    name: 'rolling-ahead-agent.ts',
+    cliVersion: AHEAD_VERSION,
+    mode: {
+      kind: 'dial',
+      handshakeVersion: AHEAD_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION,
+      answerEcho: true,
+    },
+  });
+  await compatiblePair(
+    { candidate: aheadPeer, rollback: realCli },
+    root,
+    realCli,
+    aheadPeer,
+    'pos-rolling-ahead',
+  );
+});
+
+test('compatiblePair fails when mixed-release peer brings an incompatible protocol version', async () => {
+  const incompatiblePeer = writeProbeAgent({
+    name: 'incompatible-rolling-peer.ts',
+    cliVersion: ODD_VERSION,
+    mode: {
+      kind: 'dial',
+      handshakeVersion: ODD_VERSION,
+      protocolVersion: WIRE_PROTOCOL_VERSION + 1,
+    },
+  });
+
+  const message = await failureMessage(() =>
+    compatiblePair(
+      { candidate: realCli, rollback: incompatiblePeer },
+      root,
+      realCli,
+      incompatiblePeer,
+      'neg-rolling-incompatible',
+      { observationWindowMs: NEGATIVE_OBSERVATION_MS },
+    ),
+  );
+
+  expect(message).toMatch(/did not connect within/i);
 });
