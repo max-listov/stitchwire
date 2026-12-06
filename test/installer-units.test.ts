@@ -16,7 +16,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildJsonSummary,
+  InstallerAbortError,
   parseCliArgs,
+  parseSkipLaunchServices,
   resolveEnvironment,
   validatePinnedVersion,
   validateRepo,
@@ -27,7 +29,13 @@ import {
   type FsOps,
   writeExclusiveCopy,
 } from '../scripts/installer/install.ts';
-import { checkAppSlot, checkMacosAppTools, findAppEntry } from '../scripts/installer/macos-app.ts';
+import {
+  checkAppSlot,
+  checkMacosAppTools,
+  findAppEntry,
+  LSREGISTER_PATH,
+  registerLaunchServices,
+} from '../scripts/installer/macos-app.ts';
 import { EMBEDDED_PUBLIC_KEY_ENV, runInstallerMain } from '../scripts/installer/main.ts';
 import { runProcess } from '../scripts/installer/process.ts';
 import {
@@ -92,6 +100,40 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       'macOS (darwin) only',
     );
     expect(() => resolveEnvironment({}, 'linux', 'x64', false)).toThrow('STITCHWIRE_PREFIX or HOME');
+
+    expect(parseSkipLaunchServices(undefined)).toBe(false);
+    expect(parseSkipLaunchServices('')).toBe(false);
+    expect(parseSkipLaunchServices('0')).toBe(false);
+    expect(parseSkipLaunchServices('1')).toBe(true);
+    for (const badSkip of ['true', 'false', 'yes', '2', ' 1 ']) {
+      expect(() => parseSkipLaunchServices(badSkip)).toThrow(
+        `STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${badSkip}')`,
+      );
+      expect(() =>
+        resolveEnvironment(
+          { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: badSkip },
+          'linux',
+          'x64',
+          false,
+        ),
+      ).toThrow('STITCHWIRE_SKIP_LAUNCHSERVICES');
+      expect(() =>
+        resolveEnvironment(
+          { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: badSkip },
+          'darwin',
+          'arm64',
+          false,
+        ),
+      ).toThrow('STITCHWIRE_SKIP_LAUNCHSERVICES');
+    }
+    expect(
+      resolveEnvironment({ HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '1' }, 'linux', 'x64', false)
+        .skipLaunchServices,
+    ).toBe(true);
+    expect(
+      resolveEnvironment({ HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '0' }, 'darwin', 'arm64', true)
+        .skipLaunchServices,
+    ).toBe(false);
 
     expect(
       buildJsonSummary({
@@ -404,6 +446,78 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       expect(code).toBe(0);
       expect(out).toContain('Usage: install.sh');
       expect(EMBEDDED_PUBLIC_KEY_ENV in env).toBe(false);
+
+      // registerLaunchServices unit controls (mock runner/fsOps, never touches host LaunchServices).
+      const calls: Array<readonly string[]> = [];
+      const okAccess = { accessSync() {} };
+      const spyRunner = async (argv: readonly string[]) => {
+        calls.push([...argv]);
+        return { exitCode: 0, signalCode: null, stdout: '', stderr: '', timedOut: false, aborted: false };
+      };
+      await registerLaunchServices({
+        appDir: '/tmp/Apps',
+        appDest: '/tmp/Apps/StitchWire.app',
+        existingAppName: null,
+        runner: spyRunner,
+        fsOps: okAccess,
+      });
+      await registerLaunchServices({
+        appDir: '/tmp/Apps',
+        appDest: '/tmp/Apps/StitchWire.app',
+        existingAppName: 'stitchwire.app',
+        runner: spyRunner,
+        fsOps: okAccess,
+      });
+      expect(calls).toEqual([
+        [LSREGISTER_PATH, '-f', '/tmp/Apps/StitchWire.app'],
+        [LSREGISTER_PATH, '-u', '/tmp/Apps/stitchwire.app'],
+        [LSREGISTER_PATH, '-f', '/tmp/Apps/StitchWire.app'],
+      ]);
+
+      // Missing lsregister executable is a clean no-op.
+      calls.length = 0;
+      await registerLaunchServices({
+        appDir: '/tmp/Apps',
+        appDest: '/tmp/Apps/StitchWire.app',
+        existingAppName: 'stitchwire.app',
+        runner: spyRunner,
+        fsOps: {
+          accessSync() {
+            throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+          },
+        },
+      });
+      expect(calls).toEqual([]);
+
+      // Non-abort errors are ignored (best-effort), while abort signals propagate InstallerAbortError.
+      await expect(
+        registerLaunchServices({
+          appDir: '/tmp/Apps',
+          appDest: '/tmp/Apps/StitchWire.app',
+          existingAppName: 'stitchwire.app',
+          runner: async () => {
+            throw new Error('transient lsregister failure');
+          },
+          fsOps: okAccess,
+        }),
+      ).resolves.toBeUndefined();
+
+      await expect(
+        registerLaunchServices({
+          appDir: '/tmp/Apps',
+          appDest: '/tmp/Apps/StitchWire.app',
+          existingAppName: null,
+          runner: async () => ({
+            exitCode: null,
+            signalCode: 'SIGTERM',
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            aborted: true,
+          }),
+          fsOps: okAccess,
+        }),
+      ).rejects.toBeInstanceOf(InstallerAbortError);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

@@ -52,6 +52,7 @@ export type ResolvedEnv = {
   appDir: string;
   configDir: string;
   curlCaBundle: string | null;
+  skipLaunchServices: boolean;
   pathEnv: string;
 };
 
@@ -138,6 +139,12 @@ export function validatePinnedVersion(raw: string): string {
   return raw;
 }
 
+export function parseSkipLaunchServices(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '' || raw === '0') return false;
+  if (raw === '1') return true;
+  throw new InstallerError(`STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${raw}')`);
+}
+
 export function resolveEnvironment(
   env: Record<string, string | undefined>,
   platformRaw: string,
@@ -209,6 +216,7 @@ export function resolveEnvironment(
         : '';
 
   const curlCaBundle = env.CURL_CA_BUNDLE && env.CURL_CA_BUNDLE.length > 0 ? env.CURL_CA_BUNDLE : null;
+  const skipLaunchServices = parseSkipLaunchServices(env.STITCHWIRE_SKIP_LAUNCHSERVICES);
 
   return {
     platform,
@@ -222,6 +230,7 @@ export function resolveEnvironment(
     appDir,
     configDir,
     curlCaBundle,
+    skipLaunchServices,
     pathEnv: env.PATH ?? '',
   };
 }

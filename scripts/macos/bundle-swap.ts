@@ -23,6 +23,26 @@ import { errnoOf } from '../../packages/local-client/src/errno.ts';
 /** Left in a staging candidate whose rollback failed: that candidate may hold the only copy of the old bundle. */
 export const RECOVERY_MARKER = 'RECOVERY';
 
+export const LSREGISTER_PATH =
+  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+/** Best-effort ceiling on `lsregister -u` cleanup so a stalled LaunchServices daemon cannot hang bundle installs. */
+const LSREGISTER_UNREGISTER_TIMEOUT_MS = 15_000;
+
+/** Best-effort LaunchServices unregister of a temporary or displaced macOS bundle path before removal. */
+export function unregisterLaunchServicesBundle(appPath: string): void {
+  if (process.platform !== 'darwin') return;
+  try {
+    if (!existsSync(LSREGISTER_PATH)) return;
+    Bun.spawnSync([LSREGISTER_PATH, '-u', appPath], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+      timeout: LSREGISTER_UNREGISTER_TIMEOUT_MS,
+    });
+  } catch {
+    // Best-effort cleanup: never fail an already-committed install or notarization step.
+  }
+}
+
 /**
  * A swap whose verification failed and whose rollback failed too. Only this means a candidate may hold
  * the only copy of the previous bundle; any other error, an `AggregateError` from elsewhere included,
@@ -80,6 +100,7 @@ export function installVerifiedBundle(
   installed: string,
   verify: (path: string) => void,
   exchange = exchangeBundles,
+  onBeforeRemoveReplaced?: (replacedPath: string) => void,
 ): void {
   verify(staged);
   const expectedName = basename(installed);
@@ -126,6 +147,7 @@ export function installVerifiedBundle(
       }
       throw cause;
     }
+    onBeforeRemoveReplaced?.(backup);
     rmSync(backup, { recursive: true, force: true });
     return;
   }
@@ -148,7 +170,10 @@ export function installVerifiedBundle(
     }
     throw cause;
   }
-  if (replacing) rmSync(staged, { recursive: true, force: true });
+  if (replacing) {
+    onBeforeRemoveReplaced?.(staged);
+    rmSync(staged, { recursive: true, force: true });
+  }
 }
 
 /** A candidate left by a failed rollback is never deleted or built over: an operator restores from it first. */
@@ -182,6 +207,7 @@ export function replaceThroughStaging(
   build: (staged: string) => void,
   verify: (path: string) => void,
   exchange = exchangeBundles,
+  onBeforeRemoveReplaced?: (replacedPath: string) => void,
 ): void {
   const stagingRoot = `${installed}.install.noindex`;
   mkdirSync(stagingRoot, { recursive: true });
@@ -191,7 +217,7 @@ export function replaceThroughStaging(
   try {
     const staged = join(work, 'Candidate.app');
     build(staged);
-    installVerifiedBundle(staged, installed, verify, exchange);
+    installVerifiedBundle(staged, installed, verify, exchange, onBeforeRemoveReplaced);
   } catch (error) {
     if (error instanceof BundleRollbackFailed) {
       keepForRecovery = true;

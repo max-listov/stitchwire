@@ -66,14 +66,16 @@ describe('Developer ID discovery, fail-closed signing and verification inputs', 
       expect(() => resolveSigningIdentity(rejected, 'StitchWire', null, () => [A])).toThrow(/fail-closed/);
     }
     expect(() => resolveSigningIdentity(undefined, 'StitchWire', null, () => [])).toThrow(/fail-closed/);
-    const work = mkdtempSync(join(tmpdir(), 'stitchwire-unsigned-'));
+    const root = mkdtempSync(join(tmpdir(), 'stitchwire-unsigned-'));
+    const work = join(root, 'work.noindex');
+    mkdirSync(work);
     try {
       const plan = planBundle({ version: '1.0.0' });
       for (const rejected of [null, '', '   ', '-']) {
         expect(() => buildSignedBundle(join(work, 'StitchWire.app'), plan, rejected)).toThrow(/fail-closed/);
       }
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -132,7 +134,9 @@ function minimalBundle(work: string, name: string): string {
 
 describe.if(isDarwin)('verifySignedBundle checks the Apple chain, not certificate names (macOS)', () => {
   test('a self-signed "Developer ID Application" certificate with a forged team is refused by the chain requirement', () => {
-    const work = mkdtempSync(join(tmpdir(), 'stitchwire-forged-'));
+    const root = mkdtempSync(join(tmpdir(), 'stitchwire-forged-'));
+    const work = join(root, 'work.noindex');
+    mkdirSync(work);
     const keychain = join(work, 'forged.keychain-db');
     const searchList = () =>
       runStrict(['security', 'list-keychains', '-d', 'user'], 'security list-keychains');
@@ -226,13 +230,15 @@ describe.if(isDarwin)('verifySignedBundle checks the Apple chain, not certificat
       );
     } finally {
       Bun.spawnSync(['security', 'delete-keychain', keychain]);
-      rmSync(work, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
     expect(searchList()).toBe(before);
   });
 
   test('an ad-hoc signature that claims a team is refused by the chain requirement', () => {
-    const work = mkdtempSync(join(tmpdir(), 'stitchwire-adhoc-'));
+    const root = mkdtempSync(join(tmpdir(), 'stitchwire-adhoc-'));
+    const work = join(root, 'work.noindex');
+    mkdirSync(work);
     try {
       const app = minimalBundle(work, 'AdHoc');
       runStrict(
@@ -243,7 +249,7 @@ describe.if(isDarwin)('verifySignedBundle checks the Apple chain, not certificat
         /failed to satisfy specified code requirement/,
       );
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

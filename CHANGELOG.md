@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.64.2 — 2026-12-06
+
+Isolates macOS installer tests from LaunchServices, cleans temporary bundle staging, and updates StitchKit and StitchDevKit dependencies.
+
+### Added
+
+- Add `STITCHWIRE_SKIP_LAUNCHSERVICES` (`0` or `1`, default `0`) to the standalone installer (`contrib/install.sh`) and `releaseUnits` metadata in root `package.json` for release-content publication.
+  - Rejects non-`0`/`1` values fail-closed before network requests and preserves default LaunchServices registration for standard macOS installs (see [distribution architecture](docs/architecture/distribution.md)).
+
+### Changed
+
+- Update `stitchkit` to `0.139.0` across workspace packages and `stitchdevkit` to `0.306.3` in root `devDependencies`; `@stitchwire/client` remains at `0.36.0` with unchanged public contracts.
+
+### Fixed
+
+- Stop macOS installer tests and temporary `.app` staging from leaving dead `com.stitchwire.app` entries in LaunchServices.
+  - Isolate `test/install-stand.ts` inside `*.noindex` with `STITCHWIRE_SKIP_LAUNCHSERVICES=1`, rename installer staging/backup directories to `StitchWire.app.{install,prev}.<hex>.noindex`, and add a self-contained `lsregister -dump Bundle` regression test.
+  - Move `scripts/macos/archive.ts` staging into `stage.noindex`/`verify.noindex`/`notarize.noindex` and unregister temporary or displaced bundles via bounded best-effort `lsregister -u` before removal in `scripts/macos/archive.ts` and `scripts/macos/bundle-swap.ts`.
+
 ## 0.64.1 — Library publication primitive, StitchDevKit 0.303.2 and rolling N/N-1 release smoke
 
 - Adopted `stitchdevkit` `0.303.2` (root `devDependencies` only) and retired the repository's legacy GitHub/npm release wrapper scripts (`scripts/publish-release.ts`, `scripts/workflow-publication.ts`, `scripts/publish-upload-check.ts`, `scripts/published-sdk.ts`, `test/published-sdk-env.test.ts`, and the `publish:release` script) in favor of `stitchdevkit/release/library`.

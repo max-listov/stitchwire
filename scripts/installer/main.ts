@@ -144,7 +144,7 @@ async function performPhase2Swap(params: {
       },
     });
     if (stagedAppState.appOrigPath !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
-      tx.appPrev = join(appDir, `${MACOS_APP_NAME}.prev.noindex.${tx.suffix}`);
+      tx.appPrev = join(appDir, `${MACOS_APP_NAME}.prev.${tx.suffix}.noindex`);
     }
   }
 
@@ -351,14 +351,16 @@ export async function runInstall(params: {
   }
 
   if (appPending && stagedAppState !== null) {
-    await registerLaunchServices({
-      appDir: resolved.appDir,
-      appDest: stagedAppState.appDest,
-      existingAppName: stagedAppState.existingAppName,
-      runner,
-      fsOps,
-      signal,
-    });
+    if (!resolved.skipLaunchServices) {
+      await registerLaunchServices({
+        appDir: resolved.appDir,
+        appDest: stagedAppState.appDest,
+        existingAppName: stagedAppState.existingAppName,
+        runner,
+        fsOps,
+        signal,
+      });
+    }
     logger.say(`${stagedAppState.appDest}: installed ${version} (checksum and codesign verified)`);
   }
   for (const index of pendingIndices) {

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { LSREGISTER_PATH } from '../scripts/installer/macos-app.ts';
 import { macosAppArchive } from '../scripts/runtime-assets.ts';
 import {
   appLeftovers,
@@ -13,6 +14,20 @@ import {
   resealed,
   signerPublicKeyPem,
 } from './install-stand.ts';
+
+/** Extracts `path:` lines from `lsregister -dump Bundle` matching any of `needles`. */
+function findLaunchServicesBundleMatches(dumpText: string, needles: readonly string[]): string[] {
+  const matches: string[] = [];
+  for (const line of dumpText.split('\n')) {
+    const trimmed = line.trimStart();
+    if (!trimmed.startsWith('path:')) continue;
+    const value = trimmed.slice('path:'.length).trim();
+    if (needles.some((needle) => needle.length > 0 && value.includes(needle))) {
+      matches.push(value);
+    }
+  }
+  return matches;
+}
 
 describe('contrib/install.sh --with-macos-app E2E', () => {
   const s: InstallStand = installStand();
@@ -227,5 +242,72 @@ exec "${realCodesign}" "$@"
       expect(appLeftovers(appDir)).toEqual([]);
       expect(readdirSync(scratch)).toEqual([]);
     },
+  );
+
+  test('LaunchServices dump matcher catches synthetic stitchwire-install-sh entries and E2E rejects invalid STITCHWIRE_SKIP_LAUNCHSERVICES fail-closed', async () => {
+    const syntheticDump = [
+      '--------------------------------------------------------------------------------',
+      'bundle id:                  StitchWire (0x1234)',
+      'path:                       /private/var/folders/xx/T/stitchwire-install-sh-abc123/work.noindex/Applications/StitchWire.app (0x5678)',
+      'identifier:                 com.stitchwire.app',
+      '--------------------------------------------------------------------------------',
+      'bundle id:                  Finder (0x0001)',
+      'path:                       /System/Library/CoreServices/Finder.app (0x0002)',
+      'identifier:                 com.apple.finder',
+    ].join('\n');
+    expect(findLaunchServicesBundleMatches(syntheticDump, ['stitchwire-install-sh-abc123'])).toEqual([
+      '/private/var/folders/xx/T/stitchwire-install-sh-abc123/work.noindex/Applications/StitchWire.app (0x5678)',
+    ]);
+    expect(findLaunchServicesBundleMatches(syntheticDump, ['stitchwire-install-sh-other'])).toEqual([]);
+    expect(
+      findLaunchServicesBundleMatches(syntheticDump, ['/System/Library/CoreServices/Finder.app']),
+    ).toHaveLength(1);
+
+    const badSkip = await s.run(join(s.work, 'bad-skip-prefix'), {
+      STITCHWIRE_SKIP_LAUNCHSERVICES: 'yes',
+    });
+    expect(badSkip.exitCode).toBe(1);
+    expect(badSkip.stderr).toContain("STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got 'yes')");
+    expect(s.requests).toEqual([]);
+  });
+
+  test.if(isDarwin)(
+    'macOS E2E --with-macos-app runs keep temporary bundles inside *.noindex and register zero entries in system LaunchServices',
+    async () => {
+      const standTag = basename(s.root);
+      expect(standTag.startsWith('stitchwire-install-sh-')).toBe(true);
+      expect(s.work.endsWith('.noindex')).toBe(true);
+
+      // Run a self-contained `--with-macos-app` install inside this test so filtering (`-t`) or
+      // randomized test ordering still exercises the real installer path before inspecting LaunchServices.
+      const prefix = join(s.work, 'ls-clean-prefix');
+      const appDir = join(s.work, 'ls-clean-apps');
+      const bundle = buildSignedAppArchive(s.work, 'ls-clean-v1', '0.99.8', 'test-fp-ls-clean');
+      s.published = resealed(release('0.99.8'), (text) => text, {
+        [bundle.archiveName]: bundle.archiveBytes,
+      });
+      const installed = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
+      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({ exitCode: 0 });
+      expect(existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
+
+      const child = Bun.spawn([LSREGISTER_PATH, '-dump', 'Bundle'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [exitCode, dumpText, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
+      // Positive control: prove the full Bundle table was read and contains a real macOS system bundle.
+      expect(
+        findLaunchServicesBundleMatches(dumpText, ['/System/Library/CoreServices/Finder.app']).length,
+      ).toBeGreaterThan(0);
+      // Cleanliness assertion: zero LaunchServices records registered for this stand's stitchwire-install-sh-* tree.
+      expect(findLaunchServicesBundleMatches(dumpText, [standTag, s.work])).toEqual([]);
+    },
+    // `lsregister -dump Bundle` serializes the full host LaunchServices table (~15–35 MB) and can exceed Bun's 5 s default under load.
+    20_000,
   );
 });

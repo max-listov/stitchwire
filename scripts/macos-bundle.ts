@@ -30,12 +30,15 @@ import {
   verifySignedBundle,
 } from './macos/codesign.ts';
 import { buildIcns } from './macos/icon.ts';
-import { errorText, findInstalledEntryName, replaceThroughStaging } from './macos/bundle-swap.ts';
+import {
+  errorText,
+  findInstalledEntryName,
+  LSREGISTER_PATH,
+  replaceThroughStaging,
+  unregisterLaunchServicesBundle,
+} from './macos/bundle-swap.ts';
 import { notarizeAndStapleBundle, packageSignedBundleArchive } from './macos/archive.ts';
 import { DARWIN_ARCHITECTURES, type DarwinArchitecture } from './runtime-assets.ts';
-
-const LSREGISTER =
-  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 
 export type InstallOptions = BundleOptions & {
   installDir?: string;
@@ -162,12 +165,14 @@ export function installSignedBundle(
       }
     },
     (path) => checkBuiltBundle(path, plan, installedTeam),
+    undefined,
+    unregisterLaunchServicesBundle,
   );
 
   if (priorDifferentCase !== null) {
-    Bun.spawnSync([LSREGISTER, '-u', priorDifferentCase], { stdout: 'ignore', stderr: 'ignore' });
+    unregisterLaunchServicesBundle(priorDifferentCase);
   }
-  runStrict([LSREGISTER, '-f', installed], 'lsregister -f');
+  runStrict([LSREGISTER_PATH, '-f', installed], 'lsregister -f');
   const details = verifySignedBundle(installed, plan.bundleId);
   return {
     installed,

@@ -104,6 +104,7 @@ function renderShim(bundleJs: string): string {
 #   STITCHWIRE_RELEASE_BASE  Override release asset base URL (for mirrors or isolated tests)
 #   STITCHWIRE_PREFIX        Installation prefix (default: $HOME/.local)
 #   STITCHWIRE_APP_DIR       macOS .app install directory for --with-macos-app (default: $HOME/Applications)
+#   STITCHWIRE_SKIP_LAUNCHSERVICES  Set to 1 to skip macOS LaunchServices registration after --with-macos-app (0|1, default: 0)
 #   STITCHWIRE_CONFIG_DIR    Config directory checked for \`configured\` in --json (default: $HOME/.config/stitchwire)
 #   STITCHWIRE_BUN           Explicit path to bun executable (default: \`bun\` on PATH, then ~/.bun/bin/bun)
 set -euo pipefail

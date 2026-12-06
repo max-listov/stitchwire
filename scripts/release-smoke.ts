@@ -310,7 +310,7 @@ try {
   // Pinned on purpose so every release explicitly states which predecessor it smokes against and
   // whether the pair shares a wire protocol (`MIXED_PROTOCOL_MODE`). Bump pins at release time;
   // never loosen the guard.
-  if (candidateVersion !== '0.64.1' || rollbackVersion !== '0.64.0') {
+  if (candidateVersion !== '0.64.2' || rollbackVersion !== '0.64.1') {
     throw new Error('conformance harness received unexpected artifact versions');
   }
   if (MIXED_PROTOCOL_MODE === 'compatible') {

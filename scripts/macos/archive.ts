@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { sha256 } from '../../packages/runtime/src/config/io.ts';
 import type { DarwinArchitecture } from '../runtime-assets.ts';
 import { type BundleOptions, type BundlePlan, planBundle } from './bundle-plan.ts';
+import { unregisterLaunchServicesBundle } from './bundle-swap.ts';
 import { type CodesignDetails, formatCodesignSummary, runStrict, verifySignedBundle } from './codesign.ts';
 
 export function archCFlags(arch: DarwinArchitecture): string[] {
@@ -42,6 +43,7 @@ export type ArchiveDeps = {
   ) => CodesignDetails;
   verify?: (appPath: string, expectedBundleId: string) => CodesignDetails;
   run?: (argv: string[], label: string, env?: Record<string, string | undefined>) => string;
+  unregister?: (appPath: string) => void;
 };
 
 function runWithEnv(argv: string[], label: string, env?: Record<string, string | undefined>): string {
@@ -63,20 +65,35 @@ export function notarizeAndStapleBundle(
   appPath: string,
   profile: string,
   run: (argv: string[], label: string, env?: Record<string, string | undefined>) => string = runWithEnv,
+  unregister?: (appPath: string) => void,
 ): void {
   const trimmed = profile.trim();
   if (trimmed.length === 0) throw new Error('notarize profile must be a non-empty keychain profile name');
-  const work = mkdtempSync(join(tmpdir(), 'stitchwire-notarize.noindex-'));
+  const unregisterFn = unregister ?? (run === runWithEnv ? unregisterLaunchServicesBundle : () => {});
+  const work = mkdtempSync(join(tmpdir(), 'stitchwire-notarize-'));
+  let stapled = false;
   try {
-    const zipPath = join(work, 'bundle.zip');
+    const stageDir = join(work, 'notarize.noindex');
+    mkdirSync(stageDir, { recursive: true });
+    const zipPath = join(stageDir, 'bundle.zip');
     run(['ditto', '-c', '-k', '--keepParent', appPath, zipPath], 'ditto');
     run(
       ['xcrun', 'notarytool', 'submit', zipPath, '--keychain-profile', trimmed, '--wait'],
       'xcrun notarytool submit',
     );
+    // `xcrun stapler` can register `appPath` in LaunchServices even under *.noindex; unregister best-effort
+    // in `finally` while the bundle still exists on disk so temporary staging bundles leave no dead entries.
+    stapled = true;
     run(['xcrun', 'stapler', 'staple', appPath], 'xcrun stapler staple');
     run(['xcrun', 'stapler', 'validate', appPath], 'xcrun stapler validate');
   } finally {
+    if (stapled) {
+      try {
+        unregisterFn(appPath);
+      } catch {
+        // Best-effort LaunchServices cleanup: never mask notarization results or errors.
+      }
+    }
     rmSync(work, { recursive: true, force: true });
   }
 }
@@ -91,16 +108,17 @@ export async function packageSignedBundleArchive(
 ): Promise<PackagedBundleArchive> {
   const run = deps.run ?? runWithEnv;
   const verify = deps.verify ?? verifySignedBundle;
+  const unregister = deps.unregister ?? (deps.run === undefined ? unregisterLaunchServicesBundle : () => {});
   const outArchive = resolve(options.outArchive);
   const plan = planBundle({
     ...options,
     extraCFlags: [...archCFlags(options.arch), ...(options.extraCFlags ?? [])],
   });
-  // Keep staging inside *.noindex so Spotlight and LaunchServices never register intermediate bundles.
-  const work = mkdtempSync(join(tmpdir(), 'stitchwire-archive.noindex-'));
+  // Keep staging subdirectories ending in `.noindex` so Spotlight never indexes intermediate bundles.
+  const work = mkdtempSync(join(tmpdir(), 'stitchwire-archive-'));
   try {
-    const stageDir = join(work, 'stage');
-    const verifyDir = join(work, 'verify');
+    const stageDir = join(work, 'stage.noindex');
+    const verifyDir = join(work, 'verify.noindex');
     mkdirSync(stageDir, { recursive: true });
     mkdirSync(verifyDir, { recursive: true });
     const appDirName = `${plan.bundleName}.app`;
@@ -111,7 +129,7 @@ export async function packageSignedBundleArchive(
       timestamp: notarized,
     });
     if (options.notarizeProfile !== undefined) {
-      notarizeAndStapleBundle(stagedApp, options.notarizeProfile, run);
+      notarizeAndStapleBundle(stagedApp, options.notarizeProfile, run, unregister);
     }
     const tmpArchive = join(work, 'bundle.tar.gz');
     // COPYFILE_DISABLE prevents macOS tar from emitting AppleDouble `._*` entries that break codesign verification.

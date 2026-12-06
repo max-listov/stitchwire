@@ -40,7 +40,7 @@ export async function invokeInstallerDirect(
   params: {
     prefix: string;
     args?: string[];
-    env?: Record<string, string>;
+    env?: Record<string, string | undefined>;
     deps?: InstallDeps;
     signal?: AbortSignal;
     platform?: string;
@@ -55,6 +55,7 @@ export async function invokeInstallerDirect(
     HOME: stand.work,
     STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
     STITCHWIRE_PREFIX: params.prefix,
+    STITCHWIRE_SKIP_LAUNCHSERVICES: '1',
     [EMBEDDED_PUBLIC_KEY_ENV]: signerPublicKey,
     ...params.env,
   };
@@ -87,7 +88,7 @@ export function leftovers(prefix: string): string[] {
 /** Staging or backup bundle directories the installer leaves inside STITCHWIRE_APP_DIR. */
 export function appLeftovers(appDir: string): string[] {
   if (!existsSync(appDir)) return [];
-  return readdirSync(appDir).filter((name) => /\.(install|prev)\.noindex\./.test(name));
+  return readdirSync(appDir).filter((name) => /\.(install|prev)\.[^.]+\.noindex$/.test(name));
 }
 
 export function soleEntry(entries: string[], label: string): string {
@@ -200,9 +201,11 @@ export function resealed(
   return { ...base, files };
 }
 
-/** A scratch home and a loopback http server that publishes `published`, recording each request path. */
+/** A scratch home inside `*.noindex` and a loopback http server that publishes `published`, recording each request path. */
 export function installStand() {
-  const work = mkdtempSync(join(tmpdir(), 'stitchwire-install-sh-'));
+  const root = mkdtempSync(join(tmpdir(), 'stitchwire-install-sh-'));
+  const work = join(root, 'work.noindex');
+  mkdirSync(work);
   const installer = join(work, 'install.sh');
   const installerScript = readFileSync(INSTALL_SCRIPT, 'utf8').replace(releasePublicKey(), signer.publicKey);
   writeFileSync(installer, installerScript, { mode: 0o755 });
@@ -224,9 +227,11 @@ export function installStand() {
     STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
     STITCHWIRE_PREFIX: prefix,
     STITCHWIRE_BUN: process.execPath,
+    STITCHWIRE_SKIP_LAUNCHSERVICES: '1',
     ...env,
   });
   const stand = {
+    root,
     work,
     installerPath: installer,
     installerScript,
@@ -303,7 +308,7 @@ export function installStand() {
     },
     close() {
       stand.server.stop(true);
-      rmSync(work, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     },
   };
   return stand;

@@ -60,7 +60,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "stitchkit": "0.138.0",
+    "stitchkit": "0.139.0",
     "zod": "^4.6.7"
   },
   "scripts": {

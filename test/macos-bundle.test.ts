@@ -54,9 +54,11 @@ const validDetails = {
   cdHash: '1111222233334444',
 };
 
-/** A launcher source and an installed bundle stub in a fresh directory; the bundle's signature is whatever `verify` says. */
+/** A launcher source and an installed bundle stub in a fresh `.noindex` directory; the bundle's signature is whatever `verify` says. */
 function bundleStand() {
-  const work = mkdtempSync(join(tmpdir(), 'stitchwire-ensure-'));
+  const root = mkdtempSync(join(tmpdir(), 'stitchwire-ensure-'));
+  const work = join(root, 'work.noindex');
+  mkdirSync(work);
   const sourceFile = join(work, 'launcher.c');
   writeFileSync(sourceFile, 'int main(void) { return 0; }\n');
   const app = join(work, 'StitchWire.app');
@@ -86,7 +88,7 @@ function bundleStand() {
     installs,
     teams,
     install,
-    cleanup: () => rmSync(work, { recursive: true, force: true }),
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 }
 
@@ -411,6 +413,43 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
       rmSync(work, { recursive: true, force: true });
     }
   });
+
+  test('replaceThroughStaging forwards onBeforeRemoveReplaced with the displaced Candidate.app while still on disk', () => {
+    const root = mkdtempSync(join(tmpdir(), 'stitchwire-stage-hook-'));
+    const work = join(root, 'work.noindex');
+    mkdirSync(work);
+    try {
+      const installed = join(work, 'Installed.app');
+      mkdirSync(installed);
+      writeFileSync(join(installed, 'version.txt'), 'old');
+      const displaced: Array<{ path: string; existedOnDisk: boolean }> = [];
+      const exchange = (staged: string, target: string) => {
+        const hold = `${target}.hold`;
+        mkdirSync(hold);
+        writeFileSync(join(hold, 'version.txt'), readFileSync(join(target, 'version.txt')));
+        writeFileSync(join(target, 'version.txt'), readFileSync(join(staged, 'version.txt')));
+        writeFileSync(join(staged, 'version.txt'), readFileSync(join(hold, 'version.txt')));
+        rmSync(hold, { recursive: true });
+      };
+      replaceThroughStaging(
+        installed,
+        (staged) => {
+          mkdirSync(staged);
+          writeFileSync(join(staged, 'version.txt'), 'new');
+        },
+        () => {},
+        exchange,
+        (replacedPath) => displaced.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
+      );
+      expect(displaced).toHaveLength(1);
+      expect(displaced[0]?.path.endsWith('/Candidate.app')).toBe(true);
+      expect(displaced[0]?.existedOnDisk).toBe(true);
+      expect(existsSync(displaced[0]?.path ?? '')).toBe(false);
+      expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('new');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () => {
@@ -425,15 +464,36 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       writeFileSync(join(staged, 'version.txt'), 'new');
 
       let calls = 0;
+      const unregistered: Array<{ path: string; existedOnDisk: boolean }> = [];
       expect(() =>
-        installVerifiedBundle(staged, installed, () => {
-          calls += 1;
-          if (calls === 2) throw new Error('corrupted post-swap signature');
-        }),
+        installVerifiedBundle(
+          staged,
+          installed,
+          () => {
+            calls += 1;
+            if (calls === 2) throw new Error('corrupted post-swap signature');
+          },
+          undefined,
+          (replacedPath) =>
+            unregistered.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
+        ),
       ).toThrow(/corrupted post-swap signature/);
 
+      expect(unregistered).toEqual([]);
       expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('old');
       expect(readFileSync(join(staged, 'version.txt'), 'utf8')).toBe('new');
+
+      // Successful atomic replacement invokes onBeforeRemoveReplaced with the displaced bundle while still on disk.
+      installVerifiedBundle(
+        staged,
+        installed,
+        () => {},
+        undefined,
+        (replacedPath) => unregistered.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
+      );
+      expect(unregistered).toEqual([{ path: staged, existedOnDisk: true }]);
+      expect(existsSync(staged)).toBe(false);
+      expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('new');
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -486,7 +546,9 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       const calls: Array<{ argv: string[]; env?: Record<string, string | undefined> }> = [];
       let seenHardened: { hardenedRuntime?: boolean; timestamp?: boolean } | undefined;
       let seenCFlags: string[] = [];
+      let builtPath = '';
       let verifiedPath = '';
+      const unregistered: Array<{ path: string; existedOnDisk: boolean }> = [];
       const result = await packageSignedBundleArchive(
         {
           arch: 'x64',
@@ -497,6 +559,7 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
         },
         {
           build: (dest, plan, _id, _team, opts) => {
+            builtPath = dest;
             seenHardened = opts;
             seenCFlags = plan.cflags;
             mkdirSync(join(dest, 'Contents/MacOS'), { recursive: true });
@@ -521,6 +584,9 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
             }
             return '';
           },
+          unregister: (appPath) => {
+            unregistered.push({ path: appPath, existedOnDisk: existsSync(appPath) });
+          },
         },
       );
       expect(seenHardened).toEqual({ hardenedRuntime: true, timestamp: true });
@@ -529,7 +595,9 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       expect(result.notarized).toBe(true);
       expect(result.arch).toBe('x64');
       expect(existsSync(outArchive)).toBe(true);
-      expect(verifiedPath.endsWith('/StitchWire.app')).toBe(true);
+      expect(builtPath.endsWith('/stage.noindex/StitchWire.app')).toBe(true);
+      expect(verifiedPath.endsWith('/verify.noindex/StitchWire.app')).toBe(true);
+      expect(unregistered).toEqual([{ path: builtPath, existedOnDisk: true }]);
       expect(calls.map((c) => c.argv.slice(0, 3))).toEqual([
         ['ditto', '-c', '-k'],
         ['xcrun', 'notarytool', 'submit'],
@@ -538,9 +606,30 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
         ['tar', '-czf', expect.any(String)],
         ['tar', '-xzf', expect.any(String)],
       ]);
+      expect(calls[0]?.argv[5]?.endsWith('/notarize.noindex/bundle.zip')).toBe(true);
       expect(calls[1]?.argv).toContain('--keychain-profile');
       expect(calls[1]?.argv).toContain('test-notary-profile');
       expect(calls[4]?.env).toEqual({ COPYFILE_DISABLE: '1' });
+
+      // If stapler validate fails after staple ran, unregister still runs in finally while the bundle exists.
+      const failedUnregistered: string[] = [];
+      const fakeApp = join(work, 'fail.noindex', 'StitchWire.app');
+      mkdirSync(fakeApp, { recursive: true });
+      expect(() =>
+        notarizeAndStapleBundle(
+          fakeApp,
+          'test-notary-profile',
+          (argv) => {
+            if (argv[0] === 'xcrun' && argv[2] === 'validate') throw new Error('stapler validate failed');
+            return '';
+          },
+          (appPath) => {
+            expect(existsSync(appPath)).toBe(true);
+            failedUnregistered.push(appPath);
+          },
+        ),
+      ).toThrow('stapler validate failed');
+      expect(failedUnregistered).toEqual([fakeApp]);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -596,11 +685,21 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       expect(findInstalledEntryName(expectedTarget)).toBe('stitchwire.app');
       expect(readFileSync(join(wrongCase, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'utf8')).toBe('old-stub');
 
-      // Successful case-normalizing install produces exact on-disk casing StitchWire.app.
+      // Successful case-normalizing install produces exact on-disk casing StitchWire.app and unregisters backup before removal.
       const goodStaged = join(stageWork, 'CandidateGood.app');
       mkdirSync(join(goodStaged, 'Contents/MacOS'), { recursive: true });
       writeFileSync(join(goodStaged, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'new-stub');
-      installVerifiedBundle(goodStaged, expectedTarget, () => {});
+      const caseUnregistered: Array<{ path: string; existedOnDisk: boolean }> = [];
+      installVerifiedBundle(
+        goodStaged,
+        expectedTarget,
+        () => {},
+        undefined,
+        (replacedPath) =>
+          caseUnregistered.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
+      );
+      expect(caseUnregistered).toEqual([{ path: `${goodStaged}.prev`, existedOnDisk: true }]);
+      expect(existsSync(`${goodStaged}.prev`)).toBe(false);
       expect(findInstalledEntryName(expectedTarget)).toBe('StitchWire.app');
       expect(readdirSync(work)).toContain('StitchWire.app');
       expect(readdirSync(work)).not.toContain('stitchwire.app');

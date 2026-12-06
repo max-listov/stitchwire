@@ -35,6 +35,7 @@
 #   STITCHWIRE_RELEASE_BASE  Override release asset base URL (for mirrors or isolated tests)
 #   STITCHWIRE_PREFIX        Installation prefix (default: $HOME/.local)
 #   STITCHWIRE_APP_DIR       macOS .app install directory for --with-macos-app (default: $HOME/Applications)
+#   STITCHWIRE_SKIP_LAUNCHSERVICES  Set to 1 to skip macOS LaunchServices registration after --with-macos-app (0|1, default: 0)
 #   STITCHWIRE_CONFIG_DIR    Config directory checked for `configured` in --json (default: $HOME/.config/stitchwire)
 #   STITCHWIRE_BUN           Explicit path to bun executable (default: `bun` on PATH, then ~/.bun/bin/bun)
 set -euo pipefail
@@ -157,6 +158,13 @@ function validatePinnedVersion(raw) {
   }
   return raw;
 }
+function parseSkipLaunchServices(raw) {
+  if (raw === undefined || raw === "" || raw === "0")
+    return false;
+  if (raw === "1")
+    return true;
+  throw new InstallerError(`STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${raw}')`);
+}
 function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
   let platform;
   if (platformRaw === "darwin") {
@@ -193,6 +201,7 @@ function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
   }
   const configDir = env.STITCHWIRE_CONFIG_DIR && env.STITCHWIRE_CONFIG_DIR.length > 0 ? env.STITCHWIRE_CONFIG_DIR : home ? join(home, ".config", "stitchwire") : "";
   const curlCaBundle = env.CURL_CA_BUNDLE && env.CURL_CA_BUNDLE.length > 0 ? env.CURL_CA_BUNDLE : null;
+  const skipLaunchServices = parseSkipLaunchServices(env.STITCHWIRE_SKIP_LAUNCHSERVICES);
   return {
     platform,
     arch,
@@ -205,6 +214,7 @@ function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
     appDir,
     configDir,
     curlCaBundle,
+    skipLaunchServices,
     pathEnv: env.PATH ?? ""
   };
 }
@@ -917,7 +927,7 @@ async function stageMacosApp(params) {
 async function copyAppBesideDestination(params) {
   const { stagedApp, appDir, suffix, runner, fsOps, signal, onStageDirCreated } = params;
   fsOps.mkdirSync(appDir, { recursive: true });
-  const appStageDir = join2(appDir, `${MACOS_APP_NAME}.install.noindex.${suffix}`);
+  const appStageDir = join2(appDir, `${MACOS_APP_NAME}.install.${suffix}.noindex`);
   fsOps.mkdirSync(appStageDir, { mode: 448 });
   onStageDirCreated?.(appStageDir);
   try {
@@ -1587,7 +1597,7 @@ async function performPhase2Swap(params) {
       }
     });
     if (stagedAppState.appOrigPath !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
-      tx.appPrev = join3(appDir, `${MACOS_APP_NAME}.prev.noindex.${tx.suffix}`);
+      tx.appPrev = join3(appDir, `${MACOS_APP_NAME}.prev.${tx.suffix}.noindex`);
     }
   }
   checkDestSlots(destPaths, fsOps);
@@ -1760,14 +1770,16 @@ async function runInstall(params) {
     tx.commit();
   }
   if (appPending && stagedAppState !== null) {
-    await registerLaunchServices({
-      appDir: resolved.appDir,
-      appDest: stagedAppState.appDest,
-      existingAppName: stagedAppState.existingAppName,
-      runner,
-      fsOps,
-      signal
-    });
+    if (!resolved.skipLaunchServices) {
+      await registerLaunchServices({
+        appDir: resolved.appDir,
+        appDest: stagedAppState.appDest,
+        existingAppName: stagedAppState.existingAppName,
+        runner,
+        fsOps,
+        signal
+      });
+    }
     logger.say(`${stagedAppState.appDest}: installed ${version} (checksum and codesign verified)`);
   }
   for (const index of pendingIndices) {

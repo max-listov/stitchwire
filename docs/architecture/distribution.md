@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-05 17:13 +04:00
+updated: 2026-12-06 21:44 +04:00
 ---
 
 ## Artifacts
@@ -102,7 +102,8 @@ against an independently pinned Ed25519 SPKI PEM public key),
 installedVersion, changed, path, configured, warnings }` on stdout), and `--with-macos-app` on macOS
 (requiring `tar`, `codesign`, `plutil`, and `ditto`, and downloading, checksum-verifying,
 `codesign`-verifying, and atomically installing `StitchWire.app` into `$STITCHWIRE_APP_DIR`,
-default `~/Applications`).
+default `~/Applications`; set `STITCHWIRE_SKIP_LAUNCHSERVICES=1` to skip post-install
+LaunchServices registration when staging into temporary directories).
 
 Release checksum trust root for consumer pinning:
 

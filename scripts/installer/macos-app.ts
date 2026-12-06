@@ -22,7 +22,7 @@ import {
 import { fetchToFile, type TransportOptions } from './transport.ts';
 
 export const MACOS_APP_NAME = 'StitchWire.app';
-const LSREGISTER_PATH =
+export const LSREGISTER_PATH =
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const REQUIRED_MACOS_TOOLS = ['tar', 'codesign', 'plutil', 'ditto'] as const;
 
@@ -279,7 +279,7 @@ export async function copyAppBesideDestination(params: {
 }): Promise<string> {
   const { stagedApp, appDir, suffix, runner, fsOps, signal, onStageDirCreated } = params;
   fsOps.mkdirSync(appDir, { recursive: true });
-  const appStageDir = join(appDir, `${MACOS_APP_NAME}.install.noindex.${suffix}`);
+  const appStageDir = join(appDir, `${MACOS_APP_NAME}.install.${suffix}.noindex`);
   // Exclusive creation: if `EEXIST` throws here, no cleanup runs so an existing directory is never touched.
   fsOps.mkdirSync(appStageDir, { mode: 0o700 });
   onStageDirCreated?.(appStageDir);
