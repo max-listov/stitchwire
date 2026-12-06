@@ -19,12 +19,16 @@ Isolates macOS installer tests from LaunchServices, cleans temporary bundle stag
   - Isolate `test/install-stand.ts` inside `*.noindex` with `STITCHWIRE_SKIP_LAUNCHSERVICES=1`, rename installer staging/backup directories to `StitchWire.app.{install,prev}.<hex>.noindex`, and add a self-contained `lsregister -dump Bundle` regression test.
   - Move `scripts/macos/archive.ts` staging into `stage.noindex`/`verify.noindex`/`notarize.noindex` and unregister temporary or displaced bundles via bounded best-effort `lsregister -u` before removal in `scripts/macos/archive.ts` and `scripts/macos/bundle-swap.ts`.
 
-## 0.64.1 — Library publication primitive, StitchDevKit 0.303.2 and rolling N/N-1 release smoke
+## 0.64.1 — 2026-12-05
+
+Library publication primitive, StitchDevKit 0.303.2 and rolling N/N-1 release smoke.
 
 - Adopted `stitchdevkit` `0.303.2` (root `devDependencies` only) and retired the repository's legacy GitHub/npm release wrapper scripts (`scripts/publish-release.ts`, `scripts/workflow-publication.ts`, `scripts/publish-upload-check.ts`, `scripts/published-sdk.ts`, `test/published-sdk-env.test.ts`, and the `publish:release` script) in favor of `stitchdevkit/release/library`.
 - Switched `scripts/release-smoke.ts` to `MIXED_PROTOCOL_MODE = 'compatible'` against `0.64.0`, verifying bidirectional `N` / `N-1` wire protocol `v1` rolling-upgrade interoperability in release smoke. `@stitchwire/client` stays at `0.36.0` with unchanged public contracts.
 
-## 0.64.0 — Protocol-version rolling upgrades, service-stream self-loopback and StitchDevKit 0.303.0
+## 0.64.0 — 2026-12-05
+
+Protocol-version rolling upgrades, service-stream self-loopback and StitchDevKit 0.303.0.
 
 - Decoupled wire handshake admission from release convergence to enable zero-downtime `N` / `N-1` rolling upgrades (ADR 0014, superseding ADR 0007):
   - Added browser-safe wire protocol contracts (`WIRE_PROTOCOL_VERSION = 1`, `MIN_SUPPORTED_WIRE_PROTOCOL_VERSION = 1`, `ProtocolWindowSchema`, `ProtocolWindowReaderSchema`, `BrokerWelcomeSchema`, `isProtocolVersionSupported`, `formatProtocolMismatchDetail`, `isProtocolMismatchDetail`) and optional `protocolVersion` on `HandshakeSchema`.
@@ -36,7 +40,9 @@ Isolates macOS installer tests from LaunchServices, cleans temporary bundle stag
   - Shared `maxStreamConsumers` admission slots across local and broker lanes, unified `DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS`, added post-`open()` cancellation guarding in `ProducerSession.runService()`, and ensured synchronous `drainLocal()` cancellation with `no-connected-lane` (`delivery: 'not-dispatched'`) for post-drain opens.
 - Updated `stitchdevkit` (root `devDependencies` only) to `0.303.0` and migrated `scripts/workflow-publication.ts` from `gh run watch` to bounded REST polling via `watchWorkflowRun` and `parseWorkflowRunId` from `stitchdevkit/release/library`.
 
-## 0.63.0 — Transport acceleration, StitchKit 0.138.0 keep-alive and parallel verification
+## 0.63.0 — 2026-12-05
+
+Transport acceleration, StitchKit 0.138.0 keep-alive and parallel verification.
 
 - Accelerated WAN and local transport throughput across streams, ordered events and multi-broker lanes:
   - Added stream pipelining with configurable `chunkSize` and `maxInflightChunks`, write coalescing and batched `stream:window` credit acknowledgements across producers, brokers and consumers.
@@ -50,23 +56,31 @@ Isolates macOS installer tests from LaunchServices, cleans temporary bundle stag
 - Added reproducible transport throughput benchmarks (`benchmark:throughput`, `scripts/bench-delay-relay.ts`) and fixed `benchmark:background` for async `FleetConfigReconciler`.
 - Accelerated repository verification and release publication with adaptive sharded testing (`scripts/test-shards.ts`), parallel `typecheck`/`verify` waves (`scripts/run-typecheck.ts`, `scripts/verify.ts`), concurrent clean-build staging (`scripts/check-clean-build.ts`) and bounded parallel release-asset verification (`scripts/publish-upload-check.ts`).
 
-## 0.62.0 — Fleet store contracts, outer admission addresses and private 0700 directories
+## 0.62.0 — 2026-12-05
+
+Fleet store contracts, outer admission addresses and private 0700 directories.
 
 - Added the contract-only `@stitchwire/client/fleet` entry point in `@stitchwire/client` `0.34.0` (zero Node/Bun I/O, `zod` only), exporting canonical operator store schemas (`FLEET_STORE_FILES`, `FleetManifestSchema`, `FleetInventorySchema`, `FleetReplicaSchema`, `FleetTrustFileSchema`, `AdmissionMarkerSchema`, `FleetBundleSchema`) and consistency helpers (`hasEnrollingReplicas`, `fleetManifestMatchesBundle`, `sameAddresses`).
 - Extended `FleetAdmissionRequestSchema` (`zone: 'outer'` only), `EnrollmentAdmissionRequestSchema` and broker `enroll apply`/`status` with optional literal IP `addresses`, so outer nodes receive credential IP bindings on initial broker admission and drift is detected on `status`.
 - Hardened private directory creation (`0700` at birth) in `stitchwire fleet keygen`, atomic fleet config writes and state directory initialization.
 
-## 0.61.2 — StitchKit 0.136.8
+## 0.61.2 — 2026-12-04
+
+StitchKit 0.136.8.
 
 - Updated `stitchkit` to `0.136.8` across the runtime and workspace packages. `@stitchwire/client` stays at `0.33.0` with unchanged public contracts.
 
-## 0.61.1 — Kept full-bundle node enrollment and StitchKit 0.136.5
+## 0.61.1 — 2026-12-03
+
+Kept full-bundle node enrollment and StitchKit 0.136.5.
 
 - Node enrollment (`plan`, `apply`, `status`, `detach`) without external `material` now accepts a member's kept `copy: full` fleet bundle at `fleet.copy` when `manifest.members[nodeId].copy === 'full'`, without modifying `fleet.copy` and while preserving `own`-only enforcement for external `material`, broker admission, `copy: own` / `outer` nodes, and fresh node config creation (`material-required`).
 - Replaced the local atomic owner-preserving file writer in `packages/runtime/src/config/private-file.ts` with `writeFileAtomicSync({ mode: 0o600, owner })` from `stitchkit/files` (`stitchkit` 0.136.5).
 - Updated dependencies to latest across workspaces: `stitchkit` 0.136.5, `stitchdevkit` 0.298.1 (root `devDependencies` only) and `@biomejs/biome` 2.6.10. `@stitchwire/client` stays at 0.33.0 with unchanged public contracts.
 
-## 0.61.0 — Inner and outer node zones, TypeScript standalone installer and reliability fixes
+## 0.61.0 — 2026-12-03
+
+Inner and outer node zones, TypeScript standalone installer and reliability fixes.
 
 - Every manifest member states its zone, `inner` or `outer`. An outer member keeps only its own slice, is never the source of an access line and subscribes only to topics it produces; a manifest or broker configuration that says otherwise is refused. See [node zones](docs/architecture/node-zones.md). Already-signed pre-zone bundles on disk remain readable for this cutover release without fabricating zones until a zoned edition is published.
 - The broker enforces the zone from its roster (`nodes[].zone`, optional; an entry without it is served as inner and reported as `zone: null`). An outer node is told only its own `nodes:list` row and receives no presence; its command, service and stream calls, subscriptions to other nodes' topics and `fleet:publish` are refused with the reason named, and a serving node's `service:declare` grant to an outer caller is refused. A broker that keeps the signed edition writes each member's zone into its roster.
@@ -81,31 +95,41 @@ Isolates macOS installer tests from LaunchServices, cleans temporary bundle stag
 - Rewrote the standalone installer into modular zero-dependency TypeScript (`scripts/installer/`) bundled into the thin Bash 3.2 `contrib/install.sh` shim (`bun run check:installer`), retained backups on failed rollback, verified installed runtime file type and mode, and removed the unsigned `0.58.0` exemption.
 - Hardened enrollment and CLI: consistent owner-ledger write/read bounds, full owner-set comparison before `ready`, preserved existing file owner/group and `0600` mode across atomic config writes, revoked-credential recognition, mode verification on reused enrollment files, structured proof diagnostics, single-read CLI door path validation, node `defaultTimeoutMs` for CLI calls, strict `prune-rollbacks` and `stream` flag parsing, and direct diagnostic-journal proof of version refusal in release smoke.
 
-## 0.60.1 — DevKit npm trusted publication and StitchKit 0.136.1
+## 0.60.1 — 2026-12-02
+
+DevKit npm trusted publication and StitchKit 0.136.1.
 
 - Migrated npm trusted publication, GitHub OIDC context guards and post-publish provenance verification in `scripts/npm-release.ts`, `scripts/workflow-publication.ts` and `scripts/publish-release.ts` to `stitchdevkit/release/npm`, removing the local `scripts/npm-provenance.ts` copy.
 - Kept `stitchdevkit` restricted to root `devDependencies` with explicit publication-boundary checks (`scripts/publication-guard.ts`, `scripts/build-client.ts`) and runtime/workspace dependency-graph isolation (`scripts/dependency-graph.ts`).
 - Updated `stitchkit` to 0.136.1 across the runtime and workspace packages. `@stitchwire/client` stays at 0.32.1 with unchanged public contracts.
 
-## 0.60.0 — Canonical StitchWire.app macOS bundle and Stitch family casing
+## 0.60.0 — 2026-11-29
+
+Canonical StitchWire.app macOS bundle and Stitch family casing.
 
 - Renamed the macOS background launcher bundle from its previous single-capital name to `StitchWire.app` and its `Info.plist` fingerprint key to `StitchWireBuildFingerprint` across the bundle builder, archive packer, standalone installer (`contrib/install.sh`), LaunchAgent template (`contrib/launchd/com.stitchwire.agent.plist`), docs and tests, with no compatibility aliases.
 - `scripts/macos-bundle.ts` and `contrib/install.sh --with-macos-app` normalize mismatched directory casing on case-insensitive APFS via two-step staging with rollback on verification failure and unregister the old-case bundle path from LaunchServices (`lsregister -u`). Local `macos-bundle.ts` installs also accept `--notarize-profile`.
 - Standardized remaining Stitch family identifier and documentation casing across active source files. Republished `@stitchwire/client` as 0.32.1 with unchanged public contracts.
 
-## 0.59.0 — Signed installer, notarized macOS launcher and broker version probe
+## 0.59.0 — 2026-11-29
+
+Signed installer, notarized macOS launcher and broker version probe.
 
 - Releases seal `install.sh` inside the signed `SHA256SUMS` manifest and ship signed, notarized `Stitchwire.app` archives for `darwin-arm64` and `darwin-x64`. The installer supports `--json`, `--pubkey`, `--with-macos-app` and fail-closed flag parsing.
 - Broker `/health` exposes top-level `brokerVersion` (included in `@stitchwire/client` 0.32.0 contracts and tolerant readers) and `stitchwire doctor --broker` reports it at the top level alongside the `broker.version` check.
 - LaunchAgent templates bind `AssociatedBundleIdentifiers` to `com.stitchwire.app`, `Stitchwire.app` carries the updated brand mark and `StitchWire` display name, and systemd units, docs and CLI output standardize on `StitchWire` / `StitchKit` / `StitchMux` casing.
 - Updated `stitchkit` to 0.135.0.
 
-## 0.58.1 — Signed standalone updates and trusted npm publication
+## 0.58.1 — 2026-11-27
+
+Signed standalone updates and trusted npm publication.
 
 - The standalone installer verifies an Ed25519 signature covering the release manifest, runtime and native modules before installing or upgrading. The original public release remains installable by exact version and checksum.
 - The runtime and SDK (0.31.1) are published from the smoke-tested archives by the tagged GitHub Actions workflow. Each new npm version carries provenance linking it to the release commit.
 
-## 0.58.0 — First public release
+## 0.58.0 — 2026-11-27
+
+First public release.
 
 Stitchwire connects services on machines behind NAT through a trusted broker. Agents dial
 outbound over TLS. Applications use a local Unix socket for typed calls, bounded streams
