@@ -94,3 +94,14 @@ Each rule names the check that holds it; a rule with no check says so.
   Systemd config birth follows its durable runtime reservation under the shared config lock;
   readiness still needs actual process/listener proof. (Checks: `test/enrollment-runtime-claim.test.ts`
   and standalone Linux acceptance with the external child paused and its door unlinked.)
+
+- Every new `CHANGELOG.md` release entry follows the public Keep a Changelog 2.0.0 standard
+  (historical sections stay untouched): heading `## X.Y.Z — YYYY-MM-DD`, immediately followed by a
+  single plain-text summary paragraph (`10–160` characters, no backticks, markdown links, or raw
+  URLs), then canonical `### ` subsections (`### ⚠️ Breaking changes` with a `**Who must act:**`
+  line when present, `### Security`, `### Highlights`, `### Added`, `### Changed`, `### Deprecated`,
+  `### Removed`, `### Fixed`), concise headline bullets (≤ 300 characters) with indented
+  sub-bullets, verified repository-relative links, English-only prose, and no breaking changes or
+  `### Removed` entries in a patch release. (Check: `validatePublicChangelogFile` with
+  `requireDate: true` in the release preflight gate and `buildLibraryReleaseNotes` during release
+  publication.)

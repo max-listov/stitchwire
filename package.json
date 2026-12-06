@@ -83,7 +83,28 @@
     "@biomejs/biome": "^2.6.10",
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
-    "stitchdevkit": "0.303.2",
+    "stitchdevkit": "0.304.0",
     "typescript": "^7.0.2"
-  }
+  },
+  "releaseUnits": [
+    {
+      "id": "stitchwire",
+      "kind": "package",
+      "manifest": "package.json",
+      "changelog": "CHANGELOG.md",
+      "tagPrefix": "v",
+      "shippingPaths": [
+        "packages",
+        "scripts",
+        "contrib"
+      ],
+      "targets": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64"
+      ],
+      "members": [],
+      "zeroMajorBreaking": "minor"
+    }
+  ]
 }
