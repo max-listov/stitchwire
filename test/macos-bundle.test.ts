@@ -41,7 +41,10 @@ import {
   installVerifiedBundle,
   RECOVERY_MARKER,
   replaceThroughStaging,
+  resolveStagingRoot,
 } from '../scripts/macos/bundle-swap.ts';
+
+const noopLs = { register: () => {}, unregister: () => {} };
 
 const ROOT = resolve(import.meta.dir, '..');
 const PLIST_PATH = join(ROOT, 'contrib/launchd/com.stitchwire.agent.plist');
@@ -306,7 +309,9 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
       const other = join(stagingRoot, 'candidate-other-run');
       mkdirSync(join(other, 'Candidate.app'), { recursive: true });
       expect(() =>
-        installSignedBundle({ installDir: work, sourceFile, version: '1.0.0', identity: '-' }),
+        installSignedBundle({ installDir: work, sourceFile, version: '1.0.0', identity: '-' }, undefined, {
+          ls: noopLs,
+        }),
       ).toThrow(/fail-closed/);
       expect(readdirSync(stagingRoot)).toEqual(['candidate-other-run']);
       expect(existsSync(join(other, 'Candidate.app'))).toBe(true);
@@ -314,7 +319,9 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
       // With no other candidate left, the run removes the staging root as well.
       rmSync(other, { recursive: true });
       expect(() =>
-        installSignedBundle({ installDir: work, sourceFile, version: '1.0.0', identity: '-' }),
+        installSignedBundle({ installDir: work, sourceFile, version: '1.0.0', identity: '-' }, undefined, {
+          ls: noopLs,
+        }),
       ).toThrow(/fail-closed/);
       expect(existsSync(stagingRoot)).toBe(false);
     } finally {
@@ -338,6 +345,7 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
             throw foreign;
           },
           () => {},
+          { ls: noopLs },
         ),
       ).toThrow('two build steps failed');
       expect(existsSync(`${installed}.install.noindex`)).toBe(false);
@@ -350,6 +358,7 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
             throw new Error('stop after the build ran');
           },
           () => {},
+          { ls: noopLs },
         ),
       ).toThrow('stop after the build ran');
       expect(built).toBe(true);
@@ -386,7 +395,7 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
         mkdirSync(staged);
         writeFileSync(join(staged, 'version.txt'), 'new');
       };
-      expect(() => replaceThroughStaging(installed, build, verify, exchange)).toThrow(
+      expect(() => replaceThroughStaging(installed, build, verify, { exchange, ls: noopLs })).toThrow(
         /rollback failed; the previous bundle is at/,
       );
 
@@ -404,7 +413,7 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
             rebuilt = true;
           },
           () => {},
-          exchange,
+          { exchange, ls: noopLs },
         ),
       ).toThrow(/kept for recovery/);
       expect(rebuilt).toBe(false);
@@ -414,16 +423,66 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
     }
   });
 
-  test('replaceThroughStaging forwards onBeforeRemoveReplaced with the displaced Candidate.app while still on disk', () => {
-    const root = mkdtempSync(join(tmpdir(), 'stitchwire-stage-hook-'));
+  test('resolveStagingRoot moves watched Applications staging to ~/Library/Caches/<bundle-id>/install.noindex on matching st_dev without pre-creating directories', () => {
+    const root = mkdtempSync(join(tmpdir(), 'stitchwire-staging-root-'));
     const work = join(root, 'work.noindex');
-    mkdirSync(work);
+    const fakeApps = join(work, 'Applications');
+    const cachesDir = join(work, 'Library', 'Caches');
+    mkdirSync(fakeApps, { recursive: true });
+    mkdirSync(cachesDir, { recursive: true });
     try {
-      const installed = join(work, 'Installed.app');
+      const installed = join(fakeApps, 'StitchWire.app');
+
+      // Matching st_dev on watched Applications dir resolves to cachesDir/<bundle-id>/install.noindex without mkdir.
+      const resolved = resolveStagingRoot(installed, DEFAULT_BUNDLE_ID, {
+        watchedDirs: [fakeApps, '/Applications'],
+        cachesDir,
+        deviceId: () => 42,
+      });
+      expect(resolved).toBe(join(cachesDir, DEFAULT_BUNDLE_ID, 'install.noindex'));
+      expect(existsSync(join(cachesDir, DEFAULT_BUNDLE_ID))).toBe(false);
+
+      // Mismatched st_dev falls back to <installed>.install.noindex without creating cache dirs.
+      const crossVol = resolveStagingRoot(installed, DEFAULT_BUNDLE_ID, {
+        watchedDirs: [fakeApps],
+        cachesDir,
+        deviceId: (targetPath) => (targetPath.startsWith(cachesDir) ? 10 : 20),
+      });
+      expect(crossVol).toBe(`${installed}.install.noindex`);
+      expect(existsSync(join(cachesDir, DEFAULT_BUNDLE_ID))).toBe(false);
+
+      // Unwatched directory or missing/invalid bundleId falls back to <installed>.install.noindex.
+      const unwatched = join(work, 'CustomApps', 'StitchWire.app');
+      expect(
+        resolveStagingRoot(unwatched, DEFAULT_BUNDLE_ID, {
+          watchedDirs: [fakeApps],
+          cachesDir,
+          deviceId: () => 42,
+        }),
+      ).toBe(`${unwatched}.install.noindex`);
+      expect(
+        resolveStagingRoot(installed, undefined, {
+          watchedDirs: [fakeApps],
+          cachesDir,
+          deviceId: () => 42,
+        }),
+      ).toBe(`${installed}.install.noindex`);
+      expect(
+        resolveStagingRoot(installed, '../escape', {
+          watchedDirs: [fakeApps],
+          cachesDir,
+          deviceId: () => 42,
+        }),
+      ).toBe(`${installed}.install.noindex`);
+
+      // Full replaceThroughStaging uses the cache staging root, preserves recovery checks in both
+      // cache and legacy fallback roots, keeps sibling candidates, and removes empty cache dirs.
       mkdirSync(installed);
       writeFileSync(join(installed, 'version.txt'), 'old');
-      const displaced: Array<{ path: string; existedOnDisk: boolean }> = [];
+      const seenStaged: string[] = [];
+      const events: string[] = [];
       const exchange = (staged: string, target: string) => {
+        events.push('exchange');
         const hold = `${target}.hold`;
         mkdirSync(hold);
         writeFileSync(join(hold, 'version.txt'), readFileSync(join(target, 'version.txt')));
@@ -434,18 +493,89 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
       replaceThroughStaging(
         installed,
         (staged) => {
+          seenStaged.push(staged);
           mkdirSync(staged);
           writeFileSync(join(staged, 'version.txt'), 'new');
         },
-        () => {},
-        exchange,
-        (replacedPath) => displaced.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
+        (path) => {
+          events.push(`verify:${path === installed ? 'installed' : 'staged'}`);
+        },
+        {
+          bundleId: DEFAULT_BUNDLE_ID,
+          staging: { watchedDirs: [fakeApps], cachesDir, deviceId: () => 42 },
+          exchange,
+          ls: {
+            unregister: (path) =>
+              events.push(
+                `unregister:${path === installed ? 'installed' : `staged(exists=${existsSync(path)})`}`,
+              ),
+            register: (path) => events.push(`register:${path === installed ? 'installed' : path}`),
+          },
+        },
       );
-      expect(displaced).toHaveLength(1);
-      expect(displaced[0]?.path.endsWith('/Candidate.app')).toBe(true);
-      expect(displaced[0]?.existedOnDisk).toBe(true);
-      expect(existsSync(displaced[0]?.path ?? '')).toBe(false);
+      expect(seenStaged).toHaveLength(1);
+      expect(
+        seenStaged[0]?.startsWith(join(cachesDir, DEFAULT_BUNDLE_ID, 'install.noindex', 'candidate-')),
+      ).toBe(true);
+      expect(seenStaged[0]?.endsWith('/Candidate.app')).toBe(true);
+      expect(existsSync(join(cachesDir, DEFAULT_BUNDLE_ID))).toBe(false);
+      expect(existsSync(cachesDir)).toBe(true);
+      expect(existsSync(`${installed}.install.noindex`)).toBe(false);
       expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('new');
+      expect(events).toEqual([
+        'verify:staged',
+        'unregister:installed',
+        'exchange',
+        'verify:installed',
+        'unregister:staged(exists=true)',
+        'register:installed',
+      ]);
+
+      // Failed build after creating Candidate.app still unregisters staged before removing work dir.
+      const abortedUnregistered: Array<{ path: string; existedOnDisk: boolean }> = [];
+      expect(() =>
+        replaceThroughStaging(
+          installed,
+          (staged) => {
+            mkdirSync(staged);
+            throw new Error('codesign failed mid-build');
+          },
+          () => {},
+          {
+            bundleId: DEFAULT_BUNDLE_ID,
+            staging: { watchedDirs: [fakeApps], cachesDir, deviceId: () => 42 },
+            exchange,
+            ls: {
+              unregister: (path) => abortedUnregistered.push({ path, existedOnDisk: existsSync(path) }),
+              register: () => {},
+            },
+          },
+        ),
+      ).toThrow('codesign failed mid-build');
+      expect(abortedUnregistered).toHaveLength(1);
+      expect(abortedUnregistered[0]?.path.endsWith('/Candidate.app')).toBe(true);
+      expect(abortedUnregistered[0]?.existedOnDisk).toBe(true);
+      expect(existsSync(join(cachesDir, DEFAULT_BUNDLE_ID))).toBe(false);
+
+      // Recovery marker in the legacy fallback root still refuses installs even when staging targets cache.
+      const legacyRecovery = join(`${installed}.install.noindex`, 'candidate-legacy');
+      mkdirSync(legacyRecovery, { recursive: true });
+      writeFileSync(join(legacyRecovery, RECOVERY_MARKER), 'previous rollback failed\n');
+      expect(() =>
+        replaceThroughStaging(
+          installed,
+          () => {
+            throw new Error('must not build over legacy recovery');
+          },
+          () => {},
+          {
+            bundleId: DEFAULT_BUNDLE_ID,
+            staging: { watchedDirs: [fakeApps], cachesDir, deviceId: () => 42 },
+            ls: noopLs,
+          },
+        ),
+      ).toThrow(/kept for recovery/);
+      expect(existsSync(join(cachesDir, DEFAULT_BUNDLE_ID))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -453,8 +583,10 @@ describe('staging: each run owns only its candidate, and a failed rollback is ke
 });
 
 describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () => {
-  test('atomic install rolls back and retains previous bundle if post-swap verification fails', () => {
-    const work = mkdtempSync(join(tmpdir(), 'stitchwire-swap-'));
+  test('atomic install enforces lsregister -u/-f order across swap, exchange error, rollback recovery (outside rollback try), and fresh install', () => {
+    const root = mkdtempSync(join(tmpdir(), 'stitchwire-swap-'));
+    const work = join(root, 'work.noindex');
+    mkdirSync(work);
     try {
       const installed = join(work, 'Installed.app');
       const staged = join(work, 'Staged.app');
@@ -463,39 +595,132 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       writeFileSync(join(installed, 'version.txt'), 'old');
       writeFileSync(join(staged, 'version.txt'), 'new');
 
-      let calls = 0;
-      const unregistered: Array<{ path: string; existedOnDisk: boolean }> = [];
+      // 1. Exchange failure restores LS registration for installed and never masks the primary error even if register throws.
+      const exchangeFailTrace: string[] = [];
       expect(() =>
+        installVerifiedBundle(
+          staged,
+          installed,
+          () => exchangeFailTrace.push('verify'),
+          () => {
+            exchangeFailTrace.push('exchange:throw');
+            throw new Error('injected exchange ENOSPC');
+          },
+          {
+            unregister: (p) => exchangeFailTrace.push(`unregister:${p === installed ? 'installed' : p}`),
+            register: (p) => {
+              exchangeFailTrace.push(`register:${p === installed ? 'installed' : p}`);
+              throw new Error('lsregister failed during recovery');
+            },
+          },
+        ),
+      ).toThrow('injected exchange ENOSPC');
+      expect(exchangeFailTrace).toEqual([
+        'verify',
+        'unregister:installed',
+        'exchange:throw',
+        'register:installed',
+      ]);
+
+      // 2. Post-swap verify failure rolls back and re-registers installed outside rollback try (register throw != BundleRollbackFailed).
+      let calls = 0;
+      const rollbackTrace: string[] = [];
+      let thrown: unknown = null;
+      try {
         installVerifiedBundle(
           staged,
           installed,
           () => {
             calls += 1;
+            rollbackTrace.push(`verify:${calls}`);
             if (calls === 2) throw new Error('corrupted post-swap signature');
           },
-          undefined,
-          (replacedPath) =>
-            unregistered.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
-        ),
-      ).toThrow(/corrupted post-swap signature/);
-
-      expect(unregistered).toEqual([]);
+          (s, t) => {
+            rollbackTrace.push('exchange');
+            exchangeBundles(s, t);
+          },
+          {
+            unregister: (p) => rollbackTrace.push(`unregister:${p === installed ? 'installed' : 'staged'}`),
+            register: (p) => {
+              rollbackTrace.push(`register:${p === installed ? 'installed' : 'staged'}`);
+              throw new Error('lsregister recovery failure must not trigger BundleRollbackFailed');
+            },
+          },
+        );
+      } catch (err) {
+        thrown = err;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      expect(thrown).not.toBeInstanceOf(BundleRollbackFailed);
+      expect((thrown as Error).message).toContain('corrupted post-swap signature');
+      expect(rollbackTrace).toEqual([
+        'verify:1',
+        'unregister:installed',
+        'exchange',
+        'verify:2',
+        'exchange',
+        'register:installed',
+      ]);
       expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('old');
       expect(readFileSync(join(staged, 'version.txt'), 'utf8')).toBe('new');
 
-      // Successful atomic replacement invokes onBeforeRemoveReplaced with the displaced bundle while still on disk.
+      // 3. Successful atomic replacement unregisters installed before swap, displaced staged while on disk before rmSync, then registers installed.
+      const successTrace: string[] = [];
       installVerifiedBundle(
         staged,
         installed,
-        () => {},
-        undefined,
-        (replacedPath) => unregistered.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
+        (p) => successTrace.push(`verify:${p === installed ? 'installed' : 'staged'}`),
+        (s, t) => {
+          successTrace.push('exchange');
+          exchangeBundles(s, t);
+        },
+        {
+          unregister: (p) =>
+            successTrace.push(
+              `unregister:${p === installed ? 'installed' : `staged(exists=${existsSync(p)})`}`,
+            ),
+          register: (p) =>
+            successTrace.push(
+              `register:${p === installed ? `installed(stagedGone=${!existsSync(staged)})` : p}`,
+            ),
+        },
       );
-      expect(unregistered).toEqual([{ path: staged, existedOnDisk: true }]);
+      expect(successTrace).toEqual([
+        'verify:staged',
+        'unregister:installed',
+        'exchange',
+        'verify:installed',
+        'unregister:staged(exists=true)',
+        'register:installed(stagedGone=true)',
+      ]);
       expect(existsSync(staged)).toBe(false);
       expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('new');
+
+      // 4. Fresh install (no prior installed bundle) skips pre-swap unregister, unregisters staged path, and registers installed.
+      const freshInstalled = join(work, 'Fresh.app');
+      const freshStaged = join(work, 'FreshStaged.app');
+      mkdirSync(freshStaged, { recursive: true });
+      writeFileSync(join(freshStaged, 'version.txt'), 'fresh');
+      const freshTrace: string[] = [];
+      installVerifiedBundle(
+        freshStaged,
+        freshInstalled,
+        (p) => freshTrace.push(`verify:${p === freshInstalled ? 'installed' : 'staged'}`),
+        undefined,
+        {
+          unregister: (p) => freshTrace.push(`unregister:${p === freshStaged ? 'staged' : p}`),
+          register: (p) => freshTrace.push(`register:${p === freshInstalled ? 'installed' : p}`),
+        },
+      );
+      expect(freshTrace).toEqual([
+        'verify:staged',
+        'verify:installed',
+        'unregister:staged',
+        'register:installed',
+      ]);
+      expect(readFileSync(join(freshInstalled, 'version.txt'), 'utf8')).toBe('fresh');
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -669,36 +894,66 @@ describe.if(isDarwin)('atomic bundle swap and recorded fingerprint (macOS)', () 
       expect(ensured.state === 'installed' && ensured.reason).toContain('stitchwire.app');
       expect(seenTeams).toEqual([validDetails.teamIdentifier]);
 
-      // Failed verification during case-normalizing install restores the original directory name and bytes.
+      // Failed verification during case-normalizing install restores the original directory name,
+      // calls -u before renameSync and best-effort -f on rollback outside the rollback try.
       const stageWork = join(work, 'stage.noindex');
       mkdirSync(stageWork, { recursive: true });
       const badStaged = join(stageWork, 'CandidateBad.app');
       mkdirSync(join(badStaged, 'Contents/MacOS'), { recursive: true });
       writeFileSync(join(badStaged, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'bad-stub');
       let badCalls = 0;
-      expect(() =>
-        installVerifiedBundle(badStaged, expectedTarget, () => {
-          badCalls += 1;
-          if (badCalls === 2) throw new Error('post-swap verification refused');
-        }),
-      ).toThrow(/post-swap verification refused/);
+      const caseRollbackTrace: string[] = [];
+      let caseThrown: unknown = null;
+      try {
+        installVerifiedBundle(
+          badStaged,
+          expectedTarget,
+          () => {
+            badCalls += 1;
+            caseRollbackTrace.push(`verify:${badCalls}`);
+            if (badCalls === 2) throw new Error('post-swap verification refused');
+          },
+          undefined,
+          {
+            unregister: (p) => caseRollbackTrace.push(`unregister:${p}`),
+            register: (p) => {
+              caseRollbackTrace.push(`register:${p}`);
+              throw new Error('lsregister throw must not cause BundleRollbackFailed');
+            },
+          },
+        );
+      } catch (err) {
+        caseThrown = err;
+      }
+      expect(caseThrown).toBeInstanceOf(Error);
+      expect(caseThrown).not.toBeInstanceOf(BundleRollbackFailed);
+      expect((caseThrown as Error).message).toContain('post-swap verification refused');
+      expect(caseRollbackTrace).toEqual([
+        'verify:1',
+        `unregister:${wrongCase}`,
+        'verify:2',
+        `register:${wrongCase}`,
+      ]);
       expect(findInstalledEntryName(expectedTarget)).toBe('stitchwire.app');
       expect(readFileSync(join(wrongCase, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'utf8')).toBe('old-stub');
 
-      // Successful case-normalizing install produces exact on-disk casing StitchWire.app and unregisters backup before removal.
+      // Successful case-normalizing install produces exact on-disk casing StitchWire.app, unregisters old case before rename,
+      // unregisters backup before removal, and registers canonical StitchWire.app.
       const goodStaged = join(stageWork, 'CandidateGood.app');
       mkdirSync(join(goodStaged, 'Contents/MacOS'), { recursive: true });
       writeFileSync(join(goodStaged, 'Contents/MacOS', DEFAULT_EXECUTABLE), 'new-stub');
-      const caseUnregistered: Array<{ path: string; existedOnDisk: boolean }> = [];
-      installVerifiedBundle(
-        goodStaged,
-        expectedTarget,
-        () => {},
-        undefined,
-        (replacedPath) =>
-          caseUnregistered.push({ path: replacedPath, existedOnDisk: existsSync(replacedPath) }),
-      );
-      expect(caseUnregistered).toEqual([{ path: `${goodStaged}.prev`, existedOnDisk: true }]);
+      const caseTrace: string[] = [];
+      installVerifiedBundle(goodStaged, expectedTarget, (p) => caseTrace.push(`verify:${p}`), undefined, {
+        unregister: (p) => caseTrace.push(`unregister:${p}(exists=${existsSync(p)})`),
+        register: (p) => caseTrace.push(`register:${p}(backupGone=${!existsSync(`${goodStaged}.prev`)})`),
+      });
+      expect(caseTrace).toEqual([
+        `verify:${goodStaged}`,
+        `unregister:${wrongCase}(exists=true)`,
+        `verify:${expectedTarget}`,
+        `unregister:${goodStaged}.prev(exists=true)`,
+        `register:${expectedTarget}(backupGone=true)`,
+      ]);
       expect(existsSync(`${goodStaged}.prev`)).toBe(false);
       expect(findInstalledEntryName(expectedTarget)).toBe('StitchWire.app');
       expect(readdirSync(work)).toContain('StitchWire.app');

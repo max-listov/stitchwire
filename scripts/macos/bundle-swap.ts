@@ -11,13 +11,15 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { constants } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { constants, homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { errnoOf } from '../../packages/local-client/src/errno.ts';
 
 /** Left in a staging candidate whose rollback failed: that candidate may hold the only copy of the old bundle. */
@@ -25,22 +27,145 @@ export const RECOVERY_MARKER = 'RECOVERY';
 
 export const LSREGISTER_PATH =
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
-/** Best-effort ceiling on `lsregister -u` cleanup so a stalled LaunchServices daemon cannot hang bundle installs. */
-const LSREGISTER_UNREGISTER_TIMEOUT_MS = 15_000;
+/** Best-effort ceiling on `lsregister` calls so a stalled LaunchServices daemon cannot hang bundle installs. */
+const LSREGISTER_TIMEOUT_MS = 15_000;
 
-/** Best-effort LaunchServices unregister of a temporary or displaced macOS bundle path before removal. */
+export type BundleLaunchServicesOps = {
+  register?: (appPath: string) => void;
+  unregister?: (appPath: string) => void;
+};
+
+export type StagingRootOptions = {
+  watchedDirs?: readonly string[];
+  cachesDir?: string;
+  deviceId?: (path: string) => number;
+};
+
+export type ReplaceThroughStagingOptions = {
+  exchange?: (staged: string, installed: string) => void;
+  bundleId?: string;
+  staging?: StagingRootOptions;
+  ls?: BundleLaunchServicesOps;
+};
+
+function resolveTargetPath(appPath: string): string {
+  if (!existsSync(appPath)) return appPath;
+  try {
+    return realpathSync(appPath);
+  } catch {
+    return appPath;
+  }
+}
+
+/** Best-effort LaunchServices registration (`lsregister -f`) of a macOS bundle path. */
+export function registerLaunchServicesBundle(appPath: string): void {
+  if (process.platform !== 'darwin') return;
+  try {
+    if (!existsSync(LSREGISTER_PATH)) return;
+    Bun.spawnSync([LSREGISTER_PATH, '-f', resolveTargetPath(appPath)], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+      timeout: LSREGISTER_TIMEOUT_MS,
+    });
+  } catch {
+    // Best-effort LaunchServices recovery: never mask a primary install or rollback failure.
+  }
+}
+
+/** Best-effort LaunchServices unregister (`lsregister -u`) of a temporary or displaced macOS bundle path. */
 export function unregisterLaunchServicesBundle(appPath: string): void {
   if (process.platform !== 'darwin') return;
   try {
     if (!existsSync(LSREGISTER_PATH)) return;
-    Bun.spawnSync([LSREGISTER_PATH, '-u', appPath], {
+    Bun.spawnSync([LSREGISTER_PATH, '-u', resolveTargetPath(appPath)], {
       stdout: 'ignore',
       stderr: 'ignore',
-      timeout: LSREGISTER_UNREGISTER_TIMEOUT_MS,
+      timeout: LSREGISTER_TIMEOUT_MS,
     });
   } catch {
     // Best-effort cleanup: never fail an already-committed install or notarization step.
   }
+}
+
+const defaultLaunchServicesOps: Required<BundleLaunchServicesOps> = {
+  register: registerLaunchServicesBundle,
+  unregister: unregisterLaunchServicesBundle,
+};
+
+function safeCall(fn: ((appPath: string) => void) | undefined, appPath: string): void {
+  if (fn === undefined) return;
+  try {
+    fn(appPath);
+  } catch {
+    // Best-effort LaunchServices calls must never mask a primary swap error or cause false BundleRollbackFailed.
+  }
+}
+
+function canonicalPath(targetPath: string): string {
+  const resolved = resolve(targetPath);
+  if (!existsSync(resolved)) return resolved;
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function existingAncestor(targetPath: string): string {
+  let current = resolve(targetPath);
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * Choose a same-volume staging root outside LaunchServices-watched `~/Applications` and `/Applications`
+ * without creating any directory before confirming matching `st_dev`. Falls back to
+ * `<installed>.install.noindex` for other volumes, unwatched directories or omitted `bundleId`.
+ */
+export function resolveStagingRoot(
+  installed: string,
+  bundleId?: string,
+  options: StagingRootOptions = {},
+): string {
+  const appsDir = dirname(installed);
+  const fallback = `${installed}.install.noindex`;
+  if (
+    bundleId === undefined ||
+    bundleId.length === 0 ||
+    bundleId === '.' ||
+    bundleId === '..' ||
+    bundleId.includes('/') ||
+    bundleId.includes('\\') ||
+    bundleId.includes('\0')
+  ) {
+    return fallback;
+  }
+  const watched = (options.watchedDirs ?? [join(homedir(), 'Applications'), '/Applications']).map(
+    canonicalPath,
+  );
+  const normalizedAppsDir = canonicalPath(appsDir);
+  const isWatched = watched.some(
+    (dir) => normalizedAppsDir === dir || normalizedAppsDir.startsWith(dir.endsWith('/') ? dir : `${dir}/`),
+  );
+  if (!isWatched) return fallback;
+  const preferred = join(
+    options.cachesDir ?? join(homedir(), 'Library', 'Caches'),
+    bundleId,
+    'install.noindex',
+  );
+  const deviceId = options.deviceId ?? ((targetPath: string) => statSync(targetPath).dev);
+  try {
+    if (deviceId(existingAncestor(preferred)) === deviceId(existingAncestor(appsDir))) {
+      return preferred;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
 
 /**
@@ -100,18 +225,25 @@ export function installVerifiedBundle(
   installed: string,
   verify: (path: string) => void,
   exchange = exchangeBundles,
-  onBeforeRemoveReplaced?: (replacedPath: string) => void,
+  ls: BundleLaunchServicesOps = defaultLaunchServicesOps,
 ): void {
   verify(staged);
   const expectedName = basename(installed);
   const actualName = findInstalledEntryName(installed);
   if (actualName !== null && actualName !== expectedName) {
     // On case-insensitive APFS, RENAME_SWAP keeps the existing directory entry's casing.
-    // Move the old-case entry aside inside the staging workspace, rename the verified candidate into
-    // place with exact casing, and roll back to the original entry if verification fails.
+    // Unregister the old-case bundle before moving it aside into staging, rename the verified
+    // candidate into place with exact casing, and roll back (with best-effort LS recovery outside
+    // the file rollback try) if verification fails.
     const existing = join(dirname(installed), actualName);
     const backup = `${staged}.prev`;
-    renameSync(existing, backup);
+    safeCall(ls.unregister, existing);
+    try {
+      renameSync(existing, backup);
+    } catch (cause) {
+      safeCall(ls.register, existing);
+      throw cause;
+    }
     try {
       renameSync(staged, installed);
     } catch (cause) {
@@ -124,6 +256,8 @@ export function installVerifiedBundle(
           { cause },
         );
       }
+      // Outside the rollback try so an LS refresh error never causes a false BundleRollbackFailed.
+      safeCall(ls.register, existing);
       throw cause;
     }
     try {
@@ -145,16 +279,31 @@ export function installVerifiedBundle(
           { cause },
         );
       }
+      // Outside the rollback try so an LS refresh error never causes a false BundleRollbackFailed.
+      safeCall(ls.register, existing);
       throw cause;
     }
-    onBeforeRemoveReplaced?.(backup);
-    rmSync(backup, { recursive: true, force: true });
+    try {
+      safeCall(ls.unregister, backup);
+      rmSync(backup, { recursive: true, force: true });
+    } finally {
+      safeCall(ls.register, installed);
+    }
     return;
   }
 
   const replacing = actualName !== null;
-  if (replacing) exchange(staged, installed);
-  else renameSync(staged, installed);
+  if (replacing) {
+    safeCall(ls.unregister, installed);
+    try {
+      exchange(staged, installed);
+    } catch (cause) {
+      safeCall(ls.register, installed);
+      throw cause;
+    }
+  } else {
+    renameSync(staged, installed);
+  }
   try {
     verify(installed);
   } catch (cause) {
@@ -168,11 +317,15 @@ export function installVerifiedBundle(
         { cause },
       );
     }
+    // Outside the rollback try so an LS refresh error never causes a false BundleRollbackFailed.
+    if (replacing) safeCall(ls.register, installed);
     throw cause;
   }
-  if (replacing) {
-    onBeforeRemoveReplaced?.(staged);
-    rmSync(staged, { recursive: true, force: true });
+  try {
+    safeCall(ls.unregister, staged);
+    if (replacing) rmSync(staged, { recursive: true, force: true });
+  } finally {
+    safeCall(ls.register, installed);
   }
 }
 
@@ -198,26 +351,31 @@ function removeIfEmpty(directory: string): void {
 }
 
 /**
- * Build a candidate inside `<installed>.install.noindex` and swap it in. Each run owns only its own candidate
- * directory, so concurrent runs never delete each other's work; a candidate whose rollback failed is kept with
- * a recovery marker, and every later run refuses until an operator has dealt with it.
+ * Build a candidate inside a same-volume staging root (outside LaunchServices-watched
+ * `~/Applications` and `/Applications` when possible, otherwise `<installed>.install.noindex`)
+ * and swap it in. Each run owns only its own candidate directory, so concurrent runs never delete
+ * each other's work; a candidate whose rollback failed is kept with a recovery marker, and every
+ * later run refuses until an operator has dealt with it.
  */
 export function replaceThroughStaging(
   installed: string,
   build: (staged: string) => void,
   verify: (path: string) => void,
-  exchange = exchangeBundles,
-  onBeforeRemoveReplaced?: (replacedPath: string) => void,
+  options: ReplaceThroughStagingOptions = {},
 ): void {
-  const stagingRoot = `${installed}.install.noindex`;
+  const exchange = options.exchange ?? exchangeBundles;
+  const ls = options.ls ?? defaultLaunchServicesOps;
+  const fallbackRoot = `${installed}.install.noindex`;
+  const stagingRoot = resolveStagingRoot(installed, options.bundleId, options.staging);
+  if (existsSync(stagingRoot)) refuseOverRecovery(stagingRoot);
+  if (stagingRoot !== fallbackRoot && existsSync(fallbackRoot)) refuseOverRecovery(fallbackRoot);
   mkdirSync(stagingRoot, { recursive: true });
-  refuseOverRecovery(stagingRoot);
   const work = mkdtempSync(join(stagingRoot, 'candidate-'));
+  const staged = join(work, 'Candidate.app');
   let keepForRecovery = false;
   try {
-    const staged = join(work, 'Candidate.app');
     build(staged);
-    installVerifiedBundle(staged, installed, verify, exchange, onBeforeRemoveReplaced);
+    installVerifiedBundle(staged, installed, verify, exchange, ls);
   } catch (error) {
     if (error instanceof BundleRollbackFailed) {
       keepForRecovery = true;
@@ -229,8 +387,17 @@ export function replaceThroughStaging(
     throw error;
   } finally {
     if (!keepForRecovery) {
-      rmSync(work, { recursive: true, force: true });
-      removeIfEmpty(stagingRoot);
+      try {
+        if (existsSync(staged)) safeCall(ls.unregister, staged);
+        const backup = `${staged}.prev`;
+        if (existsSync(backup)) safeCall(ls.unregister, backup);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+        removeIfEmpty(stagingRoot);
+        if (stagingRoot !== fallbackRoot) {
+          removeIfEmpty(dirname(stagingRoot));
+        }
+      }
     }
   }
 }

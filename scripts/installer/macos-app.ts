@@ -4,16 +4,18 @@ import {
   type lstatSync,
   type mkdirSync,
   type readdirSync,
+  type realpathSync,
+  type rmdirSync,
   type rmSync,
   type Stats,
   type statSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { InstallerAbortError, InstallerError, type InstallerLogger, type SupportedArch } from './cli.ts';
+import { unregisterLaunchServicesPath } from './macos-launchservices.ts';
 import {
   CODESIGN_VERIFY_TIMEOUT_MS,
   DITTO_COPY_TIMEOUT_MS,
-  LSREGISTER_TIMEOUT_MS,
   PLUTIL_TIMEOUT_MS,
   type ProcessRunner,
   TAR_EXTRACT_TIMEOUT_MS,
@@ -22,8 +24,6 @@ import {
 import { fetchToFile, type TransportOptions } from './transport.ts';
 
 export const MACOS_APP_NAME = 'StitchWire.app';
-export const LSREGISTER_PATH =
-  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const REQUIRED_MACOS_TOOLS = ['tar', 'codesign', 'plutil', 'ditto'] as const;
 
 export type MacosAppFsOps = {
@@ -31,6 +31,8 @@ export type MacosAppFsOps = {
   statSync: typeof statSync;
   mkdirSync: typeof mkdirSync;
   readdirSync: typeof readdirSync;
+  realpathSync: typeof realpathSync;
+  rmdirSync: typeof rmdirSync;
   rmSync: typeof rmSync;
   accessSync: typeof accessSync;
 };
@@ -263,29 +265,55 @@ export async function stageMacosApp(params: {
   return { pending: true, appDest, appOrigPath, existingAppName, stagedApp };
 }
 
+function tryRmdirEmpty(fsOps: Pick<MacosAppFsOps, 'rmdirSync'>, targetPath: string): void {
+  try {
+    fsOps.rmdirSync(targetPath);
+  } catch {
+    // Keep non-empty sibling staging directories untouched.
+  }
+}
+
 /**
- * Copies the verified `.app` bundle beside `$STITCHWIRE_APP_DIR` using `ditto` (preserving code
- * signatures, symlinks, and extended attributes) inside an exclusively created `.noindex` directory.
- * Removes the newly created staging directory on failure without touching pre-existing directories on `EEXIST`.
+ * Copies the verified `.app` bundle onto the same volume as `$STITCHWIRE_APP_DIR` using `ditto`
+ * (preserving code signatures, symlinks, and extended attributes) inside an exclusively created
+ * `.noindex` directory (outside LS-watched Applications folders when `stagingRoot` differs from
+ * `appDir`). Removes the newly created staging directory on failure without touching pre-existing
+ * directories on `EEXIST`.
  */
 export async function copyAppBesideDestination(params: {
   stagedApp: string;
   appDir: string;
+  stagingRoot?: string;
   suffix: string;
   runner: ProcessRunner;
   fsOps: MacosAppFsOps;
   signal?: AbortSignal;
+  skipLaunchServices?: boolean;
   onStageDirCreated?: (stageDir: string) => void;
 }): Promise<string> {
-  const { stagedApp, appDir, suffix, runner, fsOps, signal, onStageDirCreated } = params;
+  const {
+    stagedApp,
+    appDir,
+    stagingRoot,
+    suffix,
+    runner,
+    fsOps,
+    signal,
+    skipLaunchServices = false,
+    onStageDirCreated,
+  } = params;
   fsOps.mkdirSync(appDir, { recursive: true });
-  const appStageDir = join(appDir, `${MACOS_APP_NAME}.install.${suffix}.noindex`);
+  const stageParent = stagingRoot ?? appDir;
+  if (stageParent !== appDir) {
+    fsOps.mkdirSync(stageParent, { recursive: true, mode: 0o700 });
+  }
+  const appStageDir = join(stageParent, `${MACOS_APP_NAME}.install.${suffix}.noindex`);
   // Exclusive creation: if `EEXIST` throws here, no cleanup runs so an existing directory is never touched.
   fsOps.mkdirSync(appStageDir, { mode: 0o700 });
   onStageDirCreated?.(appStageDir);
 
+  const stagedCopy = join(appStageDir, MACOS_APP_NAME);
   try {
-    const stagedCopy = join(appStageDir, MACOS_APP_NAME);
     const copied = await runner(['ditto', stagedApp, stagedCopy], {
       timeoutMs: DITTO_COPY_TIMEOUT_MS,
       signal,
@@ -303,55 +331,23 @@ export async function copyAppBesideDestination(params: {
     }
     return appStageDir;
   } catch (err) {
+    if (!skipLaunchServices && tryLstat(fsOps, stagedCopy) !== null) {
+      await unregisterLaunchServicesPath({
+        appPath: stagedCopy,
+        runner,
+        fsOps,
+        bestEffort: true,
+      });
+    }
     try {
       fsOps.rmSync(appStageDir, { recursive: true, force: true });
     } catch {
       // Best-effort cleanup of the staging directory created above.
     }
+    if (stageParent !== appDir) {
+      tryRmdirEmpty(fsOps, stageParent);
+      tryRmdirEmpty(fsOps, dirname(stageParent));
+    }
     throw err;
-  }
-}
-
-/** Best-effort post-commit LaunchServices refresh; propagates abort signals and ignores non-abort errors. */
-export async function registerLaunchServices(params: {
-  appDir: string;
-  appDest: string;
-  existingAppName: string | null;
-  runner: ProcessRunner;
-  fsOps: Pick<MacosAppFsOps, 'accessSync'>;
-  signal?: AbortSignal;
-}): Promise<void> {
-  const { appDir, appDest, existingAppName, runner, fsOps, signal } = params;
-  throwIfAborted(signal);
-  try {
-    fsOps.accessSync(LSREGISTER_PATH, fsConstants.X_OK);
-  } catch {
-    return;
-  }
-  if (existingAppName !== null && existingAppName !== MACOS_APP_NAME) {
-    try {
-      const res = await runner([LSREGISTER_PATH, '-u', join(appDir, existingAppName)], {
-        timeoutMs: LSREGISTER_TIMEOUT_MS,
-        signal,
-      });
-      if (res.aborted || signal?.aborted) {
-        throw new InstallerAbortError('lsregister interrupted');
-      }
-    } catch (err) {
-      if (err instanceof InstallerAbortError || signal?.aborted) throw err;
-      // Best-effort LaunchServices unregister after commit.
-    }
-  }
-  try {
-    const res = await runner([LSREGISTER_PATH, '-f', appDest], {
-      timeoutMs: LSREGISTER_TIMEOUT_MS,
-      signal,
-    });
-    if (res.aborted || signal?.aborted) {
-      throw new InstallerAbortError('lsregister interrupted');
-    }
-  } catch (err) {
-    if (err instanceof InstallerAbortError || signal?.aborted) throw err;
-    // Best-effort LaunchServices register after commit.
   }
 }

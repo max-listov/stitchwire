@@ -16,37 +16,38 @@ import {
   USAGE_TEXT,
 } from './cli.ts';
 import {
-  backupExistingDestination,
   checkDestSlots,
   defaultFsOps,
   type FsOps,
   inspectRegularFile,
   type InstallTarget,
-  InstallTransaction,
   verifyInstalledFiles,
   writeExclusiveCopy,
 } from './install.ts';
 import {
   checkAppSlot,
   checkMacosAppTools,
-  copyAppBesideDestination,
-  findAppEntry,
   MACOS_APP_NAME,
-  registerLaunchServices,
   type StagedMacosApp,
   stageMacosApp,
   tryLstat,
   tryStat,
-  verifyCodesign,
   type WhichFn,
 } from './macos-app.ts';
+import {
+  type InstallerAppStagingOptions,
+  registerLaunchServices,
+  registerLaunchServicesPath,
+  unregisterLaunchServicesPath,
+} from './macos-launchservices.ts';
+import { performPhase2Swap } from './phase2.ts';
 import {
   probeExistingVersion,
   type ProcessRunner,
   runProcess,
-  throwIfAborted,
   verifyStagedBinaryVersion,
 } from './process.ts';
+import { InstallTransaction } from './transaction.ts';
 import { fetchToFile, loadCustomCa, resolveReleaseBase, type TransportOptions } from './transport.ts';
 import {
   fetchAndVerifyRelease,
@@ -64,6 +65,7 @@ export type InstallDeps = {
   transport?: Omit<TransportOptions, 'caPem' | 'signal'>;
   bunExecPath?: string;
   tempBaseDir?: string;
+  appStaging?: InstallerAppStagingOptions;
 };
 
 export type MainOptions = {
@@ -91,109 +93,6 @@ function signalExitCodeFromReason(reason: unknown): number | null {
   if (text === 'SIGINT') return 130;
   if (text === 'SIGTERM') return 143;
   return null;
-}
-
-async function performPhase2Swap(params: {
-  targets: readonly InstallTarget[];
-  pendingIndices: readonly number[];
-  destPaths: readonly string[];
-  stagedAppState: StagedMacosApp | null;
-  withMacosApp: boolean;
-  appDir: string;
-  tx: InstallTransaction;
-  fsOps: FsOps;
-  runner: ProcessRunner;
-  signal?: AbortSignal;
-}): Promise<void> {
-  const {
-    targets,
-    pendingIndices,
-    destPaths,
-    stagedAppState,
-    withMacosApp,
-    appDir,
-    tx,
-    fsOps,
-    runner,
-    signal,
-  } = params;
-  const appPending = stagedAppState?.pending === true;
-
-  checkDestSlots(destPaths, fsOps);
-  if (withMacosApp) checkAppSlot(appDir, fsOps);
-
-  for (const index of pendingIndices) {
-    const target = targets[index];
-    const paths = tx.targets[index];
-    if (target === undefined || paths === undefined) continue;
-    fsOps.mkdirSync(dirname(target.dest), { recursive: true });
-    writeExclusiveCopy(target.staged, paths.installPath, target.mode, fsOps);
-    backupExistingDestination(target.dest, paths.prevPath, fsOps);
-  }
-
-  if (appPending && stagedAppState !== null) {
-    tx.appStageDir = await copyAppBesideDestination({
-      stagedApp: stagedAppState.stagedApp,
-      appDir,
-      suffix: tx.suffix,
-      runner,
-      fsOps,
-      signal,
-      onStageDirCreated(stageDir) {
-        tx.appStageDir = stageDir;
-      },
-    });
-    if (stagedAppState.appOrigPath !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
-      tx.appPrev = join(appDir, `${MACOS_APP_NAME}.prev.${tx.suffix}.noindex`);
-    }
-  }
-
-  checkDestSlots(destPaths, fsOps);
-  if (withMacosApp) checkAppSlot(appDir, fsOps);
-  throwIfAborted(signal);
-
-  tx.replacing = true;
-  for (const index of pendingIndices) {
-    const target = targets[index];
-    const paths = tx.targets[index];
-    if (target === undefined || paths === undefined) continue;
-    const destInfo = tryLstat(fsOps, target.dest);
-    if (
-      destInfo !== null &&
-      (destInfo.isDirectory() ||
-        (destInfo.isSymbolicLink() && tryStat(fsOps, target.dest)?.isDirectory() === true))
-    ) {
-      throw new InstallerError(`destination ${target.dest} is a directory; refusing to overwrite`);
-    }
-    tx.replacedIndices.push(index);
-    fsOps.renameSync(paths.installPath, target.dest);
-  }
-
-  if (appPending && stagedAppState !== null && tx.appStageDir !== null) {
-    if (
-      stagedAppState.appOrigPath !== null &&
-      tx.appPrev !== null &&
-      tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()
-    ) {
-      fsOps.renameSync(stagedAppState.appOrigPath, tx.appPrev);
-      tx.appBackedUp = true;
-    }
-    throwIfAborted(signal);
-    tx.appReplaced = true;
-    fsOps.renameSync(join(tx.appStageDir, MACOS_APP_NAME), stagedAppState.appDest);
-    const postSwapSigned = await verifyCodesign(stagedAppState.appDest, runner, signal);
-    throwIfAborted(signal);
-    if (!postSwapSigned) {
-      throw new InstallerError('installed StitchWire.app failed post-swap codesign verification');
-    }
-    if (findAppEntry(appDir, MACOS_APP_NAME, fsOps) !== MACOS_APP_NAME) {
-      throw new InstallerError('installed bundle directory casing is not StitchWire.app');
-    }
-  }
-
-  verifyInstalledFiles(targets, fsOps);
-  throwIfAborted(signal);
-  tx.commit();
 }
 
 export async function runInstall(params: {
@@ -340,6 +239,9 @@ export async function runInstall(params: {
       stagedAppState,
       withMacosApp: cli.withMacosApp,
       appDir: resolved.appDir,
+      home: resolved.home,
+      skipLaunchServices: resolved.skipLaunchServices,
+      appStaging: deps?.appStaging,
       tx,
       fsOps,
       runner,
@@ -355,7 +257,8 @@ export async function runInstall(params: {
       await registerLaunchServices({
         appDir: resolved.appDir,
         appDest: stagedAppState.appDest,
-        existingAppName: stagedAppState.existingAppName,
+        // Any pre-existing bundle (including mismatched casing) was already unregistered before swap.
+        existingAppName: null,
         runner,
         fsOps,
         signal,
@@ -440,6 +343,7 @@ export async function runInstallerMain(
   const tx = new InstallTransaction(fsOps);
   const tempBaseDir =
     options.deps?.tempBaseDir ?? (env.TMPDIR && env.TMPDIR.length > 0 ? env.TMPDIR : undefined);
+  let resolved: ResolvedEnv | null = null;
 
   try {
     const embeddedPublicKey = validateEmbeddedPublicKey(rawEmbeddedKey);
@@ -449,7 +353,7 @@ export async function runInstallerMain(
       return 0;
     }
 
-    const resolved = resolveEnvironment(
+    resolved = resolveEnvironment(
       env,
       options.platform ?? process.platform,
       options.arch ?? process.arch,
@@ -473,7 +377,36 @@ export async function runInstallerMain(
         err instanceof InstallerError ? err.message : err instanceof Error ? err.message : String(err);
       streams.writeStderr(`stitchwire-install: error: ${message}\n`);
     }
+    const runner = options.deps?.runner ?? runProcess;
+    const stagedCopy = tx.appStageDir !== null ? join(tx.appStageDir, MACOS_APP_NAME) : null;
+    if (
+      resolved !== null &&
+      !resolved.skipLaunchServices &&
+      stagedCopy !== null &&
+      tryLstat(fsOps, stagedCopy) !== null
+    ) {
+      await unregisterLaunchServicesPath({
+        appPath: stagedCopy,
+        runner,
+        fsOps,
+        bestEffort: true,
+      });
+    }
     tx.rollbackAndCleanupSync((line) => streams.writeStderr(`${line}\n`));
+    if (
+      resolved !== null &&
+      !resolved.skipLaunchServices &&
+      tx.appUnregisteredPath !== null &&
+      !tx.rollbackFailed &&
+      tryLstat(fsOps, tx.appUnregisteredPath)?.isDirectory() === true
+    ) {
+      await registerLaunchServicesPath({
+        appPath: tx.appUnregisteredPath,
+        runner,
+        fsOps,
+        bestEffort: true,
+      });
+    }
     if (interruptedExitCode !== null) return interruptedExitCode;
     if (err instanceof InstallerError) return err.exitCode;
     return 1;

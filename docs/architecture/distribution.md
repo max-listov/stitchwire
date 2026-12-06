@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-06 21:44 +04:00
+updated: 2026-12-06 23:32 +04:00
 ---
 
 ## Artifacts
@@ -143,7 +143,11 @@ a regular non-symlink file matching both its SHA-256 digest and its exact mode (
 `bin/stitchwire`, `0644` for the macOS sidecar); wrong permissions or symlinks are replaced
 (`changed: true`). Staged files are created exclusively with `O_CREAT | O_EXCL | O_NOFOLLOW`, explicit
 descriptor permissions (`fchmodSync`, immune to restrictive `umask`), and `fsyncSync`; macOS `.app`
-bundles are staged with `ditto` to preserve code signatures and bundle metadata. The new runtime answers
+bundles are staged with `ditto` to preserve code signatures and bundle metadata in
+`~/Library/Caches/com.stitchwire.app/install.noindex` on the same volume when installing into
+`~/Applications` or `/Applications` (falling back beside the destination directory on other volumes
+or custom directories), unregistering any replaced bundle before swap and displaced backup before
+removal with best-effort recovery on rollback (unless `STITCHWIRE_SKIP_LAUNCHSERVICES=1`). The new runtime answers
 `--version` from a staged copy beside its staged native module before any installed file is replaced,
 and external subprocesses run asynchronously with bounded timeouts so `SIGINT`/`SIGTERM` interrupt
 immediately. Before reporting `ready:`, the installer verifies every final installed file's regular-file

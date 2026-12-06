@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { LSREGISTER_PATH } from '../scripts/installer/macos-app.ts';
+import { LSREGISTER_PATH } from '../scripts/installer/macos-launchservices.ts';
 import { macosAppArchive } from '../scripts/runtime-assets.ts';
 import {
   appLeftovers,

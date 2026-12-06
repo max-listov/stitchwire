@@ -43,6 +43,7 @@ export type SupportedArch = 'arm64' | 'x64';
 export type ResolvedEnv = {
   platform: SupportedPlatform;
   arch: SupportedArch;
+  home: string;
   repo: string;
   pinnedVersion: string | null;
   releaseBase: string | null;
@@ -221,6 +222,7 @@ export function resolveEnvironment(
   return {
     platform,
     arch,
+    home,
     repo,
     pinnedVersion,
     releaseBase,

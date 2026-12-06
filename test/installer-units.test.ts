@@ -29,13 +29,13 @@ import {
   type FsOps,
   writeExclusiveCopy,
 } from '../scripts/installer/install.ts';
+import { checkAppSlot, checkMacosAppTools, findAppEntry } from '../scripts/installer/macos-app.ts';
 import {
-  checkAppSlot,
-  checkMacosAppTools,
-  findAppEntry,
   LSREGISTER_PATH,
+  MACOS_APP_BUNDLE_ID,
   registerLaunchServices,
-} from '../scripts/installer/macos-app.ts';
+  resolveInstallerAppStagingRoot,
+} from '../scripts/installer/macos-launchservices.ts';
 import { EMBEDDED_PUBLIC_KEY_ENV, runInstallerMain } from '../scripts/installer/main.ts';
 import { runProcess } from '../scripts/installer/process.ts';
 import {
@@ -518,6 +518,43 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
           fsOps: okAccess,
         }),
       ).rejects.toBeInstanceOf(InstallerAbortError);
+
+      // resolveInstallerAppStagingRoot selects $HOME/Library/Caches/<bundle-id>/install.noindex
+      // for watched Applications dirs on matching st_dev without pre-creating directories.
+      const fakeHome = join(work, 'ls-home');
+      const fakeApps = join(fakeHome, 'Applications');
+      const fakeCaches = join(fakeHome, 'Library', 'Caches');
+      mkdirSync(fakeApps, { recursive: true });
+      mkdirSync(fakeCaches, { recursive: true });
+      expect(
+        resolveInstallerAppStagingRoot(fakeApps, defaultFsOps, {
+          home: fakeHome,
+          deviceId: () => 99,
+        }),
+      ).toBe(join(fakeCaches, MACOS_APP_BUNDLE_ID, 'install.noindex'));
+      expect(existsSync(join(fakeCaches, MACOS_APP_BUNDLE_ID))).toBe(false);
+
+      // Mismatched st_dev, unwatched appDir, or missing home falls back to appDir.
+      expect(
+        resolveInstallerAppStagingRoot(fakeApps, defaultFsOps, {
+          home: fakeHome,
+          deviceId: (targetPath) => (targetPath.startsWith(fakeCaches) ? 1 : 2),
+        }),
+      ).toBe(fakeApps);
+      expect(existsSync(join(fakeCaches, MACOS_APP_BUNDLE_ID))).toBe(false);
+      expect(
+        resolveInstallerAppStagingRoot(join(work, 'other-apps'), defaultFsOps, {
+          home: fakeHome,
+          deviceId: () => 99,
+        }),
+      ).toBe(join(work, 'other-apps'));
+      expect(
+        resolveInstallerAppStagingRoot(fakeApps, defaultFsOps, {
+          watchedDirs: [fakeApps],
+          home: '',
+          deviceId: () => 99,
+        }),
+      ).toBe(fakeApps);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

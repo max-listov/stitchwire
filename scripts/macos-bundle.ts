@@ -6,9 +6,11 @@
  * signed with a Developer ID Application certificate (fail-closed, no ad-hoc fallback). An installed
  * bundle is current only when its signature verifies and its recorded build fingerprint equals the one
  * the present inputs give, so a changed launcher, version or icon is rebuilt without `--force`.
- * Staging happens inside `*.install.noindex` so Spotlight and LaunchServices never register
- * intermediate candidates; the swap itself, with rollback on verification failure, is
- * `macos/bundle-swap.ts`.
+ * Staging happens outside `~/Applications` and `/Applications` in
+ * `~/Library/Caches/<bundle-id>/install.noindex` on the same volume (falling back beside the
+ * destination bundle on other volumes or isolated directories), so LaunchServices FSEvents and
+ * Spotlight never observe intermediate candidates; the atomic swap, LaunchServices lifecycle and
+ * rollback on verification failure live in `macos/bundle-swap.ts`.
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -31,10 +33,12 @@ import {
 } from './macos/codesign.ts';
 import { buildIcns } from './macos/icon.ts';
 import {
+  type BundleLaunchServicesOps,
   errorText,
   findInstalledEntryName,
-  LSREGISTER_PATH,
+  registerLaunchServicesBundle,
   replaceThroughStaging,
+  type StagingRootOptions,
   unregisterLaunchServicesBundle,
 } from './macos/bundle-swap.ts';
 import { notarizeAndStapleBundle, packageSignedBundleArchive } from './macos/archive.ts';
@@ -141,16 +145,18 @@ export function checkBuiltBundle(
   }
 }
 
+export type InstallBundleDeps = {
+  ls?: BundleLaunchServicesOps;
+  staging?: StagingRootOptions;
+};
+
 export function installSignedBundle(
   options: InstallOptions = {},
   plan = planBundle(options),
+  deps: InstallBundleDeps = {},
 ): InstalledBundle {
   const { installed, executablePath } = installedPaths(options, plan);
   const installedTeam = options.installedTeam ?? null;
-  const expectedEntry = basename(installed);
-  const priorEntry = findInstalledEntryName(installed);
-  const priorDifferentCase =
-    priorEntry !== null && priorEntry !== expectedEntry ? join(dirname(installed), priorEntry) : null;
   const notarized = options.notarizeProfile !== undefined;
   mkdirSync(dirname(installed), { recursive: true });
   replaceThroughStaging(
@@ -165,14 +171,16 @@ export function installSignedBundle(
       }
     },
     (path) => checkBuiltBundle(path, plan, installedTeam),
-    undefined,
-    unregisterLaunchServicesBundle,
+    {
+      bundleId: plan.bundleId,
+      staging: deps.staging,
+      ls: deps.ls ?? {
+        register: registerLaunchServicesBundle,
+        unregister: unregisterLaunchServicesBundle,
+      },
+    },
   );
 
-  if (priorDifferentCase !== null) {
-    unregisterLaunchServicesBundle(priorDifferentCase);
-  }
-  runStrict([LSREGISTER_PATH, '-f', installed], 'lsregister -f');
   const details = verifySignedBundle(installed, plan.bundleId);
   return {
     installed,
