@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.65.1 — 2026-12-12
+
+Build StitchWire and verify its client against StitchKit 0.143.1.
+
+### Changed
+
+- Use StitchKit 0.143.1 across the runtime and client packages. Check the installed contracts from `@stitchwire/client` 0.37.1 in a browser bundle.
+
 ## 0.65.0 — 2026-12-12
 
 Expose the event byte limit in the client SDK and report oversized publications in a single line.
