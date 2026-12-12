@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-06 23:32 +04:00
+updated: 2026-12-12 17:39 +04:00
 ---
 
 ## Artifacts
@@ -35,7 +35,10 @@ is Node 22.3.0 / Bun 1.4.4. It declares `stitchkit` and `zod` as peer dependenci
 consumer's copy and no second one. The local receipt must name which versions were actually tested.
 Contracts are bundled internally, not a third public package, and are also exposed through the
 browser-safe `@stitchwire/client/contracts` subpath (depending only on `zod`, with zero `node:*`,
-`process` or `Buffer` runtime dependencies).
+`process` or `Buffer` runtime dependencies). At both the peer floor and the development versions,
+`bun run check:client-package` builds a consumer that re-exports the installed contracts. StitchKit
+bundles it with the resolved peers and checks the exports in a browser VM. The separate checks
+for the declaration graph, module composition and use without Node globals still apply.
 
 Run `bun install --frozen-lockfile --ignore-scripts`, then `bun run verify`.
 The same command is available through an optional manually dispatched hosted workflow, without

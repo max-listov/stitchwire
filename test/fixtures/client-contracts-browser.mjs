@@ -17,6 +17,12 @@ try {
   assert.equal(typeof globalThis.process, 'undefined', 'process must be hidden before importing /contracts');
 
   const contracts = await import('@stitchwire/client/contracts');
+  assert.equal(contracts.MAX_EVENT_BYTES, 256 * 1024);
+  assert.equal(contracts.SERVICE_MAX_RESPONSE_BYTES, 1024 * 1024);
+  const accepts = (maxEventBytes) =>
+    contracts.TopicProfileSchema.safeParse({ delivery: 'ordered', maxEventBytes }).success;
+  assert.equal(accepts(contracts.MAX_EVENT_BYTES), true);
+  assert.equal(accepts(contracts.MAX_EVENT_BYTES + 1), false);
 
   assert.equal(
     contracts.brokerHealthUrl('wss://broker.example.test:8443/'),

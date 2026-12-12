@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.65.0 — 2026-12-12
+
+Expose the event byte limit in the client SDK and report oversized publications in a single line.
+
+### Added
+
+- Import `MAX_EVENT_BYTES` alongside `SERVICE_MAX_RESPONSE_BYTES` from the browser-safe contracts entry of `@stitchwire/client` 0.37.0 ([client guide](packages/client/README.md)).
+
+### Changed
+
+- Build with StitchKit 0.143.0 and StitchDevKit 0.312.0. Check the installed contracts entry in a browser build with its declared peers.
+
+### Fixed
+
+- Stop reading oversized input in `stitchwire events publish` at the event byte limit. The command exits with code 1 and reports the limit on stderr without printing a stack trace.
+
 ## 0.64.2 — 2026-12-06
 
 Isolates macOS installer tests from LaunchServices, cleans temporary bundle staging, and updates StitchKit and StitchDevKit dependencies.

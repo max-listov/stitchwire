@@ -64,6 +64,7 @@ export const LocalStreamRequestSchema = z.union([
 ]);
 export type LocalStreamRequest = z.infer<typeof LocalStreamRequestSchema>;
 
+export const EVENT_TOO_LARGE = `event exceeds ${MAX_EVENT_BYTES} bytes`;
 export const LocalEventPublishSchema = z
   .object({
     topic: TopicNameSchema,
@@ -76,7 +77,7 @@ export const LocalEventPublishSchema = z
   .strict()
   .superRefine((event, ctx) => {
     if (Buffer.byteLength(event.data) > MAX_EVENT_BYTES) {
-      ctx.addIssue({ code: 'custom', path: ['data'], message: `event exceeds ${MAX_EVENT_BYTES} bytes` });
+      ctx.addIssue({ code: 'custom', path: ['data'], message: EVENT_TOO_LARGE });
     }
   });
 export type LocalEventPublish = z.infer<typeof LocalEventPublishSchema>;

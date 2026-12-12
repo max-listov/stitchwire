@@ -84,6 +84,8 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     isTopicAuthorized,
     isTopicInNamespace,
     LaneStatusSchema,
+    MAX_EVENT_BYTES,
+    SERVICE_MAX_RESPONSE_BYTES,
     parseServiceDeclaration,
     parseTopicDescriptor,
     PeerResultSchema,
@@ -96,6 +98,8 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     type StatusResult,
   } from '@stitchwire/client/contracts';
   const health: BrokerHealth = BrokerHealthSchema.parse({});
+  const limits: number[] = [MAX_EVENT_BYTES, SERVICE_MAX_RESPONSE_BYTES];
+  void limits;
   const status: StatusResult = StatusResultSchema.parse({});
   void health; void status;
   void AuditStatusSchema; void LaneStatusSchema; void FleetNodeStatusSchema;

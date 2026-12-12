@@ -23,12 +23,18 @@ export async function readStdinBytes(limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** All of stdin, refused past the wire's stdin ceiling. */
-export async function readAllStdin(): Promise<string> {
+/** Stop reading at the operation's byte ceiling, before building a request or opening the door. */
+export async function readAllStdin(
+  limit = MAX_STDIN_BYTES,
+  refusal = `stdin exceeds the ${limit} byte wire limit`,
+): Promise<string> {
   try {
-    return new TextDecoder().decode(await readStdinBytes(MAX_STDIN_BYTES));
+    const text = new TextDecoder().decode(await readStdinBytes(limit));
+    // A replacement character for malformed UTF-8 can be larger than the original bytes.
+    if (Buffer.byteLength(text) > limit) fail(refusal);
+    return text;
   } catch (error) {
-    if (error instanceof StdinLimitError) fail(`stdin exceeds the ${MAX_STDIN_BYTES} byte wire limit`);
+    if (error instanceof StdinLimitError) fail(refusal);
     throw error;
   }
 }

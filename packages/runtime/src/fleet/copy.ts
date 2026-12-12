@@ -33,9 +33,7 @@ export type ConfigProjection = {
 };
 
 type ConfigApplication =
-  | { state: 'aligned' }
-  | { state: 'written'; backup: string }
-  | { state: 'refused'; detail: string };
+  { state: 'aligned' } | { state: 'written'; backup: string } | { state: 'refused'; detail: string };
 
 /**
  * Rewrite the fleet's tables in one configuration file, or say why not.

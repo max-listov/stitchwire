@@ -1,3 +1,5 @@
+import { EVENT_TOO_LARGE } from '../../../../contracts/src/door/requests.ts';
+import { MAX_EVENT_BYTES } from '../../../../contracts/src/protocol/bounds.ts';
 import { flagValue } from '../configuration.ts';
 import { localClient } from '../door.ts';
 import { fail, out, readAllStdin } from '../io.ts';
@@ -11,7 +13,7 @@ export async function runEvents(argv: string[], json: boolean): Promise<number> 
     fail('usage: stitchwire events <subscribe|publish> <topic> [--resume <bootId>:<seq>]');
   }
   if (action === 'publish') {
-    const data = await readAllStdin();
+    const data = await readAllStdin(MAX_EVENT_BYTES, EVENT_TOO_LARGE);
     if (data === '') fail('nothing on stdin — an event needs a body');
     using wire = localClient();
     const result = await wire.publish({ topic, bootId: crypto.randomUUID(), seq: 0, data });

@@ -13,6 +13,7 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { MAX_EVENT_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const CLI = join(import.meta.dir, '..', 'packages', 'runtime', 'src', 'cli', 'main.ts');
@@ -57,6 +58,7 @@ beforeAll(async () => {
             producer: 'worker',
             subscribers: ['worker'],
             delivery: 'ordered',
+            maxEventBytes: MAX_EVENT_BYTES,
             maxSubscribers: 1,
           },
         },
@@ -121,6 +123,18 @@ test('an event published from stdin is accepted, and a refusal names its class',
   const undeclared = await cli(['events', 'publish', 'generic.other'], 'nope');
   expect(undeclared.code).toBe(1);
   expect(undeclared.stderr.length).toBeGreaterThan(0);
+});
+
+test('publish accepts the event byte ceiling and refuses one extra byte with a single line', async () => {
+  const args = ['events', 'publish', 'generic.events'];
+  const full = 'é'.repeat(MAX_EVENT_BYTES / 2);
+  expect(await cli(args, full)).toEqual({ code: 0, stdout: '', stderr: '[wire] event accepted\n' });
+  for (const data of [`${full}x`, 'x'.repeat(MAX_EVENT_BYTES + 1)]) {
+    const result = await cli(args, data);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe(`event exceeds ${MAX_EVENT_BYTES} bytes\n`);
+  }
 });
 
 test('publishing with nothing on stdin is refused before it reaches the wire', async () => {

@@ -6,6 +6,7 @@ import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { enrollmentStand } from '../test/enrollment-stand.ts';
 import { CLIENT_PACKAGE_STAGE } from './build-client.ts';
 import { assertContractsComposition, assertMainComposition } from './client-package/composition.ts';
+import { proveBrowserContracts } from './client-package/consumer-browser.ts';
 import { proveDoorVersion, proveRuntimes } from './client-package/consumer-runtimes.ts';
 import { proveConsumerTypes } from './client-package/consumer-types.ts';
 import { proveEnrollment } from './client-package/enrollment-proof.ts';
@@ -29,6 +30,7 @@ async function prove(stitchkitVersion: string, zodVersion: string): Promise<void
     await proveRuntimes(scratch);
     assertMainComposition(installed);
     assertContractsComposition(installed);
+    await proveBrowserContracts(scratch, stitchkitVersion, zodVersion);
     await copyFile(join(fixtures, 'client-enrollment.mjs'), join(scratch, 'client-enrollment.mjs'));
     for (const runtime of ['bun', 'node']) await proveEnrollment(stand, runtime, scratch);
   } finally {

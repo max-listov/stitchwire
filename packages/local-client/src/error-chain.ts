@@ -72,8 +72,7 @@ export function extractWireClientError(
  * refusal (`WireServiceError`), `client` is this process's local failure (`WireClientError`).
  */
 export type WireErrorCode =
-  | { source: 'service'; code: ServiceFailureCode }
-  | { source: 'client'; code: ClientErrorCode };
+  { source: 'service'; code: ServiceFailureCode } | { source: 'client'; code: ClientErrorCode };
 
 /**
  * The code and source of the nearest `WireServiceError` or `WireClientError` along the `.cause`

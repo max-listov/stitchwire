@@ -8,8 +8,7 @@ import {
 } from '../../../contracts/src/service/policy-schema.ts';
 
 export type DescriptorLoad =
-  | { state: 'loaded'; descriptor: ServiceDescriptor }
-  | { state: 'invalid' | 'unavailable'; detail: string };
+  { state: 'loaded'; descriptor: ServiceDescriptor } | { state: 'invalid' | 'unavailable'; detail: string };
 
 /**
  * Maximum valid descriptors retained per store. Bounds memory across changing paths;

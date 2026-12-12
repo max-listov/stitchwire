@@ -117,6 +117,8 @@ export type CallResult = z.output<typeof CallResultSchema>;
 export type PublishResult = z.output<typeof PublishResultSchema>;
 export type PeerResult = z.output<typeof PeerResultSchema>;
 
+export { MAX_EVENT_BYTES } from '../../contracts/src/protocol/bounds.ts';
+
 export {
   brokerHealthUrl,
   type ClientErrorCode,
