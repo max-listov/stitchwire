@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/stitchwire-mark.jpg" width="180" alt="StitchWire" />
+  <img src="docs/assets/stitchwire-mark.png" width="180" alt="StitchWire" />
 </p>
 
 <h1 align="center">StitchWire</h1>

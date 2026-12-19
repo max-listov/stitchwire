@@ -24,7 +24,7 @@ import { runStrict } from '../scripts/macos/codesign.ts';
 import {
   buildIcns,
   DEFAULT_BRAND_ICON,
-  framedJpegIconSvg,
+  framedBrandIconSvg,
   resolveIconSource,
 } from '../scripts/macos/icon.ts';
 import {
@@ -258,9 +258,9 @@ describe('macOS bundle build inputs, fingerprint and currency', () => {
 
   test('default brand mascot icon exists and frames into an Apple squircle SVG', () => {
     expect(existsSync(DEFAULT_BRAND_ICON)).toBe(true);
-    const svg = framedJpegIconSvg(DEFAULT_BRAND_ICON);
+    const svg = framedBrandIconSvg(DEFAULT_BRAND_ICON);
     expect(svg).toContain('clipPath id="squircle"');
-    expect(svg).toContain('data:image/jpeg;base64,');
+    expect(svg).toContain('data:image/png;base64,');
     expect(resolveIconSource().bytes.toString()).toBe(svg);
     if (isDarwin) {
       const resources = mkdtempSync(join(tmpdir(), 'stitchwire-icns-test-'));

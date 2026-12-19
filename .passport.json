@@ -3,7 +3,7 @@
   "presentation": {
     "version": 1,
     "icon": "heroicons:bolt",
-    "asset": "docs/assets/stitchwire-mark.jpg"
+    "asset": "docs/assets/stitchwire-mark.png"
   },
   "identity": {
     "repositoryId": "max-listov/stitchwire",

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { runStrict } from './codesign.ts';
 
-export const DEFAULT_BRAND_ICON = resolve(import.meta.dir, '../../docs/assets/stitchwire-mark.jpg');
+export const DEFAULT_BRAND_ICON = resolve(import.meta.dir, '../../docs/assets/stitchwire-mark.png');
 
 /** Fallback Apple desktop visual grid icon when the brand raster asset is not present. */
 export function defaultIconSvg(): string {
@@ -38,9 +38,23 @@ export function defaultIconSvg(): string {
 </svg>`;
 }
 
-/** Frame a full-bleed JPEG mark inside the Apple 824x824 squircle grid on a 1024x1024 transparent canvas. */
-export function framedJpegIconSvg(jpegPath: string): string {
-  const b64 = readFileSync(jpegPath).toString('base64');
+/** Frame a raster brand mark (transparent PNG or full-bleed JPEG) inside the Apple 824x824 squircle grid. */
+export function framedBrandIconSvg(imagePath: string): string {
+  const extension = extname(imagePath).toLowerCase();
+  const mime =
+    extension === '.png'
+      ? 'image/png'
+      : extension === '.jpg' || extension === '.jpeg'
+        ? 'image/jpeg'
+        : undefined;
+  if (mime === undefined) {
+    throw new Error(`Unsupported framed brand icon extension: ${extension || '(none)'}`);
+  }
+  const b64 = readFileSync(imagePath).toString('base64');
+  // Transparent PNG marks sit with breathing room inside the 824x824 squircle; full-bleed JPEGs fill it edge-to-edge.
+  const inset = mime === 'image/png' ? 148 : 100;
+  const span = 1024 - inset * 2;
+  const fit = mime === 'image/png' ? 'xMidYMid meet' : 'xMidYMid slice';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <clipPath id="squircle">
@@ -51,12 +65,12 @@ export function framedJpegIconSvg(jpegPath: string): string {
     </filter>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="#FBF2EC" filter="url(#shadow)"/>
-  <image href="data:image/jpeg;base64,${b64}" x="100" y="100" width="824" height="824" preserveAspectRatio="xMidYMid slice" clip-path="url(#squircle)"/>
+  <image href="data:${mime};base64,${b64}" x="${inset}" y="${inset}" width="${span}" height="${span}" preserveAspectRatio="${fit}" clip-path="url(#squircle)"/>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="none" stroke="#000" stroke-opacity="0.08" stroke-width="4"/>
 </svg>`;
 }
 
-/** The icon's exact input bytes: the SVG to render (given, default or framed JPEG) or a raster to scale. */
+/** The icon's exact input bytes: the SVG to render (given, default or framed brand mark) or a raster to scale. */
 export type IconSource = { format: 'svg' | 'raster'; extension: string; bytes: Buffer };
 
 /** Resolve the brand mascot (or a custom SVG/raster icon) into the bytes the icon is built from. */
@@ -65,8 +79,8 @@ export function resolveIconSource(iconPath?: string): IconSource {
   if (effective === undefined)
     return { format: 'svg', extension: '.svg', bytes: Buffer.from(defaultIconSvg()) };
   const extension = extname(effective).toLowerCase();
-  if (extension === '.jpg' || extension === '.jpeg') {
-    return { format: 'svg', extension: '.svg', bytes: Buffer.from(framedJpegIconSvg(effective)) };
+  if (extension === '.jpg' || extension === '.jpeg' || resolve(effective) === DEFAULT_BRAND_ICON) {
+    return { format: 'svg', extension: '.svg', bytes: Buffer.from(framedBrandIconSvg(effective)) };
   }
   if (extension === '.svg') return { format: 'svg', extension, bytes: readFileSync(effective) };
   return { format: 'raster', extension, bytes: readFileSync(effective) };

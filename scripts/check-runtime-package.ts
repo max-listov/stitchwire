@@ -109,7 +109,7 @@ try {
     throw new Error(`Runtime package README links outside the release tag: ${branchLinks.join(', ')}`);
   }
   for (const asset of [
-    'stitchwire-mark.jpg',
+    'stitchwire-mark.png',
     'infographic-hero.jpg',
     'infographic-compare.jpg',
     'infographic-ecosystem.jpg',
