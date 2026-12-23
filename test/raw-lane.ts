@@ -38,7 +38,8 @@ export async function rawLane(
     extraHeaders,
   });
   client.connect();
-  if (!(await until(() => client.connected))) throw new Error(`raw lane '${nodeId}' never connected`);
+  if (!(await until(() => client.connected)))
+    throw new Error(`raw lane '${nodeId}' never connected`);
   return {
     client,
     close: (): void => {

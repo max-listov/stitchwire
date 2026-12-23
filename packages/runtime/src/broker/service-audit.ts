@@ -27,15 +27,21 @@ export class ServiceAuditBatcher {
   private rows = 0;
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  constructor(private readonly write: (record: ServiceAuditRecord | ServiceAuditBatch) => void) {}
+  constructor(
+    private readonly write: (record: ServiceAuditRecord | ServiceAuditBatch) => void,
+  ) {}
   get pendingRows(): number {
     return this.rows;
   }
 
   record(record: ServiceAuditRecord): void {
     const successful =
-      ((record.phase === 'dispatch' && record.outcome === 'admitted' && record.delivery === null) ||
-        (record.phase === 'result' && record.outcome === 'received' && record.delivery === 'delivered')) &&
+      ((record.phase === 'dispatch' &&
+        record.outcome === 'admitted' &&
+        record.delivery === null) ||
+        (record.phase === 'result' &&
+          record.outcome === 'received' &&
+          record.delivery === 'delivered')) &&
       record.transportCause === null &&
       record.cancellationOrigin === undefined;
     if (!successful) {
@@ -43,7 +49,17 @@ export class ServiceAuditBatcher {
       this.write(record);
       return;
     }
-    const { kind: _kind, from, to, service, operation, id, traceId, requestBytes, ...row } = record;
+    const {
+      kind: _kind,
+      from,
+      to,
+      service,
+      operation,
+      id,
+      traceId,
+      requestBytes,
+      ...row
+    } = record;
     const common = { from, to, service, operation };
     const key = JSON.stringify(common);
     const bytes = Buffer.byteLength(JSON.stringify(record));
@@ -64,11 +80,16 @@ export class ServiceAuditBatcher {
       this.groups.set(key, batch);
     }
     let index = batch.calls.findIndex(
-      (call) => call.id === id && call.traceId === traceId && call.requestBytes === requestBytes,
+      (call) =>
+        call.id === id && call.traceId === traceId && call.requestBytes === requestBytes,
     );
     if (index < 0) {
       index = batch.calls.length;
-      batch.calls.push({ id, requestBytes, ...(traceId === undefined ? {} : { traceId }) });
+      batch.calls.push({
+        id,
+        requestBytes,
+        ...(traceId === undefined ? {} : { traceId }),
+      });
     }
     batch.rows.push({ ...row, call: index });
     this.rows++;

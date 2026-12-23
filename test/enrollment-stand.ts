@@ -20,7 +20,10 @@ import {
   type EnrollmentRequest,
 } from '../packages/contracts/src/enrollment/request.ts';
 import { EnrollmentResultSchema } from '../packages/contracts/src/enrollment/result.ts';
-import { type FleetManifest, FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
+import {
+  type FleetManifest,
+  FleetManifestSchema,
+} from '../packages/contracts/src/fleet/manifest.ts';
 import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
 import { SERVICE_TRACE_HEADER } from '../packages/contracts/src/service/diagnostics.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
@@ -40,8 +43,15 @@ export type ProvenRequest = EnrollmentNodeRequest & { proof: EnrollmentProof };
  * (worker -> broker -> observer -> owner socket) under parallel CPU load can exceed 1 s; 5 s stays
  * cleanly inside `OWN_EFFECT_MS` (20 s) and `cliOnce` (28 s).
  */
-export const enrollmentLimits = { requestBytes: 1024, responseBytes: 4096, timeoutMs: 5000 };
-export const enrollmentEntry = resolve(import.meta.dir, '../packages/runtime/src/cli/main.ts');
+export const enrollmentLimits = {
+  requestBytes: 1024,
+  responseBytes: 4096,
+  timeoutMs: 5000,
+};
+export const enrollmentEntry = resolve(
+  import.meta.dir,
+  '../packages/runtime/src/cli/main.ts',
+);
 
 export async function enrollmentStand(
   options: {
@@ -66,15 +76,24 @@ export async function enrollmentStand(
   const owners: Bun.Server<undefined>[] = [];
   const reached: Array<{ caller: string; service: string; operation: string }> = [];
   const ingressTraces: string[] = [];
-  const portHolder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const portHolder = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => new Response(),
+  });
   const url = `http://127.0.0.1:${portHolder.port}`;
   await portHolder.stop(true);
   const signing = fleetSigner('test-key');
   const { trust } = signing;
   const manifest = FleetManifestSchema.parse({
     version: 1,
-    members: { observer: { copy: 'own', zone: 'inner' }, [workerId]: { copy: 'own', zone: 'inner' } },
-    access: [{ from: workerId, to: 'observer', services: { 'example.probe': ['service-read'] } }],
+    members: {
+      observer: { copy: 'own', zone: 'inner' },
+      [workerId]: { copy: 'own', zone: 'inner' },
+    },
+    access: [
+      { from: workerId, to: 'observer', services: { 'example.probe': ['service-read'] } },
+    ],
     serviceNamespaces: { [workerId]: ['owner.'] },
     topicNamespaces: {
       'owner.events.': {
@@ -85,7 +104,11 @@ export async function enrollmentStand(
       },
     },
     topics: {
-      'owner.events.fleet': { producer: workerId, subscribers: ['observer'], delivery: 'ordered' },
+      'owner.events.fleet': {
+        producer: workerId,
+        subscribers: ['observer'],
+        delivery: 'ordered',
+      },
     },
   });
   const bundle = signing.edition(manifest, 1);
@@ -93,7 +116,8 @@ export async function enrollmentStand(
   const opened = openBundle(bundle, trust, { requireFull: true });
   if (!opened.ok) throw new Error('fixture bundle invalid');
   const verified = opened.opened;
-  const write = (file: string, value: unknown) => writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  const write = (file: string, value: unknown) =>
+    writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
   const brokerConfig = join(root, 'broker.json');
   const brokerCopy = join(root, 'broker-fleet.json');
   write(brokerCopy, bundle);
@@ -155,7 +179,10 @@ export async function enrollmentStand(
       maxInflight: 4,
       limits: enrollmentLimits,
     };
-    write(declarationPath, { binding, callers: [{ caller: 'observer', scope: { kind: 'service-read' } }] });
+    write(declarationPath, {
+      binding,
+      callers: [{ caller: 'observer', scope: { kind: 'service-read' } }],
+    });
     const server = bindUnixSocket({ path: socketPath, mode: 0o600 }, () =>
       Bun.serve({
         unix: socketPath,
@@ -163,7 +190,11 @@ export async function enrollmentStand(
           const ingress = ServiceIngressSchema.parse(await req.json());
           const traceId = req.headers.get(SERVICE_TRACE_HEADER);
           if (traceId !== null) ingressTraces.push(traceId);
-          const answer = { caller: ingress.caller, service: ingress.service, operation: ingress.operation };
+          const answer = {
+            caller: ingress.caller,
+            service: ingress.service,
+            operation: ingress.operation,
+          };
           reached.push(answer);
           return Response.json(answer);
         },
@@ -174,7 +205,15 @@ export async function enrollmentStand(
       { kind: 'service', path: declarationPath },
       { kind: 'topic', path: topicPath },
     ];
-    return { descriptorPath, declarationPath, descriptor, binding, topicPath, topic, bindings };
+    return {
+      descriptorPath,
+      declarationPath,
+      descriptor,
+      binding,
+      topicPath,
+      topic,
+      bindings,
+    };
   }
   const probe = owner('example.probe', 0);
   const first = owner('owner.first', 1);
@@ -220,7 +259,8 @@ export async function enrollmentStand(
           try {
             const { connected, bundle } = await client.status();
             const aligned =
-              bundle.config === 'aligned' || (!requireAligned && bundle.config === 'unconfigured');
+              bundle.config === 'aligned' ||
+              (!requireAligned && bundle.config === 'unconfigured');
             return connected && aligned;
           } catch {
             return false;
@@ -256,7 +296,9 @@ export async function enrollmentStand(
       // out at 1 s while staying cleanly inside `OWN_EFFECT_MS` (20 s) and `cliOnce` (28 s).
       timeoutMs: enrollmentLimits.timeoutMs,
     },
-    responseSha256: sha256(JSON.stringify({ caller: workerId, service: 'example.probe', operation: 'read' })),
+    responseSha256: sha256(
+      JSON.stringify({ caller: workerId, service: 'example.probe', operation: 'read' }),
+    ),
   };
   const request: ProvenRequest = {
     ...EnrollmentNodeRequestSchema.parse({
@@ -305,7 +347,10 @@ export async function enrollmentStand(
         if (stdout.includes(broker.token) || stderr.includes(broker.token))
           throw new Error('generated credential reached process output');
     }
-    return { code: result.exitCode, result: EnrollmentResultSchema.parse(JSON.parse(stdout)) };
+    return {
+      code: result.exitCode,
+      result: EnrollmentResultSchema.parse(JSON.parse(stdout)),
+    };
   }
   /** The CLI as an orchestrator drives it: a `busy` configuration is asked again, boundedly. */
   const cli = (value: EnrollmentRequest, operation: EnrollmentOperation) =>
@@ -361,7 +406,9 @@ export async function enrollmentStand(
       });
       return {
         code: result.exitCode,
-        text: new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr),
+        text:
+          new TextDecoder().decode(result.stdout) +
+          new TextDecoder().decode(result.stderr),
       };
     },
     startWorker,
@@ -382,7 +429,10 @@ export async function enrollmentStand(
     config: () => loadNodeConfig(worker.config),
     /** Sign the next edition and hand it to the broker, as a fleet publication of another change would. */
     publish(change: (manifest: FleetManifest) => FleetManifest): number {
-      edition = { manifest: FleetManifestSchema.parse(change(edition.manifest)), serial: edition.serial + 1 };
+      edition = {
+        manifest: FleetManifestSchema.parse(change(edition.manifest)),
+        serial: edition.serial + 1,
+      };
       write(brokerCopy, signing.edition(edition.manifest, edition.serial));
       return edition.serial;
     },

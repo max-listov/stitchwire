@@ -5,8 +5,8 @@ import {
   type EnrollmentDescriptor,
   EnrollmentDescriptorSchema,
 } from '../../../contracts/src/enrollment/request.ts';
-import { ownEntry } from '../json.ts';
 import { writePrivateText } from '../config/private-file.ts';
+import { ownEntry } from '../json.ts';
 import { EnrollmentError } from './failure.ts';
 import { ENROLLMENT_REQUEST_BYTES, readValue } from './files.ts';
 import { enrollmentRoot } from './journal.ts';
@@ -32,7 +32,11 @@ type Owners = z.infer<typeof OwnersSchema>;
 
 /** Keep both kinds at the same path during an interrupted kind change until config confirms it. */
 function union(bindings: EnrollmentDescriptor[]): EnrollmentDescriptor[] {
-  return [...new Map(bindings.map((binding) => [`${binding.kind}:${binding.path}`, binding])).values()];
+  return [
+    ...new Map(
+      bindings.map((binding) => [`${binding.kind}:${binding.path}`, binding]),
+    ).values(),
+  ];
 }
 
 /** Exact serialized text written to `owners.json`, matching `writePrivate`. */
@@ -82,7 +86,9 @@ export class OwnersLedger {
   /** Whether this owner may still hold the path in the configuration, under either parser kind. */
   manages(owner: string, path: string, kind?: EnrollmentDescriptor['kind']): boolean {
     const managed = ownEntry(this.owners, owner)?.managed ?? [];
-    return managed.some((entry) => entry.path === path && (kind === undefined || entry.kind === kind));
+    return managed.some(
+      (entry) => entry.path === path && (kind === undefined || entry.kind === kind),
+    );
   }
 
   /** Whether any owner holds the path; an unclaimed binding was written without enrollment. */
@@ -104,7 +110,11 @@ export class OwnersLedger {
    * Verify that writing `owner`'s intent (`set`) and confirmation (`confirm`) keeps `owners.json`
    * within its readable and steady-state byte budgets, without mutating in-memory or on-disk state.
    */
-  checkWrite(owner: string, descriptors: EnrollmentDescriptor[], attached: boolean): void {
+  checkWrite(
+    owner: string,
+    descriptors: EnrollmentDescriptor[],
+    attached: boolean,
+  ): void {
     const intent = this.intentEntry(owner, descriptors, attached);
     const confirmed: OwnerEntry = {
       descriptors,
@@ -112,18 +122,28 @@ export class OwnersLedger {
       attached,
     };
     const intentBytes = serializedOwnersBytes(withOwner(this.owners, owner, intent));
-    const confirmedBytes = serializedOwnersBytes(withOwner(this.owners, owner, confirmed));
-    if (intentBytes > OWNERS_LEDGER_READ_MAX_BYTES || confirmedBytes > OWNERS_LEDGER_READ_MAX_BYTES)
+    const confirmedBytes = serializedOwnersBytes(
+      withOwner(this.owners, owner, confirmed),
+    );
+    if (
+      intentBytes > OWNERS_LEDGER_READ_MAX_BYTES ||
+      confirmedBytes > OWNERS_LEDGER_READ_MAX_BYTES
+    )
       throw new EnrollmentError('state-invalid', {
         cause: new RangeError('owners ledger exceeds maximum readable size'),
       });
     if (confirmedBytes <= ENROLLMENT_REQUEST_BYTES) return;
     // Detaching a known owner with no managed bindings flips `true` -> `false` (+1 byte); allow it
     // at or above the steady-state ceiling while staying within `OWNERS_LEDGER_READ_MAX_BYTES`.
-    if (!attached && this.knows(owner) && confirmedBytes <= this.serializedBytes + 1) return;
+    if (!attached && this.knows(owner) && confirmedBytes <= this.serializedBytes + 1)
+      return;
     // Already-oversized ledgers (1 MiB < size <= 4 MiB) still allow non-growing operations so
     // inspection, other owners and shrinking changes keep working.
-    if (this.serializedBytes > ENROLLMENT_REQUEST_BYTES && confirmedBytes <= this.serializedBytes) return;
+    if (
+      this.serializedBytes > ENROLLMENT_REQUEST_BYTES &&
+      confirmedBytes <= this.serializedBytes
+    )
+      return;
     throw new EnrollmentError('state-invalid', {
       cause: new RangeError('owners ledger exceeds maximum size'),
     });
@@ -149,7 +169,11 @@ export class OwnersLedger {
     entry.managed = next.managed;
   }
 
-  private intentEntry(owner: string, descriptors: EnrollmentDescriptor[], attached: boolean): OwnerEntry {
+  private intentEntry(
+    owner: string,
+    descriptors: EnrollmentDescriptor[],
+    attached: boolean,
+  ): OwnerEntry {
     return {
       descriptors,
       managed: union([...(ownEntry(this.owners, owner)?.managed ?? []), ...descriptors]),

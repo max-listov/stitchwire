@@ -16,7 +16,10 @@ describe('a drop-in directory that does not exist costs no timer', () => {
   test('without services.d/ and events.d/ no poll is scheduled; the directory appearing starts its poll', async () => {
     const conf = workDir();
     const dirs = dropInDirs(nodeConfig, join(conf, 'node.json'));
-    expect(dirs).toEqual({ services: join(conf, 'services.d'), events: join(conf, 'events.d') });
+    expect(dirs).toEqual({
+      services: join(conf, 'services.d'),
+      events: join(conf, 'events.d'),
+    });
     const served: string[][] = [];
     // A minute between polls: anything noticed sooner was noticed by the watch, not by a timer.
     const services = new ServiceDeclarer(
@@ -53,7 +56,12 @@ describe('a drop-in directory that does not exist costs no timer', () => {
 
   test('a directory created before the watch is live is found by the one settle scan, and no period follows', async () => {
     const conf = workDir();
-    const topics = new TopicDeclarer('worker', nodeConfig.events, 300, join(conf, 'events.d'));
+    const topics = new TopicDeclarer(
+      'worker',
+      nodeConfig.events,
+      300,
+      join(conf, 'events.d'),
+    );
     topics.start();
     try {
       mkdirSync(join(conf, 'events.d'), { mode: 0o700 });
@@ -61,7 +69,12 @@ describe('a drop-in directory that does not exist costs no timer', () => {
     } finally {
       topics.stop();
     }
-    const idle = new TopicDeclarer('worker', nodeConfig.events, 100, join(workDir(), 'events.d'));
+    const idle = new TopicDeclarer(
+      'worker',
+      nodeConfig.events,
+      100,
+      join(workDir(), 'events.d'),
+    );
     idle.start();
     try {
       await Bun.sleep(400);
@@ -154,11 +167,20 @@ describe('a drop-in directory that does not exist costs no timer', () => {
   test('a regular file or broken symlink at the drop-in path wakes the watch and surfaces a refusal', async () => {
     for (const [label, create] of [
       ['regular-file', (path: string) => writeFileSync(path, 'not a dir')],
-      ['broken-symlink', (path: string) => symlinkSync(join(path, '..', 'missing-target'), path)],
+      [
+        'broken-symlink',
+        (path: string) => symlinkSync(join(path, '..', 'missing-target'), path),
+      ],
     ] as const) {
       const conf = workDir();
       const target = join(conf, 'services.d');
-      const services = new ServiceDeclarer('worker', nodeConfig.services, () => {}, 60_000, target);
+      const services = new ServiceDeclarer(
+        'worker',
+        nodeConfig.services,
+        () => {},
+        60_000,
+        target,
+      );
       services.start();
       try {
         expect(services.watchingForDropIn).toBe(true);
@@ -170,7 +192,9 @@ describe('a drop-in directory that does not exist costs no timer', () => {
             () =>
               services
                 .snapshot()
-                .descriptors.some((entry) => entry.path === target && entry.state === 'invalid'),
+                .descriptors.some(
+                  (entry) => entry.path === target && entry.state === 'invalid',
+                ),
             5_000,
           ),
         ).toBe(true);
@@ -191,12 +215,19 @@ describe('a drop-in directory that does not exist costs no timer', () => {
       const locked = join(conf, 'locked');
       mkdirSync(locked, { mode: 0o700 });
       const logged = spyOn(wireLogger, 'error');
-      const topics = new TopicDeclarer('worker', nodeConfig.events, 50, join(locked, 'events.d'));
+      const topics = new TopicDeclarer(
+        'worker',
+        nodeConfig.events,
+        50,
+        join(locked, 'events.d'),
+      );
       const polls = spyOn(topics, 'refresh');
       chmodSync(locked, 0o100);
       try {
         topics.start();
-        expect(await until(() => !topics.watchingForDropIn && topics.polling, 5_000)).toBe(true);
+        expect(
+          await until(() => !topics.watchingForDropIn && topics.polling, 5_000),
+        ).toBe(true);
         const refusals = () =>
           logged.mock.calls.filter(([message]) =>
             String(message).includes('cannot watch for the drop-in directory'),
@@ -207,7 +238,9 @@ describe('a drop-in directory that does not exist costs no timer', () => {
         expect(topics.polling).toBe(true);
         chmodSync(locked, 0o700);
         mkdirSync(join(locked, 'events.d'), { mode: 0o700 });
-        expect(await until(() => !topics.watchingForDropIn && topics.polling, 5_000)).toBe(true);
+        expect(
+          await until(() => !topics.watchingForDropIn && topics.polling, 5_000),
+        ).toBe(true);
       } finally {
         chmodSync(locked, 0o700);
         topics.stop();

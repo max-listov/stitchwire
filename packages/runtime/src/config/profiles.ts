@@ -9,9 +9,9 @@ import {
   MAX_STDIN_BYTES,
   MAX_STREAM_BYTES,
   MAX_STREAM_CHUNK_BYTES,
+  MAX_STREAM_TIMEOUT_MS,
   MAX_STREAM_TOTAL_BYTES,
   MAX_STREAM_WINDOW_BYTES,
-  MAX_STREAM_TIMEOUT_MS,
 } from '../../../contracts/src/protocol/bounds.ts';
 
 const EnvNameSchema = z
@@ -35,10 +35,21 @@ const OpaqueCallerOptionSchema = z
   .strict()
   .superRefine((option, ctx) => {
     if (option.minBytes > option.maxBytes) {
-      ctx.addIssue({ code: 'custom', path: ['minBytes'], message: 'minBytes must not exceed maxBytes' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['minBytes'],
+        message: 'minBytes must not exceed maxBytes',
+      });
     }
-    if (option.prefix !== undefined && Buffer.byteLength(option.prefix) > option.maxBytes) {
-      ctx.addIssue({ code: 'custom', path: ['prefix'], message: 'prefix must fit inside maxBytes' });
+    if (
+      option.prefix !== undefined &&
+      Buffer.byteLength(option.prefix) > option.maxBytes
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['prefix'],
+        message: 'prefix must fit inside maxBytes',
+      });
     }
   });
 
@@ -50,7 +61,10 @@ export const IntegerCallerOptionSchema = z
     required: z.boolean().default(false),
   })
   .strict()
-  .refine((option) => option.min <= option.max, { path: ['min'], message: 'min must not exceed max' });
+  .refine((option) => option.min <= option.max, {
+    path: ['min'],
+    message: 'min must not exceed max',
+  });
 
 const CallerOptionSchema = z.discriminatedUnion('type', [
   OpaqueCallerOptionSchema,
@@ -105,7 +119,11 @@ function validateProfileArgumentCapacity(
 ): void {
   const baseBytes = Buffer.byteLength(profile.argv.join('\0'));
   if (baseBytes > MAX_ARG_BYTES) {
-    ctx.addIssue({ code: 'custom', path: ['argv'], message: `base argv exceeds ${MAX_ARG_BYTES} bytes` });
+    ctx.addIssue({
+      code: 'custom',
+      path: ['argv'],
+      message: `base argv exceeds ${MAX_ARG_BYTES} bytes`,
+    });
   }
   const caller = callerArgsCapacity(profile.callerArgs);
   if (profile.argv.length + caller.count > MAX_ARG_COUNT) {
@@ -127,7 +145,12 @@ function validateProfileArgumentCapacity(
 
 const StdinPolicySchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('none') }).strict(),
-  z.object({ mode: z.literal('text'), maxBytes: z.number().int().min(1).max(MAX_STDIN_BYTES) }).strict(),
+  z
+    .object({
+      mode: z.literal('text'),
+      maxBytes: z.number().int().min(1).max(MAX_STDIN_BYTES),
+    })
+    .strict(),
 ]);
 
 /**
@@ -158,7 +181,10 @@ function validateExecutionProfile(
   ctx: z.RefinementCtx,
 ): void {
   validateProfileArgumentCapacity(profile, ctx);
-  if (profile.env.inherit.includes('STITCHWIRE_TOKEN') || profile.env.set.STITCHWIRE_TOKEN !== undefined) {
+  if (
+    profile.env.inherit.includes('STITCHWIRE_TOKEN') ||
+    profile.env.set.STITCHWIRE_TOKEN !== undefined
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['env'],
@@ -189,7 +215,12 @@ export const CommandProfileSchema = z
         graceMs: z.number().int().min(1).max(MAX_COMMAND_CANCELLATION_GRACE_MS),
       })
       .optional(),
-    outputBytes: z.number().int().min(1_024).max(MAX_STREAM_BYTES).default(MAX_STREAM_BYTES),
+    outputBytes: z
+      .number()
+      .int()
+      .min(1_024)
+      .max(MAX_STREAM_BYTES)
+      .default(MAX_STREAM_BYTES),
     output: CommandOutputSchema.default({ mode: 'raw' }),
   })
   .strict()
@@ -198,7 +229,9 @@ export type CommandProfile = z.infer<typeof CommandProfileSchema>;
 
 const StreamFormatSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('raw') }).strict(),
-  z.object({ mode: z.literal('ndjson'), stableCursor: z.boolean().default(false) }).strict(),
+  z
+    .object({ mode: z.literal('ndjson'), stableCursor: z.boolean().default(false) })
+    .strict(),
 ]);
 
 export const StreamProfileSchema = z
@@ -224,7 +257,8 @@ export const StreamProfileSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['env'],
-        message: 'STITCHWIRE_STREAM_CURSOR is reserved for an authenticated resume request',
+        message:
+          'STITCHWIRE_STREAM_CURSOR is reserved for an authenticated resume request',
       });
     }
   });

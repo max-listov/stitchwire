@@ -18,7 +18,10 @@ describe('contrib/install.sh transport', () => {
   beforeAll(() => {
     const key = join(s.work, 'key.pem');
     caBundle = join(s.work, 'cert.pem');
-    writeFileSync(join(s.work, 'cert.cnf'), '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=127.0.0.1\n');
+    writeFileSync(
+      join(s.work, 'cert.cnf'),
+      '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=127.0.0.1\n',
+    );
     const made = Bun.spawnSync(
       [
         'openssl',
@@ -67,20 +70,26 @@ describe('contrib/install.sh transport', () => {
         if (path.startsWith('/rel/')) {
           return new Response(null, {
             status: 302,
-            headers: { location: `/signed/${path.slice('/rel/'.length)}?sig=synthetic-token` },
+            headers: {
+              location: `/signed/${path.slice('/rel/'.length)}?sig=synthetic-token`,
+            },
           });
         }
         if (path.startsWith('/signed/')) {
           const target = `/${path.slice('/signed/'.length)}`;
           const body = s.published.files[target];
-          return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
+          return body === undefined
+            ? new Response('not found', { status: 404 })
+            : new Response(body);
         }
         // `/loop/<file>` redirects indefinitely to exercise the MAX_REDIRECTS ceiling.
         if (path.startsWith('/loop/')) {
           return new Response(null, { status: 302, headers: { location: path } });
         }
         const body = s.published.files[path];
-        return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
+        return body === undefined
+          ? new Response('not found', { status: 404 })
+          : new Response(body);
       },
     });
 
@@ -101,7 +110,9 @@ describe('contrib/install.sh transport', () => {
         fetch(req) {
           const path = new URL(req.url).pathname;
           const body = s.published.files[path];
-          return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
+          return body === undefined
+            ? new Response('not found', { status: 404 })
+            : new Response(body);
         },
       });
     } catch {
@@ -131,7 +142,9 @@ describe('contrib/install.sh transport', () => {
       const prefix = join(s.work, 'refused');
       const refused = await s.run(prefix, { STITCHWIRE_RELEASE_BASE: base });
       expect({ base, exitCode: refused.exitCode }).toEqual({ base, exitCode: 1 });
-      expect(refused.stderr).toMatch(/plain http:\/\/ is refused outside loopback|must be an https:\/\/ URL/);
+      expect(refused.stderr).toMatch(
+        /plain http:\/\/ is refused outside loopback|must be an https:\/\/ URL/,
+      );
       expect(existsSync(prefix)).toBe(false);
     }
 
@@ -143,7 +156,10 @@ describe('contrib/install.sh transport', () => {
       const credentials = await s.run(join(s.work, 'refused-creds'), {
         STITCHWIRE_RELEASE_BASE: credBase,
       });
-      expect({ credBase, exitCode: credentials.exitCode }).toEqual({ credBase, exitCode: 1 });
+      expect({ credBase, exitCode: credentials.exitCode }).toEqual({
+        credBase,
+        exitCode: 1,
+      });
       expect(credentials.stderr).toContain('must not carry credentials');
       expect(s.requests).toEqual([]);
     }
@@ -157,13 +173,20 @@ describe('contrib/install.sh transport', () => {
       const refused = await s.run(join(s.work, 'refused-query'), {
         STITCHWIRE_RELEASE_BASE: extraBase,
       });
-      expect({ extraBase, exitCode: refused.exitCode }).toEqual({ extraBase, exitCode: 1 });
+      expect({ extraBase, exitCode: refused.exitCode }).toEqual({
+        extraBase,
+        exitCode: 1,
+      });
       expect(refused.stderr).toContain('query string or fragment');
     }
   });
 
   test('https installs with CURL_CA_BUNDLE, SSL_CERT_FILE, and NODE_EXTRA_CA_CERTS; invalid CURL_CA_BUNDLE fails closed; plain http works on loopback', async () => {
-    for (const caVar of ['CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS'] as const) {
+    for (const caVar of [
+      'CURL_CA_BUNDLE',
+      'SSL_CERT_FILE',
+      'NODE_EXTRA_CA_CERTS',
+    ] as const) {
       const overTls = await s.run(join(s.work, `tls-${caVar}`), {
         STITCHWIRE_RELEASE_BASE: `https://127.0.0.1:${tls?.port}`,
         [caVar]: caBundle,
@@ -179,7 +202,10 @@ describe('contrib/install.sh transport', () => {
     const badCaFile = join(s.work, 'not-a-cert.pem');
     writeFileSync(badCaFile, 'not a certificate\n');
     const garbageCaFile = join(s.work, 'garbage-cert.pem');
-    writeFileSync(garbageCaFile, '-----BEGIN CERTIFICATE-----\ngarbage\n-----END CERTIFICATE-----\n');
+    writeFileSync(
+      garbageCaFile,
+      '-----BEGIN CERTIFICATE-----\ngarbage\n-----END CERTIFICATE-----\n',
+    );
     const truncatedCaFile = join(s.work, 'truncated-cert.pem');
     writeFileSync(
       truncatedCaFile,
@@ -213,7 +239,10 @@ describe('contrib/install.sh transport', () => {
       const ipv6 = await s.run(join(s.work, 'ipv6-loopback-prefix'), {
         STITCHWIRE_RELEASE_BASE: `http://[::1]:${ipv6Server.port}`,
       });
-      expect({ exitCode: ipv6.exitCode, stderr: ipv6.stderr }).toEqual({ exitCode: 0, stderr: '' });
+      expect({ exitCode: ipv6.exitCode, stderr: ipv6.stderr }).toEqual({
+        exitCode: 0,
+        stderr: '',
+      });
     }
   });
 

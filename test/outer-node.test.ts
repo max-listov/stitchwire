@@ -14,6 +14,7 @@ import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import { fieldsOf } from './narrow.ts';
 import { RAW_REQUEST_TIMEOUT_MS, type RawLane, rawLane } from './raw-lane.ts';
 import { fleetSigner } from './signed-fleet.ts';
 import { brokerLane, freePort, until, waitConnected } from './support.ts';
@@ -32,7 +33,7 @@ function journal(path: string, kind: string): Array<Record<string, unknown>> {
   if (text === '') return [];
   return text
     .split('\n')
-    .map((line) => JSON.parse(line).event as Record<string, unknown>)
+    .map((line) => fieldsOf(JSON.parse(line).event))
     .filter((event) => event.kind === kind);
 }
 
@@ -130,7 +131,9 @@ describe('an outer node on a broker that states zones', () => {
     arriving.close();
     // The inner node hears the arrival and the departure; the outer node, on the same broker at the
     // same moment, hears neither.
-    expect(await until(() => heardByInner.filter((row) => row.nodeId === 'peer').length >= 2)).toBe(true);
+    expect(
+      await until(() => heardByInner.filter((row) => row.nodeId === 'peer').length >= 2),
+    ).toBe(true);
     expect(heardByOuter).toEqual([]);
   });
 
@@ -138,7 +141,12 @@ describe('an outer node on a broker that states zones', () => {
     const outer = await dial('edge');
     const refused = await outer.client.request(
       'event:subscribe',
-      { subscriptionId: crypto.randomUUID(), topic: 'hub.status', subscriber: 'edge', resume: null },
+      {
+        subscriptionId: crypto.randomUUID(),
+        topic: 'hub.status',
+        subscriber: 'edge',
+        resume: null,
+      },
       request,
     );
     expect(refused).toMatchObject({ ok: false, refusal: 'policy' });
@@ -146,7 +154,12 @@ describe('an outer node on a broker that states zones', () => {
     const inner = await dial('hub');
     const accepted = await inner.client.request(
       'event:subscribe',
-      { subscriptionId: crypto.randomUUID(), topic: 'hub.status', subscriber: 'hub', resume: null },
+      {
+        subscriptionId: crypto.randomUUID(),
+        topic: 'hub.status',
+        subscriber: 'hub',
+        resume: null,
+      },
       request,
     );
     expect(accepted.ok).toBe(true);
@@ -162,11 +175,20 @@ describe('an outer node on a broker that states zones', () => {
     expect(answered).toMatchObject({ failure: 'none', code: 0 });
     expect(answered.stdout.trim()).toBe('release');
 
-    const refused = await edge.call({ to: 'hub', argv: ['status'], stdin: null, timeoutMs: 10_000 });
+    const refused = await edge.call({
+      to: 'hub',
+      argv: ['status'],
+      stdin: null,
+      timeoutMs: 10_000,
+    });
     expect(refused).toMatchObject({ failure: 'denied', refusal: 'policy' });
-    expect(refused.detail).toContain('edge is an outer node: it answers calls and may not call another node');
+    expect(refused.detail).toContain(
+      'edge is an outer node: it answers calls and may not call another node',
+    );
     // The diagnostic journal flushes asynchronously after the socket ack returns.
-    expect(await until(() => journal(auditPath, 'call').some((line) => line.from === 'edge'))).toBe(true);
+    expect(
+      await until(() => journal(auditPath, 'call').some((line) => line.from === 'edge')),
+    ).toBe(true);
     const calls = journal(auditPath, 'call').filter((line) => line.from === 'edge');
     expect(calls.at(-1)).toMatchObject({ accepted: false, to: 'hub', refusal: 'policy' });
   });
@@ -201,13 +223,22 @@ describe('an outer node on a broker that states zones', () => {
       '2026-12-03T00:00:00.000Z',
     );
     const outer = await dial('edge');
-    const refused = await outer.client.request('fleet:publish', { bundle: edition }, request);
+    const refused = await outer.client.request(
+      'fleet:publish',
+      { bundle: edition },
+      request,
+    );
     expect(refused).toMatchObject({
       accepted: false,
-      detail: 'edge is an outer node: it answers calls and may not publish a fleet edition',
+      detail:
+        'edge is an outer node: it answers calls and may not publish a fleet edition',
     });
     const inner = await dial('hub');
-    const judged = await inner.client.request('fleet:publish', { bundle: edition }, request);
+    const judged = await inner.client.request(
+      'fleet:publish',
+      { bundle: edition },
+      request,
+    );
     // This broker keeps no bundle: the inner node's publication reaches that judgement, not the zone's.
     expect(judged.detail).toContain('keeps no fleet bundle');
   });
@@ -221,7 +252,13 @@ describe('an outer node on a broker that states zones', () => {
         ts: new Date().toISOString(),
         from: 'edge',
         to: 'hub',
-        source: { kind: 'profile', profile: 'status', args: [], stdin: null, cursor: null },
+        source: {
+          kind: 'profile',
+          profile: 'status',
+          args: [],
+          stdin: null,
+          cursor: null,
+        },
         timeoutMs: 5_000,
         requestedWindowBytes: 65_536,
       },
@@ -254,7 +291,12 @@ describe('a node credential bound to its machine, and revoked', () => {
         nodes: [
           { id: 'hub', tokenSha256s: [sha256(TOKENS.hub)], zone: 'inner' },
           { id: 'peer', tokenSha256s: [sha256(TOKENS.peer)], zone: 'inner' },
-          { id: 'edge', tokenSha256s: [sha256(TOKENS.edge)], zone: 'outer', addresses: ['203.0.113.7'] },
+          {
+            id: 'edge',
+            tokenSha256s: [sha256(TOKENS.edge)],
+            zone: 'outer',
+            addresses: ['203.0.113.7'],
+          },
         ],
       }),
     );
@@ -264,7 +306,10 @@ describe('a node credential bound to its machine, and revoked', () => {
    * Whether this node's credential gets a connection within the budget; a refusal spends all of it.
    * The broker listens on loopback, so `forwardedFor` plays the proxy in front of it.
    */
-  const admitted = async (node: keyof typeof TOKENS, forwardedFor?: string): Promise<boolean> => {
+  const admitted = async (
+    node: keyof typeof TOKENS,
+    forwardedFor?: string,
+  ): Promise<boolean> => {
     try {
       lanes.push(
         await rawLane(
@@ -289,10 +334,14 @@ describe('a node credential bound to its machine, and revoked', () => {
     expect(await admitted('hub')).toBe(true);
     expect(
       await until(
-        () => journal(auditPath, 'connect-refused').filter((line) => line.nodeId === 'edge').length >= 2,
+        () =>
+          journal(auditPath, 'connect-refused').filter((line) => line.nodeId === 'edge')
+            .length >= 2,
       ),
     ).toBe(true);
-    const refusals = journal(auditPath, 'connect-refused').filter((line) => line.nodeId === 'edge');
+    const refusals = journal(auditPath, 'connect-refused').filter(
+      (line) => line.nodeId === 'edge',
+    );
     expect(refusals.map((line) => line.detail)).toEqual([
       'token presented from 198.51.100.20, outside the addresses bound to this node',
       'token presented from an unknown address, outside the addresses bound to this node',

@@ -9,7 +9,12 @@ import { FleetKeyIdSchema, FleetSerialSchema } from './identity.ts';
  * `aligned` — the fleet tables on disk are exactly the projection of the kept edition.
  * `drifted` — they differ and could not be rewritten; `detail` says why.
  */
-export const FleetConfigStateSchema = z.enum(['unconfigured', 'unknown', 'aligned', 'drifted']);
+export const FleetConfigStateSchema = z.enum([
+  'unconfigured',
+  'unknown',
+  'aligned',
+  'drifted',
+]);
 export type FleetConfigState = z.infer<typeof FleetConfigStateSchema>;
 
 export const FleetEditionStatusSchema = z.strictObject({

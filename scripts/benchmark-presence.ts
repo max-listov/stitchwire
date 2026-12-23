@@ -23,7 +23,10 @@ import {
   Registry,
   type RegistryPresence,
 } from '../packages/runtime/src/broker/registry.ts';
-import { type BrokerConfig, BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
+import {
+  type BrokerConfig,
+  BrokerConfigSchema,
+} from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { median } from './bench-stats.ts';
@@ -31,6 +34,13 @@ import { median } from './bench-stats.ts';
 type Connection = Parameters<Registry['attach']>[1];
 type Workload = 'mixed' | 'steady';
 type Candidate = 'legacy' | 'indexed';
+
+/** The node a cycle lands on, walking the list round-robin. */
+function nodeAt(nodes: readonly NodeId[], cycle: number): NodeId {
+  const node = nodes[cycle % nodes.length];
+  if (node === undefined) throw new Error('the benchmark scenario has no such nodes');
+  return node;
+}
 
 const NODE_COUNTS = [32, 128] as const;
 const BASE_MS = Date.parse('2026-12-03T00:00:00.000Z');
@@ -42,7 +52,8 @@ const rounds = z.coerce
   .max(200)
   .parse(Bun.argv[3] ?? 15);
 
-const isoAt = (seconds: number): string => new Date(BASE_MS + seconds * 1000).toISOString();
+const isoAt = (seconds: number): string =>
+  new Date(BASE_MS + seconds * 1000).toISOString();
 const makeConn = (
   socketId: string,
   nodeId: NodeId,
@@ -168,7 +179,9 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
     if (index % 5 === 0) outerNodes.push(nodeId);
     if (mode === 'steady') {
       servingNodes.push(nodeId);
-      initialConnections.push(makeConn(`srv-${index}`, nodeId, true, RELEASE_VERSION, isoAt(index)));
+      initialConnections.push(
+        makeConn(`srv-${index}`, nodeId, true, RELEASE_VERSION, isoAt(index)),
+      );
       continue;
     }
 
@@ -196,7 +209,13 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
       // Non-serving CLI sockets only, inserted out of `since` order.
       initialConnections.push(
         makeConn(`cli-only-${index}-a`, nodeId, false, '0.15.1', isoAt(205 + index)),
-        makeConn(`cli-only-${index}-b`, nodeId, false, RELEASE_VERSION, isoAt(200 + index)),
+        makeConn(
+          `cli-only-${index}-b`,
+          nodeId,
+          false,
+          RELEASE_VERSION,
+          isoAt(200 + index),
+        ),
       );
     } else if (bucket === 6) {
       servingNodes.push(nodeId);
@@ -206,7 +225,9 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
       );
     } else {
       servingNodes.push(nodeId);
-      initialConnections.push(makeConn(`srv-${index}`, nodeId, true, RELEASE_VERSION, isoAt(100 + index)));
+      initialConnections.push(
+        makeConn(`srv-${index}`, nodeId, true, RELEASE_VERSION, isoAt(100 + index)),
+      );
     }
   }
 
@@ -220,7 +241,10 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
 
     if (mode === 'steady') {
       for (let probe = 0; probe < 5; probe += 1) {
-        ops.push({ kind: 'presenceOf', nodeId: `n${(cycle * 7 + probe * 3) % nodeCount}` });
+        ops.push({
+          kind: 'presenceOf',
+          nodeId: `n${(cycle * 7 + probe * 3) % nodeCount}`,
+        });
         targetedReads += 1;
       }
       continue;
@@ -233,7 +257,13 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
       ops.push(
         {
           kind: 'attach',
-          conn: makeConn(socketId, nodeId, false, RELEASE_VERSION, isoAt(500 + cycle * 10 + burst)),
+          conn: makeConn(
+            socketId,
+            nodeId,
+            false,
+            RELEASE_VERSION,
+            isoAt(500 + cycle * 10 + burst),
+          ),
         },
         { kind: 'presenceOf', nodeId },
         {
@@ -249,7 +279,7 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
     }
 
     // One overlapping serving reconnect (alternating equal and newer timestamps).
-    const targetNode = servingNodes[cycle % servingNodes.length] as NodeId;
+    const targetNode = nodeAt(servingNodes, cycle);
     const baseIndex = Number(targetNode.slice(1));
     const overlapSocket = `overlap-srv-${cycle}`;
     const overlapSince = cycle % 2 === 0 ? isoAt(100 + baseIndex) : isoAt(600 + cycle);
@@ -265,18 +295,33 @@ function buildScenario(nodeCount: number, mode: Workload): Scenario {
         ),
       },
       { kind: 'presenceOf', nodeId: targetNode },
-      { kind: 'departure', nodeId: targetNode, reason: 'ping timeout', at: isoAt(650 + cycle) },
+      {
+        kind: 'departure',
+        nodeId: targetNode,
+        reason: 'ping timeout',
+        at: isoAt(650 + cycle),
+      },
       { kind: 'detach', socketId: overlapSocket },
       { kind: 'presenceOf', nodeId: targetNode },
     );
     targetedReads += 2;
 
     // One outer-node `nodes:list` read.
-    ops.push({ kind: 'presenceOf', nodeId: outerNodes[cycle % outerNodes.length] as NodeId });
+    ops.push({
+      kind: 'presenceOf',
+      nodeId: nodeAt(outerNodes, cycle),
+    });
     targetedReads += 1;
   }
 
-  return { config, initialConnections, initialDepartures, ops, presenceReads, targetedReads };
+  return {
+    config,
+    initialConnections,
+    initialDepartures,
+    ops,
+    presenceReads,
+    targetedReads,
+  };
 }
 
 function countingConn(conn: Connection, onVisit: () => void): Connection {
@@ -293,20 +338,32 @@ function countingConn(conn: Connection, onVisit: () => void): Connection {
   };
 }
 
-function seedTarget(target: PresenceTarget, scenario: Scenario, onIndexedVisit?: () => void): void {
+function seedTarget(
+  target: PresenceTarget,
+  scenario: Scenario,
+  onIndexedVisit?: () => void,
+): void {
   for (const departure of scenario.initialDepartures) {
     target.recordDeparture(departure.nodeId, departure.reason, departure.at);
   }
   for (const conn of scenario.initialConnections) {
-    target.attach(conn.socketId, onIndexedVisit === undefined ? conn : countingConn(conn, onIndexedVisit));
+    target.attach(
+      conn.socketId,
+      onIndexedVisit === undefined ? conn : countingConn(conn, onIndexedVisit),
+    );
   }
 }
 
-function runPass(target: PresenceTarget, ops: readonly Op[], onIndexedVisit?: () => void): number {
+function runPass(
+  target: PresenceTarget,
+  ops: readonly Op[],
+  onIndexedVisit?: () => void,
+): number {
   let sink = 0;
   for (const op of ops) {
     if (op.kind === 'presence') sink += target.presence().length;
-    else if (op.kind === 'presenceOf') sink += target.presenceOf(op.nodeId) === undefined ? 0 : 1;
+    else if (op.kind === 'presenceOf')
+      sink += target.presenceOf(op.nodeId) === undefined ? 0 : 1;
     else if (op.kind === 'attach')
       target.attach(
         op.conn.socketId,
@@ -325,13 +382,14 @@ function verifyParity(scenario: Scenario): void {
   seedTarget(indexed, scenario);
   seedTarget(legacy, scenario);
 
-  for (let index = 0; index < scenario.ops.length; index += 1) {
-    const op = scenario.ops[index] as Op;
+  for (const [index, op] of scenario.ops.entries()) {
     if (op.kind === 'presence') {
       if (!Bun.deepEquals(indexed.presence(), legacy.presence(), true))
         throw new Error(`presence() parity mismatch at op ${index}`);
     } else if (op.kind === 'presenceOf') {
-      if (!Bun.deepEquals(indexed.presenceOf(op.nodeId), legacy.presenceOf(op.nodeId), true))
+      if (
+        !Bun.deepEquals(indexed.presenceOf(op.nodeId), legacy.presenceOf(op.nodeId), true)
+      )
         throw new Error(`presenceOf(${op.nodeId}) parity mismatch at op ${index}`);
     } else if (op.kind === 'attach') {
       indexed.attach(op.conn.socketId, op.conn);
@@ -353,7 +411,11 @@ function measureVisits(nodeCount: number, scenario: Scenario) {
     indexedVisits += 1;
   };
   const steadyIndexed = new Registry(steadyScenario.config);
-  const steadyLegacy = new LegacyRegistry(steadyScenario.config, steadyIndexed.observingSince, true);
+  const steadyLegacy = new LegacyRegistry(
+    steadyScenario.config,
+    steadyIndexed.observingSince,
+    true,
+  );
   seedTarget(steadyIndexed, steadyScenario, countIndexed);
   seedTarget(steadyLegacy, steadyScenario);
 
@@ -374,7 +436,11 @@ function measureVisits(nodeCount: number, scenario: Scenario) {
   const steadyPresenceOfIndexed = indexedVisits;
 
   const passIndexed = new Registry(scenario.config);
-  const passLegacy = new LegacyRegistry(scenario.config, passIndexed.observingSince, true);
+  const passLegacy = new LegacyRegistry(
+    scenario.config,
+    passIndexed.observingSince,
+    true,
+  );
   seedTarget(passIndexed, scenario, countIndexed);
   seedTarget(passLegacy, scenario);
 
@@ -396,7 +462,10 @@ function measureVisits(nodeCount: number, scenario: Scenario) {
   };
 }
 
-function measureCandidate(nodeCount: number, candidate: Candidate): { msPerPass: number; msPerOp: number } {
+function measureCandidate(
+  nodeCount: number,
+  candidate: Candidate,
+): { msPerPass: number; msPerOp: number } {
   const scenario = buildScenario(nodeCount, workload);
   const totalReads = scenario.presenceReads + scenario.targetedReads;
   const target: PresenceTarget =
@@ -441,7 +510,10 @@ if (onlyNodeCount !== undefined && onlyCandidate !== undefined) {
     // Three subprocess passes in rotated order so transient host noise does not favour one candidate.
     for (let pass = 0; pass < 3; pass += 1) {
       const offset = pass % candidates.length;
-      for (const candidate of [...candidates.slice(offset), ...candidates.slice(0, offset)]) {
+      for (const candidate of [
+        ...candidates.slice(offset),
+        ...candidates.slice(0, offset),
+      ]) {
         const child = Bun.spawnSync([
           process.execPath,
           import.meta.path,
@@ -450,8 +522,11 @@ if (onlyNodeCount !== undefined && onlyCandidate !== undefined) {
           String(nodeCount),
           candidate,
         ]);
-        if (child.exitCode !== 0) throw new Error(`${candidate}@${nodeCount}: ${child.stderr.toString()}`);
-        runs.get(candidate)?.push(ResultSchema.parse(JSON.parse(child.stdout.toString())));
+        if (child.exitCode !== 0)
+          throw new Error(`${candidate}@${nodeCount}: ${child.stderr.toString()}`);
+        runs
+          .get(candidate)
+          ?.push(ResultSchema.parse(JSON.parse(child.stdout.toString())));
       }
     }
 

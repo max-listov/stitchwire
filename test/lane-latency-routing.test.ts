@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import { bindUnixSocket } from 'stitchkit/files';
 import { MAX_NODES } from '../packages/contracts/src/protocol/bounds.ts';
-import { type Presence, PresenceSchema } from '../packages/contracts/src/protocol/presence.ts';
+import {
+  type Presence,
+  PresenceSchema,
+} from '../packages/contracts/src/protocol/presence.ts';
 import {
   ServiceIngressSchema,
   type ServiceOutcome,
@@ -17,7 +20,10 @@ import { AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.t
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { serviceAuditRecords } from '../packages/runtime/src/broker/service-audit.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { LanePresence, TargetLaneSelector } from '../packages/runtime/src/node/lane-routing.ts';
+import {
+  LanePresence,
+  TargetLaneSelector,
+} from '../packages/runtime/src/node/lane-routing.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
 import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
@@ -54,7 +60,8 @@ async function pickId(
   target = 'target',
 ): Promise<string> {
   const result = await selector.select(target);
-  if (result.state !== 'selected') throw new Error(`expected selected lane, got ${result.state}`);
+  if (result.state !== 'selected')
+    throw new Error(`expected selected lane, got ${result.state}`);
   return result.lane.id;
 }
 
@@ -84,7 +91,9 @@ describe('TargetLaneSelector latency-aware routing', () => {
     let clock = 100_000;
     const fast = fakeLane('fast');
     const slow = fakeLane('slow');
-    const selector = new TargetLaneSelector([fast, slow], undefined, { now: () => clock });
+    const selector = new TargetLaneSelector([fast, slow], undefined, {
+      now: () => clock,
+    });
     selector.recordLaneRtt('fast', 10);
     selector.recordLaneRtt('slow', 120);
 
@@ -154,9 +163,13 @@ describe('TargetLaneSelector latency-aware routing', () => {
 
   test('exploration triggers after 30_000 ms on injected clock and fails back once EWMA improves', async () => {
     let clock = 50_000;
-    const selector = new TargetLaneSelector([fakeLane('fast'), fakeLane('slow')], undefined, {
-      now: () => clock,
-    });
+    const selector = new TargetLaneSelector(
+      [fakeLane('fast'), fakeLane('slow')],
+      undefined,
+      {
+        now: () => clock,
+      },
+    );
     selector.recordTargetRtt('fast', 'target', 20);
     selector.recordTargetRtt('slow', 'target', 120);
 
@@ -180,9 +193,13 @@ describe('TargetLaneSelector latency-aware routing', () => {
 
   test('first target sample on a recovered lane overrides stale lane baseline immediately', async () => {
     let clock = 20_000;
-    const selector = new TargetLaneSelector([fakeLane('fast'), fakeLane('slow')], undefined, {
-      now: () => clock,
-    });
+    const selector = new TargetLaneSelector(
+      [fakeLane('fast'), fakeLane('slow')],
+      undefined,
+      {
+        now: () => clock,
+      },
+    );
     selector.recordLaneRtt('fast', 40);
     selector.recordLaneRtt('slow', 120);
 
@@ -200,7 +217,9 @@ describe('TargetLaneSelector latency-aware routing', () => {
     let clock = 5_000;
     const fast = fakeLane('fast');
     const slow = fakeLane('slow');
-    const selector = new TargetLaneSelector([fast, slow], undefined, { now: () => clock });
+    const selector = new TargetLaneSelector([fast, slow], undefined, {
+      now: () => clock,
+    });
     selector.recordLaneRtt('fast', 10);
     selector.recordLaneRtt('slow', 50);
 
@@ -224,7 +243,10 @@ describe('TargetLaneSelector latency-aware routing', () => {
 
   test('targetRtt stays bounded to MAX_NODES by evicting the oldest target in insertion order', async () => {
     const targets = ['target-0', 'target-1', `target-${MAX_NODES}`];
-    const selector = new TargetLaneSelector([fakeLane('fast', targets), fakeLane('slow', targets)]);
+    const selector = new TargetLaneSelector([
+      fakeLane('fast', targets),
+      fakeLane('slow', targets),
+    ]);
     selector.recordLaneRtt('fast', 10);
     selector.recordLaneRtt('slow', 120);
 
@@ -352,11 +374,18 @@ describe('live dual-broker latency routing', () => {
     return text
       .split('\n')
       .filter(Boolean)
-      .map((line) => AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event))
+      .map((line) =>
+        AuditRecordSchema.parse(
+          DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event,
+        ),
+      )
       .flatMap((row) => (row.kind === 'service-batch' ? serviceAuditRecords(row) : [row]))
       .filter(
         (row) =>
-          row.kind === 'service' && row.phase === 'result' && row.from === 'caller' && row.to === 'worker',
+          row.kind === 'service' &&
+          row.phase === 'result' &&
+          row.from === 'caller' &&
+          row.to === 'worker',
       );
   }
 
@@ -383,7 +412,13 @@ describe('live dual-broker latency routing', () => {
           revision: '1',
           maxInflight: 8,
           operations: [
-            { id: 'fast', path: '/fast', effect: 'read', limits, response: { kind: 'unary' } },
+            {
+              id: 'fast',
+              path: '/fast',
+              effect: 'read',
+              limits,
+              response: { kind: 'unary' },
+            },
             {
               id: 'slow-handler',
               path: '/slow-handler',
@@ -402,7 +437,9 @@ describe('live dual-broker latency routing', () => {
         fetch: async (request) => {
           const call = ServiceIngressSchema.parse(await request.json());
           if (call.operation === 'slow-handler') await Bun.sleep(200);
-          return new Response(call.payload, { headers: { 'content-type': 'application/json' } });
+          return new Response(call.payload, {
+            headers: { 'content-type': 'application/json' },
+          });
         },
       }),
     );
@@ -471,10 +508,15 @@ describe('live dual-broker latency routing', () => {
     try {
       expect(
         await until(async () => {
-          const [callerStatus, workerStatus] = await Promise.all([caller.status(), worker.status()]);
+          const [callerStatus, workerStatus] = await Promise.all([
+            caller.status(),
+            worker.status(),
+          ]);
           return (
             workerStatus.lanes.every((lane) => lane.connected) &&
-            callerStatus.lanes.every((lane) => lane.connected && lane.presence === 'ready') &&
+            callerStatus.lanes.every(
+              (lane) => lane.connected && lane.presence === 'ready',
+            ) &&
             callerStatus.nodes.some(
               (node) => node.nodeId === 'worker' && node.serves && node.connections === 2,
             )
@@ -542,7 +584,15 @@ describe('live dual-broker latency routing', () => {
           service: 'test.echo',
           revision: '1',
           maxInflight: 8,
-          operations: [{ id: 'read', path: '/read', effect: 'read', limits, response: { kind: 'unary' } }],
+          operations: [
+            {
+              id: 'read',
+              path: '/read',
+              effect: 'read',
+              limits,
+              response: { kind: 'unary' },
+            },
+          ],
         }),
       ),
     );
@@ -551,7 +601,9 @@ describe('live dual-broker latency routing', () => {
         unix,
         fetch: async (request) => {
           const call = ServiceIngressSchema.parse(await request.json());
-          return new Response(call.payload, { headers: { 'content-type': 'application/json' } });
+          return new Response(call.payload, {
+            headers: { 'content-type': 'application/json' },
+          });
         },
       }),
     );
@@ -629,10 +681,15 @@ describe('live dual-broker latency routing', () => {
     try {
       expect(
         await until(async () => {
-          const [callerStatus, workerStatus] = await Promise.all([caller.status(), worker.status()]);
+          const [callerStatus, workerStatus] = await Promise.all([
+            caller.status(),
+            worker.status(),
+          ]);
           return (
             workerStatus.lanes.every((lane) => lane.connected) &&
-            callerStatus.lanes.every((lane) => lane.connected && lane.presence === 'ready') &&
+            callerStatus.lanes.every(
+              (lane) => lane.connected && lane.presence === 'ready',
+            ) &&
             callerStatus.nodes.some(
               (node) => node.nodeId === 'worker' && node.serves && node.connections === 2,
             )
@@ -641,7 +698,11 @@ describe('live dual-broker latency routing', () => {
       ).toBe(true);
 
       // Observe the peer explicitly over `broker-a`: feeds ~120 ms end-to-end RTT into `targetRtt`.
-      const observation = await caller.observePeer({ to: 'worker', route: 'broker-a', mode: 'observe' });
+      const observation = await caller.observePeer({
+        to: 'worker',
+        route: 'broker-a',
+        mode: 'observe',
+      });
       expect(observation.outcome).toBe('ok');
       expect(observation.route?.id).toBe('broker-a');
 

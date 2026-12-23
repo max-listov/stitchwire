@@ -1,4 +1,9 @@
 #!/usr/bin/env bun
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, loadavg, constants as osConstants, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
+import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
 /**
  * Distribute repository test files across parallel `bun test` processes while preserving exact
  * fail-closed receipts for `parseBunTestReceipt` (`scripts/clean-build-receipt.ts`).
@@ -12,11 +17,8 @@
  *
  *   bun scripts/test-shards.ts [--shares N] [--serial] [bun test flags...] [files...]
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, loadavg, constants as osConstants, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
-import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
+import { z } from 'zod';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import type { BunTestReceipt } from './clean-build-receipt.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -35,7 +37,9 @@ const PER_FILE_MS = 400;
 /** Maximum parallel shares; above 6, multi-process broker/enrollment tests contend on loopback/I/O. */
 const MAX_SHARES = 6;
 
-const TIMINGS_PATH = process.env.STITCHWIRE_TEST_TIMINGS ?? join(tmpdir(), 'stitchwire-test-timings-v1.json');
+const TIMINGS_PATH =
+  processEnv.STITCHWIRE_TEST_TIMINGS ?? join(tmpdir(), 'stitchwire-test-timings-v1.json');
+const TimingsSchema = z.record(z.string(), z.number());
 /** Directories skipped during test discovery (matching Bun's default exclusions plus build output). */
 const SKIPPED_TEST_DIRS = new Set(['node_modules', 'dist']);
 /** Bun's default test filename pattern (`*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`, `*_test.*`, `*_spec.*`). */
@@ -100,13 +104,18 @@ export function dealShares(
   const count = Math.max(1, Math.min(Math.floor(shareCount), files.length));
   const seen = files
     .map((file) => knownTimings[file])
-    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
-  const average = seen.length === 0 ? 1 : seen.reduce((sum, ms) => sum + ms, 0) / seen.length;
+    .filter(
+      (ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0,
+    );
+  const average =
+    seen.length === 0 ? 1 : seen.reduce((sum, ms) => sum + ms, 0) / seen.length;
   const cost = (file: string): number => (knownTimings[file] ?? average) + PER_FILE_MS;
 
   const shares = Array.from({ length: count }, (): TestShare => ({ files: [], ms: 0 }));
   for (const file of [...files].sort((a, b) => cost(b) - cost(a) || a.localeCompare(b))) {
-    const lightest = shares.reduce((least, share) => (share.ms < least.ms ? share : least));
+    const lightest = shares.reduce((least, share) =>
+      share.ms < least.ms ? share : least,
+    );
     lightest.files.push(file);
     lightest.ms += cost(file);
   }
@@ -148,7 +157,9 @@ function parseShardReceipt(output: string, shareNumber: number): AggregatedTestR
   const files = Number(lastMatch[6]);
 
   if (!Number.isSafeInteger(fail) || fail !== 0) {
-    throw new Error(`share ${shareNumber}: Missing successful full-test receipt: ${fail} failed test(s)`);
+    throw new Error(
+      `share ${shareNumber}: Missing successful full-test receipt: ${fail} failed test(s)`,
+    );
   }
   if (!Number.isSafeInteger(pass) || pass <= 0) {
     throw new Error(
@@ -156,7 +167,9 @@ function parseShardReceipt(output: string, shareNumber: number): AggregatedTestR
     );
   }
   if (!Number.isSafeInteger(skip) || skip < 0) {
-    throw new Error(`share ${shareNumber}: Missing successful full-test receipt: invalid skip count ${skip}`);
+    throw new Error(
+      `share ${shareNumber}: Missing successful full-test receipt: invalid skip count ${skip}`,
+    );
   }
   if (!Number.isSafeInteger(assertions) || assertions < 0) {
     throw new Error(
@@ -208,7 +221,9 @@ export function aggregateShardReceipts(
     throw new Error(`test-shards dealt ${expectedTotalFiles} files and ${files} ran`);
   }
   if (assertions <= 0) {
-    throw new Error('Missing successful full-test receipt: expected at least 1 expect() call across shares');
+    throw new Error(
+      'Missing successful full-test receipt: expected at least 1 expect() call across shares',
+    );
   }
   return { pass, skip, fail, assertions, files };
 }
@@ -231,8 +246,10 @@ export function formatAggregatedReceipt(
 
 function signalExitCode(signal: string | null): number {
   if (signal !== null) {
-    const number = (osConstants.signals as Record<string, number | undefined>)[signal];
-    if (typeof number === 'number' && number > 0) return 128 + number;
+    const number = new Map<string, number>(Object.entries(osConstants.signals)).get(
+      signal,
+    );
+    if (number !== undefined && number > 0) return 128 + number;
   }
   return 1;
 }
@@ -348,10 +365,7 @@ async function runMain(rawArgs: string[]): Promise<number> {
 
     let known: Record<string, number> = {};
     try {
-      const parsed: unknown = JSON.parse(readFileSync(TIMINGS_PATH, 'utf8'));
-      if (typeof parsed === 'object' && parsed !== null) {
-        known = parsed as Record<string, number>;
-      }
+      known = TimingsSchema.parse(JSON.parse(readFileSync(TIMINGS_PATH, 'utf8')));
     } catch {
       // Missing or unreadable timing cache: fall back to even dealing.
     }
@@ -359,7 +373,10 @@ async function runMain(rawArgs: string[]): Promise<number> {
     const wanted = asked ?? sharesFor(availableParallelism(), loadavg()[0] ?? 0);
     const shares = dealShares(files, wanted, known);
     const started = performance.now();
-    const outDir = join(tmpdir(), `stitchwire-test-shards-${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
+    const outDir = join(
+      tmpdir(),
+      `stitchwire-test-shards-${process.pid}-${crypto.randomUUID().slice(0, 8)}`,
+    );
     mkdirSync(outDir, { recursive: true });
 
     try {
@@ -415,7 +432,9 @@ async function runMain(rawArgs: string[]): Promise<number> {
         } catch (error) {
           if (lifecycle.signal.aborted) {
             if (error instanceof NativeCommandError && error.code === 'COMMAND_CLEANUP') {
-              console.error(`test-shards: cleanup failed for share ${index + 1}: ${error.message}`);
+              console.error(
+                `test-shards: cleanup failed for share ${index + 1}: ${error.message}`,
+              );
             }
             return {
               index,
@@ -427,11 +446,20 @@ async function runMain(rawArgs: string[]): Promise<number> {
             };
           }
           const detail = error instanceof Error ? error.message : String(error);
-          return { index, share, code: 1, output: `${detail}\n`, junit, ms: performance.now() - began };
+          return {
+            index,
+            share,
+            code: 1,
+            output: `${detail}\n`,
+            junit,
+            ms: performance.now() - began,
+          };
         }
       };
 
-      const settled = await Promise.allSettled(shares.map((share, index) => runShare(share, index)));
+      const settled = await Promise.allSettled(
+        shares.map((share, index) => runShare(share, index)),
+      );
       const results = settled.map((item, index) => {
         if (item.status === 'fulfilled') return item.value;
         const share = shares[index] ?? { files: [], ms: 0 };
@@ -460,7 +488,9 @@ async function runMain(rawArgs: string[]): Promise<number> {
         }
         try {
           const perFile = new Map<string, number>();
-          for (const entry of readFileSync(result.junit, 'utf8').matchAll(/<testcase\b[^>]*>/g)) {
+          for (const entry of readFileSync(result.junit, 'utf8').matchAll(
+            /<testcase\b[^>]*>/g,
+          )) {
             const file = /\bfile="([^"]+)"/.exec(entry[0])?.[1];
             const seconds = Number(/\btime="([\d.]+)"/.exec(entry[0])?.[1] ?? 0);
             if (file === undefined) continue;
@@ -496,10 +526,14 @@ async function runMain(rawArgs: string[]): Promise<number> {
           })),
           files.length,
         );
-        console.log(formatAggregatedReceipt(totals, results.length, performance.now() - started));
+        console.log(
+          formatAggregatedReceipt(totals, results.length, performance.now() - started),
+        );
         return 0;
       } catch (error) {
-        console.error(`test-shards: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(
+          `test-shards: ${error instanceof Error ? error.message : String(error)}`,
+        );
         return 1;
       }
     } finally {

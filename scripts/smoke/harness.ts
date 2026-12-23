@@ -7,8 +7,12 @@
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { processEnv } from '../../packages/local-client/src/env.ts';
 import { until } from '../../test/support.ts';
-import { type ArtifactVersionProbeOptions, probeArtifactVersion } from '../artifact-version.ts';
+import {
+  type ArtifactVersionProbeOptions,
+  probeArtifactVersion,
+} from '../artifact-version.ts';
 import { installRuntimeAssets } from '../runtime-assets.ts';
 
 /**
@@ -25,7 +29,7 @@ export const ECHO_PROFILE = {
 };
 export const ECHO_ENV = { inherit: ['HOME', 'LANG', 'LC_ALL', 'PATH', 'TERM', 'TMPDIR'] };
 
-export const StatusProbeSchema = z.looseObject({ connected: z.boolean() });
+const StatusProbeSchema = z.looseObject({ connected: z.boolean() });
 
 /**
  * A result as answered by EITHER release's door. The rollback scenario runs the predecessor end to
@@ -53,7 +57,10 @@ export interface Running {
   process: ReturnType<typeof Bun.spawn>;
 }
 
-export async function version(binary: string, options?: ArtifactVersionProbeOptions): Promise<string> {
+export async function version(
+  binary: string,
+  options?: ArtifactVersionProbeOptions,
+): Promise<string> {
   return await probeArtifactVersion(binary, options);
 }
 
@@ -83,10 +90,19 @@ export async function writeConfig(path: string, value: unknown): Promise<void> {
  * laptop and crash-loops on the node. 0.10.0 shipped exactly that: the harness was green because the
  * machine running it could fetch what the artifact lacked.
  */
-export function start(name: string, binary: string, args: string[], env = process.env): Running {
+export function start(
+  name: string,
+  binary: string,
+  args: string[],
+  env = processEnv,
+): Running {
   return {
     name,
-    process: Bun.spawn(['bun', '--no-install', binary, ...args], { stdout: 'ignore', stderr: 'ignore', env }),
+    process: Bun.spawn(['bun', '--no-install', binary, ...args], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+      env,
+    }),
   };
 }
 
@@ -118,7 +134,11 @@ export async function waitBroker(port: number): Promise<void> {
   if (!healthy) throw new Error('ephemeral broker did not become healthy');
 }
 
-export async function localJson(socket: string, path: string, body?: unknown): Promise<unknown> {
+export async function localJson(
+  socket: string,
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
   const response = await fetch(`http://localhost/wire${path}`, {
     unix: socket,
     ...(body === undefined
@@ -143,5 +163,6 @@ async function laneUp(socket: string): Promise<boolean> {
 }
 
 export async function waitAgent(socket: string): Promise<void> {
-  if (!(await until(() => laneUp(socket), undefined, 40))) throw new Error('ephemeral agent did not connect');
+  if (!(await until(() => laneUp(socket), undefined, 40)))
+    throw new Error('ephemeral agent did not connect');
 }

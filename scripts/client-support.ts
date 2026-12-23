@@ -30,7 +30,8 @@ const NODE_VERSION_PATTERNS = [
 const BUN_VERSION_PATTERN =
   /(?<![A-Za-z0-9])bun(?:\s*(?:>=|≥)\s*|\s+v?)(\d+)(?:\.(\d+))?(?:\.(\d+))?(?!\.\d)(?!\d)/gi;
 
-const CLIENT_SUBJECT_PATTERN = /(?:@stitchwire\/client(?![/\w-])|\bthe\s+(?:client\s+|transport\s+)?sdk\b)/i;
+const CLIENT_SUBJECT_PATTERN =
+  /(?:@stitchwire\/client(?![/\w-])|\bthe\s+(?:client\s+|transport\s+)?sdk\b)/i;
 const FALSE_WITHOUT_STITCHKIT_AFTER_SUBJECT = new RegExp(
   `${CLIENT_SUBJECT_PATTERN.source}[^.!?\n;]*?\\b(?:` +
     'works\\s+(?:standalone\\s+)?without\\s+stitchkit(?!\\s+(?:service\\s+)?contracts?\\b)|' +
@@ -49,7 +50,8 @@ const FALSE_WITHOUT_STITCHKIT_BEFORE_SUBJECT =
 function parseFloor(spec: string, runtime: 'Node' | 'Bun'): ParsedFloor {
   const trimmed = spec.trim();
   const match = FLOOR_PATTERN.exec(trimmed);
-  if (match === null) throw new Error(`Invalid ${runtime} engine floor in package manifest: ${spec}`);
+  if (match === null)
+    throw new Error(`Invalid ${runtime} engine floor in package manifest: ${spec}`);
   const major = Number(match[1]);
   const minor = match[2] === undefined ? 0 : Number(match[2]);
   const patch = match[3] === undefined ? 0 : Number(match[3]);
@@ -77,7 +79,10 @@ function decodePercentRuns(text: string): string {
 }
 
 function normalizeForVersionScan(readme: string): string {
-  return decodePercentRuns(readme).replace(/&ge;/gi, '≥').replace(/&gt;/gi, '>').replace(/\s+/g, ' ');
+  return decodePercentRuns(readme)
+    .replace(/&ge;/gi, '≥')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ');
 }
 
 function collectMentions(text: string, patterns: readonly RegExp[]): VersionMention[] {
@@ -125,7 +130,9 @@ function assertRuntimeMentions(
     }
   }
   if (!hasExactFloor) {
-    throw new Error(`${label} support floor differs from package engines: expected ${runtime} ${floor.raw}`);
+    throw new Error(
+      `${label} support floor differs from package engines: expected ${runtime} ${floor.raw}`,
+    );
   }
 }
 
@@ -219,15 +226,28 @@ function assertSharedClientSupport(
   const node = parseFloor(manifest.engines.node, 'Node');
   const bun = parseFloor(manifest.engines.bun, 'Bun');
   const scanned = normalizeForVersionScan(readme);
-  assertRuntimeMentions(collectMentions(scanned, NODE_VERSION_PATTERNS), node, 'Node', label);
-  assertRuntimeMentions(collectMentions(scanned, [BUN_VERSION_PATTERN]), bun, 'Bun', label);
+  assertRuntimeMentions(
+    collectMentions(scanned, NODE_VERSION_PATTERNS),
+    node,
+    'Node',
+    label,
+  );
+  assertRuntimeMentions(
+    collectMentions(scanned, [BUN_VERSION_PATTERN]),
+    bun,
+    'Bun',
+    label,
+  );
   assertPeerDocumentation(readme, manifest.peerDependencies, label);
   assertNoFalseStandaloneStitchKitClaim(readme, manifest.peerDependencies, label);
   return { node, bun };
 }
 
 /** The installed client README must match the engine floors and peer dependencies of `@stitchwire/client`. */
-export function assertClientSupport(readme: string, manifest: ClientSupportManifest): void {
+export function assertClientSupport(
+  readme: string,
+  manifest: ClientSupportManifest,
+): void {
   const { node, bun } = assertSharedClientSupport(readme, manifest, 'packed README');
   if (!readme.replace(/\s+/g, ' ').includes(`Node ${node.raw}+ and Bun ${bun.raw}+;`)) {
     throw new Error('packed README support floor differs from package engines');
@@ -235,6 +255,9 @@ export function assertClientSupport(readme: string, manifest: ClientSupportManif
 }
 
 /** The root repository README must match the engine floors and peer dependencies of `@stitchwire/client`. */
-export function assertRootReadmeClientSupport(readme: string, manifest: ClientSupportManifest): void {
+export function assertRootReadmeClientSupport(
+  readme: string,
+  manifest: ClientSupportManifest,
+): void {
   assertSharedClientSupport(readme, manifest, 'root README');
 }

@@ -1,9 +1,9 @@
-import { defineContract } from 'stitchkit';
+import { defineContract } from '../define-contract.ts';
 import { LocalServiceWireResultSchema, ServiceCallSchema } from './contracts.ts';
 import { SERVICE_MAX_REQUEST_ENVELOPE_BYTES } from './request-bounds.ts';
 
 export const serviceContract = defineContract(
-  { prefix: 'wire' },
+  { prefix: 'wire', scope: 'public' },
   {
     invokeService: {
       method: 'POST',

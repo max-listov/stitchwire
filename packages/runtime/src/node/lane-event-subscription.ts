@@ -6,7 +6,11 @@ import type {
   EventSubscribe,
   EventUnsubscribe,
 } from '../../../contracts/src/protocol/event.ts';
-import { capacityRefusal, type Refused, transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  capacityRefusal,
+  type Refused,
+  transportFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import { EventConsumer } from './event-consumer.ts';
 import { eventTopicRefusal, type TopicAllowance } from './event-policy.ts';
 import { LANE_ACK_TIMEOUT_MS, type LaneClient } from './lane-contract.ts';
@@ -28,7 +32,8 @@ export function bindLaneEventDelivery(
     acknowledge(consumers.get(gap.subscriptionId)?.push(gap) ?? missing()),
   );
   client.on('event:error', (error, acknowledge) => {
-    const consumer = error.subscriptionId === null ? undefined : consumers.get(error.subscriptionId);
+    const consumer =
+      error.subscriptionId === null ? undefined : consumers.get(error.subscriptionId);
     acknowledge(consumer?.push(error) ?? missing());
   });
 }
@@ -100,7 +105,12 @@ export function openLaneEventSubscription(
   slot = admitted.lease;
   consumers.set(subscriptionId, consumer);
   admissionTimer = setTimeout(() => {
-    fail(transportFailure('acknowledgement-timeout', 'broker subscription acknowledgement timed out'));
+    fail(
+      transportFailure(
+        'acknowledgement-timeout',
+        'broker subscription acknowledgement timed out',
+      ),
+    );
     // The broker may have taken the subscription and only its acknowledgement was lost; on a quiet
     // topic nothing else would ever end it, so it is withdrawn here, whether or not that is heard.
     transport.unsubscribe(

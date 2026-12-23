@@ -2,8 +2,15 @@ import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAX_ARG_BYTES, MAX_ARG_COUNT, MAX_STDIN_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
-import { InvocationSchema, ResultSchema } from '../packages/contracts/src/protocol/rpc.ts';
+import {
+  MAX_ARG_BYTES,
+  MAX_ARG_COUNT,
+  MAX_STDIN_BYTES,
+} from '../packages/contracts/src/protocol/bounds.ts';
+import {
+  InvocationSchema,
+  ResultSchema,
+} from '../packages/contracts/src/protocol/rpc.ts';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import { Registry } from '../packages/runtime/src/broker/registry.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -11,7 +18,10 @@ import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
-import { ExecutionAdmission, PublishAdmission } from '../packages/runtime/src/node/admission.ts';
+import {
+  ExecutionAdmission,
+  PublishAdmission,
+} from '../packages/runtime/src/node/admission.ts';
 import { childEnv, execute } from '../packages/runtime/src/node/exec.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
@@ -19,7 +29,11 @@ import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 const TOKEN = 't'.repeat(40);
 
-function invocation(input: { argv: string[]; stdin?: string | null; timeoutMs?: number }) {
+function invocation(input: {
+  argv: string[];
+  stdin?: string | null;
+  timeoutMs?: number;
+}) {
   return InvocationSchema.parse({
     id: crypto.randomUUID(),
     ts: new Date().toISOString(),
@@ -142,7 +156,9 @@ test('publish admission bounds pending work, timeout and disconnect cleanup', as
   const first = admission.dispatch(() => true);
   const second = admission.dispatch(() => true);
   expect(admission.status().pending).toBe(2);
-  expect((await admission.dispatch(() => true)).detail).toContain('pending publish limit');
+  expect((await admission.dispatch(() => true)).detail).toContain(
+    'pending publish limit',
+  );
   admission.disconnect();
   expect((await first).failure).toBe('transport');
   expect((await second).failure).toBe('transport');
@@ -154,10 +170,16 @@ test('publish admission bounds pending work, timeout and disconnect cleanup', as
 });
 
 test('protocol rejects oversized argv and stdin before admission', () => {
-  expect(() => invocation({ argv: Array.from({ length: MAX_ARG_COUNT + 1 }, () => 'x') })).toThrow();
+  expect(() =>
+    invocation({ argv: Array.from({ length: MAX_ARG_COUNT + 1 }, () => 'x') }),
+  ).toThrow();
   expect(() => invocation({ argv: ['probe', 'x'.repeat(MAX_ARG_BYTES)] })).toThrow();
-  expect(() => invocation({ argv: ['echo'], stdin: 'x'.repeat(MAX_STDIN_BYTES + 1) })).toThrow();
-  expect(() => invocation({ argv: ['echo'], stdin: '🙂'.repeat(MAX_STDIN_BYTES / 2) })).toThrow();
+  expect(() =>
+    invocation({ argv: ['echo'], stdin: 'x'.repeat(MAX_STDIN_BYTES + 1) }),
+  ).toThrow();
+  expect(() =>
+    invocation({ argv: ['echo'], stdin: '🙂'.repeat(MAX_STDIN_BYTES / 2) }),
+  ).toThrow();
 });
 
 test('profile fixes base argv and rejects unapproved caller args and stdin', async () => {
@@ -174,7 +196,11 @@ test('profile fixes base argv and rejects unapproved caller args and stdin', asy
   expect(ok.failure).toBe('none');
   expect(ok.stdout).toBe('fixed:ok');
 
-  const badArg = await execute(invocation({ argv: ['probe', 'nope'] }), allowed, admission());
+  const badArg = await execute(
+    invocation({ argv: ['probe', 'nope'] }),
+    allowed,
+    admission(),
+  );
   expect(badArg.failure).toBe('denied');
   const badStdin = await execute(
     invocation({ argv: ['probe', 'ok'], stdin: 'secret' }),
@@ -185,8 +211,14 @@ test('profile fixes base argv and rejects unapproved caller args and stdin', asy
 });
 
 test('profile env is an allowlist and output is capped observably', async () => {
-  const envProfile = CommandProfileSchema.parse({ bin: '/usr/bin/env', outputBytes: 64 * 1024 });
-  const env = childEnv('caller', envProfile, { PATH: '/usr/bin:/bin', STITCHWIRE_SECRET: 'never' });
+  const envProfile = CommandProfileSchema.parse({
+    bin: '/usr/bin/env',
+    outputBytes: 64 * 1024,
+  });
+  const env = childEnv('caller', envProfile, {
+    PATH: '/usr/bin:/bin',
+    STITCHWIRE_SECRET: 'never',
+  });
   expect(env.STITCHWIRE_SECRET).toBeUndefined();
   expect(env.STITCHWIRE_CALLER).toBe('caller');
   expect(
@@ -200,7 +232,11 @@ test('profile env is an allowlist and output is capped observably', async () => 
     ).STITCHWIRE_CALLER,
   ).toBe('authenticated');
 
-  const result = await execute(invocation({ argv: ['env'] }), { env: envProfile }, admission());
+  const result = await execute(
+    invocation({ argv: ['env'] }),
+    { env: envProfile },
+    admission(),
+  );
   expect(result.failure).toBe('none');
   expect(result.stdout).not.toContain('STITCHWIRE_SECRET');
   expect(result.stdout).toContain('STITCHWIRE_CALLER=caller');
@@ -230,7 +266,11 @@ test('node admission enforces profile concurrency and rate without spawning exce
   });
   const gate = admission(2);
   // `execute` takes its admission lease before its first await, so the slot is held from here on.
-  const first = execute(invocation({ argv: ['sleep', '1'], timeoutMs: 2_000 }), { sleep: profile }, gate);
+  const first = execute(
+    invocation({ argv: ['sleep', '1'], timeoutMs: 2_000 }),
+    { sleep: profile },
+    gate,
+  );
   const concurrent = await execute(
     invocation({ argv: ['sleep', '1'], timeoutMs: 2_000 }),
     { sleep: profile },
@@ -265,7 +305,10 @@ test('node admission enforces profile concurrency and rate without spawning exce
 test('broker admission enforces caller inflight and rate budgets', async () => {
   const port = freePort();
   const executorToken = 'e'.repeat(40);
-  const auditPath = join(mkdtempSync(join(tmpdir(), 'stitchwire-broker-')), 'audit.jsonl');
+  const auditPath = join(
+    mkdtempSync(join(tmpdir(), 'stitchwire-broker-')),
+    'audit.jsonl',
+  );
   const broker = await startBroker(
     brokerConfig(
       { caller: TOKEN, executor: executorToken },
@@ -320,16 +363,28 @@ test('broker admission enforces caller inflight and rate budgets', async () => {
     // The broker admits the first call over the wire and exposes no inflight count to wait on; this
     // pause only orders the two calls, and the first one's one-second run is far longer than it.
     await Bun.sleep(50);
-    const inflight = await caller.call({ to: 'executor', argv: ['echo', 'blocked'], stdin: null });
+    const inflight = await caller.call({
+      to: 'executor',
+      argv: ['echo', 'blocked'],
+      stdin: null,
+    });
     expect(inflight.failure).toBe('denied');
     expect(inflight.refusal).toBe('capacity');
     expect(inflight.retryAfterMs).toBeNull();
     expect(inflight.detail).toContain('inflight');
     expect((await first).failure).toBe('none');
 
-    const second = await caller.call({ to: 'executor', argv: ['echo', 'accepted'], stdin: null });
+    const second = await caller.call({
+      to: 'executor',
+      argv: ['echo', 'accepted'],
+      stdin: null,
+    });
     expect(second.failure).toBe('none');
-    const rate = await caller.call({ to: 'executor', argv: ['echo', 'blocked'], stdin: null });
+    const rate = await caller.call({
+      to: 'executor',
+      argv: ['echo', 'blocked'],
+      stdin: null,
+    });
     expect(rate.failure).toBe('denied');
     expect(rate.refusal).toBe('capacity');
     expect(rate.retryAfterMs ?? 0).toBeGreaterThan(0);
@@ -344,10 +399,17 @@ test('broker admission enforces caller inflight and rate budgets', async () => {
 test('timeout terminates the exact process group including descendants', async () => {
   const profile = CommandProfileSchema.parse({
     bin: '/bin/sh',
-    argv: ['-c', '/bin/sh -c \'trap "" TERM; echo $$; exec /bin/sleep 30\' & child=$!; wait'],
+    argv: [
+      '-c',
+      '/bin/sh -c \'trap "" TERM; echo $$; exec /bin/sleep 30\' & child=$!; wait',
+    ],
     timeoutMs: 1_000,
   });
-  const result = await execute(invocation({ argv: ['tree'] }), { tree: profile }, admission());
+  const result = await execute(
+    invocation({ argv: ['tree'] }),
+    { tree: profile },
+    admission(),
+  );
   expect(result.failure).toBe('timeout');
   const childPid = Number(result.stdout.trim());
   expect(Number.isInteger(childPid)).toBe(true);
@@ -389,8 +451,18 @@ test('audit is asynchronous, redacted and exposes write failures', async () => {
 
   const boundedPath = join(dir, 'bounded.jsonl');
   const bounded = await createAudit(boundedPath, 1);
-  bounded.write({ kind: 'disconnect', nodeId: 'caller', broker: 'test:0', reason: 'first' });
-  bounded.write({ kind: 'disconnect', nodeId: 'caller', broker: 'test:0', reason: 'overflow' });
+  bounded.write({
+    kind: 'disconnect',
+    nodeId: 'caller',
+    broker: 'test:0',
+    reason: 'first',
+  });
+  bounded.write({
+    kind: 'disconnect',
+    nodeId: 'caller',
+    broker: 'test:0',
+    reason: 'overflow',
+  });
   expect(bounded.status().dropped).toBe(1);
   await bounded.flush();
   expect(readFileSync(boundedPath, 'utf8')).not.toContain('overflow');
@@ -408,7 +480,12 @@ test('audit is asynchronous, redacted and exposes write failures', async () => {
   const rollingDir = mkdtempSync(join(tmpdir(), 'stitchwire-audit-roll-'));
   const rollingPath = join(rollingDir, 'audit.jsonl');
   const rolling = await createAudit(rollingPath, 4_096, { maxBytes: 1024, keep: 2 });
-  rolling.write({ kind: 'disconnect', nodeId: 'caller', broker: 'test:0', reason: 'before' });
+  rolling.write({
+    kind: 'disconnect',
+    nodeId: 'caller',
+    broker: 'test:0',
+    reason: 'before',
+  });
   await rolling.flush();
   chmodSync(rollingDir, 0o500);
   try {

@@ -2,14 +2,20 @@ import { runBounded } from './bounded-command.ts';
 import { historicalPaths } from './history-paths.ts';
 
 type GitResult = { exitCode: number | null; stdout: Uint8Array; stderr: Uint8Array };
-export type HistoryGit = (root: string, args: string[], stdin?: Uint8Array) => Promise<GitResult>;
+export type HistoryGit = (
+  root: string,
+  args: string[],
+  stdin?: Uint8Array,
+) => Promise<GitResult>;
 const git: HistoryGit = (root, args, stdin) =>
   runBounded('git', ['-C', root, ...args], {
     ...(stdin ? { stdin } : {}),
     maxOutputBytes: 1024 * 1024 * 1024,
   });
 const shaPattern = '(?:[a-f0-9]{40}|[a-f0-9]{64})';
-const headerPattern = new RegExp(`^(${shaPattern}) (blob|tree|commit|tag) (0|[1-9][0-9]*)$`);
+const headerPattern = new RegExp(
+  `^(${shaPattern}) (blob|tree|commit|tag) (0|[1-9][0-9]*)$`,
+);
 
 function lines(bytes: Uint8Array): string[] {
   if (bytes.byteLength === 0) return [];
@@ -33,12 +39,14 @@ export async function readHistoryBlobs(
   const { run = git, visitPath } = options;
   const checked = async (args: string[], stdin?: Uint8Array): Promise<Buffer> => {
     const result = await run(root, args, stdin);
-    if (result.exitCode !== 0) throw new Error(`git ${args[0]} failed (${result.exitCode})`);
+    if (result.exitCode !== 0)
+      throw new Error(`git ${args[0]} failed (${result.exitCode})`);
     return Buffer.from(result.stdout);
   };
   const named = new Map<string, string>();
   for (const line of lines(await checked(['rev-list', '--all', '--objects']))) {
-    if (!new RegExp(`^${shaPattern}(?: .*)?$`).test(line)) throw new Error('malformed Git object inventory');
+    if (!new RegExp(`^${shaPattern}(?: .*)?$`).test(line))
+      throw new Error('malformed Git object inventory');
     const space = line.indexOf(' ');
     const sha = space < 0 ? line : line.slice(0, space);
     const path = space < 0 ? '' : line.slice(space + 1);
@@ -46,12 +54,16 @@ export async function readHistoryBlobs(
   }
   if (named.size === 0) return { blobs: 0, paths: [] };
   const shas = [...named.keys()];
-  const typed = lines(await checked(['cat-file', '--batch-check'], Buffer.from(`${shas.join('\n')}\n`)));
-  if (typed.length !== shas.length) throw new Error('incomplete Git object type inventory');
+  const typed = lines(
+    await checked(['cat-file', '--batch-check'], Buffer.from(`${shas.join('\n')}\n`)),
+  );
+  if (typed.length !== shas.length)
+    throw new Error('incomplete Git object type inventory');
   const objects: Array<{ sha: string; type: string; size: number }> = [];
   for (const [index, line] of typed.entries()) {
     const match = headerPattern.exec(line);
-    if (!match?.[1] || match[1] !== shas[index]) throw new Error('Git object identity/type response differs');
+    if (!match?.[1] || match[1] !== shas[index])
+      throw new Error('Git object identity/type response differs');
     const size = Number(match[3]);
     if (!Number.isSafeInteger(size)) throw new Error('invalid Git object byte length');
     objects.push({ sha: match[1], type: match[2] ?? '', size });
@@ -67,11 +79,12 @@ export async function readHistoryBlobs(
     const newline = out.indexOf(10, at);
     if (
       newline < 0 ||
-      out.subarray(at, newline).toString('ascii') !== `${blob.sha} ${blob.type} ${blob.size}`
+      out.subarray(at, newline).toString('ascii') !==
+        `${blob.sha} ${blob.type} ${blob.size}`
     )
       throw new Error('missing or mismatched Git blob header');
-    const start = newline + 1,
-      end = start + blob.size;
+    const start = newline + 1;
+    const end = start + blob.size;
     if (end >= out.length || out[end] !== 10) throw new Error('truncated Git blob body');
     bodies.push({ sha: blob.sha, type: blob.type, body: out.subarray(start, end) });
     at = end + 1;
@@ -89,7 +102,9 @@ export async function readHistoryBlobs(
     for (const path of paths.get(object.sha) ?? []) allPaths.add(path);
     if (object.type !== 'blob') continue;
     blobs += 1;
-    const names = [...(paths.get(object.sha) ?? [named.get(object.sha) ?? '(unnamed)'])].sort();
+    const names = [
+      ...(paths.get(object.sha) ?? [named.get(object.sha) ?? '(unnamed)']),
+    ].sort();
     for (const path of names)
       if (!allPaths.has(path)) {
         allPaths.add(path);

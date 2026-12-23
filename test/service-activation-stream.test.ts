@@ -34,13 +34,19 @@ for (const [opening, lifetime, headersDelay] of [
       owner: async () => {
         reached++;
         await Bun.sleep(headersDelay);
-        return new Response('ready\n', { headers: { 'content-type': 'application/x-ndjson' } });
+        return new Response('ready\n', {
+          headers: { 'content-type': 'application/x-ndjson' },
+        });
       },
     });
     try {
       expect(stand.policy.namespaces).toEqual(['retained.']);
-      expect(stand.policy.descriptors[0]?.endsWith('/retained-declaration.json')).toBe(true);
-      expect(stand.policy.bindings[0]?.limits.timeoutMs).toBe(Math.max(opening, lifetime));
+      expect(stand.policy.descriptors[0]?.endsWith('/retained-declaration.json')).toBe(
+        true,
+      );
+      expect(stand.policy.bindings[0]?.limits.timeoutMs).toBe(
+        Math.max(opening, lifetime),
+      );
       expect(stand.policy.bindings[0]?.streamLimits).toBeUndefined();
       const response = await stand.post('/follow');
       expect(response.status).toBe(200);
@@ -58,7 +64,10 @@ for (const [opening, lifetime, headersDelay] of [
         timeoutMs: Math.max(opening, lifetime) + 10000,
       });
       const terminal = await refused.next();
-      expect(terminal.value).toMatchObject({ kind: 'error', frame: { refusal: 'request' } });
+      expect(terminal.value).toMatchObject({
+        kind: 'error',
+        frame: { refusal: 'request' },
+      });
       await refused.return?.();
       expect(reached).toBe(1);
     } finally {
@@ -79,7 +88,11 @@ test('activating a descriptor with >1 MiB and >30 s stream op splits unary limit
         id: 'export',
         path: '/export',
         effect: 'read',
-        limits: { requestBytes: 1024, responseBytes: streamResponseBytes, timeoutMs: 10_000 },
+        limits: {
+          requestBytes: 1024,
+          responseBytes: streamResponseBytes,
+          timeoutMs: 10_000,
+        },
         response: { kind: 'stream', lifetimeMs: streamLifetimeMs },
       },
       {
@@ -106,7 +119,8 @@ test('activating a descriptor with >1 MiB and >30 s stream op splits unary limit
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            for (let index = 0; index < chunkCount; index += 1) controller.enqueue(encodedChunk);
+            for (let index = 0; index < chunkCount; index += 1)
+              controller.enqueue(encodedChunk);
             controller.close();
           },
         }),
@@ -148,7 +162,10 @@ test('activating a descriptor with >1 MiB and >30 s stream op splits unary limit
       timeoutMs: streamLifetimeMs + 10_000,
     });
     const terminal = await refused.next();
-    expect(terminal.value).toMatchObject({ kind: 'error', frame: { refusal: 'request' } });
+    expect(terminal.value).toMatchObject({
+      kind: 'error',
+      frame: { refusal: 'request' },
+    });
     await refused.return?.();
   } finally {
     await stand.stop();
@@ -167,7 +184,11 @@ test('activating a stream-only descriptor above unary ceilings clamps binding.li
         id: 'export',
         path: '/export',
         effect: 'read',
-        limits: { requestBytes: 1024, responseBytes: streamResponseBytes, timeoutMs: 10_000 },
+        limits: {
+          requestBytes: 1024,
+          responseBytes: streamResponseBytes,
+          timeoutMs: 10_000,
+        },
         response: { kind: 'stream', lifetimeMs: streamLifetimeMs },
       },
     ],
@@ -175,7 +196,10 @@ test('activating a stream-only descriptor above unary ceilings clamps binding.li
   const stand = await startDoorStand({
     descriptor,
     activatePolicy: true,
-    owner: () => new Response('stream-ok\n', { headers: { 'content-type': 'application/x-ndjson' } }),
+    owner: () =>
+      new Response('stream-ok\n', {
+        headers: { 'content-type': 'application/x-ndjson' },
+      }),
   });
   try {
     const binding = stand.policy.bindings[0];

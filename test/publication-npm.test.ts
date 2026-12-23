@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { publishableClientManifest } from '../scripts/build-client.ts';
@@ -21,7 +28,10 @@ const manifests = [
 const read = (path: string) => JSON.parse(readFileSync(resolve(root, path), 'utf8'));
 
 /** A copy of the five manifests and the client README, so one field can be broken at a time. */
-function copyTree(change?: { path: string; edit: (manifest: Record<string, unknown>) => void }): string {
+function copyTree(change?: {
+  path: string;
+  edit: (manifest: Record<string, unknown>) => void;
+}): string {
   const copy = mkdtempSync(join(tmpdir(), 'stitchwire-publication-'));
   for (const path of [...manifests, 'packages/client/README.md']) {
     mkdirSync(dirname(join(copy, path)), { recursive: true });
@@ -59,12 +69,17 @@ test('the publishable manifests are generated without private, with public acces
   expect(client.scripts).toBeUndefined();
   expect(client.publishConfig).toEqual({ access: 'public' });
   expect([client.name, client.version]).toEqual([source.name, source.version]);
-  expect(() => publishableClientManifest({ ...source, private: undefined })).toThrow('private: true');
+  expect(() => publishableClientManifest({ ...source, private: undefined })).toThrow(
+    'private: true',
+  );
 
   const runtime = buildRuntimePackageManifest(read('package.json'));
   expect(runtime.private).toBeUndefined();
   expect(runtime.publishConfig).toEqual({ access: 'public' });
-  expect([runtime.name, runtime.version]).toEqual(['stitchwire', read('package.json').version]);
+  expect([runtime.name, runtime.version]).toEqual([
+    'stitchwire',
+    read('package.json').version,
+  ]);
 });
 
 /**
@@ -81,11 +96,14 @@ async function dryRunPublish(manifest: Record<string, unknown>): Promise<string>
     writeFileSync(join(directory, 'dist/index.js'), 'export {};\n');
     writeFileSync(join(directory, 'README.md'), 'probe\n');
     writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
-    const child = Bun.spawn(['bun', 'publish', '--dry-run', '--registry', 'http://127.0.0.1:9/'], {
-      cwd: directory,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const child = Bun.spawn(
+      ['bun', 'publish', '--dry-run', '--registry', 'http://127.0.0.1:9/'],
+      {
+        cwd: directory,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
     const [stdout, stderr] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -101,7 +119,9 @@ test('bun publish refuses every source manifest and reaches past that check only
   const refusal = 'attempted to publish a private package';
   for (const path of ['packages/client/package.json', 'package.json'])
     expect(await dryRunPublish(read(path))).toContain(refusal);
-  const generated = await dryRunPublish(publishableClientManifest(read('packages/client/package.json')));
+  const generated = await dryRunPublish(
+    publishableClientManifest(read('packages/client/package.json')),
+  );
   expect(generated).toContain('packed');
   expect(generated).not.toContain(refusal);
 });
@@ -122,8 +142,14 @@ test('the npm README links every repository file at the release tag, directories
     '[external](https://example.com/docs/x.md)',
   ]);
   // The real README keeps no relative link and no branch link once rewritten.
-  const packed = rewriteReadmeForNpm(readFileSync(resolve(root, 'README.md'), 'utf8'), repository, '1.2.3');
+  const packed = rewriteReadmeForNpm(
+    readFileSync(resolve(root, 'README.md'), 'utf8'),
+    repository,
+    '1.2.3',
+  );
   expect(packed).not.toMatch(/(?:src|href)="(?!https?:|#)|\]\((?!https?:|#)/);
   expect(packed).not.toContain(`${repository}/blob/main`);
-  expect(() => githubRepository({ repository: { url: 'https://example.com/x.git' } })).toThrow('GitHub');
+  expect(() =>
+    githubRepository({ repository: { url: 'https://example.com/x.git' } }),
+  ).toThrow('GitHub');
 });

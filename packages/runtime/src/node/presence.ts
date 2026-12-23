@@ -50,7 +50,9 @@ function instantOrder(left: string, right: string): number {
 export function mergePresence(left: Presence, right: Presence): Presence {
   const worst = worseBehind(left.behind, right.behind);
   const observation =
-    left.behind === worst && (left.version !== null || right.version === null) ? left : right;
+    left.behind === worst && (left.version !== null || right.version === null)
+      ? left
+      : right;
   return {
     nodeId: left.nodeId,
     online: left.online || right.online,
@@ -68,7 +70,10 @@ export function mergePresence(left: Presence, right: Presence): Presence {
     departure: mergeDeparture(left.departure, right.departure),
     // The stricter statement wins: a node one broker calls outer is outer, and a stated zone
     // outranks a roster that states none. Agreement is the normal case; this only decides drift.
-    zone: left.zone === 'outer' || right.zone === 'outer' ? 'outer' : (left.zone ?? right.zone),
+    zone:
+      left.zone === 'outer' || right.zone === 'outer'
+        ? 'outer'
+        : (left.zone ?? right.zone),
     // The LATER of the two, and the direction matters. A broker watching since 08:00 that recorded
     // no departure vouches for that whole span; one that started at 10:00 vouches for nothing
     // before it. So the merged claim "nobody recorded a departure" holds only back to the point

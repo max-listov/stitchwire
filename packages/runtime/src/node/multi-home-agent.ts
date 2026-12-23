@@ -4,8 +4,14 @@ import type {
   LocalBrokerHealthRequest,
   LocalBrokerHealthUnavailableReason,
 } from '../../../contracts/src/door/broker-health.ts';
-import type { LocalCall, LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
-import type { PeerObservation, PeerRequest } from '../../../contracts/src/peer-contract.ts';
+import type {
+  LocalCall,
+  LocalStreamRequest,
+} from '../../../contracts/src/door/requests.ts';
+import type {
+  PeerObservation,
+  PeerRequest,
+} from '../../../contracts/src/peer-contract.ts';
 import {
   type Refused,
   transportFailure,
@@ -23,7 +29,13 @@ import { serviceAbortOrigin } from '../service/cancellation.ts';
 import { ServiceExecutor } from '../service/executor.ts';
 import type { TraceService } from '../service/trace.ts';
 import { ExecutionAdmission, streamExecutionAdmission } from './admission.ts';
-import type { Agent, AgentStatus, ConfigOrigin, LaneAgent, LaneHealth } from './agent-contract.ts';
+import type {
+  Agent,
+  AgentStatus,
+  ConfigOrigin,
+  LaneAgent,
+  LaneHealth,
+} from './agent-contract.ts';
 import { createLaneAgent } from './broker-lane.ts';
 import { topicAllowance } from './event-policy.ts';
 import { EventSubscriptions } from './event-subscriptions.ts';
@@ -79,8 +91,19 @@ export function createAgent(
 ): Agent {
   const dropIn = dropInDirs(config, origin?.path);
   /** The fleet bundle this node keeps, and the configuration it projects. */
-  const fleet = new FleetFollower(config.nodeId, config.fleet, config, origin?.path, reload);
-  const serviceExecutor = new ServiceExecutor(config.services, config.nodeId, undefined, traceService);
+  const fleet = new FleetFollower(
+    config.nodeId,
+    config.fleet,
+    config,
+    origin?.path,
+    reload,
+  );
+  const serviceExecutor = new ServiceExecutor(
+    config.services,
+    config.nodeId,
+    undefined,
+    traceService,
+  );
   const executionAdmission = new ExecutionAdmission(config.admission, config.allow);
   const streamAdmission = streamExecutionAdmission(config, dropIn.services !== undefined);
   // Shared across every broker lane and local service-stream loopback so `maxStreamConsumers`
@@ -97,14 +120,22 @@ export function createAgent(
   );
   const availability = createRevisionSignal({ maxWaiters: 4_096 });
   const report = (): void =>
-    onLaneHealth({ connected: lanes.filter((lane) => lane.agent.connected).length, total: lanes.length });
+    onLaneHealth({
+      connected: lanes.filter((lane) => lane.agent.connected).length,
+      total: lanes.length,
+    });
   /** Topics this node's owners declare, told to every broker lane as it connects. */
-  const declarer = new TopicDeclarer(config.nodeId, config.events, timing.declarationPollMs, dropIn.events);
+  const declarer = new TopicDeclarer(
+    config.nodeId,
+    config.events,
+    timing.declarationPollMs,
+    dropIn.events,
+  );
   /** Services this node's owners declare: served here, and their callers told to every broker lane. */
   const serviceDeclarer = new ServiceDeclarer(
     config.nodeId,
     config.services,
-    (policy) => serviceExecutor.usePolicy(policy),
+    (policy) => serviceExecutor.replacePolicy(policy),
     timing.declarationPollMs,
     dropIn.services,
   );
@@ -131,7 +162,8 @@ export function createAgent(
       traceService,
       {
         onLaneRtt: (rttMs) => activeSelector?.recordLaneRtt(endpoint.id, rttMs),
-        onTargetRtt: (target, rttMs) => activeSelector?.recordTargetRtt(endpoint.id, target, rttMs),
+        onTargetRtt: (target, rttMs) =>
+          activeSelector?.recordTargetRtt(endpoint.id, target, rttMs),
         onDisconnect: () => activeSelector?.clearLane(endpoint.id),
       },
     ),
@@ -148,7 +180,9 @@ export function createAgent(
   // Stated once at construction: a lane that never manages to connect never fires a connection
   // change either, so without this a node that reached nothing would have nothing to report.
   report();
-  const laneIds = new Map<LaneAgent, string>(lanes.map((lane) => [lane.agent, lane.endpoint.id]));
+  const laneIds = new Map<LaneAgent, string>(
+    lanes.map((lane) => [lane.agent, lane.endpoint.id]),
+  );
   const selector = new TargetLaneSelector(
     lanes.map((lane) => lane.agent),
     availability,
@@ -160,11 +194,13 @@ export function createAgent(
     const candidates = lanes.filter(
       (lane) => request.route === undefined || lane.endpoint.id === request.route,
     );
-    if (candidates.length === 0) return peerObserver.unavailable(request.to, 'unsupported');
+    if (candidates.length === 0)
+      return peerObserver.unavailable(request.to, 'unsupported');
     // Stable declared order keeps cache hits on one route. Explicit route never retries elsewhere.
     const lane =
-      candidates.find((lane) => lane.agent.connected && lane.agent.presence.serves(request.to)) ??
-      candidates.find((lane) => lane.agent.connected);
+      candidates.find(
+        (lane) => lane.agent.connected && lane.agent.presence.serves(request.to),
+      ) ?? candidates.find((lane) => lane.agent.connected);
     if (!lane) return peerObserver.unavailable(request.to, 'offline');
     let probed = false;
     const observation = await peerObserver.read(request, {
@@ -191,14 +227,19 @@ export function createAgent(
     return observation;
   };
   /** One broker's whole health snapshot, asked over this node's own lane to it. */
-  const brokerHealth = async ({ lane: id }: LocalBrokerHealthRequest): Promise<LocalBrokerHealth> => {
+  const brokerHealth = async ({
+    lane: id,
+  }: LocalBrokerHealthRequest): Promise<LocalBrokerHealth> => {
     const lane = lanes.find((candidate) => candidate.endpoint.id === id);
-    const unavailable = (reason: LocalBrokerHealthUnavailableReason, detail: string | null) =>
-      ({ status: 'unavailable', lane: id, reason, detail }) as const;
+    const unavailable = (
+      reason: LocalBrokerHealthUnavailableReason,
+      detail: string | null,
+    ) => ({ status: 'unavailable', lane: id, reason, detail }) as const;
     if (lane === undefined) return unavailable('unknown-lane', null);
     if (!lane.agent.connected) return unavailable('offline', null);
     const answer = await lane.agent.readBrokerHealth();
-    if (answer === null) return unavailable('failed', 'the broker did not answer within the lane deadline');
+    if (answer === null)
+      return unavailable('failed', 'the broker did not answer within the lane deadline');
     return answer.status === 'read'
       ? { status: 'read', lane: id, health: answer.health }
       : unavailable('refused', answer.detail);
@@ -206,7 +247,12 @@ export function createAgent(
   /** Delivery that never leaves the machine, sitting beside the broker lanes rather than instead of
    *  them. See `local-events.ts` for why it is a source and not a second path. */
   const localBus = new LocalEventBus();
-  const subscriptions = new EventSubscriptions(config, lanes, localBus, timing.subscriptionRetry);
+  const subscriptions = new EventSubscriptions(
+    config,
+    lanes,
+    localBus,
+    timing.subscriptionRetry,
+  );
   const publisher = new MultiHomePublisher(
     config.nodeId,
     selector,
@@ -247,7 +293,9 @@ export function createAgent(
       ...refused,
     };
   }
-  const openStream = (request: LocalStreamRequest): AsyncIterableIterator<StreamConsumerEvent> => {
+  const openStream = (
+    request: LocalStreamRequest,
+  ): AsyncIterableIterator<StreamConsumerEvent> => {
     /**
      * A service stream addressed to THIS serving node runs locally through `ServiceExecutor` and
      * `StreamConsumer` instead of crossing a broker lane — the same reasoning as unary self-call
@@ -269,7 +317,10 @@ export function createAgent(
       (selected) => {
         if (selected.state === 'aborted')
           return failedStream(
-            unclassifiedFailure('cancelled', 'the caller withdrew before stream dispatch'),
+            unclassifiedFailure(
+              'cancelled',
+              'the caller withdrew before stream dispatch',
+            ),
             'cancelled',
           );
         if (selected.state === 'unavailable')
@@ -311,7 +362,9 @@ export function createAgent(
      * freshness attached to a success. So the most recent attempt wins whole, and `latest` is the
      * best any lane actually confirmed, which is a different question and legitimately separate.
      */
-    const checks = statuses.map((laneStatus) => laneStatus.release).filter((r) => r !== undefined);
+    const checks = statuses
+      .map((laneStatus) => laneStatus.release)
+      .filter((r) => r !== undefined);
     const attempted = checks.filter((check) => check.checkedAt !== null);
     const newest = attempted
       .sort((left, right) => ((left.checkedAt ?? '') < (right.checkedAt ?? '') ? -1 : 1))
@@ -337,12 +390,17 @@ export function createAgent(
         declarations: declarer.snapshot(),
         pendingPublishes:
           publisher.pending +
-          statuses.reduce((total, laneStatus) => total + laneStatus.events.pendingPublishes, 0),
+          statuses.reduce(
+            (total, laneStatus) => total + laneStatus.events.pendingPublishes,
+            0,
+          ),
         localDelivery: localBus.diagnostics(),
       },
       services: { ...first.services, declarations: serviceDeclarer.snapshot() },
       bundle: fleet.snapshot(),
-      nodes: [...nodes.values()].sort((left, right) => left.nodeId.localeCompare(right.nodeId)),
+      nodes: [...nodes.values()].sort((left, right) =>
+        left.nodeId.localeCompare(right.nodeId),
+      ),
     };
   };
 
@@ -395,7 +453,14 @@ export function createAgent(
       if (selected.state === 'unavailable')
         return serviceFailure('unavailable', 'not-dispatched', selected.cause);
       if (timeoutMs <= 0)
-        return serviceFailure('timeout', 'not-dispatched', null, 'none', undefined, 'caller-deadline');
+        return serviceFailure(
+          'timeout',
+          'not-dispatched',
+          null,
+          'none',
+          undefined,
+          'caller-deadline',
+        );
       return selected.lane.invokeService({ ...request, timeoutMs }, signal);
     },
     observePeer,
@@ -422,7 +487,12 @@ export function createAgent(
       const localStreamDrain = localServiceStreams.drain();
       const laneDrains = lanes.map((lane) => lane.agent.drainLocal());
       const serviceDrain = serviceExecutor.drain();
-      await Promise.all([localStreamDrain, serviceDrain, ...laneDrains, subscriptions.drain()]);
+      await Promise.all([
+        localStreamDrain,
+        serviceDrain,
+        ...laneDrains,
+        subscriptions.drain(),
+      ]);
     },
     stop: async () => {
       await multiHome.drainLocal();

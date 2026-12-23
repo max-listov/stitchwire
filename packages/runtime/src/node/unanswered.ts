@@ -41,7 +41,10 @@ export class UnansweredQuestions {
    * says nothing about the newest: it neither marks the lane lost nor clears a loss recorded by the
    * newest, so `current` tells the caller whether this result is the newest question's.
    */
-  async track<T>(id: string, ask: () => Promise<T | null>): Promise<{ answer: T | null; current: boolean }> {
+  async track<T>(
+    id: string,
+    ask: () => Promise<T | null>,
+  ): Promise<{ answer: T | null; current: boolean }> {
     const ticket = ++this.asked;
     this.newest.set(id, ticket);
     this.open.set(id, (this.open.get(id) ?? 0) + 1);
@@ -63,6 +66,8 @@ export class UnansweredQuestions {
   /** The lanes whose last question went unanswered long enough ago, with nothing open to them. */
   due(pollMs: number): string[] {
     const cutoff = Date.now() - RETRY_POLLS * pollMs;
-    return [...this.lostAt].filter(([id, at]) => at <= cutoff && !this.isOpen(id)).map(([id]) => id);
+    return [...this.lostAt]
+      .filter(([id, at]) => at <= cutoff && !this.isOpen(id))
+      .map(([id]) => id);
   }
 }

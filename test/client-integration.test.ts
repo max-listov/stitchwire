@@ -1,14 +1,14 @@
-import { beforeAll, afterAll, expect, test, spyOn } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { publicationTraceRecords } from '../packages/runtime/src/node/publication-trace.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createWireClient, type WireClient } from '../packages/client/src/index.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { createWireClient, type WireClient } from '../packages/client/src/index.ts';
+import { publicationTraceRecords } from '../packages/runtime/src/node/publication-trace.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'wire-sdk-integration-'));
@@ -37,7 +37,9 @@ beforeAll(async () => {
           worker: [{ operation: 'publish', targets: ['worker'] }],
         },
         commandGrants: [{ caller: 'caller', targets: ['worker'], command: 'echo' }],
-        topics: { [topic]: { producer: 'worker', subscribers: ['caller'], delivery: 'ordered' } },
+        topics: {
+          [topic]: { producer: 'worker', subscribers: ['caller'], delivery: 'ordered' },
+        },
       },
     ),
   );
@@ -83,7 +85,9 @@ afterAll(async () => {
     await caller?.stop();
     await worker?.stop();
     expect(
-      errors.mock.calls.flat().some((value) => String(value).includes("resource 'publication-audit' failed")),
+      errors.mock.calls
+        .flat()
+        .some((value) => String(value).includes("resource 'publication-audit' failed")),
     ).toBe(false);
   } finally {
     errors.mockRestore();
@@ -106,7 +110,8 @@ test('SDK calls a real remote agent through the broker and preserves policy refu
 
 test('SDK consumes an actual bounded remote stream and peer observation', async () => {
   const items = [];
-  for await (const item of client.stream({ to: 'worker', profile: 'logs' })) items.push(item);
+  for await (const item of client.stream({ to: 'worker', profile: 'logs' }))
+    items.push(item);
   expect(items.at(-1)?.kind).toBe('end');
   expect(
     items
@@ -123,8 +128,15 @@ test('SDK publication arrives through subscribed door; cancellation frees real a
   const feed = client.subscribe({ topic });
   const pending = feed.next();
   expect((await client.status()).events.activeSubscriptions).toBeGreaterThanOrEqual(0);
-  expect(await until(async () => (await client.status()).events.activeSubscriptions === 1)).toBe(true);
-  const ack = await publisher.publish({ topic, bootId: crypto.randomUUID(), seq: 0, data: '{"sample":1}' });
+  expect(
+    await until(async () => (await client.status()).events.activeSubscriptions === 1),
+  ).toBe(true);
+  const ack = await publisher.publish({
+    topic,
+    bootId: crypto.randomUUID(),
+    seq: 0,
+    data: '{"sample":1}',
+  });
   expect(ack.ok).toBe(true);
   const first = await pending;
   expect(first.value?.kind).toBe('event');
@@ -133,11 +145,15 @@ test('SDK publication arrives through subscribed door; cancellation frees real a
   const quiet = feed.next().catch((error: unknown) => error);
   await feed.return?.();
   expect(await quiet).toMatchObject({ code: 'cancelled' });
-  expect(await until(async () => (await client.status()).events.activeSubscriptions === 0)).toBe(true);
+  expect(
+    await until(async () => (await client.status()).events.activeSubscriptions === 0),
+  ).toBe(true);
   const audit = (await publisher.status()).publicationAudit;
   expect(audit?.dropped).toBe(0);
   expect(audit?.writeFailures).toBe(0);
-  expect(await until(async () => (await publisher.status()).publicationAudit?.queued === 0)).toBe(true);
+  expect(
+    await until(async () => (await publisher.status()).publicationAudit?.queued === 0),
+  ).toBe(true);
   if (!audit) throw new Error('publication audit missing');
   const lines = (await readFile(audit.journal.path, 'utf8')).trim().split('\n');
   const phases = publicationTraceRecords(lines.map((line) => JSON.parse(line).event));

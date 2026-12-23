@@ -47,7 +47,12 @@ for (const contentBytes of [1200, 2400, 80000, 326216]) {
             {
               id: '00000000-0000-4000-8000-000000000001',
               from: 'worker',
-              outcome: { payload, status: 'response', delivery: 'received', httpStatus: 200 },
+              outcome: {
+                payload,
+                status: 'response',
+                delivery: 'received',
+                httpStatus: 200,
+              },
             },
           ],
   };

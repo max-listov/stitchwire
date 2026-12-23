@@ -21,13 +21,20 @@ import {
   type ProducerTransport,
 } from '../packages/runtime/src/node/stream-producer-session.ts';
 import { ProducerSourceReader } from '../packages/runtime/src/node/stream-producer-source.ts';
-import type { ServiceDispatch, ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
+import type {
+  ServiceDispatch,
+  ServiceExecutor,
+} from '../packages/runtime/src/service/executor.ts';
+import { instanceOf } from './narrow.ts';
 import { settle, until } from './support.ts';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function makeServiceInvoke(limits: StreamLimits, streamId = crypto.randomUUID()): StreamInvoke {
+function makeServiceInvoke(
+  limits: StreamLimits,
+  streamId = crypto.randomUUID(),
+): StreamInvoke {
   return {
     open: {
       streamId,
@@ -77,7 +84,12 @@ function makeServiceExecutor(
             response: { kind: 'stream' },
           },
           effect: 'read',
-          limits: { requestBytes: 1024, responseBytes, timeoutMs: 30_000, maxInflight: 4 },
+          limits: {
+            requestBytes: 1024,
+            responseBytes,
+            timeoutMs: 30_000,
+            maxInflight: 4,
+          },
           ingress: {
             v: 1,
             id: call.id,
@@ -90,6 +102,7 @@ function makeServiceExecutor(
         },
         timedOut: () => false,
         close: async () => {
+          // tolerates: the stream may have failed already, which is what the test did to it
           await body.cancel().catch(() => {});
         },
       };
@@ -244,7 +257,13 @@ describe('stream pipelining and credit accounting', () => {
         ts: new Date().toISOString(),
         from: 'caller',
         to: 'worker',
-        source: { kind: 'profile', profile: 'burst', args: [], stdin: null, cursor: null },
+        source: {
+          kind: 'profile',
+          profile: 'burst',
+          args: [],
+          stdin: null,
+          cursor: null,
+        },
         timeoutMs: 30_000,
         requestedWindowBytes: limits.maxWindowBytes,
       },
@@ -264,9 +283,11 @@ describe('stream pipelining and credit accounting', () => {
     const runPromise = session.run();
     session.addCredit(chunkSize * 4);
 
-    expect(await until(() => spy.sent.reduce((sum, chunk) => sum + chunk.bytes, 0) === chunkSize * 3)).toBe(
-      true,
-    );
+    expect(
+      await until(
+        () => spy.sent.reduce((sum, chunk) => sum + chunk.bytes, 0) === chunkSize * 3,
+      ),
+    ).toBe(true);
     expect(spy.maxInFlight).toBeGreaterThanOrEqual(3);
     await settle();
     expect(spy.ends).toHaveLength(0);
@@ -276,7 +297,11 @@ describe('stream pipelining and credit accounting', () => {
 
     expect(spy.errors).toHaveLength(0);
     expect(spy.ends).toHaveLength(1);
-    expect(spy.ends[0]).toMatchObject({ reason: 'completed', lastSeq: spy.sent.length - 1, code: 0 });
+    expect(spy.ends[0]).toMatchObject({
+      reason: 'completed',
+      lastSeq: spy.sent.length - 1,
+      code: 0,
+    });
   });
 
   test('rejected ACK mid-window halts production, cancels source, and emits stream:error without stream:end', async () => {
@@ -425,8 +450,13 @@ describe('stream pipelining and credit accounting', () => {
         }
 
         // Settle both in-flight ACKs with failures immediately after cancellation is recorded.
-        spy.pendingAcks[0]?.resolve({ ok: false, detail: 'late broker rejection after cancellation' });
-        spy.pendingAcks[1]?.reject(new Error('late transport failure after cancellation'));
+        spy.pendingAcks[0]?.resolve({
+          ok: false,
+          detail: 'late broker rejection after cancellation',
+        });
+        spy.pendingAcks[1]?.reject(
+          new Error('late transport failure after cancellation'),
+        );
 
         await Promise.all([runPromise, pendingCancel]);
 
@@ -485,7 +515,12 @@ describe('stream pipelining and credit accounting', () => {
                 response: { kind: 'stream' },
               },
               effect: 'read',
-              limits: { requestBytes: 1024, responseBytes: 16_384, timeoutMs: 30_000, maxInflight: 4 },
+              limits: {
+                requestBytes: 1024,
+                responseBytes: 16_384,
+                timeoutMs: 30_000,
+                maxInflight: 4,
+              },
               ingress: {
                 v: 1,
                 id: call.id,
@@ -499,6 +534,7 @@ describe('stream pipelining and credit accounting', () => {
             timedOut: () => false,
             close: async () => {
               closed = true;
+              // tolerates: the stream may have failed already, which is what the test did to it
               await body.cancel().catch(() => {});
             },
           };
@@ -607,7 +643,10 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
         bytes: chunkBytes,
         cursor: null,
       };
-      expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({ ok: true, detail: '' });
+      expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({
+        ok: true,
+        detail: '',
+      });
       consumer.pushChunk(chunk);
       const item = await consumer.next();
       expect(item.done).toBe(false);
@@ -621,7 +660,10 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
       reason: 'completed',
       cursor: null,
     };
-    expect(router.end('producer-sock', 'producer', endFrame)).toEqual({ ok: true, detail: '' });
+    expect(router.end('producer-sock', 'producer', endFrame)).toEqual({
+      ok: true,
+      detail: '',
+    });
     consumer.pushEnd(endFrame);
     const finalItem = await consumer.next();
     expect(finalItem.done).toBe(false);
@@ -710,15 +752,25 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
     try {
       for (let seq = 0; seq < windowChunks - 1; seq += 1) {
         const chunk = makeChunk(seq);
-        expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({ ok: true, detail: '' });
+        expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({
+          ok: true,
+          detail: '',
+        });
         consumer.pushChunk(chunk);
       }
-      expect(timerSpy.mock.calls.filter(([, delay]) => delay === slowConsumerTimeoutMs)).toHaveLength(0);
+      expect(
+        timerSpy.mock.calls.filter(([, delay]) => delay === slowConsumerTimeoutMs),
+      ).toHaveLength(0);
 
       const finalWindowChunk = makeChunk(windowChunks - 1);
-      expect(router.chunk('producer-sock', 'producer', finalWindowChunk)).toEqual({ ok: true, detail: '' });
+      expect(router.chunk('producer-sock', 'producer', finalWindowChunk)).toEqual({
+        ok: true,
+        detail: '',
+      });
       consumer.pushChunk(finalWindowChunk);
-      expect(timerSpy.mock.calls.filter(([, delay]) => delay === slowConsumerTimeoutMs)).toHaveLength(1);
+      expect(
+        timerSpy.mock.calls.filter(([, delay]) => delay === slowConsumerTimeoutMs),
+      ).toHaveLength(1);
     } finally {
       timerSpy.mockRestore();
     }
@@ -733,7 +785,10 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
     // Restored 64 KiB credit lets the producer push two more chunks (driving credit back to 0).
     for (let seq = windowChunks; seq < windowChunks + 2; seq += 1) {
       const chunk = makeChunk(seq);
-      expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({ ok: true, detail: '' });
+      expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({
+        ok: true,
+        detail: '',
+      });
       consumer.pushChunk(chunk);
     }
 
@@ -743,7 +798,10 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
     }
     for (let seq = windowChunks + 2; seq < totalChunks; seq += 1) {
       const chunk = makeChunk(seq);
-      expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({ ok: true, detail: '' });
+      expect(router.chunk('producer-sock', 'producer', chunk)).toEqual({
+        ok: true,
+        detail: '',
+      });
       consumer.pushChunk(chunk);
     }
     for (let seq = windowChunks + 2; seq < totalChunks; seq += 1) {
@@ -758,7 +816,10 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
       reason: 'completed',
       cursor: null,
     };
-    expect(router.end('producer-sock', 'producer', endFrame)).toEqual({ ok: true, detail: '' });
+    expect(router.end('producer-sock', 'producer', endFrame)).toEqual({
+      ok: true,
+      detail: '',
+    });
     consumer.pushEnd(endFrame);
     const finalItem = await consumer.next();
     expect(finalItem.done).toBe(false);
@@ -893,12 +954,19 @@ describe('ProducerSourceReader.readRaw microtask coalescing', () => {
     });
 
     const frames: Uint8Array[] = [];
-    const reader = new ProducerSourceReader(makeServiceInvoke(defaultLimits), async (_channel, bytes) => {
-      frames.push(new Uint8Array(bytes));
-    });
+    const reader = new ProducerSourceReader(
+      makeServiceInvoke(defaultLimits),
+      async (_channel, bytes) => {
+        frames.push(new Uint8Array(bytes));
+      },
+    );
     await reader.readRaw(stream, 'data');
 
-    expect(frames.map((frame) => frame.byteLength)).toEqual([32 * 1024, 32 * 1024, 72_000 - 64 * 1024]);
+    expect(frames.map((frame) => frame.byteLength)).toEqual([
+      32 * 1024,
+      32 * 1024,
+      72_000 - 64 * 1024,
+    ]);
     const combined = new Uint8Array(expected.byteLength);
     let writeOffset = 0;
     for (const frame of frames) {
@@ -920,9 +988,12 @@ describe('ProducerSourceReader.readRaw microtask coalescing', () => {
     });
 
     const frames: string[] = [];
-    const reader = new ProducerSourceReader(makeServiceInvoke(defaultLimits), async (_channel, bytes) => {
-      frames.push(decoder.decode(bytes));
-    });
+    const reader = new ProducerSourceReader(
+      makeServiceInvoke(defaultLimits),
+      async (_channel, bytes) => {
+        frames.push(decoder.decode(bytes));
+      },
+    );
 
     const readPromise = reader.readRaw(stream, 'data');
     // Negative control: first chunk must flush while the second chunk is still gated.
@@ -942,9 +1013,12 @@ describe('ProducerSourceReader.readRaw microtask coalescing', () => {
     });
 
     const frames: string[] = [];
-    const reader = new ProducerSourceReader(makeServiceInvoke(defaultLimits), async (_channel, bytes) => {
-      frames.push(decoder.decode(bytes));
-    });
+    const reader = new ProducerSourceReader(
+      makeServiceInvoke(defaultLimits),
+      async (_channel, bytes) => {
+        frames.push(decoder.decode(bytes));
+      },
+    );
 
     // Small idle timeout verifies that the speculative pending read is still wrapped by the idle
     // ceiling on the next loop iteration; no wall-clock duration is asserted.
@@ -954,7 +1028,8 @@ describe('ProducerSourceReader.readRaw microtask coalescing', () => {
     );
     expect(frames).toEqual(['first']);
     expect(failure).toBeInstanceOf(ProducerFailure);
-    expect((failure as ProducerFailure).reason).toBe('timeout');
+    expect(instanceOf(ProducerFailure, failure).reason).toBe('timeout');
+    // tolerates: the stream may have failed already, which is what the test did to it
     await stream.cancel().catch(() => {});
   });
 
@@ -972,9 +1047,12 @@ describe('ProducerSourceReader.readRaw microtask coalescing', () => {
     });
 
     const frames: string[] = [];
-    const reader = new ProducerSourceReader(makeServiceInvoke(defaultLimits), async (_channel, bytes) => {
-      frames.push(decoder.decode(bytes));
-    });
+    const reader = new ProducerSourceReader(
+      makeServiceInvoke(defaultLimits),
+      async (_channel, bytes) => {
+        frames.push(decoder.decode(bytes));
+      },
+    );
 
     const failure = await reader.readRaw(stream, 'data').then(
       () => undefined,
@@ -982,6 +1060,6 @@ describe('ProducerSourceReader.readRaw microtask coalescing', () => {
     );
     expect(frames).toEqual(['partial']);
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toBe('upstream-stream-failed');
+    expect(instanceOf(Error, failure).message).toBe('upstream-stream-failed');
   });
 });

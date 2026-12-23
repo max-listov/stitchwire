@@ -1,6 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { createRealtimeClient } from 'stitchkit';
-import type { EventDeliveryAck, EventFrame, EventPublish } from '../packages/contracts/src/protocol/event.ts';
+import type {
+  EventDeliveryAck,
+  EventFrame,
+  EventPublish,
+} from '../packages/contracts/src/protocol/event.ts';
+import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import type { Invocation, Result } from '../packages/contracts/src/protocol/rpc.ts';
 import {
   type StreamCancel,
@@ -12,7 +17,6 @@ import {
   type StreamOpen,
   type StreamWindow,
 } from '../packages/contracts/src/protocol/stream.ts';
-import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
@@ -31,7 +35,10 @@ const TOPIC = 'test.connection-binding';
 const TIMEOUT = { timeoutMs: RAW_REQUEST_TIMEOUT_MS };
 
 type WireClient = ReturnType<
-  typeof createRealtimeClient<typeof wireContract.serverToClient, typeof wireContract.clientToServer>
+  typeof createRealtimeClient<
+    typeof wireContract.serverToClient,
+    typeof wireContract.clientToServer
+  >
 >;
 type Lane = { client: WireClient; close: () => void };
 
@@ -54,21 +61,22 @@ async function connectLane(nodeId: keyof typeof TOKENS, serves: boolean): Promis
     transports: ['websocket'],
   });
   client.connect();
-  if (!(await until(() => client.connected))) throw new Error(`lane '${nodeId}' never connected`);
+  if (!(await until(() => client.connected)))
+    throw new Error(`lane '${nodeId}' never connected`);
   const lane: Lane = { client, close: () => client.disconnect() };
   openLanes.push(lane);
   return lane;
 }
 
 function collectStreamEvents(lane: Lane) {
-  const seen = {
-    invokes: [] as StreamInvoke[],
-    windows: [] as StreamWindow[],
-    chunks: [] as StreamChunk[],
-    ends: [] as StreamEnd[],
-    errors: [] as StreamError[],
-    cancels: [] as StreamCancel[],
-  };
+  const seen: {
+    invokes: StreamInvoke[];
+    windows: StreamWindow[];
+    chunks: StreamChunk[];
+    ends: StreamEnd[];
+    errors: StreamError[];
+    cancels: StreamCancel[];
+  } = { invokes: [], windows: [], chunks: [], ends: [], errors: [], cancels: [] };
   lane.client.on('stream:invoke', (frame) => seen.invokes.push(frame));
   lane.client.on('stream:window', (frame) => seen.windows.push(frame));
   lane.client.on('stream:chunk', (frame) => seen.chunks.push(frame));
@@ -78,7 +86,10 @@ function collectStreamEvents(lane: Lane) {
   return seen;
 }
 
-async function waitConnections(nodeId: keyof typeof TOKENS, count: number): Promise<void> {
+async function waitConnections(
+  nodeId: keyof typeof TOKENS,
+  count: number,
+): Promise<void> {
   const reached = await until(async () => {
     const health = await brokerHealth(port);
     return health.nodes.find((node) => node.nodeId === nodeId)?.connections === count;
@@ -121,7 +132,12 @@ const makeStreamOpen = (streamId: string, from: string, to: string): StreamOpen 
   requestedWindowBytes: 1_024,
 });
 
-const makeStreamChunk = (streamId: string, from: string, seq: number, text: string): StreamChunk =>
+const makeStreamChunk = (
+  streamId: string,
+  from: string,
+  seq: number,
+  text: string,
+): StreamChunk =>
   StreamChunkSchema.parse({
     streamId,
     from,
@@ -142,7 +158,11 @@ const makeStreamEnd = (streamId: string, from: string, lastSeq: number): StreamE
   cursor: null,
 });
 
-const makeStreamError = (streamId: string, from: string, detail: string): StreamError => ({
+const makeStreamError = (
+  streamId: string,
+  from: string,
+  detail: string,
+): StreamError => ({
   streamId,
   from,
   failure: 'rejected',
@@ -228,7 +248,11 @@ describe('broker connection binding', () => {
     targetA.client.on('rpc:invoke', (invocation) => invokesA.push(invocation));
 
     const call1 = crypto.randomUUID();
-    const call1Ack = await caller.client.request('rpc:call', makeInvocation(call1, 'first'), TIMEOUT);
+    const call1Ack = await caller.client.request(
+      'rpc:call',
+      makeInvocation(call1, 'first'),
+      TIMEOUT,
+    );
     expect(call1Ack.accepted).toBe(true);
     expect(await until(() => invokesA.some((inv) => inv.id === call1))).toBe(true);
 
@@ -238,7 +262,13 @@ describe('broker connection binding', () => {
     await waitConnections('target', 2);
 
     // targetB must not answer call1, which was dispatched to targetA.
-    expect(await targetB.client.request('rpc:result', makeResult(call1, 'forged-by-B'), TIMEOUT)).toEqual({
+    expect(
+      await targetB.client.request(
+        'rpc:result',
+        makeResult(call1, 'forged-by-B'),
+        TIMEOUT,
+      ),
+    ).toEqual({
       ok: false,
     });
     await settle();
@@ -246,21 +276,43 @@ describe('broker connection binding', () => {
 
     // A new call goes to targetB (newest); targetA must not answer it.
     const call2 = crypto.randomUUID();
-    const call2Ack = await caller.client.request('rpc:call', makeInvocation(call2, 'second'), TIMEOUT);
+    const call2Ack = await caller.client.request(
+      'rpc:call',
+      makeInvocation(call2, 'second'),
+      TIMEOUT,
+    );
     expect(call2Ack.accepted).toBe(true);
     expect(await until(() => invokesB.some((inv) => inv.id === call2))).toBe(true);
     expect(invokesA.some((inv) => inv.id === call2)).toBe(false);
-    expect(await targetA.client.request('rpc:result', makeResult(call2, 'forged-by-A'), TIMEOUT)).toEqual({
+    expect(
+      await targetA.client.request(
+        'rpc:result',
+        makeResult(call2, 'forged-by-A'),
+        TIMEOUT,
+      ),
+    ).toEqual({
       ok: false,
     });
     await settle();
     expect(callerResults).toHaveLength(0);
 
     // Each assigned socket answers its own in-flight call cleanly.
-    expect(await targetA.client.request('rpc:result', makeResult(call1, 'answer-from-A'), TIMEOUT)).toEqual({
+    expect(
+      await targetA.client.request(
+        'rpc:result',
+        makeResult(call1, 'answer-from-A'),
+        TIMEOUT,
+      ),
+    ).toEqual({
       ok: true,
     });
-    expect(await targetB.client.request('rpc:result', makeResult(call2, 'answer-from-B'), TIMEOUT)).toEqual({
+    expect(
+      await targetB.client.request(
+        'rpc:result',
+        makeResult(call2, 'answer-from-B'),
+        TIMEOUT,
+      ),
+    ).toEqual({
       ok: true,
     });
     expect(await until(() => callerResults.length === 2)).toBe(true);
@@ -287,8 +339,12 @@ describe('broker connection binding', () => {
 
     const stream1 = crypto.randomUUID();
     const open1 = makeStreamOpen(stream1, 'caller', 'target');
-    expect((await callerA.client.request('stream:open', open1, TIMEOUT)).accepted).toBe(true);
-    expect(await until(() => seenProdA.invokes.some((inv) => inv.open.streamId === stream1))).toBe(true);
+    expect((await callerA.client.request('stream:open', open1, TIMEOUT)).accepted).toBe(
+      true,
+    );
+    expect(
+      await until(() => seenProdA.invokes.some((inv) => inv.open.streamId === stream1)),
+    ).toBe(true);
 
     // Connect sibling sockets for both caller and producer.
     const callerB = await connectLane('caller', false);
@@ -300,12 +356,16 @@ describe('broker connection binding', () => {
 
     // callerB cannot grant credit before callerA does.
     const window1 = { streamId: stream1, from: 'caller', creditBytes: 64 };
-    expect((await callerB.client.request('stream:window', window1, TIMEOUT)).ok).toBe(false);
+    expect((await callerB.client.request('stream:window', window1, TIMEOUT)).ok).toBe(
+      false,
+    );
     await settle();
     expect(seenProdA.windows).toHaveLength(0);
 
     // Grant credit from callerA so prodB's forged chunk tests socket binding rather than zero credit.
-    expect((await callerA.client.request('stream:window', window1, TIMEOUT)).ok).toBe(true);
+    expect((await callerA.client.request('stream:window', window1, TIMEOUT)).ok).toBe(
+      true,
+    );
     expect(await until(() => seenProdA.windows.length === 1)).toBe(true);
 
     // Every forged control or data frame from callerB or prodB is refused without failing stream1.
@@ -316,16 +376,35 @@ describe('broker connection binding', () => {
         { streamId: stream1, from: 'caller', reason: 'forged-callerB' },
         TIMEOUT,
       ),
-      await prodB.client.request('stream:chunk', makeStreamChunk(stream1, 'target', 0, 'forged'), TIMEOUT),
-      await prodB.client.request('stream:end', makeStreamEnd(stream1, 'target', -1), TIMEOUT),
-      await prodB.client.request('stream:error', makeStreamError(stream1, 'target', 'forged-error'), TIMEOUT),
+      await prodB.client.request(
+        'stream:chunk',
+        makeStreamChunk(stream1, 'target', 0, 'forged'),
+        TIMEOUT,
+      ),
+      await prodB.client.request(
+        'stream:end',
+        makeStreamEnd(stream1, 'target', -1),
+        TIMEOUT,
+      ),
+      await prodB.client.request(
+        'stream:error',
+        makeStreamError(stream1, 'target', 'forged-error'),
+        TIMEOUT,
+      ),
       await prodB.client.request(
         'stream:cancel',
         { streamId: stream1, from: 'target', reason: 'forged-prodB' },
         TIMEOUT,
       ),
     ];
-    expect(forgedAcks.map((ack) => ack.ok)).toEqual([false, false, false, false, false, false]);
+    expect(forgedAcks.map((ack) => ack.ok)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
     await settle();
     expect(seenCallerA.chunks).toHaveLength(0);
     expect(seenCallerA.ends).toHaveLength(0);
@@ -336,17 +415,29 @@ describe('broker connection binding', () => {
     // Meanwhile (callerB, prodB) opens and serves its own independent stream concurrently.
     const stream2 = crypto.randomUUID();
     const open2 = makeStreamOpen(stream2, 'caller', 'target');
-    expect((await callerB.client.request('stream:open', open2, TIMEOUT)).accepted).toBe(true);
-    expect(await until(() => seenProdB.invokes.some((inv) => inv.open.streamId === stream2))).toBe(true);
+    expect((await callerB.client.request('stream:open', open2, TIMEOUT)).accepted).toBe(
+      true,
+    );
+    expect(
+      await until(() => seenProdB.invokes.some((inv) => inv.open.streamId === stream2)),
+    ).toBe(true);
     expect((await brokerHealth(port)).streams.active).toBe(2);
 
     // (callerA, prodA) completes stream1 cleanly while stream2 stays active.
     const chunk1 = makeStreamChunk(stream1, 'target', 0, 'alpha');
     expect((await prodA.client.request('stream:chunk', chunk1, TIMEOUT)).ok).toBe(true);
-    expect((await prodA.client.request('stream:end', makeStreamEnd(stream1, 'target', 0), TIMEOUT)).ok).toBe(
-      true,
-    );
-    expect(await until(() => seenCallerA.chunks.length === 1 && seenCallerA.ends.length === 1)).toBe(true);
+    expect(
+      (
+        await prodA.client.request(
+          'stream:end',
+          makeStreamEnd(stream1, 'target', 0),
+          TIMEOUT,
+        )
+      ).ok,
+    ).toBe(true);
+    expect(
+      await until(() => seenCallerA.chunks.length === 1 && seenCallerA.ends.length === 1),
+    ).toBe(true);
     expect(decodeBase64(seenCallerA.chunks[0]?.data)).toBe('alpha');
     expect(seenCallerA.ends[0]?.reason).toBe('completed');
     expect((await brokerHealth(port)).streams.active).toBe(1);
@@ -354,13 +445,23 @@ describe('broker connection binding', () => {
     // (callerB, prodB) completes stream2 cleanly.
     const window2 = { streamId: stream2, from: 'caller', creditBytes: 64 };
     const chunk2 = makeStreamChunk(stream2, 'target', 0, 'beta');
-    expect((await callerB.client.request('stream:window', window2, TIMEOUT)).ok).toBe(true);
-    expect(await until(() => seenProdB.windows.length === 1)).toBe(true);
-    expect((await prodB.client.request('stream:chunk', chunk2, TIMEOUT)).ok).toBe(true);
-    expect((await prodB.client.request('stream:end', makeStreamEnd(stream2, 'target', 0), TIMEOUT)).ok).toBe(
+    expect((await callerB.client.request('stream:window', window2, TIMEOUT)).ok).toBe(
       true,
     );
-    expect(await until(() => seenCallerB.chunks.length === 1 && seenCallerB.ends.length === 1)).toBe(true);
+    expect(await until(() => seenProdB.windows.length === 1)).toBe(true);
+    expect((await prodB.client.request('stream:chunk', chunk2, TIMEOUT)).ok).toBe(true);
+    expect(
+      (
+        await prodB.client.request(
+          'stream:end',
+          makeStreamEnd(stream2, 'target', 0),
+          TIMEOUT,
+        )
+      ).ok,
+    ).toBe(true);
+    expect(
+      await until(() => seenCallerB.chunks.length === 1 && seenCallerB.ends.length === 1),
+    ).toBe(true);
     expect(decodeBase64(seenCallerB.chunks[0]?.data)).toBe('beta');
     expect(seenCallerB.ends[0]?.reason).toBe('completed');
     expect((await brokerHealth(port)).streams.active).toBe(0);
@@ -381,14 +482,18 @@ describe('broker connection binding', () => {
         TIMEOUT,
       );
       expect(ack.accepted).toBe(true);
-      expect(await until(() => seenProducer.invokes.some((inv) => inv.open.streamId === id))).toBe(true);
+      expect(
+        await until(() => seenProducer.invokes.some((inv) => inv.open.streamId === id)),
+      ).toBe(true);
       return id;
     };
 
     // Producer socket cancelling delivers stream:cancel to callerSocketId, not back to producerSocketId.
     const pCancelId = await openSelf();
     const pCancel = { streamId: pCancelId, from: 'target', reason: 'producer-stopped' };
-    expect((await selfProducer.client.request('stream:cancel', pCancel, TIMEOUT)).ok).toBe(true);
+    expect(
+      (await selfProducer.client.request('stream:cancel', pCancel, TIMEOUT)).ok,
+    ).toBe(true);
     expect(
       await until(
         () =>
@@ -402,7 +507,9 @@ describe('broker connection binding', () => {
     // Caller socket cancelling delivers stream:cancel to producerSocketId, not back to callerSocketId.
     const cCancelId = await openSelf();
     const cCancel = { streamId: cCancelId, from: 'target', reason: 'caller-stopped' };
-    expect((await selfCaller.client.request('stream:cancel', cCancel, TIMEOUT)).ok).toBe(true);
+    expect((await selfCaller.client.request('stream:cancel', cCancel, TIMEOUT)).ok).toBe(
+      true,
+    );
     expect(
       await until(
         () =>
@@ -416,23 +523,41 @@ describe('broker connection binding', () => {
     // Producer socket cannot grant credit; caller socket cannot send chunk, end, or error.
     const chunkId = await openSelf();
     const selfWindow = { streamId: chunkId, from: 'target', creditBytes: 64 };
-    expect((await selfProducer.client.request('stream:window', selfWindow, TIMEOUT)).ok).toBe(false);
-    expect((await selfCaller.client.request('stream:window', selfWindow, TIMEOUT)).ok).toBe(true);
+    expect(
+      (await selfProducer.client.request('stream:window', selfWindow, TIMEOUT)).ok,
+    ).toBe(false);
+    expect(
+      (await selfCaller.client.request('stream:window', selfWindow, TIMEOUT)).ok,
+    ).toBe(true);
     const badChunk = makeStreamChunk(chunkId, 'target', 0, 'bad');
-    expect((await selfCaller.client.request('stream:chunk', badChunk, TIMEOUT)).ok).toBe(false);
-    expect(await until(async () => (await brokerHealth(port)).streams.active === 0)).toBe(true);
+    expect((await selfCaller.client.request('stream:chunk', badChunk, TIMEOUT)).ok).toBe(
+      false,
+    );
+    expect(await until(async () => (await brokerHealth(port)).streams.active === 0)).toBe(
+      true,
+    );
     expect(seenCaller.chunks.some((c) => c.streamId === chunkId)).toBe(false);
-    expect(seenCaller.errors.some((e) => e.streamId === chunkId && e.from === 'broker')).toBe(true);
+    expect(
+      seenCaller.errors.some((e) => e.streamId === chunkId && e.from === 'broker'),
+    ).toBe(true);
 
     const endId = await openSelf();
     const badEnd = makeStreamEnd(endId, 'target', -1);
-    expect((await selfCaller.client.request('stream:end', badEnd, TIMEOUT)).ok).toBe(false);
-    expect(await until(async () => (await brokerHealth(port)).streams.active === 0)).toBe(true);
+    expect((await selfCaller.client.request('stream:end', badEnd, TIMEOUT)).ok).toBe(
+      false,
+    );
+    expect(await until(async () => (await brokerHealth(port)).streams.active === 0)).toBe(
+      true,
+    );
 
     const errorId = await openSelf();
     const badError = makeStreamError(errorId, 'target', 'bad');
-    expect((await selfCaller.client.request('stream:error', badError, TIMEOUT)).ok).toBe(false);
-    expect(await until(async () => (await brokerHealth(port)).streams.active === 0)).toBe(true);
+    expect((await selfCaller.client.request('stream:error', badError, TIMEOUT)).ok).toBe(
+      false,
+    );
+    expect(await until(async () => (await brokerHealth(port)).streams.active === 0)).toBe(
+      true,
+    );
   });
 
   test('event:unsubscribe is refused from a sibling connection of the same subscriber node and keeps delivery alive', async () => {
@@ -444,7 +569,8 @@ describe('broker connection binding', () => {
     const framesA: EventFrame[] = [];
     const framesB: EventFrame[] = [];
     const acceptDelivery =
-      (bucket: EventFrame[]) => (frame: EventFrame, ack: (r: EventDeliveryAck) => void) => {
+      (bucket: EventFrame[]) =>
+      (frame: EventFrame, ack: (r: EventDeliveryAck) => void) => {
         bucket.push(frame);
         ack({ accepted: true, refusal: 'none', detail: '' });
       };
@@ -457,7 +583,12 @@ describe('broker connection binding', () => {
     expect((await brokerHealth(port)).events.subscriptions).toBe(1);
 
     // subB shares caller's nodeId but does not own this subscription socket.
-    const wrongUnsub = { subscriptionId, topic: TOPIC, subscriber: 'caller', reason: 'wrong-socket' };
+    const wrongUnsub = {
+      subscriptionId,
+      topic: TOPIC,
+      subscriber: 'caller',
+      reason: 'wrong-socket',
+    };
     const refused = await subB.client.request('event:unsubscribe', wrongUnsub, TIMEOUT);
     expect(refused).toMatchObject({ ok: false, failure: 'rejected' });
     expect((await brokerHealth(port)).events.subscriptions).toBe(1);
@@ -465,7 +596,9 @@ describe('broker connection binding', () => {
     // The subscription stays live and receives published events on subA only.
     const bootId = crypto.randomUUID();
     const first = makeEventPublish(bootId, 0, 'still-alive');
-    expect((await publisher.client.request('event:publish', first, TIMEOUT)).ok).toBe(true);
+    expect((await publisher.client.request('event:publish', first, TIMEOUT)).ok).toBe(
+      true,
+    );
     expect(await until(() => framesA.length === 1)).toBe(true);
     await settle();
     expect(framesA[0]).toMatchObject({ subscriptionId, seq: 0 });
@@ -473,13 +606,22 @@ describe('broker connection binding', () => {
     expect(framesB).toHaveLength(0);
 
     // The owning socket unsubscribes cleanly.
-    const ownerUnsub = { subscriptionId, topic: TOPIC, subscriber: 'caller', reason: 'done' };
-    expect((await subA.client.request('event:unsubscribe', ownerUnsub, TIMEOUT)).ok).toBe(true);
+    const ownerUnsub = {
+      subscriptionId,
+      topic: TOPIC,
+      subscriber: 'caller',
+      reason: 'done',
+    };
+    expect((await subA.client.request('event:unsubscribe', ownerUnsub, TIMEOUT)).ok).toBe(
+      true,
+    );
     expect((await brokerHealth(port)).events.subscriptions).toBe(0);
 
     // No further events arrive after the real unsubscribe.
     const second = makeEventPublish(bootId, 1, 'after-close');
-    expect((await publisher.client.request('event:publish', second, TIMEOUT)).ok).toBe(true);
+    expect((await publisher.client.request('event:publish', second, TIMEOUT)).ok).toBe(
+      true,
+    );
     await settle();
     expect(framesA).toHaveLength(1);
   });

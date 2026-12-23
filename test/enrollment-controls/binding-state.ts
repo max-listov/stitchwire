@@ -2,9 +2,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EnrollmentNodeRequest } from '../../packages/contracts/src/enrollment/request.ts';
 import type { WireClient } from '../../packages/local-client/src/client.ts';
+import { refusalOf } from '../enrollment-results.ts';
 import type { enrollmentStand } from '../enrollment-stand.ts';
 import { until } from '../support.ts';
-import { refusalOf } from '../enrollment-results.ts';
 
 type Stand = Awaited<ReturnType<typeof enrollmentStand>>;
 type Check = (condition: unknown, label: string) => void;
@@ -25,14 +25,17 @@ export async function invalidRemainingControl(
       await until(
         async () =>
           (await publisher.status()).events.declarations.descriptors.some(
-            (reading) => reading.path === stand.second.topicPath && reading.state === 'invalid',
+            (reading) =>
+              reading.path === stand.second.topicPath && reading.state === 'invalid',
           ),
         10_000,
       ),
       'foreign invalid topic retains its last valid declaration',
     );
     await deliver();
-    const detached = (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'detach')).result;
+    const detached = (
+      await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'detach')
+    ).result;
     check(
       refusalOf(detached)?.code === 'declaration-invalid' &&
         config.equals(readFileSync(request.config)) &&
@@ -47,7 +50,8 @@ export async function invalidRemainingControl(
     await until(
       async () =>
         (await publisher.status()).events.declarations.descriptors.some(
-          (reading) => reading.path === stand.second.topicPath && reading.state === 'loaded',
+          (reading) =>
+            reading.path === stand.second.topicPath && reading.state === 'loaded',
         ),
       10_000,
     ),
@@ -66,9 +70,15 @@ export async function brokerOnlyControl(
   stand.write(path, {
     topics: {
       'owner.events.denied': { delivery: 'ordered', subscribers: [request.nodeId] },
-      'owner.events.retained': { delivery: 'ordered', retain: { maxAgeMs: 1000, maxBytes: 8192 } },
+      'owner.events.retained': {
+        delivery: 'ordered',
+        retain: { maxAgeMs: 1000, maxBytes: 8192 },
+      },
       ...Object.fromEntries(
-        Array.from({ length: 5 }, (_, index) => [`owner.events.z${index}`, { delivery: 'ordered' }]),
+        Array.from({ length: 5 }, (_, index) => [
+          `owner.events.z${index}`,
+          { delivery: 'ordered' },
+        ]),
       ),
     },
   });
@@ -104,7 +114,8 @@ export async function brokerOnlyControl(
   );
   await deliver();
   check(
-    (await stand.cli({ ...third, requestId: crypto.randomUUID() }, 'detach')).result.status === 'detached',
+    (await stand.cli({ ...third, requestId: crypto.randomUUID() }, 'detach')).result
+      .status === 'detached',
     'partial owner can detach without removing independent owners',
   );
   await deliver();
@@ -117,7 +128,8 @@ export async function removeBrokenOwnerControl(
   check: Check,
 ) {
   check(
-    (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')).result.status === 'ready',
+    (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')).result
+      .status === 'ready',
     'reattach one consumer while another feed remains open',
   );
   await deliver();
@@ -127,8 +139,8 @@ export async function removeBrokenOwnerControl(
     stand.write(stand.first.declarationPath, {});
     stand.write(stand.first.topicPath, {});
     check(
-      (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'detach')).result.status ===
-        'detached',
+      (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'detach')).result
+        .status === 'detached',
       'removed invalid service and topic files do not block detach',
     );
     await deliver();

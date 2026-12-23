@@ -12,7 +12,11 @@ import {
   serviceDescriptorFromContract,
 } from '../packages/client/src/index.ts';
 import { ServiceDescriptorStore } from '../packages/runtime/src/service/descriptor-store.ts';
-import { catalogDescriptor, catalogOperation, startServiceStand } from './service-stand.ts';
+import {
+  catalogDescriptor,
+  catalogOperation,
+  startServiceStand,
+} from './service-stand.ts';
 import { CALL_POLL_MS, until } from './support.ts';
 
 /**
@@ -49,14 +53,19 @@ const writes = names.filter((_, index) => effectOf(index) === 'write');
 /** One caller holding every write one by one, as an owner's installer writes it: one entry per operation. */
 const callers = [
   { caller: 'reader', scope: { kind: 'service-read' } },
-  ...writes.map((operation) => ({ caller: 'reader', scope: { kind: 'operation', operation } })),
+  ...writes.map((operation) => ({
+    caller: 'reader',
+    scope: { kind: 'operation', operation },
+  })),
 ];
 
 describe('a client projects and serves a contract of any size', () => {
   test('every operation of the contract is in the descriptor, and the owner door accepts it', () => {
     expect(descriptor.operations).toHaveLength(OPERATIONS);
     expect(JSON.stringify(descriptor).length).toBeLessThan(SERVICE_MAX_DESCRIPTOR_BYTES);
-    expect(() => createServiceIngress({ descriptor, handler: () => new Response() })).not.toThrow();
+    expect(() =>
+      createServiceIngress({ descriptor, handler: () => new Response() }),
+    ).not.toThrow();
   });
   test('a declaration naming the caller once per write operation is valid', () => {
     const declaration = parseServiceDeclaration({
@@ -87,7 +96,11 @@ describe('a node serves every operation of a large descriptor through the broker
       expect(stand.reached.at(-1)).toBe(`/invoke:${lastRead}`);
       // The write grant travels in the same declaration; it is in force once the call is answered.
       expect(
-        await until(async () => (await stand.invoke(lastWrite)).status === 'response', 12_000, CALL_POLL_MS),
+        await until(
+          async () => (await stand.invoke(lastWrite)).status === 'response',
+          12_000,
+          CALL_POLL_MS,
+        ),
       ).toBe(true);
       expect(stand.reached.at(-1)).toBe(`/invoke:${lastWrite}`);
     } finally {
@@ -101,8 +114,14 @@ describe('the byte limit still bounds a descriptor made only of real operations'
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   test('a descriptor whose operations pass the limit is refused with its size', async () => {
     const operation = (index: number) =>
-      catalogOperation(`op-${index}`, `/catalog/${'segment-'.repeat(40)}${index}`, 'read');
-    const large = catalogDescriptor(Array.from({ length: 1000 }, (_, index) => operation(index)));
+      catalogOperation(
+        `op-${index}`,
+        `/catalog/${'segment-'.repeat(40)}${index}`,
+        'read',
+      );
+    const large = catalogDescriptor(
+      Array.from({ length: 1000 }, (_, index) => operation(index)),
+    );
     const text = JSON.stringify(large);
     expect(text.length).toBeGreaterThan(SERVICE_MAX_DESCRIPTOR_BYTES);
     const path = join(root, 'large.json');

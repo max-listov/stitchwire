@@ -1,15 +1,15 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { z } from 'zod';
-import { createAudit } from '../packages/runtime/src/broker/audit.ts';
-import {
-  serviceTrace,
-  serviceTraceRecords,
-  ServiceTraceSchema,
-} from '../packages/runtime/src/service/trace.ts';
-import { createLocalServiceRoute } from '../packages/runtime/src/service/local.ts';
 import { SERVICE_MAX_INFLIGHT } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDiagnosticsSchema } from '../packages/contracts/src/service/diagnostics.ts';
+import { createAudit } from '../packages/runtime/src/broker/audit.ts';
+import { createLocalServiceRoute } from '../packages/runtime/src/service/local.ts';
+import {
+  ServiceTraceSchema,
+  serviceTrace,
+  serviceTraceRecords,
+} from '../packages/runtime/src/service/trace.ts';
 import { readJournalFiles } from './journal-files.ts';
 
 test('service journal drops visibly, rotates boundedly and excludes payload across all generations', async () => {
@@ -74,7 +74,13 @@ test('service journal drops visibly, rotates boundedly and excludes payload acro
 });
 
 test('raw door records body wait, departure and capacity before typed dispatch', async () => {
-  const rows: { phase: string; traceId?: string; elapsed: number; code?: string; origin?: string }[] = [];
+  const rows: {
+    phase: string;
+    traceId?: string;
+    elapsed: number;
+    code?: string;
+    origin?: string;
+  }[] = [];
   let dispatches = 0;
   const route = createLocalServiceRoute(
     {
@@ -88,7 +94,9 @@ test('raw door records body wait, departure and capacity before typed dispatch',
         phase,
         traceId: call.traceId,
         elapsed,
-        ...(outcome?.status === 'failure' ? { code: outcome.code, origin: outcome.cancellationOrigin } : {}),
+        ...(outcome?.status === 'failure'
+          ? { code: outcome.code, origin: outcome.cancellationOrigin }
+          : {}),
       }),
   );
   const controllers: AbortController[] = [];
@@ -98,14 +106,19 @@ test('raw door records body wait, departure and capacity before typed dispatch',
     controllers.push(controller);
     const request = new Request(`http://wire.invalid${route.path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-stitchwire-trace-id': crypto.randomUUID() },
+      headers: {
+        'content-type': 'application/json',
+        'x-stitchwire-trace-id': crypto.randomUUID(),
+      },
       signal: controller.signal,
       body: new ReadableStream(),
     });
     pending.push(Promise.resolve(route.handler(request, { params: {} })));
   }
   try {
-    expect(rows.filter((row) => row.phase === 'door-entry')).toHaveLength(SERVICE_MAX_INFLIGHT);
+    expect(rows.filter((row) => row.phase === 'door-entry')).toHaveLength(
+      SERVICE_MAX_INFLIGHT,
+    );
     const refused = await route.handler(
       new Request(`http://wire.invalid${route.path}`, { method: 'POST', body: '{}' }),
       { params: {} },

@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
-import { ServicePolicySchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { bindUnixSocket } from 'stitchkit/files';
+import { ServicePolicySchema } from '../packages/contracts/src/service/policy-schema.ts';
+import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
 
 test('owner response bound has the same typed failure with Content-Length and streamed bytes', async () => {
   const root = await mkdtemp('/tmp/wire-owner-bound-');
@@ -15,7 +15,15 @@ test('owner response bound has the same typed failure with Content-Length and st
       service: 'example.read',
       revision: '1',
       maxInflight: 1,
-      operations: [{ id: 'read', path: '/read', effect: 'read', limits, response: { kind: 'unary' } }],
+      operations: [
+        {
+          id: 'read',
+          path: '/read',
+          effect: 'read',
+          limits,
+          response: { kind: 'unary' },
+        },
+      ],
     }),
   );
   let bytes = 4096;
@@ -52,7 +60,12 @@ test('owner response bound has the same typed failure with Content-Length and st
         },
       ],
       grants: [
-        { caller: 'reader', target: 'owner', service: 'example.read', scope: { kind: 'service-read' } },
+        {
+          caller: 'reader',
+          target: 'owner',
+          service: 'example.read',
+          scope: { kind: 'service-read' },
+        },
       ],
     }),
     'owner',

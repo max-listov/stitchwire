@@ -18,9 +18,9 @@ test('broker evaluator preserves publication policy, refusal age, audit and meas
   expect(doctorReport('broker', brokerChecks(health)).verdict).toBe('warn');
   health.audit.dropped = 1;
   expect(doctorReport('broker', brokerChecks(health)).verdict).toBe('fail');
-  expect(brokerChecks(health).find((check) => check.code === 'subscriptions.recent')?.detail).toContain(
-    'measuredWindowMs=12345',
-  );
+  expect(
+    brokerChecks(health).find((check) => check.code === 'subscriptions.recent')?.detail,
+  ).toContain('measuredWindowMs=12345');
   health.transport.eventLoopDelay = {
     state: 'measured',
     sampledAt: '2026-09-02T06:01:47.000Z',

@@ -7,8 +7,14 @@ import {
   LocalStreamRequestSchema,
 } from '../../contracts/src/door/requests.ts';
 import { PEER_TIMEOUT_MS, PeerRequestSchema } from '../../contracts/src/peer-contract.ts';
-import { MAX_STREAM_TIMEOUT_MS, MAX_STREAM_TOTAL_BYTES } from '../../contracts/src/protocol/bounds.ts';
-import { type ServiceCall, ServiceCallSchema } from '../../contracts/src/service/contracts.ts';
+import {
+  MAX_STREAM_TIMEOUT_MS,
+  MAX_STREAM_TOTAL_BYTES,
+} from '../../contracts/src/protocol/bounds.ts';
+import {
+  type ServiceCall,
+  ServiceCallSchema,
+} from '../../contracts/src/service/contracts.ts';
 import type { ServiceClientTrace } from '../../contracts/src/service/diagnostics.ts';
 import { DEFAULT_BROKER_HEALTH_MAX_BYTES } from './broker-health.ts';
 import { BrokerHealthResultSchema } from './contracts.ts';
@@ -52,7 +58,10 @@ export interface ServiceRequestOptions extends RequestOptions {
 
 type DefaultTimeoutMode = 'client' | 'node';
 
-function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTimeout: DefaultTimeoutMode) {
+function createWireClientWithTimeoutMode(
+  options: WireClientOptions,
+  defaultTimeout: DefaultTimeoutMode,
+) {
   const config = requestInput(ClientOptionsSchema, options);
   const session = new ClientSession(config);
   /**
@@ -77,8 +86,14 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
     input: SubscribeRequest & { lifecycle?: false },
     options?: RequestOptions,
   ): WireFeed<EventFlowItem>;
-  function subscribe(input: SubscribeRequest, options?: RequestOptions): WireFeed<EventItem>;
-  function subscribe(input: SubscribeRequest, options: RequestOptions = {}): WireFeed<EventItem> {
+  function subscribe(
+    input: SubscribeRequest,
+    options?: RequestOptions,
+  ): WireFeed<EventItem>;
+  function subscribe(
+    input: SubscribeRequest,
+    options: RequestOptions = {},
+  ): WireFeed<EventItem> {
     const request = requestInput(LocalEventSubscribeSchema, input);
     const sequence = eventSequence(request.topic, request.resume);
     const lifecycle = request.lifecycle === true;
@@ -108,7 +123,8 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
       options.signal,
       undefined,
       lifecycle
-        ? (item) => item.kind === 'subscription' && item.frame.subscriptionState === 'ready'
+        ? (item) =>
+            item.kind === 'subscription' && item.frame.subscriptionState === 'ready'
         : undefined,
     );
   }
@@ -119,12 +135,18 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
       let result: z.output<typeof ServiceResultReaderSchema>;
       try {
         const parsed = requestInput(ServiceCallSchema, { ...input, traceId });
-        result = await unary(session, DOOR.invokeService, parsed, ServiceResultReaderSchema, {
-          traceId,
-          timeoutMs: parsed.timeoutMs,
-          signal: options.signal,
-          versioned: true,
-        });
+        result = await unary(
+          session,
+          DOOR.invokeService,
+          parsed,
+          ServiceResultReaderSchema,
+          {
+            traceId,
+            timeoutMs: parsed.timeoutMs,
+            signal: options.signal,
+            versioned: true,
+          },
+        );
       } catch (error) {
         const failure = localError(error, 'not-sent');
         // Every `start` gets its `result`: a caller pairing the two sees a call that ended, not one
@@ -155,7 +177,8 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
       const deferToNode = defaultTimeout === 'node' && parsed.timeoutMs === undefined;
       const { timeoutMs: explicitTimeoutMs, ...withoutTimeout } = parsed;
       const timeoutMs = deferToNode ? undefined : (explicitTimeoutMs ?? config.timeoutMs);
-      const request = timeoutMs === undefined ? withoutTimeout : { ...withoutTimeout, timeoutMs };
+      const request =
+        timeoutMs === undefined ? withoutTimeout : { ...withoutTimeout, timeoutMs };
       // When deferring to the local agent's `defaultTimeoutMs` (bounded by `MAX_STREAM_TIMEOUT_MS`
       // in `NodeConfigSchema`), the local door backstop must sit past the maximum legal node
       // default plus result grace so a node configured above 30s is not cut off by the CLI client
@@ -174,11 +197,17 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
       });
     },
     peerObservation(input: PeerRequest, options: RequestOptions = {}) {
-      return unary(session, DOOR.peerObservation, requestInput(PeerRequestSchema, input), PeerResultSchema, {
-        timeoutMs: PEER_TIMEOUT_MS + config.openTimeoutMs,
-        signal: options.signal,
-        versioned: true,
-      });
+      return unary(
+        session,
+        DOOR.peerObservation,
+        requestInput(PeerRequestSchema, input),
+        PeerResultSchema,
+        {
+          timeoutMs: PEER_TIMEOUT_MS + config.openTimeoutMs,
+          signal: options.signal,
+          versioned: true,
+        },
+      );
     },
     /**
      * A broker's whole health snapshot, read by the local agent over its own lane to that broker.
@@ -200,19 +229,26 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
       );
     },
     publish(input: PublishRequest, options: RequestOptions = {}) {
-      return unary(session, DOOR.publish, requestInput(LocalEventPublishSchema, input), PublishResultSchema, {
-        timeoutMs: config.timeoutMs,
-        signal: options.signal,
-        versioned: false,
-        maxBytes: 16 * 1024,
-      });
+      return unary(
+        session,
+        DOOR.publish,
+        requestInput(LocalEventPublishSchema, input),
+        PublishResultSchema,
+        {
+          timeoutMs: config.timeoutMs,
+          signal: options.signal,
+          versioned: false,
+          maxBytes: 16 * 1024,
+        },
+      );
     },
     stream(input: StreamRequest, options: RequestOptions = {}) {
       const parsed = requestInput(LocalStreamRequestSchema, input);
       const deferToNode = defaultTimeout === 'node' && parsed.timeoutMs === undefined;
       const { timeoutMs: explicitTimeoutMs, ...withoutTimeout } = parsed;
       const timeoutMs = deferToNode ? undefined : (explicitTimeoutMs ?? config.timeoutMs);
-      const request = timeoutMs === undefined ? withoutTimeout : { ...withoutTimeout, timeoutMs };
+      const request =
+        timeoutMs === undefined ? withoutTimeout : { ...withoutTimeout, timeoutMs };
       // When deferring to the local agent's `defaultTimeoutMs` (bounded by `MAX_STREAM_TIMEOUT_MS`
       // in `NodeConfigSchema`), the local stream backstop sits past the maximum legal node default
       // plus terminal grace so the agent's own timeout terminal arrives first.
@@ -228,7 +264,11 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
           const item = readStreamItem(value);
           streamId ??= item.frame.streamId;
           if (streamId !== item.frame.streamId)
-            throw new WireClientError('invalid-response', 'Wire stream identity changed', 'unknown');
+            throw new WireClientError(
+              'invalid-response',
+              'Wire stream identity changed',
+              'unknown',
+            );
           if (item.kind === 'chunk') {
             if (item.frame.from !== parsed.to || item.frame.seq !== nextSeq++)
               throw new WireClientError(
@@ -238,9 +278,16 @@ function createWireClientWithTimeoutMode(options: WireClientOptions, defaultTime
               );
             bytes += item.data.byteLength;
             if (bytes > MAX_STREAM_TOTAL_BYTES)
-              throw new WireClientError('limit', 'Wire stream exceeds total byte limit', 'unknown');
+              throw new WireClientError(
+                'limit',
+                'Wire stream exceeds total byte limit',
+                'unknown',
+              );
           }
-          if (item.kind === 'end' && (item.frame.from !== parsed.to || item.frame.lastSeq !== nextSeq - 1)) {
+          if (
+            item.kind === 'end' &&
+            (item.frame.from !== parsed.to || item.frame.lastSeq !== nextSeq - 1)
+          ) {
             throw new WireClientError(
               'invalid-response',
               'Wire stream terminal sequence is inconsistent',
@@ -275,6 +322,8 @@ export type WireClient = ReturnType<typeof createWireClient>;
  * passed none, so the running agent applies its configured `defaultTimeoutMs`. Not re-exported
  * from `@stitchwire/client`.
  */
-export function createNodeDefaultWireClient(options: Omit<WireClientOptions, 'timeoutMs'>): WireClient {
+export function createNodeDefaultWireClient(
+  options: Omit<WireClientOptions, 'timeoutMs'>,
+): WireClient {
   return createWireClientWithTimeoutMode(options, 'node');
 }

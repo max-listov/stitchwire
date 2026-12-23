@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { TopicNameSchema } from '../protocol/event.ts';
 import { MAX_NODES } from '../protocol/bounds.ts';
+import { TopicNameSchema } from '../protocol/event.ts';
 import { NodeIdSchema } from '../protocol/identity.ts';
 import { TopicNamespaceSchema } from '../protocol/topic.ts';
 import { ServiceNamespaceSchema } from '../service/declaration.ts';
@@ -27,7 +27,7 @@ export const MAX_FLEET_BUNDLE_BYTES = 1024 * 1024;
 export const FLEET_BUNDLE_FORMAT = 'stitchwire.fleet-bundle';
 
 /** An Ed25519 public key: the 32 raw bytes, base64url without padding. */
-export const FleetPublicKeySchema = z
+const FleetPublicKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{43}$/, 'an Ed25519 public key in base64url');
 

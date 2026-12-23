@@ -27,11 +27,16 @@ const THIRD_DIGEST = sha256(THIRD_TOKEN);
 const ADMISSION_OPERATIONS = ['plan', 'status', 'apply'] as const;
 
 function admittedOf(result: EnrollmentResult): string[] | undefined {
-  return result.status !== 'failed' && result.kind === 'admission' ? result.admitted : undefined;
+  return result.status !== 'failed' && result.kind === 'admission'
+    ? result.admitted
+    : undefined;
 }
 
 /** Run enrollment directly through the runtime entry, retrying only transient fixture lock contention. */
-function enroll(request: EnrollmentRequest, operation: EnrollmentOperation): Promise<EnrollmentResult> {
+function enroll(
+  request: EnrollmentRequest,
+  operation: EnrollmentOperation,
+): Promise<EnrollmentResult> {
   return pastBusy(
     () => executeEnrollment(request, operation),
     (result) => result,
@@ -52,7 +57,11 @@ function admissionRequest(
  * Wait until the running broker has finished fleet table reconciliation and reports the expected
  * worker presence, so FleetKeeper is idle before byte-for-byte broker.json assertions run.
  */
-async function waitBrokerAligned(url: string, expectedVersion: string, expectWorker: boolean): Promise<void> {
+async function waitBrokerAligned(
+  url: string,
+  expectedVersion: string,
+  expectWorker: boolean,
+): Promise<void> {
   const aligned = await until(async () => {
     try {
       const health = await brokerObservation(url, expectedVersion);
@@ -62,7 +71,10 @@ async function waitBrokerAligned(url: string, expectedVersion: string, expectWor
       return false;
     }
   }, PROCESS_START_CEILING_MS);
-  if (!aligned) throw new Error(`broker did not reach aligned state (expectWorker=${String(expectWorker)})`);
+  if (!aligned)
+    throw new Error(
+      `broker did not reach aligned state (expectWorker=${String(expectWorker)})`,
+    );
 }
 
 /** Revoke digests and optionally seed the worker roster row through the real config transaction path. */
@@ -74,14 +86,20 @@ async function seedBroker(
 ): Promise<void> {
   await waitBrokerAligned(url, expectedVersion, false);
   if (options.revoked.length > 0) {
-    await updateConfig('broker', brokerConfig, { operation: 'revoke', tokenSha256s: options.revoked });
+    await updateConfig('broker', brokerConfig, {
+      operation: 'revoke',
+      tokenSha256s: options.revoked,
+    });
   }
   if (options.workerDigests !== undefined) {
     const currentNodes = loadBrokerConfig(brokerConfig).nodes;
     await updateConfig('broker', brokerConfig, {
       operation: 'roster',
       expectedNodes: currentNodes,
-      nodes: [...currentNodes, { id: 'worker', tokenSha256s: options.workerDigests, note: '' }],
+      nodes: [
+        ...currentNodes,
+        { id: 'worker', tokenSha256s: options.workerDigests, note: '' },
+      ],
     });
   }
   await waitBrokerAligned(url, expectedVersion, options.workerDigests !== undefined);
@@ -95,12 +113,20 @@ test('unlisted node with a revoked digest is refused at preflight across plan, s
     });
     const before = readFileSync(stand.brokerConfig);
     for (const operation of ADMISSION_OPERATIONS) {
-      const result = await enroll(admissionRequest(stand.admission, REVOKED_DIGEST), operation);
-      expect(refusalOf(result)).toMatchObject({ code: 'credential-conflict', phase: 'preflight' });
+      const result = await enroll(
+        admissionRequest(stand.admission, REVOKED_DIGEST),
+        operation,
+      );
+      expect(refusalOf(result)).toMatchObject({
+        code: 'credential-conflict',
+        phase: 'preflight',
+      });
       expect(result.firstFailure).toBeNull();
       expect(readFileSync(stand.brokerConfig)).toEqual(before);
     }
-    expect(loadBrokerConfig(stand.brokerConfig).nodes.some((node) => node.id === 'worker')).toBe(false);
+    expect(
+      loadBrokerConfig(stand.brokerConfig).nodes.some((node) => node.id === 'worker'),
+    ).toBe(false);
   } finally {
     await stand.stop();
   }
@@ -116,8 +142,14 @@ test('rostered node holding only a revoked digest refuses revoked and unlisted d
     const before = readFileSync(stand.brokerConfig);
 
     for (const operation of ADMISSION_OPERATIONS) {
-      const refused = await enroll(admissionRequest(stand.admission, REVOKED_DIGEST), operation);
-      expect(refusalOf(refused)).toMatchObject({ code: 'credential-conflict', phase: 'preflight' });
+      const refused = await enroll(
+        admissionRequest(stand.admission, REVOKED_DIGEST),
+        operation,
+      );
+      expect(refusalOf(refused)).toMatchObject({
+        code: 'credential-conflict',
+        phase: 'preflight',
+      });
       expect(readFileSync(stand.brokerConfig)).toEqual(before);
     }
 
@@ -126,10 +158,18 @@ test('rostered node holding only a revoked digest refuses revoked and unlisted d
     expect(admittedOf(withoutDigest)).toEqual([]);
     expect(readFileSync(stand.brokerConfig)).toEqual(before);
 
-    const unlistedActive = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'apply');
-    expect(refusalOf(unlistedActive)).toMatchObject({ code: 'credential-conflict', phase: 'preflight' });
+    const unlistedActive = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'apply',
+    );
+    expect(refusalOf(unlistedActive)).toMatchObject({
+      code: 'credential-conflict',
+      phase: 'preflight',
+    });
     expect(readFileSync(stand.brokerConfig)).toEqual(before);
-    expect(loadBrokerConfig(stand.brokerConfig).nodes.filter((node) => node.id === 'worker')).toHaveLength(1);
+    expect(
+      loadBrokerConfig(stand.brokerConfig).nodes.filter((node) => node.id === 'worker'),
+    ).toHaveLength(1);
   } finally {
     await stand.stop();
   }
@@ -149,17 +189,28 @@ test('active non-revoked digest passes plan, apply and status and lets the enrol
 
     const prepared = await enroll(stand.request, 'prepare');
     expect(prepared.status).toBe('prepared');
-    expect(credentialsOf(prepared)).toEqual([{ broker: 'primary', sha256: ACTIVE_DIGEST }]);
+    expect(credentialsOf(prepared)).toEqual([
+      { broker: 'primary', sha256: ACTIVE_DIGEST },
+    ]);
 
-    const planned = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'plan');
+    const planned = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'plan',
+    );
     expect(planned.status).toBe('planned');
     expect(admittedOf(planned)).toEqual([]);
 
-    const applied = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'apply');
+    const applied = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'apply',
+    );
     expect(applied.status).toBe('admitted');
     expect(admittedOf(applied)).toEqual([ACTIVE_DIGEST]);
 
-    const checked = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'status');
+    const checked = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'status',
+    );
     expect(checked.status).toBe('admitted');
     expect(admittedOf(checked)).toEqual([ACTIVE_DIGEST]);
 
@@ -183,20 +234,35 @@ test('rotation overlap [revoked, active] refuses revoked and third digests while
     const before = readFileSync(stand.brokerConfig);
 
     for (const operation of ADMISSION_OPERATIONS) {
-      const refusedRevoked = await enroll(admissionRequest(stand.admission, REVOKED_DIGEST), operation);
-      expect(refusalOf(refusedRevoked)).toMatchObject({ code: 'credential-conflict', phase: 'preflight' });
+      const refusedRevoked = await enroll(
+        admissionRequest(stand.admission, REVOKED_DIGEST),
+        operation,
+      );
+      expect(refusalOf(refusedRevoked)).toMatchObject({
+        code: 'credential-conflict',
+        phase: 'preflight',
+      });
       expect(readFileSync(stand.brokerConfig)).toEqual(before);
     }
 
-    const plannedActive = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'plan');
+    const plannedActive = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'plan',
+    );
     expect(plannedActive.status).toBe('planned');
     expect(admittedOf(plannedActive)).toEqual([ACTIVE_DIGEST]);
 
-    const statusActive = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'status');
+    const statusActive = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'status',
+    );
     expect(statusActive.status).toBe('admitted');
     expect(admittedOf(statusActive)).toEqual([ACTIVE_DIGEST]);
 
-    const appliedActive = await enroll(admissionRequest(stand.admission, ACTIVE_DIGEST), 'apply');
+    const appliedActive = await enroll(
+      admissionRequest(stand.admission, ACTIVE_DIGEST),
+      'apply',
+    );
     expect(appliedActive.status).toBe('admitted');
     expect(admittedOf(appliedActive)).toEqual([ACTIVE_DIGEST]);
     expect(readFileSync(stand.brokerConfig)).toEqual(before);
@@ -206,8 +272,14 @@ test('rotation overlap [revoked, active] refuses revoked and third digests while
     expect(admittedOf(statusWithoutDigest)).toEqual([ACTIVE_DIGEST]);
 
     for (const operation of ADMISSION_OPERATIONS) {
-      const refusedThird = await enroll(admissionRequest(stand.admission, THIRD_DIGEST), operation);
-      expect(refusalOf(refusedThird)).toMatchObject({ code: 'credential-conflict', phase: 'preflight' });
+      const refusedThird = await enroll(
+        admissionRequest(stand.admission, THIRD_DIGEST),
+        operation,
+      );
+      expect(refusalOf(refusedThird)).toMatchObject({
+        code: 'credential-conflict',
+        phase: 'preflight',
+      });
       expect(readFileSync(stand.brokerConfig)).toEqual(before);
     }
 

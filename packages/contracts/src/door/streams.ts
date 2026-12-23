@@ -1,12 +1,17 @@
-import { defineContract, type EndpointStreamDescriptor } from 'stitchkit';
+import type { EndpointStreamDescriptor } from 'stitchkit';
 import { z } from 'zod';
+import { defineContract } from '../define-contract.ts';
 import { DOOR_MAX_FRAME_BYTES } from '../protocol/bounds.ts';
 import {
   LOCAL_PUBLISH_ENVELOPE_BYTES,
   LOCAL_STREAM_ENVELOPE_BYTES,
   LOCAL_SUBSCRIBE_ENVELOPE_BYTES,
 } from './request-bounds.ts';
-import { LocalEventPublishSchema, LocalEventSubscribeSchema, LocalStreamRequestSchema } from './requests.ts';
+import {
+  LocalEventPublishSchema,
+  LocalEventSubscribeSchema,
+  LocalStreamRequestSchema,
+} from './requests.ts';
 import {
   LocalEventDeliverySchema,
   LocalEventErrorSchema,
@@ -34,7 +39,7 @@ export function itemStream<T>(
 }
 
 export const streamDoorContract = defineContract(
-  { prefix: 'wire' },
+  { prefix: 'wire', scope: 'public' },
   {
     stream: {
       method: 'POST',
@@ -42,12 +47,15 @@ export const streamDoorContract = defineContract(
       desc: 'Bounded command stream',
       input: LocalStreamRequestSchema,
       maxJsonBodyBytes: LOCAL_STREAM_ENVELOPE_BYTES,
-      stream: itemStream(LocalStreamEventSchema, z.union([LocalStreamEndSchema, LocalStreamErrorSchema])),
+      stream: itemStream(
+        LocalStreamEventSchema,
+        z.union([LocalStreamEndSchema, LocalStreamErrorSchema]),
+      ),
     },
   },
 );
 export const eventDoorContract = defineContract(
-  { prefix: 'wire/events' },
+  { prefix: 'wire/events', scope: 'public' },
   {
     /**
      * Publishing is described by the contract like every other door endpoint: `maxJsonBodyBytes`

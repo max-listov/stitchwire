@@ -1,12 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { StreamChunk, StreamEnd, StreamError } from '../packages/contracts/src/protocol/stream.ts';
+import type {
+  StreamChunk,
+  StreamEnd,
+  StreamError,
+} from '../packages/contracts/src/protocol/stream.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
+import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
 import { RAW_REQUEST_TIMEOUT_MS, type RawLane, rawLane } from './raw-lane.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
@@ -27,7 +31,12 @@ const TREE = resolve(import.meta.dir, 'fixtures/stream-process-tree.ts');
 const lane = (port: number, token: string) => ({
   brokers: [{ id: 'primary', url: `http://127.0.0.1:${port}`, token }],
 });
-const treeProfile = { bin: process.execPath, argv: [TREE], maxBytes: 16_384, concurrency: 2 };
+const treeProfile = {
+  bin: process.execPath,
+  argv: [TREE],
+  maxBytes: 16_384,
+  concurrency: 2,
+};
 
 let port = 0;
 let broker: Awaited<ReturnType<typeof startBroker>>;
@@ -49,7 +58,9 @@ beforeAll(async () => {
       },
     }),
   );
-  caller = createAgent(NodeConfigSchema.parse({ ...lane(port, TOKENS.caller), nodeId: 'caller' }));
+  caller = createAgent(
+    NodeConfigSchema.parse({ ...lane(port, TOKENS.caller), nodeId: 'caller' }),
+  );
   producer = createAgent(
     NodeConfigSchema.parse({
       ...lane(port, TOKENS.producer),
@@ -58,7 +69,10 @@ beforeAll(async () => {
         // `one`, then `two` once the gate file exists: the producer's own pace is the test's to release.
         gated: {
           bin: '/bin/sh',
-          argv: ['-c', `echo one; while [ ! -e '${GATE}' ]; do /bin/sleep 0.05; done; echo two`],
+          argv: [
+            '-c',
+            `echo one; while [ ! -e '${GATE}' ]; do /bin/sleep 0.05; done; echo two`,
+          ],
           maxBytes: 1024,
         },
         tree: treeProfile,
@@ -88,7 +102,8 @@ describe('a node that is neither end of a stream', () => {
       cursor: null,
     });
     const first = await stream.next();
-    if (first.done || !('data' in first.value)) throw new Error('the producer sent no first frame');
+    if (first.done || !('data' in first.value))
+      throw new Error('the producer sent no first frame');
     expect(text(first.value)).toBe('one\n');
     const { streamId } = first.value;
 
@@ -110,7 +125,14 @@ describe('a node that is neither end of a stream', () => {
       ),
       stranger.client.request(
         'stream:end',
-        { streamId, from: 'stranger', lastSeq: 0, code: 0, reason: 'completed', cursor: null },
+        {
+          streamId,
+          from: 'stranger',
+          lastSeq: 0,
+          code: 0,
+          reason: 'completed',
+          cursor: null,
+        },
         call,
       ),
       stranger.client.request(
@@ -139,10 +161,9 @@ describe('a node that is neither end of a stream', () => {
       if ('data' in next.value || 'reason' in next.value) rest.push(next.value);
       if ('reason' in next.value) break;
     }
-    expect(rest.map((frame) => ('data' in frame ? text(frame) : `end:${frame.reason}`))).toEqual([
-      'two\n',
-      'end:completed',
-    ]);
+    expect(
+      rest.map((frame) => ('data' in frame ? text(frame) : `end:${frame.reason}`)),
+    ).toEqual(['two\n', 'end:completed']);
     expect(existsSync(GATE)).toBe(true);
   }, 30_000);
 });
@@ -162,7 +183,8 @@ async function openTree(
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   });
   const first = await stream.next();
-  if (first.done || !('data' in first.value)) throw new Error('the process tree did not report its pids');
+  if (first.done || !('data' in first.value))
+    throw new Error('the process tree did not report its pids');
   const pids = text(first.value).trim().split(':').map(Number);
   expect(pids).toHaveLength(2);
   for (const pid of pids) expect(stillRunning(pid)).toBe(true);

@@ -2,7 +2,11 @@ import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { RegularFileError } from 'stitchkit/files';
-import { createDefaultSystemdHostAdapter, systemdMainPid, systemdUnitActive } from 'stitchkit/service-host';
+import {
+  createDefaultSystemdHostAdapter,
+  systemdMainPid,
+  systemdUnitActive,
+} from 'stitchkit/service-host';
 import { errnoOf } from '../../../local-client/src/errno.ts';
 import { sha256 } from '../config/io.ts';
 import { EnrollmentError } from './failure.ts';
@@ -23,7 +27,10 @@ export function unitFile(unit: Unit): string {
 
 /** `systemctl` in the manager that owns the unit: the system one, or the calling user's. */
 export function systemctl(unit: Pick<Supervision, 'scope'>, args: string[]) {
-  return command('/usr/bin/systemctl', [...(unit.scope === 'user' ? ['--user'] : []), ...args]);
+  return command('/usr/bin/systemctl', [
+    ...(unit.scope === 'user' ? ['--user'] : []),
+    ...args,
+  ]);
 }
 
 function properties(text: string): Map<string, string> {
@@ -55,7 +62,8 @@ export function checkUnitFile(path: string, expectedSha256: string): void {
   try {
     bytes = readOwnedRegularFileSync(path, INSTALLED_UNIT_MODE, MAX_UNIT_BYTES);
   } catch (cause) {
-    if (cause instanceof RegularFileError) throw new EnrollmentError('runtime-conflict', { cause });
+    if (cause instanceof RegularFileError)
+      throw new EnrollmentError('runtime-conflict', { cause });
     throw cause;
   }
   if (sha256(bytes) !== expectedSha256) throw new EnrollmentError('runtime-conflict');
@@ -77,13 +85,21 @@ export async function checkUnit(supervision: Supervision): Promise<void> {
   ]);
   if (shown.code !== 0) throw new EnrollmentError('supervisor-failed');
   const unit = properties(shown.text);
-  if (foreignDropIns(unit.get('DropInPaths') ?? '')) throw new EnrollmentError('runtime-conflict');
+  if (foreignDropIns(unit.get('DropInPaths') ?? ''))
+    throw new EnrollmentError('runtime-conflict');
   if (unit.get('LoadState') === 'not-found') {
     // systemd lists no drop-ins for a unit it cannot find; its search path still holds them.
     const manager = await systemctl(supervision, ['show', '--property=UnitPath']);
-    const directories = (properties(manager.text).get('UnitPath') ?? '').split(' ').filter(Boolean);
-    if (manager.code !== 0 || directories.length === 0) throw new EnrollmentError('supervisor-failed');
-    if (directories.some((directory) => existsSync(join(directory, `${supervision.unit}.d`))))
+    const directories = (properties(manager.text).get('UnitPath') ?? '')
+      .split(' ')
+      .filter(Boolean);
+    if (manager.code !== 0 || directories.length === 0)
+      throw new EnrollmentError('supervisor-failed');
+    if (
+      directories.some((directory) =>
+        existsSync(join(directory, `${supervision.unit}.d`)),
+      )
+    )
       throw new EnrollmentError('runtime-conflict');
     return;
   }
@@ -106,8 +122,13 @@ export function publishUnit(installation: Installation): void {
 export async function startUnit(supervision: Supervision): Promise<void> {
   try {
     await checkUnit(supervision);
-    for (const step of [['daemon-reload'], ['enable', supervision.unit], ['start', supervision.unit]])
-      if ((await systemctl(supervision, step)).code !== 0) throw new EnrollmentError('supervisor-failed');
+    for (const step of [
+      ['daemon-reload'],
+      ['enable', supervision.unit],
+      ['start', supervision.unit],
+    ])
+      if ((await systemctl(supervision, step)).code !== 0)
+        throw new EnrollmentError('supervisor-failed');
     if (!(await unitActive(supervision))) throw new EnrollmentError('supervisor-failed');
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;

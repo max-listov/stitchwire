@@ -41,7 +41,9 @@ describe('config validate service', () => {
     writeFileSync(path, JSON.stringify(declaration('/wire')));
     const result = await validate(path);
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain('valid service declaration: owner.catalog, 1 caller scope(s)');
+    expect(result.stdout).toContain(
+      'valid service declaration: owner.catalog, 1 caller scope(s)',
+    );
   });
   test('an endpoint of / fails with the one-line reason the node agent reports', async () => {
     const path = join(root, 'root.json');

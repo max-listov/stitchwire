@@ -16,7 +16,11 @@ import {
   ServiceStreamLimitsSchema,
   ServiceStreamOperationLimitsSchema,
 } from '../packages/client/src/index.ts';
-import { catalogDescriptor, catalogOperation, startServiceStand } from './service-stand.ts';
+import {
+  catalogDescriptor,
+  catalogOperation,
+  startServiceStand,
+} from './service-stand.ts';
 import { CALL_POLL_MS, until } from './support.ts';
 
 /**
@@ -52,7 +56,9 @@ describe('the client publishes the declaration contract under the names the runt
     ])
       expect(typeof exported.safeParse).toBe('function');
     expect(browserContracts.ServiceStreamLimitsSchema).toBe(ServiceStreamLimitsSchema);
-    expect(browserContracts.ServiceStreamOperationLimitsSchema).toBe(ServiceStreamOperationLimitsSchema);
+    expect(browserContracts.ServiceStreamOperationLimitsSchema).toBe(
+      ServiceStreamOperationLimitsSchema,
+    );
     const streamLimits: ServiceStreamLimits = ServiceStreamLimitsSchema.parse({
       responseBytes: 4 * 1024 * 1024,
       lifetimeMs: 120_000,
@@ -82,10 +88,14 @@ describe('the client publishes the declaration contract under the names the runt
     expect(over('responseBytes', SERVICE_MAX_RESPONSE_BYTES + 1)).toBe(false);
     expect(over('timeoutMs', SERVICE_MAX_TIMEOUT_MS + 1)).toBe(false);
     expect(
-      ServiceBindingSchema.safeParse(declaration({ maxInflight: SERVICE_MAX_INFLIGHT }).binding).success,
+      ServiceBindingSchema.safeParse(
+        declaration({ maxInflight: SERVICE_MAX_INFLIGHT }).binding,
+      ).success,
     ).toBe(true);
     expect(
-      ServiceBindingSchema.safeParse(declaration({ maxInflight: SERVICE_MAX_INFLIGHT + 1 }).binding).success,
+      ServiceBindingSchema.safeParse(
+        declaration({ maxInflight: SERVICE_MAX_INFLIGHT + 1 }).binding,
+      ).success,
     ).toBe(false);
   });
 });
@@ -107,10 +117,26 @@ describe('parseServiceDeclaration gives the verdict the node agent gives', () =>
       declaration({ endpointPath: '/' }),
       'binding.endpointPath: Invalid string: must match pattern',
     ],
-    ['an endpoint with an empty segment', declaration({ endpointPath: '/a//b' }), 'binding.endpointPath'],
-    ['an endpoint with a parent segment', declaration({ endpointPath: '/a/../b' }), 'binding.endpointPath'],
-    ['an endpoint with a trailing slash', declaration({ endpointPath: '/wire/' }), 'binding.endpointPath'],
-    ['a relative socket path', declaration({ socketPath: 'owner.sock' }), 'binding.socketPath'],
+    [
+      'an endpoint with an empty segment',
+      declaration({ endpointPath: '/a//b' }),
+      'binding.endpointPath',
+    ],
+    [
+      'an endpoint with a parent segment',
+      declaration({ endpointPath: '/a/../b' }),
+      'binding.endpointPath',
+    ],
+    [
+      'an endpoint with a trailing slash',
+      declaration({ endpointPath: '/wire/' }),
+      'binding.endpointPath',
+    ],
+    [
+      'a relative socket path',
+      declaration({ socketPath: 'owner.sock' }),
+      'binding.socketPath',
+    ],
     [
       'more in flight than a node serves',
       declaration({ maxInflight: SERVICE_MAX_INFLIGHT + 1 }),
@@ -126,14 +152,25 @@ describe('parseServiceDeclaration gives the verdict the node agent gives', () =>
       declaration({}, [{ ...reader, caller: 'c'.repeat(40) }]),
       'callers.0.caller',
     ],
-    ['a repeated caller scope', declaration({}, [reader, reader]), 'callers.1: duplicate caller scope'],
-    ['a field the contract does not name', { ...declaration(), extra: 1 }, '(root): Unrecognized key'],
+    [
+      'a repeated caller scope',
+      declaration({}, [reader, reader]),
+      'callers.1: duplicate caller scope',
+    ],
+    [
+      'a field the contract does not name',
+      { ...declaration(), extra: 1 },
+      '(root): Unrecognized key',
+    ],
   ];
-  test.each(refused)('%s is refused with one line naming the field', (_name, value, expected) => {
-    const parsed = parseServiceDeclaration(value);
-    expect(parsed.ok).toBe(false);
-    if (!parsed.ok) expect(parsed.detail).toContain(expected);
-  });
+  test.each(refused)(
+    '%s is refused with one line naming the field',
+    (_name, value, expected) => {
+      const parsed = parseServiceDeclaration(value);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) expect(parsed.detail).toContain(expected);
+    },
+  );
   test('an endpoint with a dot inside a segment is accepted, as it is for an operation path', () => {
     expect(parseServiceDeclaration(declaration({ endpointPath: '/a.b' })).ok).toBe(true);
   });
@@ -143,7 +180,9 @@ describe('a node reading a declaration says what the owner tooling says', () => 
   test('an endpoint of / is invalid with the same detail, and /wire loads and is called', async () => {
     const stand = await startServiceStand();
     try {
-      stand.writeDescriptor(catalogDescriptor([catalogOperation('peek', '/catalog/peek', 'read')]));
+      stand.writeDescriptor(
+        catalogDescriptor([catalogOperation('peek', '/catalog/peek', 'read')]),
+      );
       stand.writeDeclaration({ endpointPath: '/' });
       const bad = declaration({
         descriptorPath: stand.descriptorPath,
@@ -152,10 +191,15 @@ describe('a node reading a declaration says what the owner tooling says', () => 
       });
       const expected = parseServiceDeclaration({ ...bad, callers: [reader] });
       expect(expected.ok).toBe(false);
-      const reading = async () => (await stand.server.status()).services.declarations.descriptors[0];
-      expect(await until(async () => (await reading())?.state === 'invalid', 12_000, CALL_POLL_MS)).toBe(
-        true,
-      );
+      const reading = async () =>
+        (await stand.server.status()).services.declarations.descriptors[0];
+      expect(
+        await until(
+          async () => (await reading())?.state === 'invalid',
+          12_000,
+          CALL_POLL_MS,
+        ),
+      ).toBe(true);
       expect((await reading())?.detail).toBe(expected.ok ? '' : expected.detail);
       expect((await stand.invoke('peek')).status).toBe('failure');
       expect(stand.reached).toEqual([]);
@@ -163,7 +207,11 @@ describe('a node reading a declaration says what the owner tooling says', () => 
       stand.writeDeclaration({ endpointPath: '/wire' });
       expect(await stand.served('peek')).toBe(true);
       expect(stand.reached.at(-1)).toBe('/wire:peek');
-      expect(await reading()).toMatchObject({ state: 'loaded', service: 'owner.catalog', detail: null });
+      expect(await reading()).toMatchObject({
+        state: 'loaded',
+        service: 'owner.catalog',
+        detail: null,
+      });
     } finally {
       await stand.stop();
     }

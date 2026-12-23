@@ -8,7 +8,10 @@ import {
   EventSubscribeSchema,
   eventGap,
 } from '../packages/contracts/src/protocol/event.ts';
-import { EventDeclareSchema, TopicDeclarationSchema } from '../packages/contracts/src/protocol/topic.ts';
+import {
+  EventDeclareSchema,
+  TopicDeclarationSchema,
+} from '../packages/contracts/src/protocol/topic.ts';
 import {
   createDeliveryChannel,
   type EventDelivery,
@@ -16,7 +19,13 @@ import {
 import { EventRouter } from '../packages/runtime/src/broker/events.ts';
 import type { EventConsumer } from '../packages/runtime/src/node/event-consumer.ts';
 import { openLaneEventSubscription } from '../packages/runtime/src/node/lane-event-subscription.ts';
-import { assertDeliveredEvent, type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
+import {
+  assertDeliveredEvent,
+  type EventStand,
+  nextFrame,
+  startEventStand,
+  TOPIC,
+} from './event-stand.ts';
 import {
   acknowledgeEach,
   brokerConfig,
@@ -42,7 +51,10 @@ interface HeldDelivery {
   readonly acknowledge: (ack: EventDeliveryAck) => void;
 }
 
-function topicBroker(delivery: 'ordered' | 'latest-wins', overrides: Record<string, unknown> = {}) {
+function topicBroker(
+  delivery: 'ordered' | 'latest-wins',
+  overrides: Record<string, unknown> = {},
+) {
   return brokerConfig(TOKENS, {
     topics: {
       'generic.events': {
@@ -57,7 +69,12 @@ function topicBroker(delivery: 'ordered' | 'latest-wins', overrides: Record<stri
   });
 }
 
-function publishPayload(seq: number, bootId: string, topic = 'generic.events', data = `event-${seq}`) {
+function publishPayload(
+  seq: number,
+  bootId: string,
+  topic = 'generic.events',
+  data = `event-${seq}`,
+) {
   return EventPublishSchema.parse({
     topic,
     producer: 'publisher',
@@ -73,7 +90,11 @@ function publishPayload(seq: number, bootId: string, topic = 'generic.events', d
 
 function subscribeRequest(
   subscriber: 'alpha' | 'beta' | 'gamma' = 'alpha',
-  options: { topic?: string; maxInFlight?: number; resume?: EventSubscribe['resume'] } = {},
+  options: {
+    topic?: string;
+    maxInFlight?: number;
+    resume?: EventSubscribe['resume'];
+  } = {},
 ): EventSubscribe {
   return {
     subscriptionId: crypto.randomUUID(),
@@ -97,13 +118,19 @@ describe('ordered event windowed delivery', () => {
   test('ordered subscription with maxInFlight: 8 pipelines up to the window and drains remaining in order', async () => {
     const held: HeldDelivery[] = [];
     const router = new EventRouter(topicBroker('ordered', { queueDepth: 16 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
+      deliver: (socketId, delivery, acknowledge) =>
+        held.push({ socketId, delivery, acknowledge }),
     });
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 8 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 8 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
       for (let seq = 0; seq < 10; seq += 1) {
-        expect(router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok).toBe(true);
+        expect(
+          router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok,
+        ).toBe(true);
       }
 
       // Window of 8 must dispatch 8 concurrent frames before any ACK arrives, holding 8 and 9 queued.
@@ -128,7 +155,8 @@ describe('ordered event windowed delivery', () => {
       await settle();
       expect(held).toHaveLength(10);
 
-      for (let index = 2; index < held.length; index += 1) held[index]?.acknowledge(ACCEPTED);
+      for (let index = 2; index < held.length; index += 1)
+        held[index]?.acknowledge(ACCEPTED);
       await settle();
       expect(shape(held)).toEqual([
         'event:0',
@@ -150,19 +178,29 @@ describe('ordered event windowed delivery', () => {
   test('window is capped by topic queueDepth and defaults to 1 when maxInFlight is omitted', async () => {
     const held: HeldDelivery[] = [];
     const router = new EventRouter(topicBroker('ordered', { queueDepth: 3 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
+      deliver: (socketId, delivery, acknowledge) =>
+        held.push({ socketId, delivery, acknowledge }),
     });
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 16 }), 'socket-window').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 16 }), 'socket-window')
+          .ok,
+      ).toBe(true);
       expect(router.subscribe(subscribeRequest('beta'), 'socket-default').ok).toBe(true);
       const boot = crypto.randomUUID();
       for (let seq = 0; seq < 3; seq += 1) {
-        expect(router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok).toBe(true);
+        expect(
+          router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok,
+        ).toBe(true);
       }
 
       const bySocket = (id: string) => held.filter((item) => item.socketId === id);
       expect(
-        await until(() => bySocket('socket-window').length === 3 && bySocket('socket-default').length === 1),
+        await until(
+          () =>
+            bySocket('socket-window').length === 3 &&
+            bySocket('socket-default').length === 1,
+        ),
       ).toBe(true);
       await settle();
       expect(bySocket('socket-window')).toHaveLength(3);
@@ -175,18 +213,26 @@ describe('ordered event windowed delivery', () => {
   test('latest-wins ignores maxInFlight: 8, holds strictly one frame in flight, and coalesces bursts', async () => {
     const held: HeldDelivery[] = [];
     const router = new EventRouter(topicBroker('latest-wins', { queueDepth: 16 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
+      deliver: (socketId, delivery, acknowledge) =>
+        held.push({ socketId, delivery, acknowledge }),
     });
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 8 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 8 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
 
-      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => held.length === 1)).toBe(true);
 
       // Burst while seq 0 is unacknowledged must coalesce instead of pipelining.
       for (let seq = 1; seq <= 4; seq += 1) {
-        expect(router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok).toBe(true);
+        expect(
+          router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok,
+        ).toBe(true);
       }
       await settle();
       expect(held).toHaveLength(1);
@@ -210,18 +256,28 @@ describe('ordered event windowed delivery', () => {
   test('overflow gap from a skipped sequence waits for all in-flight frames and blocks later frames until ACKed', async () => {
     const held: HeldDelivery[] = [];
     const router = new EventRouter(topicBroker('ordered', { queueDepth: 8 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
+      deliver: (socketId, delivery, acknowledge) =>
+        held.push({ socketId, delivery, acknowledge }),
     });
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
 
-      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(true);
-      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(
+        true,
+      );
+      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => held.length === 2)).toBe(true);
 
       // Skipping seq 2..3 enqueues an overflow gap ahead of seq 4 while 0 and 1 are still in flight.
-      expect(router.publish('publisher', publishPayload(4, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(4, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       await settle();
       expect(held).toHaveLength(2);
 
@@ -251,19 +307,29 @@ describe('ordered event windowed delivery', () => {
   test('queue-full pending overflow gap waits until every queued frame ahead of it is acknowledged', async () => {
     const held: HeldDelivery[] = [];
     const router = new EventRouter(topicBroker('ordered', { queueDepth: 2 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
+      deliver: (socketId, delivery, acknowledge) =>
+        held.push({ socketId, delivery, acknowledge }),
     });
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 2 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 2 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
 
-      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(true);
-      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(
+        true,
+      );
+      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => held.length === 2)).toBe(true);
 
       // 2 and 3 fill the depth-2 queue; 4 and 5 collapse into pendingGap.
       for (let seq = 2; seq <= 5; seq += 1) {
-        expect(router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok).toBe(true);
+        expect(
+          router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok,
+        ).toBe(true);
       }
 
       held[0]?.acknowledge(ACCEPTED);
@@ -281,7 +347,13 @@ describe('ordered event windowed delivery', () => {
       expect(await until(() => held.length === 5)).toBe(true);
       held[4]?.acknowledge(ACCEPTED);
       await settle();
-      expect(shape(held)).toEqual(['event:0', 'event:1', 'event:2', 'event:3', 'gap:overflow:4..5']);
+      expect(shape(held)).toEqual([
+        'event:0',
+        'event:1',
+        'event:2',
+        'event:3',
+        'gap:overflow:4..5',
+      ]);
     } finally {
       router.stop();
     }
@@ -290,26 +362,40 @@ describe('ordered event windowed delivery', () => {
   test('boot-change barrier holds across in-flight frames, coalesces consecutive restarts, and gates new-boot frames', async () => {
     const held: HeldDelivery[] = [];
     const router = new EventRouter(topicBroker('ordered', { queueDepth: 8 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
+      deliver: (socketId, delivery, acknowledge) =>
+        held.push({ socketId, delivery, acknowledge }),
     });
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot1 = crypto.randomUUID();
       const boot2 = crypto.randomUUID();
       const boot3 = crypto.randomUUID();
 
-      expect(router.publish('publisher', publishPayload(0, boot1), 'socket-pub').ok).toBe(true);
-      expect(router.publish('publisher', publishPayload(1, boot1), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(0, boot1), 'socket-pub').ok).toBe(
+        true,
+      );
+      expect(router.publish('publisher', publishPayload(1, boot1), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => held.length === 2)).toBe(true);
 
       // First restart while boot1 frames are still in flight: boundary waits behind them.
-      expect(router.publish('publisher', publishPayload(0, boot2), 'socket-pub-2').ok).toBe(true);
+      expect(
+        router.publish('publisher', publishPayload(0, boot2), 'socket-pub-2').ok,
+      ).toBe(true);
       await settle();
       expect(held).toHaveLength(2);
 
       // Second restart before boot1 frames ACK: boundary coalesces to boot1 -> boot3.
-      expect(router.publish('publisher', publishPayload(0, boot3), 'socket-pub-3').ok).toBe(true);
-      expect(router.publish('publisher', publishPayload(1, boot3), 'socket-pub-3').ok).toBe(true);
+      expect(
+        router.publish('publisher', publishPayload(0, boot3), 'socket-pub-3').ok,
+      ).toBe(true);
+      expect(
+        router.publish('publisher', publishPayload(1, boot3), 'socket-pub-3').ok,
+      ).toBe(true);
       await settle();
       expect(held).toHaveLength(2);
 
@@ -323,7 +409,13 @@ describe('ordered event windowed delivery', () => {
       expect(held).toHaveLength(3);
       expect(held[2]?.delivery).toMatchObject({
         kind: 'gap',
-        value: { reason: 'boot-change', bootId: boot1, fromSeq: 1, toSeq: 1, nextBootId: boot3 },
+        value: {
+          reason: 'boot-change',
+          bootId: boot1,
+          fromSeq: 1,
+          toSeq: 1,
+          nextBootId: boot3,
+        },
       });
 
       // Acknowledging the boot-change barrier lets both boot3 frames pipeline concurrently.
@@ -343,27 +435,41 @@ describe('ordered event windowed delivery', () => {
     const held: HeldDelivery[] = [];
     let autoAckFromSeq: number | null = null;
     let ackedNewer = 0;
-    const router = new EventRouter(topicBroker('ordered', { queueDepth: 8, subscriberIdleMs: 1_000 }), {
-      deliver: (socketId, delivery, acknowledge) => {
-        held.push({ socketId, delivery, acknowledge });
-        if (autoAckFromSeq !== null && delivery.kind === 'event' && delivery.value.seq >= autoAckFromSeq) {
-          acknowledge(ACCEPTED);
-          ackedNewer += 1;
-        }
+    const router = new EventRouter(
+      topicBroker('ordered', { queueDepth: 8, subscriberIdleMs: 1_000 }),
+      {
+        deliver: (socketId, delivery, acknowledge) => {
+          held.push({ socketId, delivery, acknowledge });
+          if (
+            autoAckFromSeq !== null &&
+            delivery.kind === 'event' &&
+            delivery.value.seq >= autoAckFromSeq
+          ) {
+            acknowledge(ACCEPTED);
+            ackedNewer += 1;
+          }
+        },
       },
-    });
+    );
     let pump: ReturnType<typeof setInterval> | undefined;
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
       for (let seq = 0; seq < 3; seq += 1) {
-        expect(router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok).toBe(true);
+        expect(
+          router.publish('publisher', publishPayload(seq, boot), 'socket-pub').ok,
+        ).toBe(true);
       }
       expect(await until(() => held.length === 3)).toBe(true);
 
       // Acknowledge newer frames out of order while frame 0 stays stalled; window still admits seq 3.
       held[2]?.acknowledge(ACCEPTED);
-      expect(router.publish('publisher', publishPayload(3, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(3, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => held.length === 4)).toBe(true);
       held[1]?.acknowledge(ACCEPTED);
       held[3]?.acknowledge(ACCEPTED);
@@ -382,14 +488,18 @@ describe('ordered event windowed delivery', () => {
       // Frame 0 remains unacknowledged, so its idle deadline still terminates the subscription.
       expect(
         await until(
-          () => held.some((item) => item.delivery.kind === 'error') && router.status().subscriptions === 0,
+          () =>
+            held.some((item) => item.delivery.kind === 'error') &&
+            router.status().subscriptions === 0,
         ),
       ).toBe(true);
       expect(ackedNewer).toBeGreaterThan(0);
-      expect(held.find((item) => item.delivery.kind === 'error')?.delivery).toMatchObject({
-        kind: 'error',
-        value: { failure: 'timeout' },
-      });
+      expect(held.find((item) => item.delivery.kind === 'error')?.delivery).toMatchObject(
+        {
+          kind: 'error',
+          value: { failure: 'timeout' },
+        },
+      );
     } finally {
       if (pump !== undefined) clearInterval(pump);
       router.stop();
@@ -398,27 +508,42 @@ describe('ordered event windowed delivery', () => {
 
   test('acknowledging the oldest frame re-arms subscriberIdleMs for the next unacknowledged frame', async () => {
     const held: HeldDelivery[] = [];
-    const router = new EventRouter(topicBroker('ordered', { queueDepth: 8, subscriberIdleMs: 1_000 }), {
-      deliver: (socketId, delivery, acknowledge) => held.push({ socketId, delivery, acknowledge }),
-    });
+    const router = new EventRouter(
+      topicBroker('ordered', { queueDepth: 8, subscriberIdleMs: 1_000 }),
+      {
+        deliver: (socketId, delivery, acknowledge) =>
+          held.push({ socketId, delivery, acknowledge }),
+      },
+    );
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
-      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(true);
-      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(
+        true,
+      );
+      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => held.length === 2)).toBe(true);
 
       // Acknowledge frame 0 so frame 1 becomes the oldest unacknowledged frame and drives the timer.
       held[0]?.acknowledge(ACCEPTED);
       expect(
         await until(
-          () => held.some((item) => item.delivery.kind === 'error') && router.status().subscriptions === 0,
+          () =>
+            held.some((item) => item.delivery.kind === 'error') &&
+            router.status().subscriptions === 0,
         ),
       ).toBe(true);
-      expect(held.find((item) => item.delivery.kind === 'error')?.delivery).toMatchObject({
-        kind: 'error',
-        value: { failure: 'timeout' },
-      });
+      expect(held.find((item) => item.delivery.kind === 'error')?.delivery).toMatchObject(
+        {
+          kind: 'error',
+          value: { failure: 'timeout' },
+        },
+      );
     } finally {
       router.stop();
     }
@@ -443,12 +568,23 @@ describe('ordered event windowed delivery', () => {
     });
     try {
       const declare = (topics: Record<string, unknown>) =>
-        router.declare('publisher', EventDeclareSchema.parse({ producer: 'publisher', topics }));
+        router.declare(
+          'publisher',
+          EventDeclareSchema.parse({ producer: 'publisher', topics }),
+        );
 
       expect(
         declare({
-          'owner.a': { delivery: 'ordered', subscribers: ['alpha', 'beta', 'gamma'], maxSubscribers: 4 },
-          'owner.b': { delivery: 'ordered', subscribers: ['alpha', 'beta'], maxSubscribers: 4 },
+          'owner.a': {
+            delivery: 'ordered',
+            subscribers: ['alpha', 'beta', 'gamma'],
+            maxSubscribers: 4,
+          },
+          'owner.b': {
+            delivery: 'ordered',
+            subscribers: ['alpha', 'beta'],
+            maxSubscribers: 4,
+          },
           'owner.c': { delivery: 'ordered', subscribers: ['alpha'], maxSubscribers: 1 },
         }).accepted,
       ).toEqual(['owner.a', 'owner.b', 'owner.c']);
@@ -472,12 +608,16 @@ describe('ordered event windowed delivery', () => {
       }
 
       const topicCounts = () =>
-        Object.fromEntries(router.topics(Date.now()).map((flow) => [flow.topic, flow.subscribers]));
+        Object.fromEntries(
+          router.topics(Date.now()).map((flow) => [flow.topic, flow.subscribers]),
+        );
       expect(topicCounts()).toEqual({ 'owner.a': 3, 'owner.b': 2, 'owner.c': 1 });
 
       // Publish on owner.a reaches only owner.a subscribers.
       const boot = crypto.randomUUID();
-      expect(router.publish('publisher', publishPayload(0, boot, 'owner.a'), 'sock-pub').ok).toBe(true);
+      expect(
+        router.publish('publisher', publishPayload(0, boot, 'owner.a'), 'sock-pub').ok,
+      ).toBe(true);
       expect(await until(() => delivered.length === 3)).toBe(true);
       expect(delivered.map((entry) => entry.socketId).sort()).toEqual([
         'sock-alpha-a',
@@ -491,7 +631,11 @@ describe('ordered event windowed delivery', () => {
       expect(
         declare({
           'owner.a': { delivery: 'ordered', subscribers: ['beta'], maxSubscribers: 4 },
-          'owner.b': { delivery: 'ordered', subscribers: ['alpha', 'beta'], maxSubscribers: 4 },
+          'owner.b': {
+            delivery: 'ordered',
+            subscribers: ['alpha', 'beta'],
+            maxSubscribers: 4,
+          },
           'owner.c': { delivery: 'ordered', subscribers: ['alpha'], maxSubscribers: 1 },
         }).accepted,
       ).toEqual(['owner.a', 'owner.b', 'owner.c']);
@@ -503,7 +647,9 @@ describe('ordered event windowed delivery', () => {
       expect(topicCounts()).toEqual({ 'owner.a': 1, 'owner.b': 2, 'owner.c': 1 });
 
       delivered.length = 0;
-      expect(router.publish('publisher', publishPayload(1, boot, 'owner.a'), 'sock-pub').ok).toBe(true);
+      expect(
+        router.publish('publisher', publishPayload(1, boot, 'owner.a'), 'sock-pub').ok,
+      ).toBe(true);
       expect(await until(() => delivered.length === 1)).toBe(true);
       expect(delivered[0]).toMatchObject({
         socketId: 'sock-beta-a',
@@ -518,7 +664,10 @@ describe('ordered event windowed delivery', () => {
           'owner.c': { delivery: 'ordered', subscribers: ['alpha'], maxSubscribers: 1 },
         }).accepted,
       ).toEqual(['owner.a', 'owner.c']);
-      expect(delivered.map((entry) => entry.socketId).sort()).toEqual(['sock-alpha-b', 'sock-beta-b']);
+      expect(delivered.map((entry) => entry.socketId).sort()).toEqual([
+        'sock-alpha-b',
+        'sock-beta-b',
+      ]);
       expect(topicCounts()).toEqual({ 'owner.a': 1, 'owner.c': 1 });
 
       // Unsubscribe clears owner.c from byTopic so re-subscribing under maxSubscribers: 1 succeeds.
@@ -531,9 +680,12 @@ describe('ordered event windowed delivery', () => {
         }).ok,
       ).toBe(true);
       expect(topicCounts()).toEqual({ 'owner.a': 1, 'owner.c': 0 });
-      expect(router.subscribe(subscribeRequest('alpha', { topic: 'owner.c' }), 'sock-alpha-c-2').ok).toBe(
-        true,
-      );
+      expect(
+        router.subscribe(
+          subscribeRequest('alpha', { topic: 'owner.c' }),
+          'sock-alpha-c-2',
+        ).ok,
+      ).toBe(true);
       expect(topicCounts()).toEqual({ 'owner.a': 1, 'owner.c': 1 });
 
       // Disconnect clears both remaining subscriptions from byTopic; subsequent publishes deliver nothing.
@@ -543,7 +695,9 @@ describe('ordered event windowed delivery', () => {
       expect(router.status().subscriptions).toBe(0);
 
       delivered.length = 0;
-      expect(router.publish('publisher', publishPayload(2, boot, 'owner.a'), 'sock-pub').ok).toBe(true);
+      expect(
+        router.publish('publisher', publishPayload(2, boot, 'owner.a'), 'sock-pub').ok,
+      ).toBe(true);
       await settle();
       expect(delivered).toEqual([]);
     } finally {
@@ -555,35 +709,55 @@ describe('ordered event windowed delivery', () => {
     const errors: EventDelivery[] = [];
     let throwOnError = false;
     let deliverCalls = 0;
-    const router = new EventRouter(topicBroker('ordered', { queueDepth: 4, maxSubscribers: 1 }), {
-      deliver: (_socketId, delivery) => {
-        deliverCalls += 1;
-        if (delivery.kind === 'event') throw new Error('synthetic sink dispatch failure');
-        if (throwOnError) throw new Error('synthetic sink error delivery failure');
-        errors.push(delivery);
+    const router = new EventRouter(
+      topicBroker('ordered', { queueDepth: 4, maxSubscribers: 1 }),
+      {
+        deliver: (_socketId, delivery) => {
+          deliverCalls += 1;
+          if (delivery.kind === 'event')
+            throw new Error('synthetic sink dispatch failure');
+          if (throwOnError) throw new Error('synthetic sink error delivery failure');
+          errors.push(delivery);
+        },
       },
-    });
+    );
     try {
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha-1').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha-1')
+          .ok,
+      ).toBe(true);
       const boot = crypto.randomUUID();
-      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(true);
+      expect(router.publish('publisher', publishPayload(0, boot), 'socket-pub').ok).toBe(
+        true,
+      );
 
       expect(await until(() => router.status().subscriptions === 0)).toBe(true);
       await settle();
       expect(errors).toMatchObject([
-        { kind: 'error', value: { failure: 'transport', detail: 'event delivery dispatch failed' } },
+        {
+          kind: 'error',
+          value: { failure: 'transport', detail: 'event delivery dispatch failed' },
+        },
       ]);
       expect(deliverCalls).toBe(2);
 
       // Even when error notification also throws synchronously, state and slot are still cleaned up.
       throwOnError = true;
       deliverCalls = 0;
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha-2').ok).toBe(true);
-      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha-2')
+          .ok,
+      ).toBe(true);
+      expect(router.publish('publisher', publishPayload(1, boot), 'socket-pub').ok).toBe(
+        true,
+      );
       expect(await until(() => router.status().subscriptions === 0)).toBe(true);
       await settle();
       expect(deliverCalls).toBe(2);
-      expect(router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha-3').ok).toBe(true);
+      expect(
+        router.subscribe(subscribeRequest('alpha', { maxInFlight: 4 }), 'socket-alpha-3')
+          .ok,
+      ).toBe(true);
     } finally {
       router.stop();
     }
@@ -599,11 +773,21 @@ describe('subscribe window contract, lane advertisement, and delivery queue byte
       resume: null,
     };
     expect(EventSubscribeSchema.safeParse(base).success).toBe(true);
-    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 1 }).success).toBe(true);
-    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 64 }).success).toBe(true);
-    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 0 }).success).toBe(false);
-    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 65 }).success).toBe(false);
-    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 1.5 }).success).toBe(false);
+    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 1 }).success).toBe(
+      true,
+    );
+    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 64 }).success).toBe(
+      true,
+    );
+    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 0 }).success).toBe(
+      false,
+    );
+    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 65 }).success).toBe(
+      false,
+    );
+    expect(EventSubscribeSchema.safeParse({ ...base, maxInFlight: 1.5 }).success).toBe(
+      false,
+    );
   });
 
   test('openLaneEventSubscription advertises min(32, max(1, floor(maxBuffered / 2)))', async () => {
@@ -620,7 +804,11 @@ describe('subscribe window contract, lane advertisement, and delivery queue byte
       const slots = createBoundedAdmission({ policy: { global: { maxConcurrent: 1 } } });
       let sent: EventSubscribe | undefined;
       const consumer = openLaneEventSubscription(
-        { nodeId: 'alpha', allowance: { topics: ['generic.events'], namespaces: [] }, maxBuffered },
+        {
+          nodeId: 'alpha',
+          allowance: { topics: ['generic.events'], namespaces: [] },
+          maxBuffered,
+        },
         consumers,
         slots,
         {
@@ -694,7 +882,9 @@ describe('subscribe window contract, lane advertisement, and delivery queue byte
     for (const delivery of deliveries) {
       const channel = createDeliveryChannel(topic);
       expect(channel.offer(delivery).outcome).toBe('queued');
-      expect(channel.getSnapshot().queuedBytes).toBe(Buffer.byteLength(JSON.stringify(delivery)));
+      expect(channel.getSnapshot().queuedBytes).toBe(
+        Buffer.byteLength(JSON.stringify(delivery)),
+      );
       channel.close({ mode: 'discard' });
     }
   });
@@ -710,7 +900,10 @@ describe('windowed delivery through a real broker and subscriber agent', () => {
   test('delivers ordered bursts cleanly to both default-buffer and small-buffer reader agents', async () => {
     const activeStand = await startEventStand(['wide', 'tight']);
     stand = activeStand;
-    activeStand.describe(['wide', 'tight'], { queueDepth: 64, maxEventsPerSecond: 10_000 });
+    activeStand.describe(['wide', 'tight'], {
+      queueDepth: 64,
+      maxEventsPerSecond: 10_000,
+    });
     expect(await activeStand.declared('')).toBe(true);
 
     const wide = activeStand.reader('wide', { maxEventBufferedPerSubscription: 64 });
@@ -720,9 +913,11 @@ describe('windowed delivery through a real broker and subscriber agent', () => {
 
     const wideFeed = wide.subscribeEvents({ topic: TOPIC, resume: null });
     const tightFeed = tight.subscribeEvents({ topic: TOPIC, resume: null });
-    expect(await until(async () => (await brokerHealth(activeStand.port)).events.subscriptions === 2)).toBe(
-      true,
-    );
+    expect(
+      await until(
+        async () => (await brokerHealth(activeStand.port)).events.subscriptions === 2,
+      ),
+    ).toBe(true);
 
     const boot = crypto.randomUUID();
     const total = 20;

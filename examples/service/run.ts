@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createClient, defineContract } from 'stitchkit';
+import { createClient, createContractFactory } from 'stitchkit';
 import { bindUnixSocket } from 'stitchkit/files';
 import { createHandler, implement } from 'stitchkit/server';
 import { z } from 'zod';
@@ -23,7 +23,11 @@ import type { AgentHandle } from '../../packages/runtime/src/node/agent-contract
 
 const Query = z.object({ key: z.literal('example') });
 const Item = z.object({ key: z.string(), value: z.string() });
-export const catalog = defineContract(
+/** The application's own contract factory: its scopes, and HTTP as the only default exposure. */
+const { defineContract } = createContractFactory<'catalog'>().configure({
+  toolExposure: { default: ['HTTP'] },
+});
+const catalog = defineContract(
   { prefix: '/catalog', scope: 'catalog' },
   {
     lookup: {
@@ -46,7 +50,9 @@ export const descriptor = serviceDescriptorFromContract(catalog, {
 });
 
 /** Owner HTTP handler for the example catalog contract, optionally observing the authenticated caller. */
-export function createExampleCatalogHandler(onCaller?: (caller: string | undefined) => void) {
+export function createExampleCatalogHandler(
+  onCaller?: (caller: string | undefined) => void,
+) {
   return createHandler({
     services: [
       implement(catalog, {
@@ -64,7 +70,11 @@ export function createExampleCatalogHandler(onCaller?: (caller: string | undefin
  * wait for connected agents) instead of importing the test suite's `test/support.ts`.
  */
 function unusedPort(): number {
-  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
+  const probe = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => new Response(),
+  });
   const port = probe.port;
   probe.stop(true);
   if (!port) throw new Error('no ephemeral port');
@@ -101,7 +111,10 @@ export type ExampleOutcome =
     };
 
 /** How a read on a quiet source ended: `cancelled` is the expected answer to its abort signal. */
-async function quietEnd(next: () => Promise<unknown>, close: () => void): Promise<string> {
+async function quietEnd(
+  next: () => Promise<unknown>,
+  close: () => void,
+): Promise<string> {
   try {
     await next();
     return 'resolved';
@@ -114,7 +127,9 @@ async function quietEnd(next: () => Promise<unknown>, close: () => void): Promis
 }
 
 /** Synthetic data and isolated resources: no fleet configuration or installed agent is read. */
-export async function runExample(kind: 'service' | 'stream' | 'events' = 'service'): Promise<ExampleOutcome> {
+export async function runExample(
+  kind: 'service' | 'stream' | 'events' = 'service',
+): Promise<ExampleOutcome> {
   const outcome = await observe(kind);
   console.log(JSON.stringify(outcome));
   return outcome;
@@ -181,7 +196,11 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
                 delivery: 'ordered',
                 retain: { maxAgeMs: 10000, maxBytes: 1024 },
               },
-              'example.quiet': { producer: 'worker', subscribers: ['reader'], delivery: 'latest-wins' },
+              'example.quiet': {
+                producer: 'worker',
+                subscribers: ['reader'],
+                delivery: 'latest-wins',
+              },
             },
           }),
         ),
@@ -210,7 +229,10 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
                     },
                     quiet: {
                       bin: process.execPath,
-                      argv: [resolve(import.meta.dir, '../stream/producer.ts'), '--quiet'],
+                      argv: [
+                        resolve(import.meta.dir, '../stream/producer.ts'),
+                        '--quiet',
+                      ],
                       maxBytes: 4096,
                       timeoutMs: 2000,
                     },
@@ -227,7 +249,11 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
                         socketPath: `${root}/owner.sock`,
                         endpointPath: '/invoke',
                         maxInflight: 2,
-                        limits: { requestBytes: 1024, responseBytes: 4096, timeoutMs: 2000 },
+                        limits: {
+                          requestBytes: 1024,
+                          responseBytes: 4096,
+                          timeoutMs: 2000,
+                        },
                       },
                     ],
                   }
@@ -237,12 +263,18 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
       );
     }
     const deadline = Date.now() + 3000;
-    while (agents.some((agent) => !agent.connected) && Date.now() < deadline) await Bun.sleep(5);
-    if (agents.some((agent) => !agent.connected)) throw new Error('example agents did not connect');
+    while (agents.some((agent) => !agent.connected) && Date.now() < deadline)
+      await Bun.sleep(5);
+    if (agents.some((agent) => !agent.connected))
+      throw new Error('example agents did not connect');
     if (kind === 'stream') {
       const chunks: Uint8Array[] = [];
       let refused = false;
-      for await (const item of client.stream({ to: 'worker', profile: 'lines', timeoutMs: 2000 })) {
+      for await (const item of client.stream({
+        to: 'worker',
+        profile: 'lines',
+        timeoutMs: 2000,
+      })) {
         if (item.kind === 'error') refused = true;
         if (item.kind === 'chunk') chunks.push(item.data);
       }
@@ -267,7 +299,9 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
       const data = 'synthetic state '.repeat(40);
       const acknowledged: boolean[] = [];
       for (let seq = 0; seq < 3; seq++)
-        acknowledged.push((await publisher.publish({ topic: 'example.state', bootId, seq, data })).ok);
+        acknowledged.push(
+          (await publisher.publish({ topic: 'example.state', bootId, seq, data })).ok,
+        );
       const feed = client.subscribe(
         { topic: 'example.state', resume: { bootId, afterSeq: 0 } },
         { signal: AbortSignal.timeout(2000) },
@@ -289,7 +323,10 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
       } finally {
         feed.close();
       }
-      const quiet = client.subscribe({ topic: 'example.quiet' }, { signal: AbortSignal.timeout(100) });
+      const quiet = client.subscribe(
+        { topic: 'example.quiet' },
+        { signal: AbortSignal.timeout(100) },
+      );
       return {
         example: 'events',
         brokers: brokers.length,
@@ -314,8 +351,15 @@ async function observe(kind: 'service' | 'stream' | 'events'): Promise<ExampleOu
     });
     const result = await api.lookup({ key: 'example' });
     const refusals: Array<{ case: string; status: string; delivery: string }> = [];
-    const refusal = (name: string, answer: Awaited<ReturnType<typeof client.invokeService>>) =>
-      refusals.push({ case: name, status: answer.outcome.status, delivery: answer.outcome.delivery });
+    const refusal = (
+      name: string,
+      answer: Awaited<ReturnType<typeof client.invokeService>>,
+    ) =>
+      refusals.push({
+        case: name,
+        status: answer.outcome.status,
+        delivery: answer.outcome.delivery,
+      });
     const denied = await client.invokeService({
       to: 'worker',
       service: descriptor.service,

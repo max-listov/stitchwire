@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ServiceBindingSchema } from '../packages/contracts/src/service/policy-schema.ts';
-import { EnrollmentError, failureOf } from '../packages/runtime/src/enrollment/failure.ts';
-import { ENROLLMENT_REQUEST_BYTES, readValue } from '../packages/runtime/src/enrollment/files.ts';
+import {
+  EnrollmentError,
+  failureOf,
+} from '../packages/runtime/src/enrollment/failure.ts';
+import {
+  ENROLLMENT_REQUEST_BYTES,
+  readValue,
+} from '../packages/runtime/src/enrollment/files.ts';
 import { enrollmentRoot } from '../packages/runtime/src/enrollment/journal.ts';
 import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { ServiceDescriptorStore } from '../packages/runtime/src/service/descriptor-store.ts';
@@ -27,7 +33,10 @@ const refusalCode = (read: () => unknown) => {
   try {
     read();
   } catch (error) {
-    return { thrown: error instanceof EnrollmentError, code: failureOf(error, 'preflight').code };
+    return {
+      thrown: error instanceof EnrollmentError,
+      code: failureOf(error, 'preflight').code,
+    };
   }
   throw new Error('the damaged record was read as a value');
 };
@@ -50,7 +59,9 @@ test('an enrollment record that is not JSON, or JSON of another shape, is state-
   expect(readValue(path, RecordSchema, ENROLLMENT_REQUEST_BYTES)).toEqual({ v: 1 });
   // Negative control: an operating-system refusal keeps its own code, it is not a damaged record.
   expect(
-    refusalCode(() => readValue(join(root, 'absent.json'), RecordSchema, ENROLLMENT_REQUEST_BYTES)),
+    refusalCode(() =>
+      readValue(join(root, 'absent.json'), RecordSchema, ENROLLMENT_REQUEST_BYTES),
+    ),
   ).toEqual({
     thrown: false,
     code: 'io-failed',
@@ -63,10 +74,16 @@ test('a damaged journal refuses the operation as state-invalid, and a whole one 
     const directory = enrollmentRoot(stand.brokerConfig);
     const journal = join(directory, `${stand.admission.requestId}.json`);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const damaged of ['{ "v": 1, "fingerprint"', '{"v":1,"fingerprint":"not a digest"}']) {
+    for (const damaged of [
+      '{ "v": 1, "fingerprint"',
+      '{"v":1,"fingerprint":"not a digest"}',
+    ]) {
       writeFileSync(journal, damaged, { mode: 0o600 });
       const refused = await executeEnrollment(stand.admission, 'apply');
-      expect({ damaged, refusal: refusalOf(refused)?.code }).toEqual({ damaged, refusal: 'state-invalid' });
+      expect({ damaged, refusal: refusalOf(refused)?.code }).toEqual({
+        damaged,
+        refusal: 'state-invalid',
+      });
     }
     // Positive control: without the damaged record the same request is admitted.
     rmSync(journal);
@@ -92,13 +109,21 @@ test('a descriptor that is not JSON is invalid with the parser cause, and an abs
   writeFileSync(path, '{ "service": "owner.catalog", ');
   const broken = await store.load(bindingFor(path));
   expect(broken.state).toBe('invalid');
-  if (broken.state === 'loaded') throw new Error('a descriptor that is not JSON was loaded');
+  if (broken.state === 'loaded')
+    throw new Error('a descriptor that is not JSON was loaded');
   expect(broken.detail).toContain('SyntaxError');
   writeFileSync(path, '{"service":"owner.catalog"}');
   expect((await store.load(bindingFor(path))).state).toBe('invalid');
   // Positive control: the same path with a whole descriptor loads.
-  writeFileSync(path, JSON.stringify(catalogDescriptor([catalogOperation('peek', '/catalog/peek', 'read')])));
+  writeFileSync(
+    path,
+    JSON.stringify(
+      catalogDescriptor([catalogOperation('peek', '/catalog/peek', 'read')]),
+    ),
+  );
   expect((await store.load(bindingFor(path))).state).toBe('loaded');
   // Negative control: a path with nothing there is the disk's answer, not a damaged descriptor.
-  expect((await store.load(bindingFor(join(root, 'absent-descriptor.json')))).state).toBe('unavailable');
+  expect((await store.load(bindingFor(join(root, 'absent-descriptor.json')))).state).toBe(
+    'unavailable',
+  );
 });

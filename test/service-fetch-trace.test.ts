@@ -12,6 +12,7 @@ import {
 } from '../packages/contracts/src/service/diagnostics.ts';
 import type { ServiceDescriptor } from '../packages/contracts/src/service/policy-schema.ts';
 import { type DoorStand, startDoorStand } from './door-stand.ts';
+import { instanceOf } from './narrow.ts';
 import { until } from './support.ts';
 
 /**
@@ -26,9 +27,27 @@ const descriptor: ServiceDescriptor = {
   revision: '1',
   maxInflight: 4,
   operations: [
-    { id: 'answer', path: '/trace/answer', effect: 'read', limits, response: { kind: 'unary' } },
-    { id: 'hold', path: '/trace/hold', effect: 'read', limits, response: { kind: 'unary' } },
-    { id: 'mutate', path: '/trace/mutate', effect: 'write', limits, response: { kind: 'unary' } },
+    {
+      id: 'answer',
+      path: '/trace/answer',
+      effect: 'read',
+      limits,
+      response: { kind: 'unary' },
+    },
+    {
+      id: 'hold',
+      path: '/trace/hold',
+      effect: 'read',
+      limits,
+      response: { kind: 'unary' },
+    },
+    {
+      id: 'mutate',
+      path: '/trace/mutate',
+      effect: 'write',
+      limits,
+      response: { kind: 'unary' },
+    },
   ],
 };
 
@@ -46,9 +65,13 @@ beforeAll(async () => {
       reached.push(pathname);
       if (pathname === '/trace/hold') {
         holding.entered = true;
-        await new Promise<void>((resolve) => request.signal.addEventListener('abort', () => resolve()));
+        await new Promise<void>((resolve) =>
+          request.signal.addEventListener('abort', () => resolve()),
+        );
       }
-      return new Response('{"answered":true}', { headers: { 'content-type': 'application/json' } });
+      return new Response('{"answered":true}', {
+        headers: { 'content-type': 'application/json' },
+      });
     },
   });
 });
@@ -74,11 +97,13 @@ test('a request body that is refused is closed by a result, and nothing reaches 
     .post('/trace/answer', undefined, 'not a JSON document')
     .catch((e: unknown) => e);
   expect(failure).toBeInstanceOf(WireServiceError);
-  expect(failure).toMatchObject({ outcome: { code: 'invalid-request', delivery: 'not-dispatched' } });
+  expect(failure).toMatchObject({
+    outcome: { code: 'invalid-request', delivery: 'not-dispatched' },
+  });
   expect(phases()).toEqual(['start', 'result']);
   expect(traces[1]?.diagnostics).toBeUndefined();
   expect(traces[0]?.traceId).toBe(traces[1]?.traceId);
-  expect((failure as WireServiceError).traceId).toBe(traces[1]?.traceId);
+  expect(instanceOf(WireServiceError, failure).traceId).toBe(traces[1]?.traceId);
   expect(reached).toEqual([]);
 });
 
@@ -94,7 +119,10 @@ test('a call the caller ends while it is open is closed by a result that names w
   expect(failure).toBeInstanceOf(Error);
   expect(await until(() => phases().length === 2)).toBe(true);
   expect(phases()).toEqual(['start', 'result']);
-  expect(traces[1]).toMatchObject({ traceId: traces[0]?.traceId, cancellationOrigin: 'caller-abort' });
+  expect(traces[1]).toMatchObject({
+    traceId: traces[0]?.traceId,
+    cancellationOrigin: 'caller-abort',
+  });
 });
 
 test('invokeService closes its start with a result when the client call throws', async () => {
@@ -229,7 +257,9 @@ test('throwing or rejecting onTrace preserves confirmed 200 delivery for invokeS
       expect(reached).toEqual(['/trace/answer']);
       expect(fetched.seen.map((trace) => trace.phase)).toEqual(['start', 'result']);
       expect(fetched.seen[0]?.traceId).toBe(fetched.seen[1]?.traceId);
-      expect(response.headers.get(SERVICE_TRACE_HEADER)).toBe(fetched.seen[0]?.traceId ?? null);
+      expect(response.headers.get(SERVICE_TRACE_HEADER)).toBe(
+        fetched.seen[0]?.traceId ?? null,
+      );
       expect(fetched.seen[1]?.diagnostics?.phases.length).toBeGreaterThan(0);
     }
   });
@@ -281,7 +311,9 @@ test('throwing or rejecting onTrace preserves service failure verdicts for invok
       expect(reached).toEqual([]);
       expect(fetched.seen.map((trace) => trace.phase)).toEqual(['start', 'result']);
       expect(fetched.seen[0]?.traceId).toBe(fetched.seen[1]?.traceId);
-      expect((failure as WireServiceError).traceId).toBe(fetched.seen[0]?.traceId);
+      expect(instanceOf(WireServiceError, failure).traceId).toBe(
+        fetched.seen[0]?.traceId,
+      );
       expect(fetched.seen[1]?.diagnostics?.phases.length).toBeGreaterThan(0);
     }
   });
@@ -311,7 +343,9 @@ test('throwing or rejecting onTrace preserves WireClientError transport failures
       expect(directFailure).toMatchObject({ code: 'unavailable', delivery: 'not-sent' });
       expect(direct.seen.map((trace) => trace.phase)).toEqual(['start', 'result']);
       expect(direct.seen[0]?.traceId).toBe(direct.seen[1]?.traceId);
-      expect((directFailure as WireClientError).metadata.traceId).toBe(direct.seen[0]?.traceId);
+      expect(instanceOf(WireClientError, directFailure).metadata.traceId).toBe(
+        direct.seen[0]?.traceId,
+      );
 
       const fetched = faultyObserver(fault);
       const serviceFetch = createServiceFetch(absent, {
@@ -349,12 +383,18 @@ test('throwing or rejecting onTrace preserves createServiceFetch pre-dispatch bo
       }).catch((e: unknown) => e);
       expect(failure).toBeInstanceOf(WireServiceError);
       expect(failure).toMatchObject({
-        outcome: { status: 'failure', code: 'invalid-request', delivery: 'not-dispatched' },
+        outcome: {
+          status: 'failure',
+          code: 'invalid-request',
+          delivery: 'not-dispatched',
+        },
       });
       expect(reached).toEqual([]);
       expect(fetched.seen.map((trace) => trace.phase)).toEqual(['start', 'result']);
       expect(fetched.seen[0]?.traceId).toBe(fetched.seen[1]?.traceId);
-      expect((failure as WireServiceError).traceId).toBe(fetched.seen[0]?.traceId);
+      expect(instanceOf(WireServiceError, failure).traceId).toBe(
+        fetched.seen[0]?.traceId,
+      );
     }
   });
 });

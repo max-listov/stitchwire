@@ -15,7 +15,10 @@ interface QueuedFrame {
  * Ordered TCP latency proxy for reproducible WAN throughput benchmarks on localhost.
  * Preserves byte order per direction by draining one FIFO queue per half-connection.
  */
-export async function delayedRelay(upstreamPort: number, oneWayMs: number): Promise<DelayedRelay> {
+export async function delayedRelay(
+  upstreamPort: number,
+  oneWayMs: number,
+): Promise<DelayedRelay> {
   const open = new Set<Socket>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
 

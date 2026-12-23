@@ -4,7 +4,12 @@ import { StreamAdmissionSchema } from '../packages/contracts/src/protocol/stream
 import { openLaneStream } from '../packages/runtime/src/node/lane-stream.ts';
 import type { StreamConsumer } from '../packages/runtime/src/node/stream-consumer.ts';
 
-const limits = { maxWindowBytes: 64, maxChunkBytes: 32, maxStreamBytes: 1024, slowConsumerTimeoutMs: 1000 };
+const limits = {
+  maxWindowBytes: 64,
+  maxChunkBytes: 32,
+  maxStreamBytes: 1024,
+  slowConsumerTimeoutMs: 1000,
+};
 const accepted = StreamAdmissionSchema.parse({
   accepted: true,
   limits,
@@ -19,8 +24,8 @@ test('stream admission timeout cancels exactly once and a late accepted ACK cann
   const consumers = new Map<string, StreamConsumer>();
   const slots = createBoundedAdmission({ policy: { global: { maxConcurrent: 1 } } });
   let acknowledge: ((ack: typeof accepted) => void) | undefined;
-  let cancels = 0,
-    windows = 0;
+  let cancels = 0;
+  let windows = 0;
   const consumer = openLaneStream(
     { nodeId: 'reader', defaultTimeoutMs: 1000, maxBufferedBytes: 64, ackTimeoutMs: 20 },
     consumers,
@@ -41,7 +46,9 @@ test('stream admission timeout cancels exactly once and a late accepted ACK cann
     },
     { to: 'worker', profile: 'quiet', args: [], stdin: null, cursor: null },
   );
-  expect(await consumer.next()).toMatchObject({ value: { transportCause: 'acknowledgement-timeout' } });
+  expect(await consumer.next()).toMatchObject({
+    value: { transportCause: 'acknowledgement-timeout' },
+  });
   expect(cancels).toBe(1);
   expect(consumers.size).toBe(0);
   acknowledge?.(accepted);

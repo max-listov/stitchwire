@@ -16,7 +16,11 @@ import {
  * One acceptance scenario of enrollment: a whole story on its own fleet. `host` says where it can
  * run: anywhere a stand runs, or only on a Linux host with systemd and root.
  */
-export type Scenario = { name: string; host: 'any' | 'systemd'; run(env: ScenarioEnv): Promise<void> };
+export type Scenario = {
+  name: string;
+  host: 'any' | 'systemd';
+  run(env: ScenarioEnv): Promise<void>;
+};
 
 /**
  * A scenario is a multi-process story with real reloads, and one of them contains the product's own

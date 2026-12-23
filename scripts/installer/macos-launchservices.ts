@@ -1,12 +1,14 @@
 import { constants as fsConstants } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { MACOS_APP_NAME, type MacosAppFsOps, tryLstat } from './app-files.ts';
 import { InstallerAbortError } from './cli.ts';
-import { type MacosAppFsOps, MACOS_APP_NAME, tryLstat } from './macos-app.ts';
 import { LSREGISTER_TIMEOUT_MS, type ProcessRunner, throwIfAborted } from './process.ts';
 
-export const MACOS_APP_BUNDLE_ID = 'com.stitchwire.app';
-export const LSREGISTER_PATH =
+// Spelled here because the installer imports no package; its tests expect the framework's value.
+const LSREGISTER_PATH =
+  // biome-ignore lint/plugin/stitchkit-consumer-contract: the installer runs before any package exists on the machine and may import only node:* and its own folder
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+export const MACOS_APP_BUNDLE_ID = 'com.stitchwire.app';
 
 export type InstallerAppStagingOptions = {
   home?: string;
@@ -20,7 +22,8 @@ function canonicalFsPath(
   targetPath: string,
 ): string {
   const resolved = resolve(targetPath);
-  if (fsOps.realpathSync === undefined || tryLstat(fsOps, resolved) === null) return resolved;
+  if (fsOps.realpathSync === undefined || tryLstat(fsOps, resolved) === null)
+    return resolved;
   try {
     return fsOps.realpathSync(resolved);
   } catch {
@@ -28,7 +31,10 @@ function canonicalFsPath(
   }
 }
 
-function existingAncestorFs(fsOps: Pick<MacosAppFsOps, 'lstatSync'>, targetPath: string): string {
+function existingAncestorFs(
+  fsOps: Pick<MacosAppFsOps, 'lstatSync'>,
+  targetPath: string,
+): string {
   let current = resolve(targetPath);
   while (tryLstat(fsOps, current) === null) {
     const parent = dirname(current);
@@ -55,16 +61,23 @@ export function resolveInstallerAppStagingRoot(
   const watched = watchedRaw.map((dir) => canonicalFsPath(fsOps, dir));
   const normalizedAppDir = canonicalFsPath(fsOps, appDir);
   const isWatched = watched.some(
-    (dir) => normalizedAppDir === dir || normalizedAppDir.startsWith(dir.endsWith('/') ? dir : `${dir}/`),
+    (dir) =>
+      normalizedAppDir === dir ||
+      normalizedAppDir.startsWith(dir.endsWith('/') ? dir : `${dir}/`),
   );
   if (!isWatched) return appDir;
 
-  const cachesDir = options.cachesDir ?? (home.length > 0 ? join(home, 'Library', 'Caches') : '');
+  const cachesDir =
+    options.cachesDir ?? (home.length > 0 ? join(home, 'Library', 'Caches') : '');
   if (cachesDir.length === 0) return appDir;
   const preferred = join(cachesDir, MACOS_APP_BUNDLE_ID, 'install.noindex');
-  const deviceId = options.deviceId ?? ((targetPath: string) => fsOps.statSync(targetPath).dev);
+  const deviceId =
+    options.deviceId ?? ((targetPath: string) => fsOps.statSync(targetPath).dev);
   try {
-    if (deviceId(existingAncestorFs(fsOps, preferred)) === deviceId(existingAncestorFs(fsOps, appDir))) {
+    if (
+      deviceId(existingAncestorFs(fsOps, preferred)) ===
+      deviceId(existingAncestorFs(fsOps, appDir))
+    ) {
       return preferred;
     }
   } catch {
@@ -77,15 +90,13 @@ function resolveLaunchServicesTarget(
   appPath: string,
   fsOps: Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>,
 ): string {
-  if (fsOps.realpathSync === undefined) return appPath;
-  if (
-    fsOps.lstatSync !== undefined &&
-    tryLstat(fsOps as Pick<MacosAppFsOps, 'lstatSync'>, appPath) === null
-  ) {
+  const { lstatSync, realpathSync } = fsOps;
+  if (realpathSync === undefined) return appPath;
+  if (lstatSync !== undefined && tryLstat({ lstatSync }, appPath) === null) {
     return appPath;
   }
   try {
-    return fsOps.realpathSync(appPath);
+    return realpathSync(appPath);
   } catch {
     return appPath;
   }
@@ -95,7 +106,8 @@ async function runLaunchServicesFlag(params: {
   flag: '-f' | '-u';
   appPath: string;
   runner: ProcessRunner;
-  fsOps: Pick<MacosAppFsOps, 'accessSync'> & Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
+  fsOps: Pick<MacosAppFsOps, 'accessSync'> &
+    Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
   signal?: AbortSignal;
   bestEffort?: boolean;
 }): Promise<void> {
@@ -125,7 +137,8 @@ async function runLaunchServicesFlag(params: {
 export async function unregisterLaunchServicesPath(params: {
   appPath: string;
   runner: ProcessRunner;
-  fsOps: Pick<MacosAppFsOps, 'accessSync'> & Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
+  fsOps: Pick<MacosAppFsOps, 'accessSync'> &
+    Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
   signal?: AbortSignal;
   bestEffort?: boolean;
 }): Promise<void> {
@@ -136,7 +149,8 @@ export async function unregisterLaunchServicesPath(params: {
 export async function registerLaunchServicesPath(params: {
   appPath: string;
   runner: ProcessRunner;
-  fsOps: Pick<MacosAppFsOps, 'accessSync'> & Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
+  fsOps: Pick<MacosAppFsOps, 'accessSync'> &
+    Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
   signal?: AbortSignal;
   bestEffort?: boolean;
 }): Promise<void> {
@@ -149,7 +163,8 @@ export async function registerLaunchServices(params: {
   appDest: string;
   existingAppName: string | null;
   runner: ProcessRunner;
-  fsOps: Pick<MacosAppFsOps, 'accessSync'> & Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
+  fsOps: Pick<MacosAppFsOps, 'accessSync'> &
+    Partial<Pick<MacosAppFsOps, 'lstatSync' | 'realpathSync'>>;
   signal?: AbortSignal;
 }): Promise<void> {
   const { appDir, appDest, existingAppName, runner, fsOps, signal } = params;

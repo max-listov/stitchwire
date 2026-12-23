@@ -1,5 +1,4 @@
 import { createBoundedChannel } from 'stitchkit/application';
-import { eventDeliverySize } from '../event-delivery-size.ts';
 import type { EventSubscriptionState } from '../../../contracts/src/door/event-lifecycle.ts';
 import { MAX_EVENT_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import type {
@@ -10,6 +9,7 @@ import type {
   EventUnsubscribe,
 } from '../../../contracts/src/protocol/event.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
+import { eventDeliverySize } from '../event-delivery-size.ts';
 
 export type EventDelivery = EventFrame | EventGap | EventError | EventSubscriptionState;
 
@@ -55,11 +55,19 @@ export class EventConsumer implements AsyncIterableIterator<EventDelivery> {
       this.channel.getSnapshot().queuedItems >= this.maxBuffered
     ) {
       // Capacity, and the producer side can act on it: the subscription itself is healthy.
-      return { accepted: false, refusal: 'capacity', detail: 'local subscriber queue limit reached' };
+      return {
+        accepted: false,
+        refusal: 'capacity',
+        detail: 'local subscriber queue limit reached',
+      };
     }
     const offered = this.channel.offer(delivery);
     if (offered.outcome === 'refused')
-      return { accepted: false, refusal: 'capacity', detail: 'local subscriber queue limit reached' };
+      return {
+        accepted: false,
+        refusal: 'capacity',
+        detail: 'local subscriber queue limit reached',
+      };
     if (terminal) {
       this.terminal = true;
       this.channel.close();

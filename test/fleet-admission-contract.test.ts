@@ -5,10 +5,15 @@ import {
   FleetAdmissionResultSchema,
 } from '../packages/contracts/src/enrollment/fleet-admission.ts';
 import { EnrollmentNodeRequestSchema } from '../packages/contracts/src/enrollment/request.ts';
-import { admissionRequestExample, admissionResultExample } from './fleet-admission-examples.ts';
+import {
+  admissionRequestExample,
+  admissionResultExample,
+} from './fleet-admission-examples.ts';
 
 test('the operator entry contract accepts its documented request and result shapes', () => {
-  expect(FleetAdmissionRequestSchema.safeParse(admissionRequestExample).success).toBe(true);
+  expect(FleetAdmissionRequestSchema.safeParse(admissionRequestExample).success).toBe(
+    true,
+  );
   const { credentials: _digests, ...first } = admissionRequestExample;
   expect(FleetAdmissionRequestSchema.safeParse(first).success).toBe(true);
   expect(
@@ -18,16 +23,20 @@ test('the operator entry contract accepts its documented request and result shap
       addresses: ['203.0.113.7', '2001:db8::1'],
     }).success,
   ).toBe(true);
-  expect(FleetAdmissionRequestSchema.safeParse({ ...admissionRequestExample, zone: 'outer' }).success).toBe(
-    true,
-  );
+  expect(
+    FleetAdmissionRequestSchema.safeParse({ ...admissionRequestExample, zone: 'outer' })
+      .success,
+  ).toBe(true);
   const result = FleetAdmissionResultSchema.safeParse(admissionResultExample);
-  expect(result.success ? 'ok' : JSON.stringify(result.error.issues.slice(0, 3))).toBe('ok');
+  expect(result.success ? 'ok' : JSON.stringify(result.error.issues.slice(0, 3))).toBe(
+    'ok',
+  );
 });
 
 test("the operator's half and the orchestrator's half make one valid node request", () => {
   const result = FleetAdmissionResultSchema.parse(admissionResultExample);
-  if (result.status === 'failed' || result.node === null) throw new Error('example has a node half');
+  if (result.status === 'failed' || result.node === null)
+    throw new Error('example has a node half');
   const { node } = result;
   const request = {
     v: 1,
@@ -37,7 +46,10 @@ test("the operator's half and the orchestrator's half make one valid node reques
     material: '/var/lib/orchestrator/material.json',
     supervisor: {
       ...node.request.supervisor,
-      artifact: { ...node.request.supervisor.artifact, source: '/var/lib/orchestrator/stitchwire' },
+      artifact: {
+        ...node.request.supervisor.artifact,
+        source: '/var/lib/orchestrator/stitchwire',
+      },
     },
     owner: { id: 'example', descriptors: [] },
   };
@@ -62,15 +74,25 @@ test('the operator entry contract refuses other versions, extra fields, duplicat
     { ...admissionRequestExample, credentials: [{ broker: 'primary', token: 'secret' }] },
     {
       ...admissionRequestExample,
-      credentials: [admissionRequestExample.credentials[0], admissionRequestExample.credentials[0]],
+      credentials: [
+        admissionRequestExample.credentials[0],
+        admissionRequestExample.credentials[0],
+      ],
     },
     { ...admissionRequestExample, zone: 'inner', addresses: ['192.0.2.1'] },
     { ...admissionRequestExample, zone: 'outer', addresses: ['edge.example'] },
-    { ...admissionRequestExample, zone: 'outer', addresses: ['203.0.113.7', '203.0.113.7'] },
+    {
+      ...admissionRequestExample,
+      zone: 'outer',
+      addresses: ['203.0.113.7', '203.0.113.7'],
+    },
     { ...admissionRequestExample, zone: 'outer', addresses: [] },
   ];
-  for (const value of refused) expect(FleetAdmissionRequestSchema.safeParse(value).success).toBe(false);
-  expect(FleetAdmissionResultSchema.safeParse({ ...admissionResultExample, v: 2 }).success).toBe(false);
+  for (const value of refused)
+    expect(FleetAdmissionRequestSchema.safeParse(value).success).toBe(false);
+  expect(
+    FleetAdmissionResultSchema.safeParse({ ...admissionResultExample, v: 2 }).success,
+  ).toBe(false);
 });
 
 test('a withdrawal is an operation of the same contract with its own final status and refusal', () => {
@@ -94,10 +116,19 @@ test('a withdrawal is an operation of the same contract with its own final statu
     firstFailure: null,
     unrecorded: [],
     status: 'failed',
-    failure: { code: 'node-active', phase: 'preflight', broker: null, at: admissionResultExample.observedAt },
+    failure: {
+      code: 'node-active',
+      phase: 'preflight',
+      broker: null,
+      at: admissionResultExample.observedAt,
+    },
   };
   expect(FleetAdmissionResultSchema.safeParse(refused).success).toBe(true);
   // Negative controls: an operation and a status the contract does not have are refused.
-  expect(FleetAdmissionResultSchema.safeParse({ ...withdrawn, operation: 'remove' }).success).toBe(false);
-  expect(FleetAdmissionResultSchema.safeParse({ ...withdrawn, status: 'removed' }).success).toBe(false);
+  expect(
+    FleetAdmissionResultSchema.safeParse({ ...withdrawn, operation: 'remove' }).success,
+  ).toBe(false);
+  expect(
+    FleetAdmissionResultSchema.safeParse({ ...withdrawn, status: 'removed' }).success,
+  ).toBe(false);
 });

@@ -56,8 +56,12 @@ test('call, service, stream and publish report the same no-connected-lane cause'
       }),
     ]);
     expect(call.transportCause).toBe('no-connected-lane');
-    expect(service.status === 'failure' ? service.transportCause : null).toBe('no-connected-lane');
-    expect(terminal && 'failure' in terminal ? terminal.transportCause : null).toBe('no-connected-lane');
+    expect(service.status === 'failure' ? service.transportCause : null).toBe(
+      'no-connected-lane',
+    );
+    expect(terminal && 'failure' in terminal ? terminal.transportCause : null).toBe(
+      'no-connected-lane',
+    );
     expect(publish.transportCause).toBe('no-connected-lane');
   } finally {
     await agent.stop();

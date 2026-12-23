@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bindUnixSocket } from 'stitchkit/files';
@@ -15,6 +24,8 @@ import { ServiceDescriptorSchema } from '../packages/contracts/src/service/polic
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { applyNodeTables } from '../packages/runtime/src/fleet/projection.ts';
+import { streamExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
 import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
@@ -30,7 +41,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       const configPath = join(work, 'nested/conf/node.json');
       const written = await writeTopicDescriptorFile(
         'owner-app',
-        { topics: { 'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' } } },
+        {
+          topics: {
+            'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' },
+          },
+        },
         { configPath },
       );
       expect(written.changed).toBe(true);
@@ -41,7 +56,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       // Idempotent repeat returns changed: false
       const repeat = await writeTopicDescriptorFile(
         'owner-app.json',
-        { topics: { 'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' } } },
+        {
+          topics: {
+            'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' },
+          },
+        },
         { configPath },
       );
       expect(repeat).toEqual({ path: written.path, changed: false });
@@ -50,7 +69,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       await chmod(written.path, 0o666);
       const repaired = await writeTopicDescriptorFile(
         'owner-app',
-        { topics: { 'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' } } },
+        {
+          topics: {
+            'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' },
+          },
+        },
         { configPath },
       );
       expect(repaired).toEqual({ path: written.path, changed: true });
@@ -77,9 +100,9 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
         'foo..json',
         'a.json.json',
       ]) {
-        await expect(writeTopicDescriptorFile(badName, { topics: {} }, { configPath })).rejects.toMatchObject(
-          { code: 'invalid-request' },
-        );
+        await expect(
+          writeTopicDescriptorFile(badName, { topics: {} }, { configPath }),
+        ).rejects.toMatchObject({ code: 'invalid-request' });
       }
 
       // Removal through a symlinked dropInDir is refused before unlinking inside the target
@@ -91,14 +114,17 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       await chmod(victim, 0o600);
       const symlinkDropIn = join(work, 'linked-events.d');
       await symlink(externalDir, symlinkDropIn);
-      await expect(removeTopicDescriptorFile('victim', { dropInDir: symlinkDropIn })).rejects.toMatchObject({
+      await expect(
+        removeTopicDescriptorFile('victim', { dropInDir: symlinkDropIn }),
+      ).rejects.toMatchObject({
         code: 'permission',
       });
       expect(await readFile(victim, 'utf8')).toBe('{}');
 
       // Invalid schema refused before touching disk
       await expect(
-        writeServiceDeclarationFile('bad', { binding: {} } as never, { configPath }),
+        // @ts-expect-error an incomplete declaration is what the writer must refuse
+        writeServiceDeclarationFile('bad', { binding: {} }, { configPath }),
       ).rejects.toMatchObject({ code: 'invalid-request' });
     } finally {
       process.umask(previousMask);
@@ -122,7 +148,12 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
           },
           serviceNamespaces: { worker: ['owner.'] },
           topicNamespaces: {
-            'owner.': { producer: 'worker', subscribers: ['reader'], maxTopics: 8, maxRetainedBytes: 8192 },
+            'owner.': {
+              producer: 'worker',
+              subscribers: ['reader'],
+              maxTopics: 8,
+              maxRetainedBytes: 8192,
+            },
           },
         },
       ),
@@ -138,8 +169,20 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
         revision: '1',
         maxInflight: 4,
         operations: [
-          { id: 'ping', path: '/ping', effect: 'read', limits, response: { kind: 'unary' } },
-          { id: 'feed', path: '/feed', effect: 'read', limits, response: { kind: 'stream' } },
+          {
+            id: 'ping',
+            path: '/ping',
+            effect: 'read',
+            limits,
+            response: { kind: 'unary' },
+          },
+          {
+            id: 'feed',
+            path: '/feed',
+            effect: 'read',
+            limits,
+            response: { kind: 'stream' },
+          },
         ],
       });
     await writeFile(descriptor1, JSON.stringify(makeDescriptor('owner.alpha')));
@@ -151,7 +194,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
           unix: socketPath,
           async fetch(req) {
             const ingress = ServiceIngressSchema.parse(await req.json());
-            return Response.json({ label, op: ingress.operation, caller: ingress.caller });
+            return Response.json({
+              label,
+              op: ingress.operation,
+              caller: ingress.caller,
+            });
           },
         }),
       );
@@ -231,7 +278,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       );
       await writeTopicDescriptorFile(
         'owner-events',
-        { topics: { 'owner.live.ping': { delivery: 'ordered', publicationMode: 'on-change' } } },
+        {
+          topics: {
+            'owner.live.ping': { delivery: 'ordered', publicationMode: 'on-change' },
+          },
+        },
         { configPath: workerConfigPath },
       );
 
@@ -240,9 +291,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
         await until(async () => {
           const st = await workerClient.status();
           return (
-            st.services.declarations.descriptors.filter((d) => d.state === 'loaded').length === 2 &&
+            st.services.declarations.descriptors.filter((d) => d.state === 'loaded')
+              .length === 2 &&
             st.services.declarations.lanes[0]?.accepted === 2 &&
-            st.events.declarations.descriptors.filter((d) => d.state === 'loaded').length === 1 &&
+            st.events.declarations.descriptors.filter((d) => d.state === 'loaded')
+              .length === 1 &&
             st.events.declarations.lanes[0]?.accepted === 1
           );
         }, 12_000),
@@ -265,8 +318,12 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
         payload: '{}',
         timeoutMs: 2000,
       });
-      expect(resA.outcome.status === 'response' && JSON.parse(resA.outcome.payload).label).toBe('alpha');
-      expect(resB.outcome.status === 'response' && JSON.parse(resB.outcome.payload).label).toBe('beta');
+      expect(
+        resA.outcome.status === 'response' && JSON.parse(resA.outcome.payload).label,
+      ).toBe('alpha');
+      expect(
+        resB.outcome.status === 'response' && JSON.parse(resB.outcome.payload).label,
+      ).toBe('beta');
 
       // Publish on the hot-loaded topic succeeds.
       const pub = await workerClient.publish({
@@ -324,9 +381,13 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       const eventsDir = join(work, 'events.d');
       await mkdir(eventsDir, { mode: 0o700 });
       const topicsFile = join(eventsDir, 'one.json');
-      await writeFile(topicsFile, JSON.stringify({ topics: { 'owner.a': { delivery: 'ordered' } } }), {
-        mode: 0o600,
-      });
+      await writeFile(
+        topicsFile,
+        JSON.stringify({ topics: { 'owner.a': { delivery: 'ordered' } } }),
+        {
+          mode: 0o600,
+        },
+      );
 
       let declaredTopics: string[] = [];
       const topicDeclarer = new TopicDeclarer(
@@ -360,9 +421,13 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
 
       // Symlink inside drop-in directory -> refused by O_NOFOLLOW!
       const outside = join(work, 'outside.json');
-      await writeFile(outside, JSON.stringify({ topics: { 'owner.evil': { delivery: 'ordered' } } }), {
-        mode: 0o600,
-      });
+      await writeFile(
+        outside,
+        JSON.stringify({ topics: { 'owner.evil': { delivery: 'ordered' } } }),
+        {
+          mode: 0o600,
+        },
+      );
       await symlink(outside, join(eventsDir, 'link.json'));
       await topicDeclarer.refresh();
       expect(declaredTopics).toEqual([]);
@@ -370,9 +435,13 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
       await rm(join(eventsDir, 'link.json'));
 
       // Group/world-writable drop-in directory -> refused fail-closed with one summary invalid entry!
-      await writeFile(topicsFile, JSON.stringify({ topics: { 'owner.valid': { delivery: 'ordered' } } }), {
-        mode: 0o600,
-      });
+      await writeFile(
+        topicsFile,
+        JSON.stringify({ topics: { 'owner.valid': { delivery: 'ordered' } } }),
+        {
+          mode: 0o600,
+        },
+      );
       await chmod(eventsDir, 0o775);
       await topicDeclarer.refresh();
       expect(declaredTopics).toEqual([]);
@@ -428,13 +497,17 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
         svcDir,
       );
       await svcDeclarer.refresh();
-      expect(svcDeclarer.snapshot().descriptors.find((d) => d.path === dupPath)?.state).toBe('loaded');
-      expect(svcDeclarer.snapshot().descriptors.find((d) => d.path.endsWith('loop.json'))?.state).toBe(
-        'invalid',
-      );
-      expect(svcDeclarer.snapshot().descriptors.find((d) => d.path.endsWith('alias.json'))?.state).toBe(
-        'invalid',
-      );
+      expect(
+        svcDeclarer.snapshot().descriptors.find((d) => d.path === dupPath)?.state,
+      ).toBe('loaded');
+      expect(
+        svcDeclarer.snapshot().descriptors.find((d) => d.path.endsWith('loop.json'))
+          ?.state,
+      ).toBe('invalid');
+      expect(
+        svcDeclarer.snapshot().descriptors.find((d) => d.path.endsWith('alias.json'))
+          ?.state,
+      ).toBe('invalid');
       expect(svcDeclarer.snapshot().refused).toEqual([]);
     } finally {
       await rm(work, { recursive: true, force: true });
@@ -442,11 +515,15 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
   });
 
   test('streamExecutionAdmission reserves slots for 2+ concurrent drop-in services and fleet projection preserves dropInDir', async () => {
-    const { streamExecutionAdmission } = await import('../packages/runtime/src/node/admission.ts');
-    const { applyNodeTables } = await import('../packages/runtime/src/fleet/projection.ts');
     const baseConfig = NodeConfigSchema.parse({
       nodeId: 'worker',
-      brokers: [{ id: 'primary', url: 'http://127.0.0.1:8790', token: 'secret-token-for-admission-test' }],
+      brokers: [
+        {
+          id: 'primary',
+          url: 'http://127.0.0.1:8790',
+          token: 'secret-token-for-admission-test',
+        },
+      ],
       services: {
         bindings: [],
         grants: [],
@@ -480,7 +557,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
     const leaseA = admission.acquire('service:owner.alpha');
     const leaseB = admission.acquire('service:owner.beta');
     const leaseC = admission.acquire('service:owner.gamma');
-    expect([leaseA.accepted, leaseB.accepted, leaseC.accepted]).toEqual([true, true, true]);
+    expect([leaseA.accepted, leaseB.accepted, leaseC.accepted]).toEqual([
+      true,
+      true,
+      true,
+    ]);
     if (leaseA.accepted) leaseA.release();
     if (leaseB.accepted) leaseB.release();
     if (leaseC.accepted) leaseC.release();
@@ -488,7 +569,11 @@ describe('drop-in declaration directories (services.d and events.d)', () => {
     // Fleet projection preserves both explicit dropInDir and dropInDir: null.
     const projected = NodeConfigSchema.parse(
       applyNodeTables(baseConfig, {
-        events: { publish: [], subscribe: [], namespaces: { publish: ['owner.'], subscribe: [] } },
+        events: {
+          publish: [],
+          subscribe: [],
+          namespaces: { publish: ['owner.'], subscribe: [] },
+        },
         services: { grants: [], namespaces: ['owner.'] },
       }),
     );

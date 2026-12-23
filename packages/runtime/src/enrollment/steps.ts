@@ -1,5 +1,8 @@
 import type { resultShell } from '../../../contracts/src/enrollment/outcome.ts';
-import type { EnrollmentPhase, EnrollmentResult } from '../../../contracts/src/enrollment/result.ts';
+import type {
+  EnrollmentPhase,
+  EnrollmentResult,
+} from '../../../contracts/src/enrollment/result.ts';
 
 /** What a flow answers: one successful variant of the result, without the shell the operation adds. */
 export type Outcome = EnrollmentResult extends infer Result

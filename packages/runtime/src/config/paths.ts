@@ -8,7 +8,11 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { defaultConfigDir, defaultStateDir, envPath } from '../../../local-client/src/paths.ts';
+import {
+  defaultConfigDir,
+  defaultStateDir,
+  envPath,
+} from '../../../local-client/src/paths.ts';
 
 export const HOME = homedir();
 const CONFIG_DIR = defaultConfigDir();

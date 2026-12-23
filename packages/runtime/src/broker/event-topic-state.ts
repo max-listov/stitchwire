@@ -118,7 +118,10 @@ export class EventTopicState {
       if (current !== undefined && current.socketId !== null && event.seq !== 0)
         return this.refuse(
           event.topic,
-          unclassifiedFailure('rejected', 'a replacement producer boot must start at sequence 0'),
+          unclassifiedFailure(
+            'rejected',
+            'a replacement producer boot must start at sequence 0',
+          ),
         );
       // A boot transition is always taken, before the rate is asked: the allowance belongs to the
       // topic, so a producer that starts a boot per event is held to it like one that does not, and
@@ -136,12 +139,18 @@ export class EventTopicState {
       else if (current.socketId !== socketId)
         return this.refuse(
           event.topic,
-          unclassifiedFailure('rejected', 'producer boot is owned by another authenticated connection'),
+          unclassifiedFailure(
+            'rejected',
+            'producer boot is owned by another authenticated connection',
+          ),
         );
       if (event.seq < current.nextSeq)
         return this.refuse(
           event.topic,
-          unclassifiedFailure('rejected', `expected sequence ${current.nextSeq}, received ${event.seq}`),
+          unclassifiedFailure(
+            'rejected',
+            `expected sequence ${current.nextSeq}, received ${event.seq}`,
+          ),
         );
     }
     const rate = this.rateOf(topic, event.topic);
@@ -159,7 +168,8 @@ export class EventTopicState {
         );
       opened.lease.release();
     }
-    if (event.seq > current.nextSeq) skipped = { fromSeq: current.nextSeq, toSeq: event.seq - 1 };
+    if (event.seq > current.nextSeq)
+      skipped = { fromSeq: current.nextSeq, toSeq: event.seq - 1 };
     current.nextSeq = event.seq + 1;
     current.lastAcceptedAt = now;
     let cadence = this.cadence.get(event.topic);
@@ -179,7 +189,8 @@ export class EventTopicState {
   sequence(topic: string, now = Date.now()): EventSequenceState | undefined {
     const sequence = this.sequences.get(topic);
     const declaration = this.registry.resolve(topic);
-    if (sequence !== undefined && declaration !== undefined) this.prune(declaration, sequence, now);
+    if (sequence !== undefined && declaration !== undefined)
+      this.prune(declaration, sequence, now);
     return sequence;
   }
 
@@ -216,7 +227,8 @@ export class EventTopicState {
   disconnect(socketId: string, nodeId: NodeId): void {
     for (const { name, declaration } of this.registry.entries()) {
       const sequence = this.sequences.get(name);
-      if (declaration.producer === nodeId && sequence?.socketId === socketId) sequence.socketId = null;
+      if (declaration.producer === nodeId && sequence?.socketId === socketId)
+        sequence.socketId = null;
     }
   }
 
@@ -226,32 +238,37 @@ export class EventTopicState {
   }
 
   liveTopics(): number {
-    return [...this.sequences.values()].filter((sequence) => sequence.socketId !== null).length;
+    return [...this.sequences.values()].filter((sequence) => sequence.socketId !== null)
+      .length;
   }
 
   flows(now: number, countSubscribers: (topic: string) => number): TopicFlow[] {
-    return this.registry.entries().map(({ name, declaration: topic, source }): TopicFlow => {
-      const sequence = this.sequence(name, now);
-      const rejection = this.rejections.get(name);
-      return {
-        topic: name,
-        source,
-        cadence: this.cadence.get(name)?.read(now) ?? { count: 0, windowMs: 0 },
-        publicationMode: topic.publicationMode ?? 'unknown',
-        producer: topic.producer,
-        publisherLive: sequence?.socketId != null,
-        sinceLastPublishMs: sequence === undefined ? null : Math.max(0, now - sequence.lastAcceptedAt),
-        rejectedPublishes: rejection?.count ?? 0,
-        sinceLastRejectionMs: rejection === undefined ? null : Math.max(0, now - rejection.lastAt),
-        subscribers: countSubscribers(name),
-        limits: {
-          maxSubscribers: topic.maxSubscribers,
-          maxEventsPerSecond: topic.maxEventsPerSecond,
-          maxEventBytes: topic.maxEventBytes,
-        },
-        retention: this.retentionFlow(topic, sequence, now),
-      };
-    });
+    return this.registry
+      .entries()
+      .map(({ name, declaration: topic, source }): TopicFlow => {
+        const sequence = this.sequence(name, now);
+        const rejection = this.rejections.get(name);
+        return {
+          topic: name,
+          source,
+          cadence: this.cadence.get(name)?.read(now) ?? { count: 0, windowMs: 0 },
+          publicationMode: topic.publicationMode ?? 'unknown',
+          producer: topic.producer,
+          publisherLive: sequence?.socketId != null,
+          sinceLastPublishMs:
+            sequence === undefined ? null : Math.max(0, now - sequence.lastAcceptedAt),
+          rejectedPublishes: rejection?.count ?? 0,
+          sinceLastRejectionMs:
+            rejection === undefined ? null : Math.max(0, now - rejection.lastAt),
+          subscribers: countSubscribers(name),
+          limits: {
+            maxSubscribers: topic.maxSubscribers,
+            maxEventsPerSecond: topic.maxEventsPerSecond,
+            maxEventBytes: topic.maxEventBytes,
+          },
+          retention: this.retentionFlow(topic, sequence, now),
+        };
+      });
   }
 
   /** A topic redeclared with another limit starts its allowance over at the new one. */
@@ -279,7 +296,11 @@ export class EventTopicState {
   }
 
   /** The epoch of a boot whose first event is not consumed yet: `nextSeq` is that event. */
-  private epoch(event: EventPublish, socketId: string, lastAcceptedAt: number): EventSequenceState {
+  private epoch(
+    event: EventPublish,
+    socketId: string,
+    lastAcceptedAt: number,
+  ): EventSequenceState {
     return {
       bootId: event.bootId,
       nextSeq: event.seq,
@@ -308,11 +329,19 @@ export class EventTopicState {
     this.prune(topic, sequence, now);
   }
 
-  private prune(topic: TopicDeclaration, sequence: EventSequenceState, now: number): void {
+  private prune(
+    topic: TopicDeclaration,
+    sequence: EventSequenceState,
+    now: number,
+  ): void {
     while (sequence.retained.length > 0) {
       const oldest = sequence.retained[0];
       if (oldest === undefined) break;
-      if (now - oldest.at < topic.retain.maxAgeMs && sequence.retainedBytes <= topic.retain.maxBytes) break;
+      if (
+        now - oldest.at < topic.retain.maxAgeMs &&
+        sequence.retainedBytes <= topic.retain.maxBytes
+      )
+        break;
       sequence.retained.shift();
       sequence.retainedBytes -= oldest.publish.bytes;
     }

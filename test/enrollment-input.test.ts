@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
 import type { EnrollmentDescriptor } from '../packages/contracts/src/enrollment/request.ts';
+import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { refusalOf } from './enrollment-results.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
 
 test('invalid or overbroad material and declarations fail before node mutation', async () => {
   const stand = await enrollmentStand();
@@ -13,7 +13,10 @@ test('invalid or overbroad material and declarations fail before node mutation',
     const full = join(stand.root, 'full.json');
     stand.write(full, { trust: stand.trust, bundle: stand.bundle });
     const declaration = join(stand.root, 'refused-declaration.json');
-    const owning = (descriptors: unknown) => ({ ...stand.request, owner: { id: 'first', descriptors } });
+    const owning = (descriptors: unknown) => ({
+      ...stand.request,
+      owner: { id: 'first', descriptors },
+    });
     /** One row per refusal: what is asked, what the declaration file holds, and the named answer. */
     const refusals: { name: string; request: unknown; file?: unknown; code: string }[] = [
       {
@@ -41,19 +44,27 @@ test('invalid or overbroad material and declarations fail before node mutation',
       },
       {
         name: 'a broker address that carries credentials',
-        request: { ...stand.request, brokers: [{ id: 'primary', url: 'https://user:password@example.com' }] },
+        request: {
+          ...stand.request,
+          brokers: [{ id: 'primary', url: 'https://user:password@example.com' }],
+        },
         code: 'invalid-request',
       },
       {
         name: 'a declaration file that does not exist',
-        request: owning([{ kind: 'service', path: join(stand.root, 'missing-declaration.json') }]),
+        request: owning([
+          { kind: 'service', path: join(stand.root, 'missing-declaration.json') },
+        ]),
         code: 'declaration-invalid',
       },
       {
         name: 'a declaration whose descriptor does not exist',
         request: owning([{ kind: 'service', path: declaration }]),
         file: {
-          binding: { ...stand.first.binding, descriptorPath: join(stand.root, 'missing-descriptor.json') },
+          binding: {
+            ...stand.first.binding,
+            descriptorPath: join(stand.root, 'missing-descriptor.json'),
+          },
           callers: [],
         },
         code: 'declaration-invalid',
@@ -70,8 +81,14 @@ test('invalid or overbroad material and declarations fail before node mutation',
       const refused = refusalOf(await executeEnrollment(request, 'plan'));
       // Every row is refused while the operation only reads, and leaves nothing behind.
       expect([name, refused?.code, refused?.phase]).toEqual([name, code, 'preflight']);
-      expect([name, readFileSync(stand.worker.config).equals(before)]).toEqual([name, true]);
-      expect([name, existsSync(`${stand.worker.config}.enrollment`)]).toEqual([name, false]);
+      expect([name, readFileSync(stand.worker.config).equals(before)]).toEqual([
+        name,
+        true,
+      ]);
+      expect([name, existsSync(`${stand.worker.config}.enrollment`)]).toEqual([
+        name,
+        false,
+      ]);
     }
     // Positive control: the same request without any of these faults is planned.
     expect((await executeEnrollment(stand.request, 'plan')).status).toBe('planned');
@@ -80,11 +97,20 @@ test('invalid or overbroad material and declarations fail before node mutation',
       stand.write(stand.worker.config, {
         ...JSON.parse(before.toString()),
         ...(kind === 'service'
-          ? { services: { ...stand.config().services, descriptors: [stand.first.declarationPath] } }
-          : { events: { ...stand.config().events, descriptors: [stand.first.topicPath] } }),
+          ? {
+              services: {
+                ...stand.config().services,
+                descriptors: [stand.first.declarationPath],
+              },
+            }
+          : {
+              events: { ...stand.config().events, descriptors: [stand.first.topicPath] },
+            }),
       });
       const existing = readFileSync(stand.worker.config);
-      expect(refusalOf(await executeEnrollment(stand.request, 'apply'))?.code).toBe('owner-conflict');
+      expect(refusalOf(await executeEnrollment(stand.request, 'apply'))?.code).toBe(
+        'owner-conflict',
+      );
       expect(readFileSync(stand.worker.config)).toEqual(existing);
       stand.write(stand.worker.config, JSON.parse(before.toString()));
     }
@@ -98,10 +124,17 @@ test('invalid or overbroad material and declarations fail before node mutation',
 test('a missing broker is not an empty successful observation', async () => {
   const stand = await enrollmentStand();
   try {
-    const holder = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const holder = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(),
+    });
     const url = `http://127.0.0.1:${holder.port}`;
     await holder.stop(true);
-    const result = await executeEnrollment({ ...stand.request, brokers: [{ id: 'primary', url }] }, 'plan');
+    const result = await executeEnrollment(
+      { ...stand.request, brokers: [{ id: 'primary', url }] },
+      'plan',
+    );
     expect(result.status).toBe('failed');
     expect(refusalOf(result)?.code).toBe('broker-unavailable');
     expect(result.completed).toEqual([]);
@@ -115,9 +148,14 @@ test('plan checks the owning schemas against the complete final descriptor table
   try {
     const initial = stand.config();
     const empty = { ...stand.request, owner: { id: 'new-owner', descriptors: [] } };
-    const topics = Array.from({ length: 16 }, (_, index) => join(stand.root, `capacity-topic-${index}.json`));
+    const topics = Array.from({ length: 16 }, (_, index) =>
+      join(stand.root, `capacity-topic-${index}.json`),
+    );
     for (const path of topics) stand.write(path, { topics: {} });
-    stand.write(stand.worker.config, { ...initial, events: { ...initial.events, descriptors: topics } });
+    stand.write(stand.worker.config, {
+      ...initial,
+      events: { ...initial.events, descriptors: topics },
+    });
     expect((await executeEnrollment(empty, 'plan')).status).toBe('planned');
     const filledTopics = readFileSync(stand.worker.config);
     expect(
@@ -125,7 +163,10 @@ test('plan checks the owning schemas against the complete final descriptor table
         await executeEnrollment(
           {
             ...stand.request,
-            owner: { id: 'new-owner', descriptors: [{ kind: 'topic', path: stand.first.topicPath }] },
+            owner: {
+              id: 'new-owner',
+              descriptors: [{ kind: 'topic', path: stand.first.topicPath }],
+            },
           },
           'plan',
         ),

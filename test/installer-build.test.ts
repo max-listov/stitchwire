@@ -35,10 +35,13 @@ describe('standalone installer build and integrity checks', () => {
     await expect(checkInstallerScript(ROOT, GENERATED_PATH)).resolves.toBeUndefined();
 
     // CLI `--check` mode exits 0 cleanly on the committed artifact.
-    const checked = Bun.spawnSync(['bun', join(ROOT, 'scripts', 'build-installer.ts'), '--check'], {
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const checked = Bun.spawnSync(
+      ['bun', join(ROOT, 'scripts', 'build-installer.ts'), '--check'],
+      {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
     expect({ exitCode: checked.exitCode, stderr: checked.stderr.toString() }).toEqual({
       exitCode: 0,
       stderr: '',
@@ -66,7 +69,9 @@ describe('standalone installer build and integrity checks', () => {
     expect(content.trimEnd().endsWith('main "$@"')).toBe(true);
 
     // Single trust root: RELEASE_PUBLIC_KEY appears once at column 0 and NEVER inside JS payload.
-    const keyMatches = [...content.matchAll(/^RELEASE_PUBLIC_KEY='([A-Za-z0-9_-]{43})'$/gm)];
+    const keyMatches = [
+      ...content.matchAll(/^RELEASE_PUBLIC_KEY='([A-Za-z0-9_-]{43})'$/gm),
+    ];
     expect(keyMatches).toHaveLength(1);
     expect(keyMatches[0]?.[1]).toBe(RELEASE_PUBLIC_KEY);
     expect(releasePublicKey()).toBe(RELEASE_PUBLIC_KEY);
@@ -88,12 +93,16 @@ describe('standalone installer build and integrity checks', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'stitchwire-build-check-'));
     try {
       const missing = join(scratch, 'absent.sh');
-      await expect(checkInstallerScript(ROOT, missing)).rejects.toThrow('Missing generated installer');
+      await expect(checkInstallerScript(ROOT, missing)).rejects.toThrow(
+        'Missing generated installer',
+      );
 
       const wrongMode = join(scratch, 'wrong-mode.sh');
       copyFileSync(GENERATED_PATH, wrongMode);
       chmodSync(wrongMode, 0o644);
-      await expect(checkInstallerScript(ROOT, wrongMode)).rejects.toThrow('expected 0755');
+      await expect(checkInstallerScript(ROOT, wrongMode)).rejects.toThrow(
+        'expected 0755',
+      );
       expect(lstatSync(wrongMode).mode & 0o7777).toBe(0o644);
 
       const drifted = join(scratch, 'drifted.sh');
@@ -113,7 +122,10 @@ describe('standalone installer build and integrity checks', () => {
     try {
       const installerDir = join(scratch, 'scripts', 'installer');
       mkdirSync(installerDir, { recursive: true });
-      writeFileSync(join(scratch, 'scripts', 'outside.ts'), 'export const outside = 1;\n');
+      writeFileSync(
+        join(scratch, 'scripts', 'outside.ts'),
+        'export const outside = 1;\n',
+      );
       writeFileSync(join(installerDir, 'helper.ts'), 'export const helper = 2;\n');
 
       // Positive control: relative import within scripts/installer + node:* built-in.
@@ -149,7 +161,10 @@ describe('standalone installer build and integrity checks', () => {
 
       // Negative control 2: relative import escaping scripts/installer/ is blocked.
       const escapeEntry = join(installerDir, 'escape.ts');
-      writeFileSync(escapeEntry, "import { outside } from '../outside.ts';\nconsole.log(outside);\n");
+      writeFileSync(
+        escapeEntry,
+        "import { outside } from '../outside.ts';\nconsole.log(outside);\n",
+      );
       const escapeBuild = await Bun.build({
         entrypoints: [escapeEntry],
         root: scratch,

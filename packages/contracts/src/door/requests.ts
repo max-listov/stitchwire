@@ -43,7 +43,11 @@ const LocalProfileStreamRequestSchema = z
     timeoutMs: z.number().int().min(1_000).max(MAX_STREAM_TIMEOUT_MS).optional(),
   })
   .superRefine((request, ctx) =>
-    addInputBoundIssues(ctx, { name: 'args', values: request.args, stdin: request.stdin }),
+    addInputBoundIssues(ctx, {
+      name: 'args',
+      values: request.args,
+      stdin: request.stdin,
+    }),
   );
 const LocalServiceStreamRequestSchema = z.strictObject({
   to: NodeIdSchema,

@@ -17,7 +17,10 @@ const PackageSchema = z.looseObject({
   version: z.string(),
   exports: z.record(z.string(), z.unknown()),
 });
-const EntrySchema = z.looseObject({ import: z.string().optional(), default: z.string().optional() });
+const EntrySchema = z.looseObject({
+  import: z.string().optional(),
+  default: z.string().optional(),
+});
 
 function readStitchKit(from: string): {
   directory: string;
@@ -27,11 +30,15 @@ function readStitchKit(from: string): {
   let directory = dirname(Bun.resolveSync('stitchkit', from));
   while (!existsSync(join(directory, 'package.json'))) {
     const parent = dirname(directory);
-    if (parent === directory) throw new Error(`no stitchkit package is installed under ${from}`);
+    if (parent === directory)
+      throw new Error(`no stitchkit package is installed under ${from}`);
     directory = parent;
   }
-  const found = PackageSchema.parse(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')));
-  if (found.name !== 'stitchkit') throw new Error(`${from} does not resolve the stitchkit package`);
+  const found = PackageSchema.parse(
+    JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')),
+  );
+  if (found.name !== 'stitchkit')
+    throw new Error(`${from} does not resolve the stitchkit package`);
   return { directory, version: found.version, exports: found.exports };
 }
 
@@ -53,7 +60,9 @@ export function stitchkitOverride(from: string): string {
     const entry = EntrySchema.safeParse(target);
     const file = entry.success ? (entry.data.import ?? entry.data.default) : undefined;
     if (file === undefined) continue;
-    paths[subpath === '.' ? 'stitchkit' : `stitchkit/${subpath.slice(2)}`] = [join(directory, file)];
+    paths[subpath === '.' ? 'stitchkit' : `stitchkit/${subpath.slice(2)}`] = [
+      join(directory, file),
+    ];
   }
   return JSON.stringify({ compilerOptions: { paths } });
 }

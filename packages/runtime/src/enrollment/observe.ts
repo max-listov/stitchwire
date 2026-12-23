@@ -1,7 +1,10 @@
 import { existsSync } from 'node:fs';
 import { localContract } from '../../../contracts/src/door/local-contract.ts';
 import { doorPath } from '../../../contracts/src/door/paths.ts';
-import { type LocalStatus, LocalStatusSchema } from '../../../contracts/src/door/status.ts';
+import {
+  type LocalStatus,
+  LocalStatusSchema,
+} from '../../../contracts/src/door/status.ts';
 import type {
   EnrollmentDescriptor,
   EnrollmentEndpoint,
@@ -20,7 +23,11 @@ import { declarationIdentity } from '../config/drop-in.ts';
 import { configIdentity } from '../config/identity.ts';
 import { loadNodeConfig, sha256 } from '../config/io.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
-import { configuredBindings, type OwnedDeclarations, ownedDeclarations } from './bindings.ts';
+import {
+  configuredBindings,
+  type OwnedDeclarations,
+  ownedDeclarations,
+} from './bindings.ts';
 import { EnrollmentError, systemCodeOf } from './failure.ts';
 import { readValue } from './files.ts';
 import { OWN_EFFECT_MS } from './wait.ts';
@@ -38,21 +45,34 @@ function judgeBroker(
   if (bundle === undefined) throw new EnrollmentError('broker-unavailable');
   if (serial !== undefined && bundle.serial !== serial)
     throw new EnrollmentError(
-      bundle.serial !== null && bundle.serial > serial ? 'bundle-stale' : 'bundle-conflict',
+      bundle.serial !== null && bundle.serial > serial
+        ? 'bundle-stale'
+        : 'bundle-conflict',
     );
   return bundle;
 }
 
 /** A broker read on its own machine: the whole snapshot, which only that machine is given. */
-export async function brokerObservation(url: string, expectedVersion: string, serial?: number) {
+export async function brokerObservation(
+  url: string,
+  expectedVersion: string,
+  serial?: number,
+) {
   const health = await readBrokerObservation(url).catch((cause: unknown) => {
     throw new EnrollmentError('broker-unavailable', { cause });
   });
-  return { ...health, bundle: { ...health.bundle, ...judgeBroker(health, expectedVersion, serial) } };
+  return {
+    ...health,
+    bundle: { ...health.bundle, ...judgeBroker(health, expectedVersion, serial) },
+  };
 }
 
 /** A broker a node will dial, read from the node: its release and edition, all it is told. */
-async function brokerLiveness(url: string, expectedVersion: string, serial: number): Promise<void> {
+async function brokerLiveness(
+  url: string,
+  expectedVersion: string,
+  serial: number,
+): Promise<void> {
   const health = await readBrokerLivenessObservation(url).catch((cause: unknown) => {
     throw new EnrollmentError('broker-unavailable', { cause });
   });
@@ -71,18 +91,27 @@ export async function brokersObserved(
   for (const answer of answers) if (answer.status === 'rejected') throw answer.reason;
 }
 
+type ProofRequest = Pick<EnrollmentNodeRequest, 'nodeId' | 'proof'>;
+
 /** Enrollment certifies broker routing; the ordinary SDK may still execute self-calls locally. */
-export function checkProofTarget(request: EnrollmentNodeRequest): void {
-  if (request.proof?.call.to === request.nodeId) throw new EnrollmentError('proof-not-remote');
+export function checkProofTarget(request: ProofRequest): void {
+  if (request.proof?.call.to === request.nodeId)
+    throw new EnrollmentError('proof-not-remote');
 }
 
 /** A proof is one unary read the owner's descriptor declares; no proof means nothing to refuse. */
-export function checkProofDescriptor(request: EnrollmentNodeRequest): void {
+export function checkProofDescriptor(request: ProofRequest): void {
   checkProofTarget(request);
   const proof = request.proof;
   if (proof === undefined) return;
-  const descriptor = readValue(proof.descriptor, ServiceDescriptorSchema, SERVICE_MAX_DESCRIPTOR_BYTES);
-  const operation = descriptor.operations.find((candidate) => candidate.id === proof.call.operation);
+  const descriptor = readValue(
+    proof.descriptor,
+    ServiceDescriptorSchema,
+    SERVICE_MAX_DESCRIPTOR_BYTES,
+  );
+  const operation = descriptor.operations.find(
+    (candidate) => candidate.id === proof.call.operation,
+  );
   if (
     descriptor.service !== proof.call.service ||
     descriptor.revision !== proof.call.revision ||
@@ -92,7 +121,9 @@ export function checkProofDescriptor(request: EnrollmentNodeRequest): void {
     throw new EnrollmentError('proof-not-read');
 }
 
-export async function nodeObservation(request: EnrollmentNodeRequest): Promise<LocalStatus | null> {
+export async function nodeObservation(
+  request: EnrollmentNodeRequest,
+): Promise<LocalStatus | null> {
   if (!existsSync(request.agentSocket)) return null;
   try {
     return await readDoctorObservation(
@@ -105,7 +136,10 @@ export async function nodeObservation(request: EnrollmentNodeRequest): Promise<L
   }
 }
 
-export function checkNodeIdentity(status: LocalStatus, request: EnrollmentNodeRequest): void {
+export function checkNodeIdentity(
+  status: LocalStatus,
+  request: EnrollmentNodeRequest,
+): void {
   if (
     status.nodeId !== request.nodeId ||
     status.config === null ||
@@ -113,10 +147,14 @@ export function checkNodeIdentity(status: LocalStatus, request: EnrollmentNodeRe
     status.config.mode !== '600'
   )
     throw new EnrollmentError('runtime-conflict');
-  if (status.version !== request.expectedVersion) throw new EnrollmentError('version-mismatch');
+  if (status.version !== request.expectedVersion)
+    throw new EnrollmentError('version-mismatch');
 }
 
-type Declared = Pick<LocalStatus, 'services' | 'events'>;
+type Declared = {
+  services: Pick<LocalStatus['services'], 'declarations'>;
+  events: Pick<LocalStatus['events'], 'declarations'>;
+};
 const sum = (counts: number[]) => counts.reduce((total, count) => total + count, 0);
 /** One lane's answer to what the agent sent it, and whether it refused anything of this owner. */
 type LaneJudgement = { lane: string; answered: number; refusesOwner: boolean };
@@ -135,7 +173,9 @@ const declared = {
     const mine = (path: string) => owned.paths.has(declarationIdentity(path));
     const local = new Set(refused.map(({ path }) => path));
     const services = new Set(
-      descriptors.flatMap((entry) => (mine(entry.path) && entry.service !== null ? [entry.service] : [])),
+      descriptors.flatMap((entry) =>
+        mine(entry.path) && entry.service !== null ? [entry.service] : [],
+      ),
     );
     return {
       sent: sum(
@@ -155,7 +195,9 @@ const declared = {
     const { descriptors, refused, lanes } = status.events.declarations;
     return {
       sent: sum(descriptors.map((entry) => entry.topics)) - refused.length,
-      refusesOwner: refused.some(({ topic }) => owned.topics.has(topic) && !owned.held.has(topic)),
+      refusesOwner: refused.some(
+        ({ topic }) => owned.topics.has(topic) && !owned.held.has(topic),
+      ),
       lanes: lanes.map((ack) => ({
         lane: ack.lane,
         answered: ack.accepted + ack.refused.length,
@@ -163,12 +205,18 @@ const declared = {
       })),
     };
   },
-} satisfies Record<EnrollmentDescriptor['kind'], (status: Declared, owned: OwnedDeclarations) => Judgement>;
+} satisfies Record<
+  EnrollmentDescriptor['kind'],
+  (status: Declared, owned: OwnedDeclarations) => Judgement
+>;
 const KINDS: EnrollmentDescriptor['kind'][] = ['service', 'topic'];
 const readingsOf = {
   service: (status: Declared) => status.services.declarations.descriptors,
   topic: (status: Declared) => status.events.declarations.descriptors,
-} satisfies Record<EnrollmentDescriptor['kind'], (status: Declared) => { path: string; state: string }[]>;
+} satisfies Record<
+  EnrollmentDescriptor['kind'],
+  (status: Declared) => { path: string; state: string }[]
+>;
 
 /**
  * Every lane must have answered the complete dynamic set the agent sends now, an empty withdrawal
@@ -216,9 +264,13 @@ export function checkNode(
   removed: readonly EnrollmentDescriptor[],
 ): void {
   for (const broker of request.brokers) {
-    const lane = status.lanes.find((candidate) => candidate.id === broker.id && candidate.url === broker.url);
+    const lane = status.lanes.find(
+      (candidate) => candidate.id === broker.id && candidate.url === broker.url,
+    );
     if (!lane?.connected)
-      throw new EnrollmentError(lane?.lastFailure?.refused ? 'handshake-refused' : 'broker-unavailable');
+      throw new EnrollmentError(
+        lane?.lastFailure?.refused ? 'handshake-refused' : 'broker-unavailable',
+      );
   }
   if (status.bundle.serial !== serial || status.bundle.config !== 'aligned')
     throw new EnrollmentError('bundle-conflict');
@@ -233,7 +285,8 @@ export function checkNode(
     }
     for (const { path } of removed.filter((entry) => entry.kind === kind)) {
       const reading = readings.find((entry) => declarationIdentity(entry.path) === path);
-      if (reading !== undefined || configured.has(path)) throw new EnrollmentError('declaration-refused');
+      if (reading !== undefined || configured.has(path))
+        throw new EnrollmentError('declaration-refused');
     }
   }
   // The drop-in directories are the ones the agent derived from its configuration path as it spelled it.
@@ -259,7 +312,9 @@ const SETTLING_PROOF = new Set(['offline', 'unavailable']);
  * strings, or transport parser text.
  */
 function proofCause(code: string, cause?: unknown): Error {
-  return Object.assign(new Error(code, cause === undefined ? undefined : { cause }), { code });
+  return Object.assign(new Error(code, cause === undefined ? undefined : { cause }), {
+    code,
+  });
 }
 
 function proofToken(code: string): string {
@@ -273,7 +328,7 @@ function proofToken(code: string): string {
  * to `OWN_EFFECT_MS`.
  */
 export async function serviceProof(
-  request: EnrollmentNodeRequest,
+  request: ProofRequest & Pick<EnrollmentNodeRequest, 'agentSocket'>,
   connect: () => Pick<WireClient, 'invokeService' | 'close'> = () =>
     createWireClient({ socketPath: request.agentSocket }),
   ceilingMs = OWN_EFFECT_MS,
@@ -309,7 +364,8 @@ export async function serviceProof(
     }
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;
-    if (systemCodeOf(cause) !== null) throw new EnrollmentError('proof-failed', { cause });
+    if (systemCodeOf(cause) !== null)
+      throw new EnrollmentError('proof-failed', { cause });
     if (cause instanceof WireClientError)
       throw new EnrollmentError('proof-failed', {
         cause: proofCause(`PROOF_CLIENT_${proofToken(cause.code)}`, cause),

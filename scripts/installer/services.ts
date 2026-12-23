@@ -18,7 +18,7 @@ export type SupervisedService = {
 };
 
 /** `<runtime file> agent|broker` inside a command line; the path is matched whole. */
-export function roleOf(commandLine: string, runtime: string): Role | null {
+function roleOf(commandLine: string, runtime: string): Role | null {
   for (const [verb, role] of [
     ['agent', 'node'],
     ['broker', 'broker'],
@@ -31,7 +31,10 @@ export function roleOf(commandLine: string, runtime: string): Role | null {
 type Query = (argv: readonly string[]) => Promise<string>;
 
 /** `systemctl show` prints one block per unit; only a unit systemd keeps up is one to restart. */
-async function systemdServices(runtime: string, query: Query): Promise<SupervisedService[]> {
+async function systemdServices(
+  runtime: string,
+  query: Query,
+): Promise<SupervisedService[]> {
   const found: SupervisedService[] = [];
   for (const scope of [[], ['--user']]) {
     const shown = await query([
@@ -52,7 +55,12 @@ async function systemdServices(runtime: string, query: Query): Promise<Supervise
       const name = properties.get('Id');
       const role = roleOf(properties.get('ExecStart') ?? '', runtime);
       const state = properties.get('ActiveState');
-      if (name === undefined || role === null || (state !== 'active' && state !== 'activating')) continue;
+      if (
+        name === undefined ||
+        role === null ||
+        (state !== 'active' && state !== 'activating')
+      )
+        continue;
       if (runsInsideUnit(name)) refuseInside(name);
       found.push({
         name,
@@ -85,14 +93,28 @@ type Process = { parent: number; command: string };
  * launchd names a job by its pid. The job's process is the runtime or its launcher, and the launcher
  * carries the same command line in its arguments, so either is found by the file it runs.
  */
-async function launchdServices(runtime: string, query: Query, uid: number): Promise<SupervisedService[]> {
+async function launchdServices(
+  runtime: string,
+  query: Query,
+  uid: number,
+): Promise<SupervisedService[]> {
   const processes = new Map<number, Process>();
-  for (const line of (await query(['ps', '-axww', '-o', 'pid=,ppid=,command='])).split('\n')) {
+  for (const line of (await query(['ps', '-axww', '-o', 'pid=,ppid=,command='])).split(
+    '\n',
+  )) {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (match) processes.set(Number(match[1]), { parent: Number(match[2]), command: match[3] ?? '' });
+    if (match)
+      processes.set(Number(match[1]), {
+        parent: Number(match[2]),
+        command: match[3] ?? '',
+      });
   }
   const ancestors = new Set<number>();
-  for (let pid = process.pid; pid > 1 && !ancestors.has(pid); pid = processes.get(pid)?.parent ?? 0)
+  for (
+    let pid = process.pid;
+    pid > 1 && !ancestors.has(pid);
+    pid = processes.get(pid)?.parent ?? 0
+  )
     ancestors.add(pid);
 
   const roles = new Map<number, Role>();
@@ -108,7 +130,11 @@ async function launchdServices(runtime: string, query: Query, uid: number): Prom
     if (label === undefined || role === undefined) continue;
     if (ancestors.has(Number(pid))) refuseInside(label);
     const domain = uid === 0 ? 'system' : `gui/${uid}`;
-    found.push({ name: label, role, restart: ['launchctl', 'kickstart', '-k', `${domain}/${label}`] });
+    found.push({
+      name: label,
+      role,
+      restart: ['launchctl', 'kickstart', '-k', `${domain}/${label}`],
+    });
   }
   return found;
 }
@@ -136,7 +162,9 @@ export async function findServices(params: {
     platform === 'linux'
       ? await systemdServices(runtime, query)
       : await launchdServices(runtime, query, process.getuid?.() ?? 0);
-  return found.sort((left, right) => Number(right.role === 'broker') - Number(left.role === 'broker'));
+  return found.sort(
+    (left, right) => Number(right.role === 'broker') - Number(left.role === 'broker'),
+  );
 }
 
 export async function restartService(
@@ -144,16 +172,21 @@ export async function restartService(
   runner: ProcessRunner,
   signal?: AbortSignal,
 ): Promise<void> {
-  const restarted = await runner(service.restart, { timeoutMs: RESTART_TIMEOUT_MS, signal });
+  const restarted = await runner(service.restart, {
+    timeoutMs: RESTART_TIMEOUT_MS,
+    signal,
+  });
   throwIfAborted(signal);
   if (restarted.exitCode !== 0 || restarted.timedOut) {
     const detail = restarted.stderr.trim().split('\n').at(-1);
-    throw new InstallerError(`cannot restart ${service.name}${detail ? `: ${detail}` : ''}`);
+    throw new InstallerError(
+      `cannot restart ${service.name}${detail ? `: ${detail}` : ''}`,
+    );
   }
 }
 
 /** Why the restarted services do not prove the upgrade yet; null once they do. */
-export function unconfirmed(params: {
+function unconfirmed(params: {
   services: readonly SupervisedService[];
   before: Brief;
   now: Brief | null;
@@ -166,8 +199,10 @@ export function unconfirmed(params: {
     if (was === undefined) continue;
     const is = now?.daemons.find((daemon) => daemon.role === role);
     if (is === undefined || !is.running) return `${name} does not answer`;
-    if (is.version !== version) return `${name} still runs ${is.version ?? 'an unknown version'}`;
-    if (was.connected === true && is.connected !== true) return `${name} did not reconnect to a broker`;
+    if (is.version !== version)
+      return `${name} still runs ${is.version ?? 'an unknown version'}`;
+    if (was.connected === true && is.connected !== true)
+      return `${name} did not reconnect to a broker`;
   }
   return null;
 }
@@ -188,7 +223,8 @@ export async function confirmServices(params: {
     const reason = unconfirmed({ services, before, now: await read(), version });
     throwIfAborted(signal);
     if (reason === null) break;
-    if (Date.now() >= deadline) throw new InstallerError(`the upgrade to ${version} did not hold: ${reason}`);
+    if (Date.now() >= deadline)
+      throw new InstallerError(`the upgrade to ${version} did not hold: ${reason}`);
     await Bun.sleep(CONFIRM_INTERVAL_MS);
   }
   for (const { name } of services) logger.say(`${name}: restarted, runs ${version}`);

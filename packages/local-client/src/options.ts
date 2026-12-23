@@ -18,8 +18,18 @@ export const ClientOptionsSchema = z
     openTimeoutMs: z.number().int().min(1).max(60_000).default(10_000),
     /** Default concurrent door requests per client, aligned with the broker per-caller service limit. */
     maxConcurrentRequests: z.number().int().min(1).max(256).default(64),
-    maxResponseBytes: z.number().int().min(1).max(DOOR_MAX_RESPONSE_BYTES).default(DOOR_MAX_RESPONSE_BYTES),
-    maxFrameBytes: z.number().int().min(1).max(DOOR_MAX_FRAME_BYTES).default(DOOR_MAX_FRAME_BYTES),
+    maxResponseBytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(DOOR_MAX_RESPONSE_BYTES)
+      .default(DOOR_MAX_RESPONSE_BYTES),
+    maxFrameBytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(DOOR_MAX_FRAME_BYTES)
+      .default(DOOR_MAX_FRAME_BYTES),
   })
   .strict();
 export type WireClientOptions = z.input<typeof ClientOptionsSchema>;
@@ -31,8 +41,13 @@ export interface RequestOptions {
 export function requestInput<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
   if (!result.success)
-    throw new WireClientError('invalid-request', 'Invalid Wire client request', 'not-sent', {
-      cause: result.error,
-    });
+    throw new WireClientError(
+      'invalid-request',
+      'Invalid Wire client request',
+      'not-sent',
+      {
+        cause: result.error,
+      },
+    );
   return result.data;
 }

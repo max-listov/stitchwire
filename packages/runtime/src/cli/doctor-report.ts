@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { AuditStatus } from '../../../local-client/src/contracts.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import type { AuditStatus } from '../../../local-client/src/contracts.ts';
 
 const DiagnosticCheckSchema = z.object({
   code: z.string(),
@@ -37,7 +37,9 @@ export function doctorReport(
     capturedAt: nowIso(),
     verdict,
     exitCode: { ok: 0, warn: 1, fail: 2, unknown: 3 }[verdict],
-    ...(options?.brokerVersion === undefined ? {} : { brokerVersion: options.brokerVersion }),
+    ...(options?.brokerVersion === undefined
+      ? {}
+      : { brokerVersion: options.brokerVersion }),
     checks,
   });
 }
@@ -45,17 +47,23 @@ export function doctorReport(
 export function auditChecks(
   audit:
     | (Pick<AuditStatus, 'dropped' | 'writeFailures' | 'queued' | 'recovery'> & {
-        journal: Pick<AuditStatus['journal'], 'bytes' | 'maxBytes' | 'totalBytes' | 'compressionFailures'>;
+        journal: Pick<
+          AuditStatus['journal'],
+          'bytes' | 'maxBytes' | 'totalBytes' | 'compressionFailures'
+        >;
       })
     | undefined,
   code = 'audit',
 ): DiagnosticCheck[] {
-  if (!audit) return [{ code, level: 'unknown', detail: 'Audit observation is unavailable' }];
+  if (!audit)
+    return [{ code, level: 'unknown', detail: 'Audit observation is unavailable' }];
   const checks: DiagnosticCheck[] = [
     {
       code,
       level:
-        audit.dropped > 0 || audit.writeFailures > 0 || audit.journal.bytes > audit.journal.maxBytes
+        audit.dropped > 0 ||
+        audit.writeFailures > 0 ||
+        audit.journal.bytes > audit.journal.maxBytes
           ? 'fail'
           : 'ok',
       detail: `dropped=${audit.dropped}, writeFailures=${audit.writeFailures}, queued=${audit.queued}, bytes=${audit.journal.bytes}/${audit.journal.maxBytes}, totalBytes=${audit.journal.totalBytes ?? 'unknown'}`,

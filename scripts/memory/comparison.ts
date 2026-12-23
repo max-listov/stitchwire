@@ -10,10 +10,17 @@ export const MemorySummarySchema = z.object({
   sha256: z.string().length(64),
   captureMs: z.number().nonnegative(),
   before: z.object({
-    heap: z.object({ heapSize: z.number(), heapCapacity: z.number(), objectCount: z.number() }),
+    heap: z.object({
+      heapSize: z.number(),
+      heapCapacity: z.number(),
+      objectCount: z.number(),
+    }),
     cpu: z.object({ user: z.number(), system: z.number() }),
   }),
-  types: z.record(z.string(), z.object({ count: z.number().int(), bytes: z.number().int() })),
+  types: z.record(
+    z.string(),
+    z.object({ count: z.number().int(), bytes: z.number().int() }),
+  ),
 });
 
 export function compareMemory(before: unknown, after: unknown, minimumHours: number) {
@@ -28,7 +35,8 @@ export function compareMemory(before: unknown, after: unknown, minimumHours: num
     throw new Error('cannot compare different process epochs or Bun builds');
   const hours = (Date.parse(last.at) - Date.parse(first.at)) / 3_600_000;
   if (hours <= 0) throw new Error('snapshots must advance time');
-  if (hours < minimumHours) throw new Error(`snapshot interval ${hours}h is shorter than ${minimumHours}h`);
+  if (hours < minimumHours)
+    throw new Error(`snapshot interval ${hours}h is shorter than ${minimumHours}h`);
   const types = new Set([...Object.keys(first.types), ...Object.keys(last.types)]);
   return {
     hours,
@@ -36,7 +44,10 @@ export function compareMemory(before: unknown, after: unknown, minimumHours: num
     capacityDeltaBytes: last.before.heap.heapCapacity - first.before.heap.heapCapacity,
     objectDelta: last.before.heap.objectCount - first.before.heap.objectCount,
     cpuPercentOneCore:
-      (last.before.cpu.user + last.before.cpu.system - first.before.cpu.user - first.before.cpu.system) /
+      (last.before.cpu.user +
+        last.before.cpu.system -
+        first.before.cpu.user -
+        first.before.cpu.system) /
       (hours * 3_600_000 * 10),
     types: [...types]
       .map((type) => ({

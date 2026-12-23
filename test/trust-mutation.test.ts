@@ -9,10 +9,10 @@ import { fleetSigner } from './signed-fleet.ts';
 test('trust mutation verifies actual own-copy signatures and key material before writing', async () => {
   const root = mkdtempSync('/tmp/wire-trust-transaction-');
   try {
-    const first = fleetSigner('key'),
-      second = fleetSigner('key');
-    const trust = first.trust,
-      changed = second.trust;
+    const first = fleetSigner('key');
+    const second = fleetSigner('key');
+    const trust = first.trust;
+    const changed = second.trust;
     const manifest = FleetManifestSchema.parse({
       version: 1,
       members: { worker: { copy: 'own', zone: 'inner' } },
@@ -21,8 +21,8 @@ test('trust mutation verifies actual own-copy signatures and key material before
     const full = first.edition(manifest, 1);
     const opening = openBundle(full, trust, { requireFull: true });
     if (!opening.ok) throw new Error(opening.detail);
-    const copy = join(root, 'bundle.json'),
-      path = join(root, 'node.json');
+    const copy = join(root, 'bundle.json');
+    const path = join(root, 'node.json');
     writeFileSync(copy, JSON.stringify(reduceBundle(opening.opened, 'worker')));
     writeFileSync(
       path,
@@ -33,9 +33,9 @@ test('trust mutation verifies actual own-copy signatures and key material before
       }),
     );
     const before = readFileSync(path, 'utf8');
-    await expect(updateConfig('node', path, { operation: 'trust', trust: changed })).rejects.toThrow(
-      'proposed trust rejects',
-    );
+    await expect(
+      updateConfig('node', path, { operation: 'trust', trust: changed }),
+    ).rejects.toThrow('proposed trust rejects');
     expect(readFileSync(path, 'utf8')).toBe(before);
     await expect(
       updateConfig('node', path, {
@@ -44,15 +44,19 @@ test('trust mutation verifies actual own-copy signatures and key material before
       }),
     ).rejects.toThrow('proposed trust rejects');
     expect(readFileSync(path, 'utf8')).toBe(before);
-    expect((await updateConfig('node', path, { operation: 'trust', trust }, true)).state).toBe('checked');
+    expect(
+      (await updateConfig('node', path, { operation: 'trust', trust }, true)).state,
+    ).toBe('checked');
     expect(readFileSync(path, 'utf8')).toBe(before);
     writeFileSync(copy, JSON.stringify(second.edition(manifest, 2)));
-    expect((await updateConfig('node', path, { operation: 'trust', trust: changed })).state).toBe('written');
+    expect(
+      (await updateConfig('node', path, { operation: 'trust', trust: changed })).state,
+    ).toBe('written');
     expect(JSON.parse(readFileSync(path, 'utf8')).fleet.trust).toEqual(changed);
     writeFileSync(copy, 'not-json');
-    await expect(updateConfig('node', path, { operation: 'trust', trust: changed })).rejects.toThrow(
-      'retained fleet bundle is invalid',
-    );
+    await expect(
+      updateConfig('node', path, { operation: 'trust', trust: changed }),
+    ).rejects.toThrow('retained fleet bundle is invalid');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { BoundedOperationLease } from 'stitchkit/application';
-import type { Cancel, Invocation, Result } from '../packages/contracts/src/protocol/rpc.ts';
+import type {
+  Cancel,
+  Invocation,
+  Result,
+} from '../packages/contracts/src/protocol/rpc.ts';
 import { CommandRouter } from '../packages/runtime/src/broker/commands.ts';
 import { until } from './support.ts';
 
@@ -15,14 +19,19 @@ function fixture(graceMs?: number) {
   const results: Array<{ socketId: string; result: Result }> = [];
   const released: string[] = [];
   const router = new CommandRouter(
-    { write: (event) => audit.push(event as unknown as Record<string, unknown>) },
+    { write: (event) => audit.push({ ...event }) },
     {
       cancel: (socketId, cancel) => cancels.push({ socketId, cancel }),
       result: (socketId, result) => results.push({ socketId, result }),
     },
     graceMs,
   );
-  const begin = (id: string, callerSocketId: string, targetSocketId: string, timeoutMs = 60_000) => {
+  const begin = (
+    id: string,
+    callerSocketId: string,
+    targetSocketId: string,
+    timeoutMs = 60_000,
+  ) => {
     const invocation: Invocation = {
       id,
       ts: new Date().toISOString(),
@@ -32,7 +41,16 @@ function fixture(graceMs?: number) {
       stdin: null,
       timeoutMs,
     };
-    const lease: BoundedOperationLease = { release: () => void released.push(id) } as BoundedOperationLease;
+    let settled = false;
+    const lease: BoundedOperationLease = {
+      get released() {
+        return settled;
+      },
+      release: () => {
+        settled = true;
+        released.push(id);
+      },
+    };
     router.begin({ lease, invocation, callerSocketId, targetSocketId });
   };
   return { router, begin, audit, cancels, results, released };
@@ -48,7 +66,12 @@ test('a caller that disconnects takes its call with it: the target is told to st
   expect(cancels).toEqual([
     {
       socketId: 'target-socket',
-      cancel: { id: call, from: 'caller', to: 'target', reason: 'the caller disconnected' },
+      cancel: {
+        id: call,
+        from: 'caller',
+        to: 'target',
+        reason: 'the caller disconnected',
+      },
     },
   ]);
   expect(audit).toHaveLength(1);
@@ -68,9 +91,9 @@ test('a target socket that is lost fails the calls dispatched to it, not those o
   router.disconnect('old-target-socket');
   expect(router.has(lost)).toBe(false);
   expect(router.has(kept)).toBe(true);
-  expect(results.map(({ result }) => [result.id, result.failure, result.transportCause])).toEqual([
-    [lost, 'transport', 'lane-lost-after-dispatch'],
-  ]);
+  expect(
+    results.map(({ result }) => [result.id, result.failure, result.transportCause]),
+  ).toEqual([[lost, 'transport', 'lane-lost-after-dispatch']]);
   expect(audit[0]).toMatchObject({ id: lost, failure: 'transport' });
   expect(cancels).toEqual([]);
   router.stop();
@@ -80,7 +103,12 @@ test('only the placing caller may withdraw, only the dispatched socket may answe
   const { router, begin, results, cancels, released } = fixture();
   const call = id();
   begin(call, 'caller-socket', 'target-socket');
-  const cancel: Cancel = { id: call, from: 'caller', to: 'target', reason: 'no longer needed' };
+  const cancel: Cancel = {
+    id: call,
+    from: 'caller',
+    to: 'target',
+    reason: 'no longer needed',
+  };
   router.cancel('some-other-socket', cancel);
   expect(router.has(call)).toBe(true);
   expect(cancels).toEqual([]);

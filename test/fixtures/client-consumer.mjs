@@ -103,8 +103,15 @@ const door = await openDoor('consumer', (request, response) => {
 // The stream-opening deadline is shorter than the quiet RPC's answer only on its own client: a stream
 // opened under a 40 ms deadline would fail whenever a loaded host delays its headers, and the steps
 // after the first are about the stream, event and slot API, not about that deadline.
-const quiet = createWireClient({ socketPath: door.socketPath, maxConcurrentRequests: 1, openTimeoutMs: 40 });
-const client = createWireClient({ socketPath: door.socketPath, maxConcurrentRequests: 1 });
+const quiet = createWireClient({
+  socketPath: door.socketPath,
+  maxConcurrentRequests: 1,
+  openTimeoutMs: 40,
+});
+const client = createWireClient({
+  socketPath: door.socketPath,
+  maxConcurrentRequests: 1,
+});
 try {
   try {
     assert.equal((await quiet.call({ to: 'worker', argv: ['read'] })).stdout, 'packed');
@@ -112,7 +119,10 @@ try {
     quiet.close();
   }
   console.log('packed quiet RPC survives stream-opening timeout');
-  assert.equal((await client.publish({ topic: 'generic.events', bootId, seq: 0, data: '{}' })).ok, true);
+  assert.equal(
+    (await client.publish({ topic: 'generic.events', bootId, seq: 0, data: '{}' })).ok,
+    true,
+  );
   console.log('packed publication verified');
   const stream = client.stream({ to: 'worker', profile: 'logs' });
   assert.equal((await stream.next()).value.kind, 'end');
@@ -132,7 +142,10 @@ try {
   // checks the installed package's read/cancel API on both runtimes.
   assert.equal(calls, 4);
   const abort = new AbortController();
-  const cancelledFeed = client.subscribe({ topic: 'generic.events' }, { signal: abort.signal });
+  const cancelledFeed = client.subscribe(
+    { topic: 'generic.events' },
+    { signal: abort.signal },
+  );
   assert.equal((await cancelledFeed.next()).value.kind, 'event');
   const cancelledRead = cancelledFeed.next().catch((error) => error);
   abort.abort();

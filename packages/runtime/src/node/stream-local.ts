@@ -1,9 +1,12 @@
 import { implement } from 'stitchkit/server';
-import { streamDoorContract } from '../../../contracts/src/door/streams.ts';
-import { endOnDeparture } from './departure.ts';
-import { type StreamConsumerFrame, toLocalStreamEvent } from '../../../contracts/src/door/local-contract.ts';
+import {
+  type StreamConsumerFrame,
+  toLocalStreamEvent,
+} from '../../../contracts/src/door/local-contract.ts';
 import type { LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
+import { streamDoorContract } from '../../../contracts/src/door/streams.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import { endOnDeparture } from './departure.ts';
 
 /** The source yields WIRE frames; the route below converts each one at the door. */
 interface LocalStreamSource {
@@ -38,7 +41,10 @@ export function createStreamDoorService(source: LocalStreamSource) {
             yield toLocalStreamEvent({
               streamId,
               from: 'broker',
-              ...transportFailure('lane-lost-after-dispatch', 'local stream source closed'),
+              ...transportFailure(
+                'lane-lost-after-dispatch',
+                'local stream source closed',
+              ),
               reason: 'disconnect',
             });
         },

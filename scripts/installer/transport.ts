@@ -12,11 +12,11 @@ import {
 import { InstallerAbortError, InstallerError, ReleaseSetError } from './cli.ts';
 
 /** Maximum HTTP redirect hops allowed per download to stop redirect loops cleanly. */
-export const MAX_REDIRECTS = 10;
+const MAX_REDIRECTS = 10;
 /** Total deadline across redirects and transfer for release metadata (`manifest.json`, `SHA256SUMS`, `.sig`). */
-export const METADATA_TIMEOUT_MS = 30_000;
+const METADATA_TIMEOUT_MS = 30_000;
 /** Total deadline across redirects and streaming transfer for runtime, sidecar, or macOS `.app` artifacts. */
-export const ARTIFACT_TIMEOUT_MS = 300_000;
+const ARTIFACT_TIMEOUT_MS = 300_000;
 /** Upper byte ceiling on release metadata responses (`manifest.json`, `SHA256SUMS`, `SHA256SUMS.sig`). */
 export const MAX_METADATA_BYTES = 1 * 1024 * 1024;
 /** Upper byte ceiling on artifact downloads (runtime binary, native sidecar, macOS `.app` archive). */
@@ -61,9 +61,12 @@ export function validateReleaseBase(rawBase: string): string {
   try {
     url = new URL(rawBase);
   } catch (cause) {
-    throw new InstallerError('STITCHWIRE_RELEASE_BASE must be an https:// URL (http:// on loopback only)', {
-      cause,
-    });
+    throw new InstallerError(
+      'STITCHWIRE_RELEASE_BASE must be an https:// URL (http:// on loopback only)',
+      {
+        cause,
+      },
+    );
   }
 
   // Check credentials BEFORE protocol branching so https://user@host is refused too.
@@ -79,7 +82,9 @@ export function validateReleaseBase(rawBase: string): string {
     url.search !== '' ||
     url.hash !== ''
   ) {
-    throw new InstallerError('STITCHWIRE_RELEASE_BASE must not include a query string or fragment');
+    throw new InstallerError(
+      'STITCHWIRE_RELEASE_BASE must not include a query string or fragment',
+    );
   }
 
   if (url.protocol === 'https:') {
@@ -93,7 +98,9 @@ export function validateReleaseBase(rawBase: string): string {
       'plain http:// is refused outside loopback (127.0.0.0/8, ::1, localhost); use an https:// STITCHWIRE_RELEASE_BASE',
     );
   }
-  throw new InstallerError('STITCHWIRE_RELEASE_BASE must be an https:// URL (http:// on loopback only)');
+  throw new InstallerError(
+    'STITCHWIRE_RELEASE_BASE must be an https:// URL (http:// on loopback only)',
+  );
 }
 
 export function resolveReleaseBase(params: {
@@ -120,33 +127,44 @@ export function loadCustomCa(curlCaBundlePath: string | null): string | undefine
   try {
     isRegularFile = statSync(curlCaBundlePath).isFile();
   } catch (cause) {
-    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, { cause });
+    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, {
+      cause,
+    });
   }
   if (!isRegularFile) {
-    throw new InstallerError(`CURL_CA_BUNDLE (${curlCaBundlePath}) is not a regular file`);
+    throw new InstallerError(
+      `CURL_CA_BUNDLE (${curlCaBundlePath}) is not a regular file`,
+    );
   }
 
   let pem: string;
   try {
     pem = readFileSync(curlCaBundlePath, 'utf8');
   } catch (cause) {
-    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, { cause });
+    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, {
+      cause,
+    });
   }
 
   const blocks = pem.match(CERT_PEM_BLOCK_PATTERN) ?? [];
   const beginCount = pem.split(CERT_BEGIN_MARKER).length - 1;
   const endCount = pem.split(CERT_END_MARKER).length - 1;
   if (blocks.length === 0 || beginCount !== blocks.length || endCount !== blocks.length) {
-    throw new InstallerError(`CURL_CA_BUNDLE (${curlCaBundlePath}) does not contain a valid PEM certificate`);
+    throw new InstallerError(
+      `CURL_CA_BUNDLE (${curlCaBundlePath}) does not contain a valid PEM certificate`,
+    );
   }
 
   for (const block of blocks) {
     try {
       new X509Certificate(block);
     } catch (cause) {
-      throw new InstallerError(`CURL_CA_BUNDLE (${curlCaBundlePath}) contains an invalid X.509 certificate`, {
-        cause,
-      });
+      throw new InstallerError(
+        `CURL_CA_BUNDLE (${curlCaBundlePath}) contains an invalid X.509 certificate`,
+        {
+          cause,
+        },
+      );
     }
   }
   return blocks.join('\n');
@@ -154,14 +172,22 @@ export function loadCustomCa(curlCaBundlePath: string | null): string | undefine
 
 function combineSignals(timeoutMs: number, shutdownSignal?: AbortSignal): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  return shutdownSignal ? AbortSignal.any([timeoutSignal, shutdownSignal]) : timeoutSignal;
+  return shutdownSignal
+    ? AbortSignal.any([timeoutSignal, shutdownSignal])
+    : timeoutSignal;
 }
 
 const LOCAL_SYSCALLS = new Set(['open', 'write', 'fsync', 'close']);
 
-function classifyFetchFailure(initialUrl: string, err: unknown, shutdownSignal?: AbortSignal): Error {
+function classifyFetchFailure(
+  initialUrl: string,
+  err: unknown,
+  shutdownSignal?: AbortSignal,
+): Error {
   if (shutdownSignal?.aborted) {
-    return new InstallerAbortError('download interrupted', { cause: shutdownSignal.reason });
+    return new InstallerAbortError('download interrupted', {
+      cause: shutdownSignal.reason,
+    });
   }
   if (err instanceof InstallerError || err instanceof InstallerAbortError) return err;
   const detail = err instanceof Error ? err.message : String(err);
@@ -196,7 +222,9 @@ async function openResponse(
 
   for (let redirects = 0; ; redirects += 1) {
     if (options.signal?.aborted) {
-      throw new InstallerAbortError('download interrupted', { cause: options.signal.reason });
+      throw new InstallerAbortError('download interrupted', {
+        cause: options.signal.reason,
+      });
     }
     let response: Response;
     try {
@@ -214,7 +242,9 @@ async function openResponse(
     if (REDIRECT_STATUSES.has(response.status)) {
       await cancelBodySafely(response.body);
       if (redirects >= MAX_REDIRECTS) {
-        throw new ReleaseSetError(`cannot fetch ${initialUrl}: too many redirects (limit ${MAX_REDIRECTS})`);
+        throw new ReleaseSetError(
+          `cannot fetch ${initialUrl}: too many redirects (limit ${MAX_REDIRECTS})`,
+        );
       }
       const location = response.headers.get('location');
       if (!location) {
@@ -226,13 +256,18 @@ async function openResponse(
       try {
         nextUrl = new URL(location, currentUrl);
       } catch (cause) {
-        throw new ReleaseSetError(`cannot fetch ${initialUrl}: invalid redirect Location '${location}'`, {
-          cause,
-        });
+        throw new ReleaseSetError(
+          `cannot fetch ${initialUrl}: invalid redirect Location '${location}'`,
+          {
+            cause,
+          },
+        );
       }
       // Check credentials BEFORE protocol check on every redirect hop.
       if (nextUrl.username !== '' || nextUrl.password !== '') {
-        throw new ReleaseSetError(`cannot fetch ${initialUrl}: redirect target must not carry credentials`);
+        throw new ReleaseSetError(
+          `cannot fetch ${initialUrl}: redirect target must not carry credentials`,
+        );
       }
       // Every redirect hop must stay on https (parity with curl --proto-redir '=https').
       if (nextUrl.protocol !== 'https:') {
@@ -276,7 +311,9 @@ function throwIfSignalAborted(
   shutdownSignal?: AbortSignal,
 ): void {
   if (shutdownSignal?.aborted) {
-    throw new InstallerAbortError('download interrupted', { cause: shutdownSignal.reason });
+    throw new InstallerAbortError('download interrupted', {
+      cause: shutdownSignal.reason,
+    });
   }
   if (combinedSignal.aborted) {
     throw classifyFetchFailure(
@@ -287,7 +324,10 @@ function throwIfSignalAborted(
   }
 }
 
-export async function fetchBytes(url: string, options: TransportOptions = {}): Promise<Uint8Array> {
+export async function fetchBytes(
+  url: string,
+  options: TransportOptions = {},
+): Promise<Uint8Array> {
   const timeoutMs = options.metadataTimeoutMs ?? METADATA_TIMEOUT_MS;
   const maxBytes = options.maxMetadataBytes ?? MAX_METADATA_BYTES;
   const { response, combinedSignal } = await openResponse(url, timeoutMs, options);
@@ -317,7 +357,9 @@ export async function fetchBytes(url: string, options: TransportOptions = {}): P
       if (value.byteLength === 0) continue;
       total += value.byteLength;
       if (total > maxBytes) {
-        throw new ReleaseSetError(`cannot fetch ${url}: response exceeds maximum size of ${maxBytes} bytes`);
+        throw new ReleaseSetError(
+          `cannot fetch ${url}: response exceeds maximum size of ${maxBytes} bytes`,
+        );
       }
       chunks.push(value);
     }
@@ -352,7 +394,10 @@ export async function fetchToFile(
   try {
     fd = openSync(
       destPath,
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+      fsConstants.O_WRONLY |
+        fsConstants.O_CREAT |
+        fsConstants.O_EXCL |
+        fsConstants.O_NOFOLLOW,
       0o600,
     );
   } catch (err) {

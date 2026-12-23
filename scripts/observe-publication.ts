@@ -67,12 +67,19 @@ try {
         }),
       );
     } else {
-      console.log(JSON.stringify({ ...common, failure: item.frame.failure, refusal: item.frame.refusal }));
+      console.log(
+        JSON.stringify({
+          ...common,
+          failure: item.frame.failure,
+          refusal: item.frame.refusal,
+        }),
+      );
     }
     if (++records >= 10000) break;
   }
 } catch (error) {
-  if (!(signal.aborted && error instanceof WireClientError && error.code === 'cancelled')) throw error;
+  if (!(signal.aborted && error instanceof WireClientError && error.code === 'cancelled'))
+    throw error;
 } finally {
   console.log(
     JSON.stringify({

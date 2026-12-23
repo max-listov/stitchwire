@@ -62,10 +62,15 @@ export class ServiceGrantRegistry {
     const accepted: ServiceGrant[] = [];
     const refused: ServiceDeclareRefusal[] = [];
     for (const grant of request.grants) {
-      if (grant.target !== nodeId) refused.push(refuse(grant, 'node grants only to itself'));
+      if (grant.target !== nodeId)
+        refused.push(refuse(grant, 'node grants only to itself'));
       else if (this.isOuter(grant.caller))
-        refused.push(refuse(grant, `${grant.caller} is an outer node: it is granted no calls`));
-      else if (!namespaces.some((namespace) => serviceInNamespace(namespace, grant.service)))
+        refused.push(
+          refuse(grant, `${grant.caller} is an outer node: it is granted no calls`),
+        );
+      else if (
+        !namespaces.some((namespace) => serviceInNamespace(namespace, grant.service))
+      )
         refused.push(
           refuse(
             grant,

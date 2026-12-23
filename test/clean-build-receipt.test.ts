@@ -26,14 +26,18 @@ test('parses clean Bun summaries with zero skips and platform-gated skips', () =
     assertions: 9800,
   });
 
-  expect(parseBunTestReceipt('\n 1013 pass\n 1 skip\n 0 fail\n 9743 expect() calls\n')).toEqual({
+  expect(
+    parseBunTestReceipt('\n 1013 pass\n 1 skip\n 0 fail\n 9743 expect() calls\n'),
+  ).toEqual({
     pass: 1013,
     skip: 1,
     fail: 0,
     assertions: 9743,
   });
 
-  expect(parseBunTestReceipt('\n 1007 pass\n 7 skip\n 0 fail\n 9400 expect() calls\n')).toEqual({
+  expect(
+    parseBunTestReceipt('\n 1007 pass\n 7 skip\n 0 fail\n 9400 expect() calls\n'),
+  ).toEqual({
     pass: 1007,
     skip: 7,
     fail: 0,
@@ -41,7 +45,9 @@ test('parses clean Bun summaries with zero skips and platform-gated skips', () =
   });
 
   // Summary anchored directly at start-of-string and end-of-string with tabs.
-  expect(parseBunTestReceipt('\t12 pass\n\t2 skip\n\t0 fail\n\t34 expect() calls')).toEqual({
+  expect(
+    parseBunTestReceipt('\t12 pass\n\t2 skip\n\t0 fail\n\t34 expect() calls'),
+  ).toEqual({
     pass: 12,
     skip: 2,
     fail: 0,
@@ -115,7 +121,9 @@ test('fails closed on failing counts, missing or truncated summaries, and zero w
   ];
 
   for (const sample of rejected) {
-    expect(() => parseBunTestReceipt(sample)).toThrow('Missing successful full-test receipt');
+    expect(() => parseBunTestReceipt(sample)).toThrow(
+      'Missing successful full-test receipt',
+    );
   }
 });
 
@@ -169,7 +177,9 @@ test('fails closed on error or todo summary lines and spoofed earlier passing su
   ];
 
   for (const sample of rejected) {
-    expect(() => parseBunTestReceipt(sample)).toThrow('Missing successful full-test receipt');
+    expect(() => parseBunTestReceipt(sample)).toThrow(
+      'Missing successful full-test receipt',
+    );
   }
 });
 
@@ -198,9 +208,11 @@ test('parses live bun test output with skips, without skips, and rejects a live 
     const withoutSkip = join(root, 'without-skip.test.ts');
     writeFileSync(
       withoutSkip,
-      ["import { expect, test } from 'bun:test';", "test('passes', () => { expect(2).toBe(2); });", ''].join(
-        '\n',
-      ),
+      [
+        "import { expect, test } from 'bun:test';",
+        "test('passes', () => { expect(2).toBe(2); });",
+        '',
+      ].join('\n'),
     );
     const passRun = await runBunTest(withoutSkip);
     expect(passRun.code).toBe(0);
@@ -237,7 +249,9 @@ test('parses live bun test output with skips, without skips, and rejects a live 
     );
     const todoRun = await runBunTest(withTodo);
     expect(todoRun.code).toBe(0);
-    expect(() => parseBunTestReceipt(todoRun.output)).toThrow('Missing successful full-test receipt');
+    expect(() => parseBunTestReceipt(todoRun.output)).toThrow(
+      'Missing successful full-test receipt',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

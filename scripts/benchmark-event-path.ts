@@ -1,6 +1,9 @@
-import { MAX_EVENT_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
 import { LocalEventPublishSchema } from '../packages/contracts/src/door/requests.ts';
-import { EventFrameSchema, EventPublishSchema } from '../packages/contracts/src/protocol/event.ts';
+import { MAX_EVENT_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
+import {
+  EventFrameSchema,
+  EventPublishSchema,
+} from '../packages/contracts/src/protocol/event.ts';
 import { eventDeliverySize } from '../packages/runtime/src/event-delivery-size.ts';
 import { prepareEventPublish } from '../packages/runtime/src/node/multi-home-publisher.ts';
 
@@ -51,7 +54,10 @@ for (const size of [1200, 2400, 32768, MAX_EVENT_BYTES]) {
       fullJson: measure(() => Buffer.byteLength(JSON.stringify(frame)), 500),
       envelopeOnly: measure(() => eventDeliverySize(frame), 500),
       preparePerSource: measure(historicalPrepare, 500),
-      prepareShared: measure(() => prepareEventPublish('publisher', input).bytes * 3, 500),
+      prepareShared: measure(
+        () => prepareEventPublish('publisher', input).bytes * 3,
+        500,
+      ),
     }),
   );
 }

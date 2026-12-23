@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bindUnixSocket } from 'stitchkit/files';
 import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
@@ -10,8 +11,15 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { brokerConfig, brokerLane, CALL_POLL_MS, freePort, until, waitConnected } from './support.ts';
-import { bindUnixSocket } from 'stitchkit/files';
+import { fieldsOf } from './narrow.ts';
+import {
+  brokerConfig,
+  brokerLane,
+  CALL_POLL_MS,
+  freePort,
+  until,
+  waitConnected,
+} from './support.ts';
 
 /**
  * What a caller hears from a service its owner took back, through a broker.
@@ -55,7 +63,12 @@ test('a withdrawn service answers denied before dispatch, also after its agent r
         port,
         serviceNamespaces: { server: [NAMESPACE] },
         serviceGrants: [
-          { caller: 'reader', target: 'server', service: UNSERVED, scope: { kind: 'service-read' } },
+          {
+            caller: 'reader',
+            target: 'server',
+            service: UNSERVED,
+            scope: { kind: 'service-read' },
+          },
         ],
       },
     ),
@@ -72,7 +85,13 @@ test('a withdrawn service answers denied before dispatch, also after its agent r
         revision: '1',
         maxInflight: 4,
         operations: [
-          { id: 'window.read', path: '/window', effect: 'read', limits, response: { kind: 'unary' } },
+          {
+            id: 'window.read',
+            path: '/window',
+            effect: 'read',
+            limits,
+            response: { kind: 'unary' },
+          },
         ],
       }),
     ),
@@ -140,7 +159,7 @@ test('a withdrawn service answers denied before dispatch, also after its agent r
   let last: unknown = null;
   const served = async () => {
     last = await invoke(SERVICE);
-    return (last as { status: string }).status === 'response';
+    return fieldsOf(last).status === 'response';
   };
   /** The broker's own refusal: no grant, so no node was asked. */
   const denied = async () => {
@@ -162,11 +181,16 @@ test('a withdrawn service answers denied before dispatch, also after its agent r
   // The control: a call the broker's configuration grants reaches the node, and a node that serves
   // no such service answers `unsupported`. Its absence is the node's fact, not a policy refusal.
   const unserved = await invoke(UNSERVED);
-  expect(unserved).toMatchObject({ status: 'failure', code: 'unsupported', refusal: 'none' });
+  expect(unserved).toMatchObject({
+    status: 'failure',
+    code: 'unsupported',
+    refusal: 'none',
+  });
 
   // The owner deletes the declaration under a running agent: binding and grants leave in one poll.
   rmSync(declarationPath);
-  if (!(await until(denied, 12_000, CALL_POLL_MS))) throw explain('a deleted declaration is not denied');
+  if (!(await until(denied, 12_000, CALL_POLL_MS)))
+    throw explain('a deleted declaration is not denied');
   install();
   if (!(await until(served, 12_000, CALL_POLL_MS))) throw explain('not served again');
 
@@ -177,11 +201,18 @@ test('a withdrawn service answers denied before dispatch, also after its agent r
   rmSync(declarationPath);
   reached.length = 0;
   server = await startServer([]);
-  if (!(await until(denied, 12_000, CALL_POLL_MS))) throw explain('a restarted empty agent is not denied');
-  expect((await server.status()).services.declarations.lanes[0]).toMatchObject({ accepted: 0, refused: [] });
+  if (!(await until(denied, 12_000, CALL_POLL_MS)))
+    throw explain('a restarted empty agent is not denied');
+  expect((await server.status()).services.declarations.lanes[0]).toMatchObject({
+    accepted: 0,
+    refused: [],
+  });
   // Settled, not a passing state: the answer stays the broker's and the owner is never reached.
   expect(await denied()).toBe(true);
   expect(reached).toEqual([]);
   // The configured grant is untouched by the withdrawal and still reaches the node.
-  expect(await invoke(UNSERVED)).toMatchObject({ status: 'failure', code: 'unsupported' });
+  expect(await invoke(UNSERVED)).toMatchObject({
+    status: 'failure',
+    code: 'unsupported',
+  });
 }, 90_000);

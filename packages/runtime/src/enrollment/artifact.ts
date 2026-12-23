@@ -19,7 +19,13 @@ export function fileDigest(path: string): string {
 }
 
 function installedArtifactDigest(path: string): string {
-  return sha256(readOwnedRegularFileSync(path, INSTALLED_ARTIFACT_MODE, MAX_ENROLLMENT_ARTIFACT_BYTES));
+  return sha256(
+    readOwnedRegularFileSync(
+      path,
+      INSTALLED_ARTIFACT_MODE,
+      MAX_ENROLLMENT_ARTIFACT_BYTES,
+    ),
+  );
 }
 
 /**
@@ -35,7 +41,8 @@ export function verifyArtifactPath(artifact: EnrollmentArtifact): string {
         throw new EnrollmentError('artifact-mismatch');
       return artifact.destination;
     }
-    if (fileDigest(artifact.source) !== artifact.sha256) throw new EnrollmentError('artifact-mismatch');
+    if (fileDigest(artifact.source) !== artifact.sha256)
+      throw new EnrollmentError('artifact-mismatch');
     return artifact.source;
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;
@@ -47,15 +54,20 @@ export function verifyArtifactPath(artifact: EnrollmentArtifact): string {
  * The delivered runtime is the requested bytes, runs under a supported Bun and reports the fleet's
  * exact version. These facts do not change while one operation waits, so they are measured once.
  */
-export async function checkArtifact(installation: Installation, expectedVersion: string): Promise<void> {
+export async function checkArtifact(
+  installation: Installation,
+  expectedVersion: string,
+): Promise<void> {
   if (process.platform !== 'linux') throw new EnrollmentError('supervisor-failed');
   const { artifact, supervision } = installation;
   try {
     const bun = await command(supervision.bun, ['--version']);
-    if (bun.code !== 0 || !supportsBun(bun.text)) throw new EnrollmentError('version-mismatch');
+    if (bun.code !== 0 || !supportsBun(bun.text))
+      throw new EnrollmentError('version-mismatch');
     const source = verifyArtifactPath(artifact);
     const version = await command(supervision.bun, [source, '--version']);
-    if (version.code !== 0 || version.text !== expectedVersion) throw new EnrollmentError('version-mismatch');
+    if (version.code !== 0 || version.text !== expectedVersion)
+      throw new EnrollmentError('version-mismatch');
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;
     throw new EnrollmentError('artifact-mismatch', { cause });
@@ -69,8 +81,11 @@ export async function checkArtifact(installation: Installation, expectedVersion:
 export function installArtifact(artifact: EnrollmentArtifact): void {
   try {
     if (lstatSync(artifact.destination, { throwIfNoEntry: false }) === undefined) {
-      const bytes = readRegularFileSync(artifact.source, { limit: MAX_ENROLLMENT_ARTIFACT_BYTES });
-      if (sha256(bytes) !== artifact.sha256) throw new EnrollmentError('artifact-mismatch');
+      const bytes = readRegularFileSync(artifact.source, {
+        limit: MAX_ENROLLMENT_ARTIFACT_BYTES,
+      });
+      if (sha256(bytes) !== artifact.sha256)
+        throw new EnrollmentError('artifact-mismatch');
       mkdirSync(dirname(artifact.destination), { recursive: true, mode: 0o700 });
       writeOnce(artifact.destination, bytes, INSTALLED_ARTIFACT_MODE);
     }

@@ -1,5 +1,5 @@
-import { UnixClientTransportError } from 'stitchkit/server';
 import { ApiError, StreamTruncatedLineError } from 'stitchkit';
+import { UnixClientTransportError } from 'stitchkit/server';
 import {
   type ClientErrorCode,
   ClientErrorCodeSchema,
@@ -52,16 +52,26 @@ export function localError(error: unknown, delivery: DeliveryCertainty): WireCli
     return new WireClientError(code, 'Wire stream failed', delivery, { cause: error });
   }
   if (error instanceof RangeError)
-    return new WireClientError('limit', 'Wire frame exceeds byte limit', delivery, { cause: error });
+    return new WireClientError('limit', 'Wire frame exceeds byte limit', delivery, {
+      cause: error,
+    });
   if (error instanceof SyntaxError || error instanceof TypeError) {
-    const code = error instanceof StreamTruncatedLineError ? 'unexpected-eof' : 'invalid-response';
-    return new WireClientError(code, 'Invalid Wire stream frame', delivery, { cause: error });
+    const code =
+      error instanceof StreamTruncatedLineError ? 'unexpected-eof' : 'invalid-response';
+    return new WireClientError(code, 'Invalid Wire stream frame', delivery, {
+      cause: error,
+    });
   }
   if (error instanceof UnixClientTransportError) {
     if (error.code === 'UNIX_TARGET_REFUSED')
-      return new WireClientError('permission', 'Local Wire socket target refused', 'not-sent', {
-        cause: error,
-      });
+      return new WireClientError(
+        'permission',
+        'Local Wire socket target refused',
+        'not-sent',
+        {
+          cause: error,
+        },
+      );
     const code: ClientErrorCode =
       error.code === 'UNIX_CONNECT_FAILED'
         ? 'unavailable'
@@ -69,7 +79,8 @@ export function localError(error: unknown, delivery: DeliveryCertainty): WireCli
           ? 'capacity'
           : error.code === 'UNIX_HEADERS_TIMEOUT'
             ? 'timeout'
-            : error.code === 'UNIX_RESPONSE_TOO_LARGE' || error.code === 'UNIX_REQUEST_TOO_LARGE'
+            : error.code === 'UNIX_RESPONSE_TOO_LARGE' ||
+                error.code === 'UNIX_REQUEST_TOO_LARGE'
               ? 'limit'
               : error.code === 'UNIX_REDIRECT_REFUSED'
                 ? 'http'
@@ -85,12 +96,24 @@ export function localError(error: unknown, delivery: DeliveryCertainty): WireCli
   }
   const code = errnoOf(error);
   if (code === 'ENOENT' || code === 'ECONNREFUSED' || code === 'FailedToOpenSocket') {
-    return new WireClientError('unavailable', 'Local Wire agent is unavailable', 'not-sent', {
-      cause: error,
-    });
+    return new WireClientError(
+      'unavailable',
+      'Local Wire agent is unavailable',
+      'not-sent',
+      {
+        cause: error,
+      },
+    );
   }
   if (code === 'EACCES' || code === 'EPERM') {
-    return new WireClientError('permission', 'Local Wire socket access denied', 'not-sent', { cause: error });
+    return new WireClientError(
+      'permission',
+      'Local Wire socket access denied',
+      'not-sent',
+      { cause: error },
+    );
   }
-  return new WireClientError('transport', 'Local Wire connection failed', delivery, { cause: error });
+  return new WireClientError('transport', 'Local Wire connection failed', delivery, {
+    cause: error,
+  });
 }

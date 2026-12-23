@@ -1,4 +1,11 @@
-import { type Dirent, lstatSync, readdirSync, realpathSync, type Stats, statSync } from 'node:fs';
+import {
+  type Dirent,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   type JsonFileReading,
@@ -77,13 +84,20 @@ export function dropInOwner(configPath: string): number | undefined {
  * agent, its stream admission, enrollment and `config validate` all take them from here.
  */
 export function dropInDirs(
-  config: { services: { dropInDir?: string | null }; events: { dropInDir?: string | null } },
+  config: {
+    services: { dropInDir?: string | null };
+    events: { dropInDir?: string | null };
+  },
   configPath: string | undefined,
 ): { services: string | undefined; events: string | undefined } {
-  const resolveDir = (configured: string | null | undefined, kind: 'services.d' | 'events.d') =>
+  const resolveDir = (
+    configured: string | null | undefined,
+    kind: 'services.d' | 'events.d',
+  ) =>
     configured === null
       ? undefined
-      : (configured ?? (configPath === undefined ? undefined : dropInDirBeside(configPath, kind)));
+      : (configured ??
+        (configPath === undefined ? undefined : dropInDirBeside(configPath, kind)));
   return {
     services: resolveDir(config.services.dropInDir, 'services.d'),
     events: resolveDir(config.events.dropInDir, 'events.d'),
@@ -153,7 +167,12 @@ export function scanDropInFiles(
 
   const seen = new Set(explicitPaths.map(declarationIdentity));
   const candidates = dirEntries
-    .filter((entry) => !entry.isDirectory() && !entry.name.startsWith('.') && entry.name.endsWith('.json'))
+    .filter(
+      (entry) =>
+        !entry.isDirectory() &&
+        !entry.name.startsWith('.') &&
+        entry.name.endsWith('.json'),
+    )
     .sort((left, right) => compareCodeUnits(left.name, right.name));
 
   const readOptions = dropInReadOptions(agentUid);
@@ -195,7 +214,9 @@ export function declarationSchema<T>(parse: SchemaParse<T>): JsonValueSchema<T> 
   return {
     safeParse(value: unknown) {
       const parsed = parse(value);
-      return parsed.ok ? { success: true, data: parsed.value } : { success: false, error: parsed.detail };
+      return parsed.ok
+        ? { success: true, data: parsed.value }
+        : { success: false, error: parsed.detail };
     },
   };
 }
@@ -206,7 +227,11 @@ export function declarationReadingDetail(reading: {
   readonly reason?: string;
   readonly detail: string;
 }): string {
-  if (reading.state === 'invalid' && reading.reason === 'schema' && reading.detail.startsWith(SCHEMA_PREFIX))
+  if (
+    reading.state === 'invalid' &&
+    reading.reason === 'schema' &&
+    reading.detail.startsWith(SCHEMA_PREFIX)
+  )
     return reading.detail.slice(SCHEMA_PREFIX.length);
   return reading.detail;
 }
@@ -229,7 +254,10 @@ export class DeclarationFileSet<T> {
     this.files = new PolledJsonFiles(declarationSchema(parse), { limit });
   }
 
-  readChanged(entries: readonly DropInEntry[], issueSignature = ''): Promise<JsonFileReading<T>[] | null> {
+  readChanged(
+    entries: readonly DropInEntry[],
+    issueSignature = '',
+  ): Promise<JsonFileReading<T>[] | null> {
     const run = this.queue.then(() => this.readChangedExclusive(entries, issueSignature));
     this.queue = run.then(
       () => undefined,
@@ -263,7 +291,8 @@ export class DeclarationFileSet<T> {
       this.previousPaths !== undefined &&
       paths.length === this.previousPaths.length &&
       paths.every((path, index) => path === this.previousPaths?.[index]);
-    if (samePaths && changes.length === 0 && this.previousIssue === issueSignature) return null;
+    if (samePaths && changes.length === 0 && this.previousIssue === issueSignature)
+      return null;
     this.previousPaths = paths;
     this.previousIssue = issueSignature;
     return paths.map((path) => this.readings.get(path) ?? { state: 'missing' });
@@ -290,7 +319,10 @@ export function readDeclarationSetSync<T>(
     files: scan.entries.map((entry) => ({
       path: entry.path,
       dropIn: entry.dropIn,
-      reading: readJsonOnce(entry.path, schema, { limit: maxBytes, ...entry.readOptions }),
+      reading: readJsonOnce(entry.path, schema, {
+        limit: maxBytes,
+        ...entry.readOptions,
+      }),
     })),
     issue: scan.issue,
   };

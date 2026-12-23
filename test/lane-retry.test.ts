@@ -13,11 +13,12 @@
 
 import { expect, test } from 'bun:test';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
+import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
 import {
   DEFAULT_LANE_RETRY,
   ResilientLaneEventIterator,
 } from '../packages/runtime/src/node/lane-event-iterator.ts';
-import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
+import { seqOf } from './narrow.ts';
 import { until } from './support.ts';
 
 const FAST = { minDelayMs: 5, maxDelayMs: 40, jitter: 0.2 };
@@ -67,7 +68,9 @@ function scriptedAgent(script: () => EventDelivery | 'end'): {
           if (handed) return { done: true, value: undefined };
           handed = true;
           const item = script();
-          return item === 'end' ? { done: true, value: undefined } : { done: false, value: item };
+          return item === 'end'
+            ? { done: true, value: undefined }
+            : { done: false, value: item };
         },
         return: async () => ({ done: true, value: undefined }),
         [Symbol.asyncIterator]() {
@@ -147,7 +150,7 @@ test('a delivered frame clears the wait; an accepted subscribe does not', async 
 
   const delivered = await iterator.next();
   expect(delivered.done).toBe(false);
-  expect((delivered.value as { seq: number }).seq).toBe(7);
+  expect(seqOf(delivered.value)).toBe(7);
   expect(subscribes()).toBe(3);
 
   const spinning = iterator.next();
@@ -183,7 +186,9 @@ test('every attempt names the reason, because silence is how this lived for a we
 
 test('the shipped policy is bounded and jittered', () => {
   expect(DEFAULT_LANE_RETRY.minDelayMs).toBeGreaterThan(0);
-  expect(DEFAULT_LANE_RETRY.maxDelayMs).toBeGreaterThanOrEqual(DEFAULT_LANE_RETRY.minDelayMs);
+  expect(DEFAULT_LANE_RETRY.maxDelayMs).toBeGreaterThanOrEqual(
+    DEFAULT_LANE_RETRY.minDelayMs,
+  );
   // Without jitter two lanes of a multi-homed node retry in lockstep forever after failing together.
   expect(DEFAULT_LANE_RETRY.jitter).toBeGreaterThan(0);
 });

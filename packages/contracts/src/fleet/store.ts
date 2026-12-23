@@ -18,7 +18,11 @@ import { FleetManifestSchema } from './manifest.ts';
 export const FLEET_MANIFEST_FILE = 'fleet-access.json';
 export const FLEET_INVENTORY_FILE = 'fleet-replicas.json';
 export const FLEET_TRUST_FILE = 'fleet-trust.json';
-export const FLEET_STORE_FILES = [FLEET_MANIFEST_FILE, FLEET_INVENTORY_FILE, FLEET_TRUST_FILE] as const;
+export const FLEET_STORE_FILES = [
+  FLEET_MANIFEST_FILE,
+  FLEET_INVENTORY_FILE,
+  FLEET_TRUST_FILE,
+] as const;
 export type FleetStoreFile = (typeof FLEET_STORE_FILES)[number];
 
 /** Canonical trust anchor file (`fleet-trust.json`): versioned list of trusted Ed25519 public keys. */
@@ -70,7 +74,9 @@ export const FleetReplicaSchema = z
     admission: AdmissionMarkerSchema.optional(),
   })
   .refine(
-    (replica) => replica.kind === 'broker' || (replica.health === undefined && replica.url === undefined),
+    (replica) =>
+      replica.kind === 'broker' ||
+      (replica.health === undefined && replica.url === undefined),
     {
       message: 'only a broker declares a health endpoint and a dial address',
     },
@@ -90,7 +96,9 @@ export const FleetInventorySchema = z
     replicas: z.array(FleetReplicaSchema).min(1),
   })
   .refine(
-    (value) => new Set(value.replicas.map((row) => `${row.kind}:${row.id}`)).size === value.replicas.length,
+    (value) =>
+      new Set(value.replicas.map((row) => `${row.kind}:${row.id}`)).size ===
+      value.replicas.length,
     { message: 'Duplicate runtime identity' },
   );
 export type FleetInventory = z.infer<typeof FleetInventorySchema>;
@@ -120,10 +128,11 @@ export function hasEnrollingReplicas(inventory: FleetInventory): boolean {
 function canonicalSort(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalSort);
   if (value !== null && typeof value === 'object') {
+    const fields: Array<[string, unknown]> = Object.entries(value);
     return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonicalSort((value as Record<string, unknown>)[key])]),
+      fields
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([key, field]) => [key, canonicalSort(field)]),
     );
   }
   return value;

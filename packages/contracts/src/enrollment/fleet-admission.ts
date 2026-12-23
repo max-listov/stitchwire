@@ -1,6 +1,15 @@
 import { z } from 'zod';
-import { FleetMemberSchema, FleetTopicGrantSchema, FleetTopicNamespaceSchema } from '../fleet/manifest.ts';
-import { IpAddressesSchema, MAX_NODE_BROKERS, NodeIdSchema, NodeZoneSchema } from '../protocol/identity.ts';
+import {
+  FleetMemberSchema,
+  FleetTopicGrantSchema,
+  FleetTopicNamespaceSchema,
+} from '../fleet/manifest.ts';
+import {
+  IpAddressesSchema,
+  MAX_NODE_BROKERS,
+  NodeIdSchema,
+  NodeZoneSchema,
+} from '../protocol/identity.ts';
 import { UnixSocketPathSchema } from '../protocol/paths.ts';
 import { TopicNamespaceSchema } from '../protocol/topic.ts';
 import { ServiceNamespaceSchema } from '../service/declaration.ts';
@@ -27,7 +36,12 @@ import {
  * `plan` and `status` read; `apply` also makes the operator's moves towards a member of the fleet;
  * `withdraw` makes them backwards for an admission that was given up before the node was activated.
  */
-export const FleetAdmissionOperationSchema = z.enum(['plan', 'apply', 'status', 'withdraw']);
+export const FleetAdmissionOperationSchema = z.enum([
+  'plan',
+  'apply',
+  'status',
+  'withdraw',
+]);
 export type FleetAdmissionOperation = z.infer<typeof FleetAdmissionOperationSchema>;
 
 /** How the operator reaches the machine, in the operator's own words (for example an SSH alias). */
@@ -40,11 +54,17 @@ const FleetAdmissionTopicGrantSchema = FleetTopicGrantSchema.extend({
 });
 /** The rights the node asks for: its own service namespaces and the topic namespaces it produces. */
 const FleetAdmissionGrantsSchema = z.strictObject({
-  services: z.array(ServiceNamespaceSchema).max(16).refine(unique, 'service namespaces are unique'),
+  services: z
+    .array(ServiceNamespaceSchema)
+    .max(16)
+    .refine(unique, 'service namespaces are unique'),
   topics: z
     .array(FleetAdmissionTopicGrantSchema)
     .max(16)
-    .refine((grants) => unique(grants.map((grant) => grant.namespace)), 'topic namespaces are unique'),
+    .refine(
+      (grants) => unique(grants.map((grant) => grant.namespace)),
+      'topic namespaces are unique',
+    ),
 });
 export type FleetAdmissionGrants = z.infer<typeof FleetAdmissionGrantsSchema>;
 
@@ -170,13 +190,21 @@ export const FleetAdmissionNodeRequestSchema = z.strictObject({
 export type FleetAdmissionNodeRequest = z.infer<typeof FleetAdmissionNodeRequestSchema>;
 
 const shell = {
-  ...resultShell(FleetAdmissionOperationSchema, FleetAdmissionPhaseSchema, FleetAdmissionFailureSchema),
+  ...resultShell(
+    FleetAdmissionOperationSchema,
+    FleetAdmissionPhaseSchema,
+    FleetAdmissionFailureSchema,
+  ),
   /** Operator records this admission changed that the operator has not recorded yet. */
   unrecorded: z.array(z.string().min(1).max(256)),
 };
 
 export const FleetAdmissionResultSchema = z.discriminatedUnion('status', [
-  z.strictObject({ ...shell, status: z.literal('failed'), failure: FleetAdmissionFailureSchema }),
+  z.strictObject({
+    ...shell,
+    status: z.literal('failed'),
+    failure: FleetAdmissionFailureSchema,
+  }),
   z.strictObject({
     ...shell,
     status: FleetAdmissionStatusSchema,

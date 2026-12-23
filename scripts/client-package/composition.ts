@@ -8,9 +8,9 @@ import { dirname, join, resolve } from 'node:path';
  * one (`import("./x.js")`).
  */
 function chunkImports(source: string): string[] {
-  return [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']\.\/([^"']+\.js)["']/g)].flatMap(
-    ([, chunk]) => (chunk ? [chunk] : []),
-  );
+  return [
+    ...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']\.\/([^"']+\.js)["']/g),
+  ].flatMap(([, chunk]) => (chunk ? [chunk] : []));
 }
 
 /** The main entry and the chunks it imports carry nothing of the enrollment contract or fleet bundle. */
@@ -19,27 +19,38 @@ export function assertMainComposition(installed: string): void {
   const visit = (name: string): void => {
     if (seen.has(name)) return;
     seen.add(name);
-    for (const chunk of chunkImports(readFileSync(join(installed, 'dist', name), 'utf8'))) visit(chunk);
+    for (const chunk of chunkImports(readFileSync(join(installed, 'dist', name), 'utf8')))
+      visit(chunk);
   };
   visit('index.js');
   const modules = [...seen].flatMap((name) =>
-    [...readFileSync(join(installed, 'dist', name), 'utf8').matchAll(/^\/\/ (packages\/\S+)$/gm)].map(
-      ([, module]) => module ?? '',
-    ),
+    [
+      ...readFileSync(join(installed, 'dist', name), 'utf8').matchAll(
+        /^\/\/ (packages\/\S+)$/gm,
+      ),
+    ].map(([, module]) => module ?? ''),
   );
-  const enrollmentModule = /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
+  const enrollmentModule =
+    /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
   // Positive control: the same scan finds the contract in the entry that does carry it.
   const own = readFileSync(join(installed, 'dist/enrollment.js'), 'utf8');
   if (
-    ![...own.matchAll(/^\/\/ (packages\/\S+)$/gm)].some(([, module]) => enrollmentModule.test(module ?? ''))
+    ![...own.matchAll(/^\/\/ (packages\/\S+)$/gm)].some(([, module]) =>
+      enrollmentModule.test(module ?? ''),
+    )
   )
-    throw new Error('the composition scan does not see the enrollment contract where it is');
+    throw new Error(
+      'the composition scan does not see the enrollment contract where it is',
+    );
   const leaked = modules.filter((module) => enrollmentModule.test(module));
   if (modules.length === 0 || leaked.length > 0)
     throw new Error(
       `main entry composition: ${modules.length} modules, enrollment ${leaked.join(', ') || 'none'}`,
     );
-  const bytes = [...seen].reduce((total, name) => total + statSync(join(installed, 'dist', name)).size, 0);
+  const bytes = [...seen].reduce(
+    (total, name) => total + statSync(join(installed, 'dist', name)).size,
+    0,
+  );
   console.log(
     `main entry: ${[...seen].join(' + ')}, ${new Set(modules).size} modules, ${bytes} bytes, no enrollment`,
   );
@@ -79,8 +90,14 @@ function scanContractsChunks(dist: string): Set<string> {
 function controlContractsScan(): void {
   const dist = mkdtempSync(join(tmpdir(), 'wire-contracts-control-'));
   try {
-    writeFileSync(join(dist, 'contracts.js'), 'import "./chunk-side.js";\nexport const ok = 1;\n');
-    writeFileSync(join(dist, 'chunk-side.js'), 'import { readFileSync } from "node:fs";\nreadFileSync;\n');
+    writeFileSync(
+      join(dist, 'contracts.js'),
+      'import "./chunk-side.js";\nexport const ok = 1;\n',
+    );
+    writeFileSync(
+      join(dist, 'chunk-side.js'),
+      'import { readFileSync } from "node:fs";\nreadFileSync;\n',
+    );
     let refused = '';
     try {
       scanContractsChunks(dist);
@@ -88,7 +105,9 @@ function controlContractsScan(): void {
       refused = String(error);
     }
     if (!refused.includes('chunk-side.js'))
-      throw new Error('the contracts scan does not follow a side-effect-only chunk import');
+      throw new Error(
+        'the contracts scan does not follow a side-effect-only chunk import',
+      );
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }
@@ -97,8 +116,12 @@ function controlContractsScan(): void {
 /** The `/product` entry is data: neither its bundle nor its types load anything, `zod` and `stitchkit` included. */
 export function assertProductComposition(installed: string): void {
   for (const file of ['product.js', 'types/client/src/product.d.ts']) {
-    const source = readFileSync(join(installed, 'dist', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    if (!source.includes('publicKeys')) throw new Error(`product entry ${file} lacks the description`);
+    const source = readFileSync(join(installed, 'dist', file), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    if (!source.includes('publicKeys'))
+      throw new Error(`product entry ${file} lacks the description`);
     if (/\bimport\b|\bfrom\s*["']|\brequire\b/.test(source))
       throw new Error(`product entry ${file} loads another module`);
   }
@@ -117,7 +140,9 @@ export function assertContractsComposition(installed: string): void {
     if (seenDts.has(normalized)) return;
     seenDts.add(normalized);
     const source = readFileSync(normalized, 'utf8');
-    for (const [, specifier] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g)) {
+    for (const [, specifier] of source.matchAll(
+      /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g,
+    )) {
       if (!specifier) continue;
       if (specifier.startsWith('.')) {
         const target = resolve(dirname(normalized), specifier);
@@ -126,25 +151,33 @@ export function assertContractsComposition(installed: string): void {
           : `${target.replace(/\.(?:js|ts|mjs|mts|cjs|cts)$/, '')}.d.ts`;
         visitDts(targetDts);
       } else if (specifier !== 'zod') {
-        throw new Error(`contracts .d.ts graph (${normalized}) leaked external dependency '${specifier}'`);
+        throw new Error(
+          `contracts .d.ts graph (${normalized}) leaked external dependency '${specifier}'`,
+        );
       }
     }
   };
   visitDts('contracts.d.ts');
 
   const modules = [...seen].flatMap((name) =>
-    [...readFileSync(join(installed, 'dist', name), 'utf8').matchAll(/^\/\/ (packages\/\S+)$/gm)].map(
-      ([, module]) => module ?? '',
-    ),
+    [
+      ...readFileSync(join(installed, 'dist', name), 'utf8').matchAll(
+        /^\/\/ (packages\/\S+)$/gm,
+      ),
+    ].map(([, module]) => module ?? ''),
   );
-  const enrollmentModule = /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
+  const enrollmentModule =
+    /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
   const leaked = modules.filter((module) => enrollmentModule.test(module));
   if (modules.length === 0 || leaked.length > 0) {
     throw new Error(
       `contracts entry composition: ${modules.length} modules, enrollment ${leaked.join(', ') || 'none'}`,
     );
   }
-  const bytes = [...seen].reduce((total, name) => total + statSync(join(installed, 'dist', name)).size, 0);
+  const bytes = [...seen].reduce(
+    (total, name) => total + statSync(join(installed, 'dist', name)).size,
+    0,
+  );
   console.log(
     `contracts entry: ${[...seen].join(' + ')}, ${new Set(modules).size} modules, ${seenDts.size} d.ts files, ${bytes} bytes, browser-safe`,
   );

@@ -1,7 +1,16 @@
 import { EventEmitter } from 'node:events';
-import { Decoder as SocketDecoder, Encoder as SocketEncoder, type Packet } from 'socket.io-parser';
+import {
+  type Packet,
+  Decoder as SocketDecoder,
+  Encoder as SocketEncoder,
+} from 'socket.io-parser';
 import { MAX_FRAME_BYTES } from '../../../contracts/src/protocol/bounds.ts';
-import { createLaneCodec, laneFrameFacts, recordLaneFrameFacts, type LanePacket } from './lane-codec.ts';
+import {
+  createLaneCodec,
+  type LanePacket,
+  laneFrameFacts,
+  recordLaneFrameFacts,
+} from './lane-codec.ts';
 
 const MAX_HEADER_BYTES = 4096;
 
@@ -31,7 +40,10 @@ export function createLaneParser(maxFrameBytes = MAX_FRAME_BYTES) {
         throw new Error('invalid lane attachment encoding');
       const facts = laneFrameFacts(frame);
       if (facts === undefined) throw new Error('missing lane encoding facts');
-      recordLaneFrameFacts(frame, { ...facts, encodedBytes: Buffer.byteLength(header) + frame.length });
+      recordLaneFrameFacts(frame, {
+        ...facts,
+        encodedBytes: Buffer.byteLength(header) + frame.length,
+      });
       return [header, frame];
     }
   }
@@ -65,20 +77,25 @@ export function createLaneParser(maxFrameBytes = MAX_FRAME_BYTES) {
           decoded.type !== packet.type ||
           decoded.id !== packet.id ||
           decoded.nsp !== packet.nsp ||
-          (packet.type === 2 && (!Array.isArray(decoded.data) || decoded.data[0] !== data[0]))
+          (packet.type === 2 &&
+            (!Array.isArray(decoded.data) || decoded.data[0] !== data[0]))
         )
           throw new Error('lane attachment identity mismatch');
         const facts = laneFrameFacts(frame);
         if (facts === undefined || typeof this.input !== 'object' || this.input === null)
           throw new Error('missing lane decoding facts');
-        recordLaneFrameFacts(this.input, { ...facts, encodedBytes: facts.encodedBytes + this.headerBytes });
+        recordLaneFrameFacts(this.input, {
+          ...facts,
+          encodedBytes: facts.encodedBytes + this.headerBytes,
+        });
         this.emit('decoded', decoded);
       });
     }
     add(input: unknown): void {
       if (typeof input === 'string') {
         this.headerBytes = Buffer.byteLength(input);
-        if (this.headerBytes > MAX_HEADER_BYTES) throw new Error('lane header exceeds byte limit');
+        if (this.headerBytes > MAX_HEADER_BYTES)
+          throw new Error('lane header exceeds byte limit');
       }
       this.input = input;
       try {

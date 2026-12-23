@@ -47,7 +47,9 @@ function journalChecks(): DiagnosticCheck[] {
  */
 function schemaInputError(subject: string, error: unknown): DiagnosticReadError | null {
   const issue =
-    error instanceof Error && error.cause instanceof z.ZodError ? error.cause.issues[0] : undefined;
+    error instanceof Error && error.cause instanceof z.ZodError
+      ? error.cause.issues[0]
+      : undefined;
   if (issue === undefined) return null;
   return new DiagnosticReadError(
     'diagnostic.input',
@@ -81,9 +83,12 @@ export async function runDoctor(argv: string[]): Promise<number> {
     for (let i = 0; i < argv.length; i++) {
       const arg = argv[i];
       if (arg === '--json' && !json) json = true;
-      else if (arg === '--broker' && broker === undefined) broker = z.string().min(1).parse(argv[++i]);
-      else if (arg === '--lane' && lane === undefined) lane = z.string().min(1).parse(argv[++i]);
-      else if (arg === '--config' && config === undefined) config = z.string().min(1).parse(argv[++i]);
+      else if (arg === '--broker' && broker === undefined)
+        broker = z.string().min(1).parse(argv[++i]);
+      else if (arg === '--lane' && lane === undefined)
+        lane = z.string().min(1).parse(argv[++i]);
+      else if (arg === '--config' && config === undefined)
+        config = z.string().min(1).parse(argv[++i]);
       else throw new Error('Invalid option');
     }
     if (broker && (config || lane)) throw new Error('Conflicting scope');
@@ -94,7 +99,10 @@ export async function runDoctor(argv: string[]): Promise<number> {
     } else if (broker) {
       const refusal = laneUrlRefusal(broker);
       if (refusal !== null)
-        throw new DiagnosticReadError('diagnostic.input', `Refused broker endpoint: ${refusal}`);
+        throw new DiagnosticReadError(
+          'diagnostic.input',
+          `Refused broker endpoint: ${refusal}`,
+        );
       const health = await readBrokerObservation(broker);
       brokerVersion = health.brokerVersion;
       checks.push(...brokerChecks(health));
@@ -135,7 +143,9 @@ export async function runDoctor(argv: string[]): Promise<number> {
     await out(
       [
         `doctor ${report.scope}: ${report.verdict}`,
-        ...report.checks.map((check) => `${check.level.toUpperCase()} ${check.code}: ${check.detail}`),
+        ...report.checks.map(
+          (check) => `${check.level.toUpperCase()} ${check.code}: ${check.detail}`,
+        ),
         '',
       ].join('\n'),
     );

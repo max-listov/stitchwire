@@ -1,3 +1,4 @@
+import { processEnv } from '../../../local-client/src/env.ts';
 import { ownEntry } from '../json.ts';
 /**
  * Running what a remote node asked for — the only place in this project that starts a process.
@@ -12,14 +13,18 @@ import { ownEntry } from '../json.ts';
 
 import { constants } from 'node:os';
 import { dirname } from 'node:path';
-import { NativeCommandError, type NativeCommandStopPolicy, runNativeCommand } from 'stitchkit/process';
+import {
+  NativeCommandError,
+  type NativeCommandStopPolicy,
+  runNativeCommand,
+} from 'stitchkit/process';
+import { MAX_STDIN_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import {
   policyRefusal,
   type Refused,
   requestRefusal,
   unclassifiedFailure,
 } from '../../../contracts/src/protocol/failure.ts';
-import { MAX_STDIN_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { Invocation, Result } from '../../../contracts/src/protocol/rpc.ts';
 import type { CommandProfile } from '../config/profiles.ts';
@@ -49,7 +54,7 @@ import { CappedOutput } from './capped-output.ts';
 export function childEnv(
   caller: string,
   profile: Pick<CommandProfile, 'env'>,
-  source: Record<string, string | undefined> = process.env,
+  source: Readonly<Record<string, string | undefined>> = processEnv,
 ): Record<string, string> {
   const runtimeDir = dirname(process.execPath);
   const inherited: Record<string, string> = {};
@@ -127,7 +132,10 @@ function prepare(
     invocation.stdin !== null &&
     Buffer.byteLength(invocation.stdin) > profile.stdin.maxBytes
   ) {
-    return refused(invocation, requestRefusal(`'${name}' stdin exceeds ${profile.stdin.maxBytes} bytes`));
+    return refused(
+      invocation,
+      requestRefusal(`'${name}' stdin exceeds ${profile.stdin.maxBytes} bytes`),
+    );
   }
   if (invocation.timeoutMs > profile.timeoutMs) {
     return refused(
@@ -141,10 +149,23 @@ function prepare(
 /** Pause before KILL for an ordinary stop; a cooperative profile declares its own grace. */
 export const ORDINARY_STOP_GRACE_MS = 500;
 
-function stopPolicy(profile: CommandProfile, force: AbortSignal | undefined): NativeCommandStopPolicy {
+function stopPolicy(
+  profile: CommandProfile,
+  force: AbortSignal | undefined,
+): NativeCommandStopPolicy {
   return profile.cancellation === undefined
-    ? { target: 'group', signal: 'SIGTERM', graceMs: ORDINARY_STOP_GRACE_MS, killOn: force }
-    : { target: 'leader', signal: 'SIGTERM', graceMs: profile.cancellation.graceMs, killOn: force };
+    ? {
+        target: 'group',
+        signal: 'SIGTERM',
+        graceMs: ORDINARY_STOP_GRACE_MS,
+        killOn: force,
+      }
+    : {
+        target: 'leader',
+        signal: 'SIGTERM',
+        graceMs: profile.cancellation.graceMs,
+        killOn: force,
+      };
 }
 
 /**
@@ -153,7 +174,10 @@ function stopPolicy(profile: CommandProfile, force: AbortSignal | undefined): Na
  * own message leaves out.
  */
 export function startFailure(bin: string, error: unknown): string {
-  const cause = error instanceof Error && error.cause !== undefined ? ` (${String(error.cause)})` : '';
+  const cause =
+    error instanceof Error && error.cause !== undefined
+      ? ` (${String(error.cause)})`
+      : '';
   return `cannot start ${bin}: ${error instanceof Error ? error.message : String(error)}${cause}`;
 }
 
@@ -175,14 +199,19 @@ export async function execute(
   const prepared = prepare(invocation, allow);
   if ('failure' in prepared) return prepared;
   if (signal?.aborted === true)
-    return refused(invocation, unclassifiedFailure('cancelled', 'the caller withdrew before execution'));
+    return refused(
+      invocation,
+      unclassifiedFailure('cancelled', 'the caller withdrew before execution'),
+    );
   const lease = admission.acquire(prepared.command);
   if (!lease.accepted) return refused(invocation, lease.refused);
 
   const { profile } = prepared;
   const stdout = new CappedOutput(profile.outputBytes);
   const stderr = new CappedOutput(profile.outputBytes);
-  const stopping = [signal, force].filter((item): item is AbortSignal => item !== undefined);
+  const stopping = [signal, force].filter(
+    (item): item is AbortSignal => item !== undefined,
+  );
   /*
    * A caller that withdrew stops the work, not just the waiting. Without this the plane leaked: the
    * command ran to its own deadline — up to an hour — doing work whose answer nobody would read. A
@@ -198,7 +227,9 @@ export async function execute(
       cwd: profile.cwd,
       envPolicy: 'declared-only',
       env: childEnv(invocation.from, profile),
-      ...(invocation.stdin === null ? {} : { stdin: new TextEncoder().encode(invocation.stdin) }),
+      ...(invocation.stdin === null
+        ? {}
+        : { stdin: new TextEncoder().encode(invocation.stdin) }),
       maxStdinBytes: MAX_STDIN_BYTES,
       timeoutMs: invocation.timeoutMs,
       signal: ended,
@@ -246,7 +277,13 @@ export async function execute(
     const base = resultBase(invocation);
     const out = stdout.read();
     const err = stderr.read();
-    const stopped = { ...base, code: 1, stdout: out.text, stderr: err.text, transportCause: null };
+    const stopped = {
+      ...base,
+      code: 1,
+      stdout: out.text,
+      stderr: err.text,
+      transportCause: null,
+    };
     const truncated = out.truncated || err.truncated;
     // The first cause wins: a deadline that expired while a withdrawal was already stopping the
     // command is still a withdrawal, and the other way round.
@@ -258,7 +295,12 @@ export async function execute(
         truncated,
       };
     if (ended?.aborted === true)
-      return { ...stopped, failure: 'cancelled', detail: 'the caller withdrew the call', truncated };
+      return {
+        ...stopped,
+        failure: 'cancelled',
+        detail: 'the caller withdrew the call',
+        truncated,
+      };
     return {
       ...base,
       code: 1,

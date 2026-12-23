@@ -1,20 +1,20 @@
 import { z } from 'zod';
-import {
-  ServiceCancellationOriginSchema,
-  ServicePhaseSchema,
-  type ServicePhase,
-} from '../../../contracts/src/service/diagnostics.ts';
+import { NodeIdSchema, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import {
   ServiceIdSchema,
   ServiceOperationIdSchema,
   type ServiceOutcome,
   type ServiceRoute,
 } from '../../../contracts/src/service/contracts.ts';
-import { NodeIdSchema, nowIso } from '../../../contracts/src/protocol/identity.ts';
+import {
+  ServiceCancellationOriginSchema,
+  type ServicePhase,
+  ServicePhaseSchema,
+} from '../../../contracts/src/service/diagnostics.ts';
 import type { Audit } from '../broker/audit.ts';
 
 /** Maximum phase entries packed into one `service-phase-batch` journal frame. */
-export const MAX_SERVICE_PHASE_BATCH_ROWS = 32;
+const MAX_SERVICE_PHASE_BATCH_ROWS = 32;
 
 /**
  * Maximum time an incomplete trace batch stays buffered before flushing on its own.
@@ -82,7 +82,6 @@ export const ServicePhaseBatchSchema = z.strictObject({
   operation: ServiceOperationIdSchema.optional(),
   phases: z.array(ServicePhaseBatchRowSchema).min(1).max(MAX_SERVICE_PHASE_BATCH_ROWS),
 });
-export type ServicePhaseBatch = z.infer<typeof ServicePhaseBatchSchema>;
 
 export const ServiceTraceRecordSchema = ServiceTraceSchema.extend({
   ts: z.iso.datetime(),
@@ -92,7 +91,6 @@ export type ServiceTraceRecord = z.infer<typeof ServiceTraceRecordSchema>;
 export const ServicePhaseBatchRecordSchema = ServicePhaseBatchSchema.extend({
   ts: z.iso.datetime(),
 });
-export type ServicePhaseBatchRecord = z.infer<typeof ServicePhaseBatchRecordSchema>;
 
 export const ServiceTraceJournalEventSchema = z.discriminatedUnion('kind', [
   ServiceTraceRecordSchema,
@@ -124,7 +122,9 @@ export function serviceTraceRecords(records: readonly unknown[]): ServiceTraceRe
         phase: row.phase,
         elapsedMs: row.elapsedMs,
         ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
-        ...(row.cancellationOrigin === undefined ? {} : { cancellationOrigin: row.cancellationOrigin }),
+        ...(row.cancellationOrigin === undefined
+          ? {}
+          : { cancellationOrigin: row.cancellationOrigin }),
         ts: row.ts,
       });
     }
@@ -133,13 +133,21 @@ export function serviceTraceRecords(records: readonly unknown[]): ServiceTraceRe
 }
 
 export type TraceService = (
-  call: { traceId?: string; id?: string; to?: string; service?: string; operation?: string },
+  call: {
+    traceId?: string;
+    id?: string;
+    to?: string;
+    service?: string;
+    operation?: string;
+  },
   phase: ServiceTrace['phase'],
   elapsedMs: number,
   outcome?: ServiceOutcome,
 ) => void;
 
-const TARGET_SERVICE_PHASES = new Set<ServiceTrace['phase']>(ServicePhaseSchema.shape.phase.options);
+const TARGET_SERVICE_PHASES = new Set<ServiceTrace['phase']>(
+  ServicePhaseSchema.shape.phase.options,
+);
 
 type PendingServiceBatch = {
   node: string;
@@ -186,7 +194,10 @@ function estimateBatchRowBytes(row: ServicePhaseBatchRow): number {
   );
 }
 
-function toSingleServiceTrace(batch: PendingServiceBatch, row: ServicePhaseBatchRow): ServiceTrace {
+function toSingleServiceTrace(
+  batch: PendingServiceBatch,
+  row: ServicePhaseBatchRow,
+): ServiceTrace {
   const requestId = row.requestId ?? batch.requestId;
   const target = row.target ?? batch.target;
   const service = row.service ?? batch.service;
@@ -202,7 +213,9 @@ function toSingleServiceTrace(batch: PendingServiceBatch, row: ServicePhaseBatch
     phase: row.phase,
     elapsedMs: row.elapsedMs,
     ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
-    ...(row.cancellationOrigin === undefined ? {} : { cancellationOrigin: row.cancellationOrigin }),
+    ...(row.cancellationOrigin === undefined
+      ? {}
+      : { cancellationOrigin: row.cancellationOrigin }),
   };
 }
 
@@ -269,7 +282,9 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
         else if (batch.startedAt < oldestRemaining) oldestRemaining = batch.startedAt;
       }
       if (pending.size > 0 && Number.isFinite(oldestRemaining)) {
-        scheduleSweep(Math.max(1, Math.ceil(SERVICE_PHASE_FLUSH_MS - (now - oldestRemaining))));
+        scheduleSweep(
+          Math.max(1, Math.ceil(SERVICE_PHASE_FLUSH_MS - (now - oldestRemaining))),
+        );
       }
     }, delayMs);
     timer.unref();
@@ -294,7 +309,11 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
   return (call, phase, elapsedMs, outcome) => {
     if (call.traceId === undefined) return;
     const outcomeCode =
-      outcome === undefined ? undefined : outcome.status === 'failure' ? outcome.code : 'received';
+      outcome === undefined
+        ? undefined
+        : outcome.status === 'failure'
+          ? outcome.code
+          : 'received';
     const cancellationOrigin =
       outcome?.status === 'failure' && outcome.cancellationOrigin !== undefined
         ? outcome.cancellationOrigin
@@ -317,7 +336,9 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
     }
 
     const isTarget = TARGET_SERVICE_PHASES.has(phase);
-    const key = isTarget ? `target:${call.traceId}:${call.id ?? ''}` : `caller:${call.traceId}`;
+    const key = isTarget
+      ? `target:${call.traceId}:${call.id ?? ''}`
+      : `caller:${call.traceId}`;
     const row: ServicePhaseBatchRow = {
       phase,
       elapsedMs,
@@ -335,7 +356,9 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
     if (
       batch !== undefined &&
       isTarget &&
-      (batch.target !== call.to || batch.service !== call.service || batch.operation !== call.operation)
+      (batch.target !== call.to ||
+        batch.service !== call.service ||
+        batch.operation !== call.operation)
     ) {
       flushKey(key);
       batch = undefined;
@@ -359,7 +382,9 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
         ...(isTarget && call.id !== undefined ? { requestId: call.id } : {}),
         ...(isTarget && call.to !== undefined ? { target: call.to } : {}),
         ...(isTarget && call.service !== undefined ? { service: call.service } : {}),
-        ...(isTarget && call.operation !== undefined ? { operation: call.operation } : {}),
+        ...(isTarget && call.operation !== undefined
+          ? { operation: call.operation }
+          : {}),
         hasDoorEntry: phase === 'door-entry',
         startedAt: performance.now(),
         estimatedBytes: 0,

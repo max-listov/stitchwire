@@ -2,8 +2,11 @@ import { afterAll, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { supervise } from '../packages/runtime/src/cli/supervise.ts';
 import { until } from './support.ts';
+
+const RevisionSchema = z.object({ revision: z.number() });
 
 const text = new TextDecoder();
 
@@ -76,7 +79,7 @@ test('a file that cannot be read is refused once, and the running configuration 
     const running = await supervise({
       what: 'test',
       path,
-      load: (bytes) => JSON.parse(text.decode(bytes)) as { revision: number },
+      load: (bytes) => RevisionSchema.parse(JSON.parse(text.decode(bytes))),
       start: (config) => {
         started.push(config.revision);
         return { stop: async () => {} };
@@ -114,7 +117,7 @@ test('a replacement during load hashes the same bytes it parsed instead of trigg
     what: 'test',
     path,
     load: (bytes) => {
-      const value = JSON.parse(text.decode(bytes)) as { revision: number };
+      const value = RevisionSchema.parse(JSON.parse(text.decode(bytes)));
       // Overwrite the file while `load` is running: a second read inside `load` would run the new
       // edition while `loaded` kept the old digest, causing a spurious reload on an unchanged file.
       if (value.revision === 1 && !replacedOnStart) {

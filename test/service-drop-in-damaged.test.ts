@@ -58,7 +58,9 @@ test('a damaged edit that drops a caller withdraws the binding and every grant i
     await declarer.refresh();
     expect(sent.at(-1)).toEqual([]);
     expect(served).toEqual([]);
-    expect(declarer.snapshot().descriptors).toMatchObject([{ path, state: 'invalid', callers: 0 }]);
+    expect(declarer.snapshot().descriptors).toMatchObject([
+      { path, state: 'invalid', callers: 0 },
+    ]);
   } finally {
     await rm(work, { recursive: true, force: true });
   }

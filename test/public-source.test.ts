@@ -26,6 +26,7 @@ async function fixture(run: (root: string, output: string) => Promise<void>) {
       'docs/decisions',
       'docs/assets',
       '.github/workflows',
+      '.devkit/plugins',
     ])
       await mkdir(join(root, dir), { recursive: true });
     for (const file of [
@@ -45,12 +46,19 @@ async function fixture(run: (root: string, output: string) => Promise<void>) {
     ])
       await Bun.write(join(root, file), 'synthetic fixture\n');
     await Bun.write(join(root, 'packages/entry.ts'), 'export const value = 1;\n');
-    await Bun.write(join(root, 'contrib/launchd/stitchwire-launcher.c'), 'int main(void) { return 0; }\n');
+    await Bun.write(join(root, '.devkit/plugins/rule.grit'), 'language js\n');
+    await Bun.write(
+      join(root, 'contrib/launchd/stitchwire-launcher.c'),
+      'int main(void) { return 0; }\n',
+    );
     await Bun.write(
       join(root, 'contrib/launchd/com.stitchwire.agent.plist'),
       '<string>/Users/USERNAME/bin</string>\n',
     );
-    await Bun.write(join(root, 'docs/assets/mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+    await Bun.write(
+      join(root, 'docs/assets/mark.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
+    );
     await run(root, join(scratch, 'snapshot'));
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -66,13 +74,22 @@ test('public snapshot excludes private roots, history and build outputs and veri
       'packages/client/dist/private.json',
       'packages/client/node_modules/private.json',
       '.env',
+      '.devkit/check-plan.json',
     ])
       await Bun.write(join(root, path), 'not a publication input');
     const manifest = await preparePublicSource(root, output);
-    expect(manifest.files).toHaveLength(17);
-    expect(manifest.files.map((entry) => entry.path)).toContain('contrib/launchd/stitchwire-launcher.c');
-    expect(manifest.files.map((entry) => entry.path)).toContain('contrib/launchd/com.stitchwire.agent.plist');
+    expect(manifest.files).toHaveLength(18);
+    expect(manifest.files.map((entry) => entry.path)).toContain(
+      'contrib/launchd/stitchwire-launcher.c',
+    );
+    expect(manifest.files.map((entry) => entry.path)).toContain(
+      'contrib/launchd/com.stitchwire.agent.plist',
+    );
     expect(manifest.files.map((entry) => entry.path)).toContain('docs/assets/mark.svg');
+    // `biome.json` names these plugins: without them the snapshot cannot run its own lint.
+    expect(manifest.files.map((entry) => entry.path)).toContain(
+      '.devkit/plugins/rule.grit',
+    );
     expect(await verifyPublicSource(output)).toEqual(manifest);
     expect(await Bun.file(join(output, '.env')).exists()).toBe(false);
     await expect(preparePublicSource(root, output)).rejects.toThrow();
@@ -89,8 +106,10 @@ test('snapshot rejects unexpected files, symlinks, private paths and credential 
       if (kind === 'symlink') {
         await rm(path);
         await symlink(join(root, 'README.md'), path);
-      } else if (kind === 'hidden') await Bun.write(join(root, 'packages/.env'), 'hidden');
-      else if (kind === 'unknown-kind') await Bun.write(join(root, 'packages/opaque.bin'), 'opaque');
+      } else if (kind === 'hidden')
+        await Bun.write(join(root, 'packages/.env'), 'hidden');
+      else if (kind === 'unknown-kind')
+        await Bun.write(join(root, 'packages/opaque.bin'), 'opaque');
       else
         await Bun.write(
           path,
@@ -127,7 +146,9 @@ test('verification rejects injected history, changed executable permissions and 
 
 test('source and destination cannot overlap or traverse a symlinked source parent', async () => {
   await fixture(async (root, output) => {
-    await expect(preparePublicSource(root, join(root, 'snapshot'))).rejects.toThrow('disjoint');
+    await expect(preparePublicSource(root, join(root, 'snapshot'))).rejects.toThrow(
+      'disjoint',
+    );
     await rm(join(root, 'docs'), { recursive: true });
     await mkdir(output);
     // Every declared tree under `docs`, so the walk gets far enough to reach the symlinked parent
@@ -144,7 +165,10 @@ test('source and destination cannot overlap or traverse a symlinked source paren
 test('the client build leaves nothing in the source tree: a stray copy there is unreviewed', async () => {
   await fixture(async (root, output) => {
     await mkdir(join(root, 'packages/client'), { recursive: true });
-    await Bun.write(join(root, 'packages/client/LICENSE'), 'a leftover of an older build');
+    await Bun.write(
+      join(root, 'packages/client/LICENSE'),
+      'a leftover of an older build',
+    );
     await expect(preparePublicSource(root, output)).rejects.toThrow('Unreviewed');
   });
 });
@@ -157,7 +181,9 @@ test('the launchd placeholder home is allowed only as a whole path segment', asy
       await Bun.write(path, text);
       return assertArtifactPrivacy(path);
     };
-    await expect(check('<string>/Users/USERNAME/.local/bin</string>\n')).resolves.toBeUndefined();
+    await expect(
+      check('<string>/Users/USERNAME/.local/bin</string>\n'),
+    ).resolves.toBeUndefined();
     await expect(check('home is /Users/USERNAME\n')).resolves.toBeUndefined();
     // Assembled at runtime: written out, these homes would stop the snapshot of this very file.
     for (const user of ['USERNAME-real', 'USERNAMES', 'someone'])

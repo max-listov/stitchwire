@@ -63,7 +63,9 @@ export function runPruneRollbacks(argv: string[]): number {
   const stale = roots.slice(0, Math.max(0, roots.length - keep));
   for (const name of stale) rmSync(join(root, name), { recursive: true, force: true });
   const kept = roots.slice(Math.max(0, roots.length - keep));
-  console.log(`removed ${stale.length}, kept ${kept.length}: ${kept.join(', ') || '(none)'}`);
+  console.log(
+    `removed ${stale.length}, kept ${kept.length}: ${kept.join(', ') || '(none)'}`,
+  );
   if (stale.length > 0) console.log(`removed: ${stale.join(', ')}`);
   return 0;
 }

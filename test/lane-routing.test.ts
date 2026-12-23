@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
 import { createRevisionSignal } from 'stitchkit/application';
-import { type Presence, PresenceSchema } from '../packages/contracts/src/protocol/presence.ts';
-import { LanePresence, TargetLaneSelector } from '../packages/runtime/src/node/lane-routing.ts';
+import {
+  type Presence,
+  PresenceSchema,
+} from '../packages/contracts/src/protocol/presence.ts';
+import {
+  LanePresence,
+  TargetLaneSelector,
+} from '../packages/runtime/src/node/lane-routing.ts';
 import { RequestDeadline } from '../packages/runtime/src/node/request-deadline.ts';
 import { RoutedStream } from '../packages/runtime/src/node/routed-stream.ts';
 import { StreamConsumer } from '../packages/runtime/src/node/stream-consumer.ts';
@@ -114,7 +120,9 @@ test('initial unknown waits for snapshot; a known route never waits on another l
   expect(await pendingSelection).toEqual({ state: 'selected', lane: unknown });
   const ready = lane([row()]);
   unknown.presence.connect(() => true, 100);
-  expect(await selected(new TargetLaneSelector([unknown, ready]), 'target', 1)).toBe(ready);
+  expect(await selected(new TargetLaneSelector([unknown, ready]), 'target', 1)).toBe(
+    ready,
+  );
   unknown.presence.disconnect();
 });
 
@@ -146,7 +154,9 @@ test('a route learned during initialization does not wait for an unrelated silen
     return true;
   });
   try {
-    expect(await selected(new TargetLaneSelector([silent, target]), 'target', 20)).toBe(target);
+    expect(await selected(new TargetLaneSelector([silent, target]), 'target', 20)).toBe(
+      target,
+    );
   } finally {
     silent.presence.disconnect();
     target.presence.disconnect();
@@ -201,7 +211,10 @@ test('a disconnected lane is admitted once when it reconnects inside grace', asy
   target.connected = true;
   target.presence.update(row());
   expect(await pending).toEqual({ state: 'selected', lane: target });
-  expect(selector.selectConnected(5)).resolves.toEqual({ state: 'selected', lanes: [target] });
+  expect(selector.selectConnected(5)).resolves.toEqual({
+    state: 'selected',
+    lanes: [target],
+  });
 });
 
 test('all terminal handshake refusals fail immediately because reconnect cannot repair them', async () => {

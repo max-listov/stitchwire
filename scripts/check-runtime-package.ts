@@ -1,4 +1,8 @@
 #!/usr/bin/env bun
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 /**
  * Isolated installation gate for the publishable `stitchwire` npm runtime package.
  *
@@ -8,13 +12,11 @@
  * macOS journal lock records real native process identity (proving `../native/darwin-*.node`
  * resolves through the npm bin symlink).
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { z } from 'zod';
 import rootManifest from '../package.json' with { type: 'json' };
 import clientManifest from '../packages/client/package.json' with { type: 'json' };
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { freePort, until } from '../test/support.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
@@ -22,16 +24,25 @@ import { assertRootReadmeClientSupport } from './client-support.ts';
 import { githubRepository, packRuntimePackage } from './pack-runtime-package.ts';
 import { DARWIN_ARCHITECTURES, nativeAssetPath } from './runtime-assets.ts';
 
+const InitialNodeSchema = z.object({ brokers: z.array(z.object({ token: z.string() })) });
+const LockRecordSchema = z.object({
+  process: z.object({ bootId: z.unknown(), startId: z.unknown() }).optional(),
+});
+
 const root = resolve(import.meta.dir, '..');
 const args = process.argv.slice(2);
 if (args.length !== 0 && (args.length !== 2 || args[0] !== '--archive')) {
   throw new Error('usage: check-runtime-package [--archive <tarball>]');
 }
 
-async function run(argv: string[], cwd: string, env?: Record<string, string>): Promise<string> {
+async function run(
+  argv: string[],
+  cwd: string,
+  env?: Record<string, string>,
+): Promise<string> {
   const child = Bun.spawn(argv, {
     cwd,
-    env: env ?? (process.env as Record<string, string>),
+    env: env ?? processEnv,
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -62,12 +73,19 @@ try {
   await run(['bun', 'add', '--ignore-scripts', packed.archive], scratch);
 
   const installed = join(scratch, 'node_modules/stitchwire');
-  const installedManifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
-  if (installedManifest.name !== 'stitchwire' || installedManifest.version !== packed.version) {
+  const installedManifest = JSON.parse(
+    readFileSync(join(installed, 'package.json'), 'utf8'),
+  );
+  if (
+    installedManifest.name !== 'stitchwire' ||
+    installedManifest.version !== packed.version
+  ) {
     throw new Error('Unexpected runtime package identity');
   }
   if (installedManifest.dependencies !== undefined) {
-    throw new Error('Standalone runtime npm package must not declare external dependencies');
+    throw new Error(
+      'Standalone runtime npm package must not declare external dependencies',
+    );
   }
   if (installedManifest.publishConfig?.access !== 'public') {
     throw new Error('Runtime package must declare public publishConfig');
@@ -94,11 +112,16 @@ try {
   const releaseRef = `/v${packed.version}/`;
   const relative = /(?:src|href)="(?!https?:|#)|\]\((?!https?:|#)/;
   if (relative.test(packedReadme)) {
-    throw new Error('Runtime package README must rewrite repository-relative links for npmjs.org');
+    throw new Error(
+      'Runtime package README must rewrite repository-relative links for npmjs.org',
+    );
   }
   const repositoryLinks = [
     ...packedReadme.matchAll(
-      new RegExp(`https://(?:raw\\.githubusercontent\\.com|github\\.com)/${repository}/[^)"\\s]*`, 'g'),
+      new RegExp(
+        `https://(?:raw\\.githubusercontent\\.com|github\\.com)/${repository}/[^)"\\s]*`,
+        'g',
+      ),
     ),
   ].map(([link]) => link);
   // The installer is the one deliberate branch link: it installs the latest release.
@@ -106,7 +129,9 @@ try {
     (link) => !link.includes(releaseRef) && !link.endsWith('/main/contrib/install.sh'),
   );
   if (branchLinks.length > 0) {
-    throw new Error(`Runtime package README links outside the release tag: ${branchLinks.join(', ')}`);
+    throw new Error(
+      `Runtime package README links outside the release tag: ${branchLinks.join(', ')}`,
+    );
   }
   for (const asset of [
     'stitchwire-mark.png',
@@ -119,7 +144,9 @@ try {
         `https://raw.githubusercontent.com/${repository}${releaseRef}docs/assets/${asset}`,
       )
     ) {
-      throw new Error(`Runtime package README is missing the tagged npm asset URL for ${asset}`);
+      throw new Error(
+        `Runtime package README is missing the tagged npm asset URL for ${asset}`,
+      );
     }
   }
 
@@ -127,7 +154,9 @@ try {
   const bin = join(scratch, 'node_modules/.bin/stitchwire');
   const versionOut = (await run([bin, '--version'], scratch)).trim();
   if (versionOut !== packed.version) {
-    throw new Error(`Installed bin --version reported ${versionOut}, expected ${packed.version}`);
+    throw new Error(
+      `Installed bin --version reported ${versionOut}, expected ${packed.version}`,
+    );
   }
 
   const brokerDir = join(scratch, 'broker');
@@ -139,27 +168,51 @@ try {
   const brokerConfig = join(brokerDir, 'broker.json');
 
   await run(
-    [bin, 'init', 'node', '--id', 'probe', '--broker', `http://127.0.0.1:${port}`, nodeConfig],
+    [
+      bin,
+      'init',
+      'node',
+      '--id',
+      'probe',
+      '--broker',
+      `http://127.0.0.1:${port}`,
+      nodeConfig,
+    ],
     scratch,
   );
   if ((statSync(nodeConfig).mode & 0o777) !== 0o600) {
     throw new Error('init node did not create mode 0600 config');
   }
-  const parsedNode = JSON.parse(readFileSync(nodeConfig, 'utf8')) as { brokers: Array<{ token: string }> };
+  const parsedNode = InitialNodeSchema.parse(
+    JSON.parse(readFileSync(nodeConfig, 'utf8')),
+  );
   const token = parsedNode.brokers[0]?.token;
   if (!token) throw new Error('init node did not write a broker token');
   const digest = sha256(token);
   await run([bin, 'config', 'validate', 'node', nodeConfig], scratch);
   await run(
-    [bin, 'init', 'broker', '--port', String(port), '--node', `probe=${digest}`, brokerConfig],
+    [
+      bin,
+      'init',
+      'broker',
+      '--port',
+      String(port),
+      '--node',
+      `probe=${digest}`,
+      brokerConfig,
+    ],
     scratch,
   );
   await run([bin, 'config', 'validate', 'broker', brokerConfig], scratch);
 
-  const baseEnv = { PATH: process.env.PATH ?? '' };
+  const baseEnv = { PATH: processEnv.PATH ?? '' };
   const broker = Bun.spawn([bin, 'broker', '--config', brokerConfig], {
     cwd: brokerDir,
-    env: { ...baseEnv, STITCHWIRE_CONFIG_DIR: brokerDir, STITCHWIRE_STATE_DIR: brokerDir },
+    env: {
+      ...baseEnv,
+      STITCHWIRE_CONFIG_DIR: brokerDir,
+      STITCHWIRE_STATE_DIR: brokerDir,
+    },
     stdout: 'ignore',
     stderr: 'pipe',
   });
@@ -173,7 +226,11 @@ try {
     }
   }, 10_000);
 
-  const agentEnv = { ...baseEnv, STITCHWIRE_CONFIG_DIR: nodeDir, STITCHWIRE_STATE_DIR: nodeDir };
+  const agentEnv = {
+    ...baseEnv,
+    STITCHWIRE_CONFIG_DIR: nodeDir,
+    STITCHWIRE_STATE_DIR: nodeDir,
+  };
   const agent = Bun.spawn([bin, 'agent', '--config', nodeConfig], {
     cwd: nodeDir,
     env: agentEnv,
@@ -196,16 +253,19 @@ try {
   let nativeLockVerified = false;
   if (process.platform === 'darwin') {
     const locks = (await readdir(nodeDir)).filter((name) => name.endsWith('.jsonl.lock'));
-    if (locks.length === 0) throw new Error('Expected at least one journal lock file from agent');
+    if (locks.length === 0)
+      throw new Error('Expected at least one journal lock file from agent');
     for (const name of locks) {
-      const record = JSON.parse(readFileSync(join(nodeDir, name), 'utf8')) as {
-        process?: { bootId?: unknown; startId?: unknown };
-      };
+      const record = LockRecordSchema.parse(
+        JSON.parse(readFileSync(join(nodeDir, name), 'utf8')),
+      );
       if (
         typeof record.process?.bootId !== 'string' ||
         !/^\d+$/.test(String(record.process?.startId ?? ''))
       ) {
-        throw new Error(`Native process identity missing in ${name} when launched via .bin symlink`);
+        throw new Error(
+          `Native process identity missing in ${name} when launched via .bin symlink`,
+        );
       }
     }
     nativeLockVerified = true;

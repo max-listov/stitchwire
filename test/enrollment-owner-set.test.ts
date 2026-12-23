@@ -1,7 +1,17 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
-import { type LocalStatus, LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import {
+  type LocalStatus,
+  LocalStatusSchema,
+} from '../packages/contracts/src/door/status.ts';
 import {
   type EnrollmentDescriptor,
   type EnrollmentNodeRequest,
@@ -12,7 +22,10 @@ import type { ServiceDeclareAck } from '../packages/contracts/src/service/declar
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { EnrollmentError } from '../packages/runtime/src/enrollment/failure.ts';
-import { checkNode, nodeObservation } from '../packages/runtime/src/enrollment/observe.ts';
+import {
+  checkNode,
+  nodeObservation,
+} from '../packages/runtime/src/enrollment/observe.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
 import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
@@ -85,16 +98,27 @@ test(
       if (status === null) throw new Error('expected running worker status');
       expect(status.services.declarations.descriptors).toEqual([]);
       expect(status.events.declarations.descriptors).toEqual([]);
-      expect(status.services.declarations.lanes[0]).toMatchObject({ accepted: 0, refused: [] });
-      expect(status.events.declarations.lanes[0]).toMatchObject({ accepted: 0, refused: [] });
+      expect(status.services.declarations.lanes[0]).toMatchObject({
+        accepted: 0,
+        refused: [],
+      });
+      expect(status.events.declarations.lanes[0]).toMatchObject({
+        accepted: 0,
+        refused: [],
+      });
       expect((await invoke(reader, 'owner.first')).outcome.status).toBe('failure');
 
-      const afterStatus = (await stand.cli(ownerRequest(stand, 'first', []), 'status')).result;
-      expect([afterStatus.status, refusalOf(afterStatus)?.code ?? null]).toEqual(['ready', null]);
+      const afterStatus = (await stand.cli(ownerRequest(stand, 'first', []), 'status'))
+        .result;
+      expect([afterStatus.status, refusalOf(afterStatus)?.code ?? null]).toEqual([
+        'ready',
+        null,
+      ]);
 
       // Negative control: asking status for the withdrawn bindings now fails verification.
-      const staleDesired = (await stand.cli(ownerRequest(stand, 'first', stand.first.bindings), 'status'))
-        .result;
+      const staleDesired = (
+        await stand.cli(ownerRequest(stand, 'first', stand.first.bindings), 'status')
+      ).result;
       expect(refusalOf(staleDesired)).toMatchObject({
         code: 'declaration-refused',
         phase: 'verification',
@@ -116,15 +140,21 @@ test(
       const initial = (await stand.cli(stand.request, 'apply')).result;
       expect([initial.status, refusalOf(initial)?.code ?? null]).toEqual(['ready', null]);
 
-      const serviceOnly: EnrollmentDescriptor[] = [{ kind: 'service', path: stand.first.declarationPath }];
-      const beforeStatus = (await stand.cli(ownerRequest(stand, 'first', serviceOnly), 'status')).result;
+      const serviceOnly: EnrollmentDescriptor[] = [
+        { kind: 'service', path: stand.first.declarationPath },
+      ];
+      const beforeStatus = (
+        await stand.cli(ownerRequest(stand, 'first', serviceOnly), 'status')
+      ).result;
       expect(beforeStatus.status).toBe('failed');
       expect(refusalOf(beforeStatus)).toMatchObject({
         code: 'declaration-refused',
         phase: 'verification',
       });
 
-      const applied = (await stand.cli(ownerRequest(stand, 'first', serviceOnly), 'apply')).result;
+      const applied = (
+        await stand.cli(ownerRequest(stand, 'first', serviceOnly), 'apply')
+      ).result;
       expect([applied.status, refusalOf(applied)?.code ?? null]).toEqual(['ready', null]);
       expect(stand.config().services.descriptors).toEqual([stand.first.declarationPath]);
       expect(stand.config().events.descriptors).toEqual([]);
@@ -135,11 +165,19 @@ test(
         { path: stand.first.declarationPath, state: 'loaded' },
       ]);
       expect(status.events.declarations.descriptors).toEqual([]);
-      expect(status.events.declarations.lanes[0]).toMatchObject({ accepted: 0, refused: [] });
+      expect(status.events.declarations.lanes[0]).toMatchObject({
+        accepted: 0,
+        refused: [],
+      });
       expect((await invoke(reader, 'owner.first')).outcome.status).toBe('response');
 
-      const afterStatus = (await stand.cli(ownerRequest(stand, 'first', serviceOnly), 'status')).result;
-      expect([afterStatus.status, refusalOf(afterStatus)?.code ?? null]).toEqual(['ready', null]);
+      const afterStatus = (
+        await stand.cli(ownerRequest(stand, 'first', serviceOnly), 'status')
+      ).result;
+      expect([afterStatus.status, refusalOf(afterStatus)?.code ?? null]).toEqual([
+        'ready',
+        null,
+      ]);
     } finally {
       reader.close();
       await stand.stop();
@@ -158,13 +196,15 @@ test(
     try {
       expect((await stand.cli(stand.request, 'apply')).result.status).toBe('ready');
       expect(
-        (await stand.cli(ownerRequest(stand, 'second', stand.second.bindings), 'apply')).result.status,
+        (await stand.cli(ownerRequest(stand, 'second', stand.second.bindings), 'apply'))
+          .result.status,
       ).toBe('ready');
       const secondFeed = await enrollmentEvents(reader, publisher, stand.second.topic);
       feed = secondFeed.feed;
       await secondFeed.deliver();
 
-      const beforeShrink = (await stand.cli(ownerRequest(stand, 'first', []), 'status')).result;
+      const beforeShrink = (await stand.cli(ownerRequest(stand, 'first', []), 'status'))
+        .result;
       expect(refusalOf(beforeShrink)).toMatchObject({
         code: 'declaration-refused',
         phase: 'verification',
@@ -187,9 +227,12 @@ test(
       expect((await invoke(reader, 'owner.first')).outcome.status).toBe('failure');
       await secondFeed.deliver();
 
-      expect((await stand.cli(ownerRequest(stand, 'first', []), 'status')).result.status).toBe('ready');
       expect(
-        (await stand.cli(ownerRequest(stand, 'second', stand.second.bindings), 'status')).result.status,
+        (await stand.cli(ownerRequest(stand, 'first', []), 'status')).result.status,
+      ).toBe('ready');
+      expect(
+        (await stand.cli(ownerRequest(stand, 'second', stand.second.bindings), 'status'))
+          .result.status,
       ).toBe('ready');
     } finally {
       feed?.close();
@@ -208,8 +251,13 @@ test(
     const reader = createWireClient({ socketPath: stand.observer.socket });
     try {
       expect((await stand.cli(stand.request, 'apply')).result.status).toBe('ready');
-      const detached = (await stand.cli(ownerRequest(stand, 'first', stand.first.bindings), 'detach')).result;
-      expect([detached.status, refusalOf(detached)?.code ?? null]).toEqual(['detached', null]);
+      const detached = (
+        await stand.cli(ownerRequest(stand, 'first', stand.first.bindings), 'detach')
+      ).result;
+      expect([detached.status, refusalOf(detached)?.code ?? null]).toEqual([
+        'detached',
+        null,
+      ]);
 
       const ownersBeforeTakeover = JSON.parse(
         readFileSync(join(`${stand.worker.config}.enrollment`, 'owners.json'), 'utf8'),
@@ -221,26 +269,40 @@ test(
       });
 
       // Second owner claims the paths first detached.
-      const takeover = (await stand.cli(ownerRequest(stand, 'second', stand.first.bindings), 'apply')).result;
-      expect([takeover.status, refusalOf(takeover)?.code ?? null]).toEqual(['ready', null]);
+      const takeover = (
+        await stand.cli(ownerRequest(stand, 'second', stand.first.bindings), 'apply')
+      ).result;
+      expect([takeover.status, refusalOf(takeover)?.code ?? null]).toEqual([
+        'ready',
+        null,
+      ]);
 
       // First owner applies a different binding set and must not falsely fail on second's bindings.
-      const reattached = (await stand.cli(ownerRequest(stand, 'first', stand.second.bindings), 'apply'))
-        .result;
-      expect([reattached.status, refusalOf(reattached)?.code ?? null]).toEqual(['ready', null]);
+      const reattached = (
+        await stand.cli(ownerRequest(stand, 'first', stand.second.bindings), 'apply')
+      ).result;
+      expect([reattached.status, refusalOf(reattached)?.code ?? null]).toEqual([
+        'ready',
+        null,
+      ]);
 
       expect(stand.config().services.descriptors).toEqual([
         stand.first.declarationPath,
         stand.second.declarationPath,
       ]);
-      expect(stand.config().events.descriptors).toEqual([stand.first.topicPath, stand.second.topicPath]);
+      expect(stand.config().events.descriptors).toEqual([
+        stand.first.topicPath,
+        stand.second.topicPath,
+      ]);
       expect((await invoke(reader, 'owner.first')).outcome.status).toBe('response');
       expect((await invoke(reader, 'owner.second')).outcome.status).toBe('response');
       expect(
-        (await stand.cli(ownerRequest(stand, 'first', stand.second.bindings), 'status')).result.status,
+        (await stand.cli(ownerRequest(stand, 'first', stand.second.bindings), 'status'))
+          .result.status,
       ).toBe('ready');
       expect(
-        (await stand.cli(ownerRequest(stand, 'second', stand.first.bindings), 'status')).result.status,
+        (await stand.cli(ownerRequest(stand, 'second', stand.first.bindings), 'status'))
+          .result.status,
       ).toBe('ready');
     } finally {
       reader.close();
@@ -261,13 +323,18 @@ function writeServiceDeclaration(path: string, root: string, service: string): v
   };
   writeFileSync(
     path,
-    JSON.stringify({ binding, callers: [{ caller: 'observer', scope: { kind: 'service-read' } }] }),
+    JSON.stringify({
+      binding,
+      callers: [{ caller: 'observer', scope: { kind: 'service-read' } }],
+    }),
     { mode: 0o600 },
   );
 }
 
 function writeTopicDescriptor(path: string, topic: string): void {
-  writeFileSync(path, JSON.stringify({ topics: { [topic]: { delivery: 'ordered' } } }), { mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ topics: { [topic]: { delivery: 'ordered' } } }), {
+    mode: 0o600,
+  });
 }
 
 function nodeConfigOf(bindings: readonly EnrollmentDescriptor[]) {
@@ -278,22 +345,35 @@ function nodeConfigOf(bindings: readonly EnrollmentDescriptor[]) {
       bindings: [],
       grants: [],
       namespaces: ['owner.'],
-      descriptors: bindings.filter((entry) => entry.kind === 'service').map((entry) => entry.path),
+      descriptors: bindings
+        .filter((entry) => entry.kind === 'service')
+        .map((entry) => entry.path),
     },
     events: {
       namespaces: { publish: ['owner.events.'], subscribe: [] },
-      descriptors: bindings.filter((entry) => entry.kind === 'topic').map((entry) => entry.path),
+      descriptors: bindings
+        .filter((entry) => entry.kind === 'topic')
+        .map((entry) => entry.path),
     },
   });
 }
 
-function writeNodeConfigFile(configPath: string, bindings: readonly EnrollmentDescriptor[]): void {
+function writeNodeConfigFile(
+  configPath: string,
+  bindings: readonly EnrollmentDescriptor[],
+): void {
   writeFileSync(configPath, JSON.stringify(nodeConfigOf(bindings)), { mode: 0o600 });
 }
 
 async function serviceDeclarationSnapshot(dir: string, paths: readonly string[]) {
   const { services } = nodeConfigOf(paths.map((path) => ({ kind: 'service', path })));
-  const declarer = new ServiceDeclarer('worker', services, () => {}, 60_000, join(dir, 'services.d'));
+  const declarer = new ServiceDeclarer(
+    'worker',
+    services,
+    () => {},
+    60_000,
+    join(dir, 'services.d'),
+  );
   declarer.attach('primary', {
     connected: true,
     declareServices: async (sent): Promise<ServiceDeclareAck> => ({
@@ -332,7 +412,11 @@ function buildLocalStatus(
     ...base,
     nodeId: 'worker',
     serves: true,
-    lanes: base.lanes.map((lane) => ({ ...lane, url: 'http://127.0.0.1:9', serves: true })),
+    lanes: base.lanes.map((lane) => ({
+      ...lane,
+      url: 'http://127.0.0.1:9',
+      serves: true,
+    })),
     events: {
       ...base.events,
       namespaces: { publish: ['owner.events.'], subscribe: [] },
@@ -402,24 +486,44 @@ test('checkNode rejects stale agent readings, missing config entries, and incomp
       topics: typeof loadedTopics,
       desired: readonly EnrollmentDescriptor[],
       removed: readonly EnrollmentDescriptor[],
-    ) => checkNodeVerdict(buildLocalStatus(configPath, services, topics), request, desired, removed);
+    ) =>
+      checkNodeVerdict(
+        buildLocalStatus(configPath, services, topics),
+        request,
+        desired,
+        removed,
+      );
 
     // (a) After node.json shrinks to [], checkNode refuses while the agent still holds removed readings.
     writeNodeConfigFile(configPath, []);
-    expect(verdict(loadedServices, loadedTopics, [], [serviceEntry, topicEntry])).toBe('declaration-refused');
-    expect(verdict(loadedServices, emptyTopics, [], [serviceEntry, topicEntry])).toBe('declaration-refused');
-    expect(verdict(emptyServices, loadedTopics, [], [serviceEntry, topicEntry])).toBe('declaration-refused');
+    expect(verdict(loadedServices, loadedTopics, [], [serviceEntry, topicEntry])).toBe(
+      'declaration-refused',
+    );
+    expect(verdict(loadedServices, emptyTopics, [], [serviceEntry, topicEntry])).toBe(
+      'declaration-refused',
+    );
+    expect(verdict(emptyServices, loadedTopics, [], [serviceEntry, topicEntry])).toBe(
+      'declaration-refused',
+    );
     // Positive control: once both readings are gone and acked at 0, verification passes.
-    expect(verdict(emptyServices, emptyTopics, [], [serviceEntry, topicEntry])).toBe('ok');
+    expect(verdict(emptyServices, emptyTopics, [], [serviceEntry, topicEntry])).toBe(
+      'ok',
+    );
 
     // (b) When desired is missing from node.json, status refuses even if the agent still has it loaded.
     writeNodeConfigFile(configPath, [topicEntry]);
-    expect(verdict(loadedServices, loadedTopics, [serviceEntry], [])).toBe('declaration-refused');
+    expect(verdict(loadedServices, loadedTopics, [serviceEntry], [])).toBe(
+      'declaration-refused',
+    );
     writeNodeConfigFile(configPath, [serviceEntry]);
-    expect(verdict(loadedServices, loadedTopics, [topicEntry], [])).toBe('declaration-refused');
+    expect(verdict(loadedServices, loadedTopics, [topicEntry], [])).toBe(
+      'declaration-refused',
+    );
     // Positive control: both present in node.json and loaded in the agent passes.
     writeNodeConfigFile(configPath, [serviceEntry, topicEntry]);
-    expect(verdict(loadedServices, loadedTopics, [serviceEntry, topicEntry], [])).toBe('ok');
+    expect(verdict(loadedServices, loadedTopics, [serviceEntry, topicEntry], [])).toBe(
+      'ok',
+    );
 
     // (c) Same-path kind change (service -> topic): requires old service absent and new topic loaded.
     const sharedPath = join(root, 'shared-binding.json');
@@ -437,12 +541,18 @@ test('checkNode rejects stale agent readings, missing config entries, and incomp
     );
     // Still listed under services.descriptors in node.json even if agent dropped it -> refused.
     writeNodeConfigFile(configPath, [oldService, newTopic]);
-    expect(verdict(emptyServices, loadedSharedTopic, [newTopic], [oldService])).toBe('declaration-refused');
+    expect(verdict(emptyServices, loadedSharedTopic, [newTopic], [oldService])).toBe(
+      'declaration-refused',
+    );
     // Old service dropped from config and agent, but new topic not yet loaded in agent -> refused.
     writeNodeConfigFile(configPath, [newTopic]);
-    expect(verdict(emptyServices, emptyTopics, [newTopic], [oldService])).toBe('declaration-refused');
+    expect(verdict(emptyServices, emptyTopics, [newTopic], [oldService])).toBe(
+      'declaration-refused',
+    );
     // Positive control: old service gone from config and agent, new topic configured and loaded -> ok.
-    expect(verdict(emptyServices, loadedSharedTopic, [newTopic], [oldService])).toBe('ok');
+    expect(verdict(emptyServices, loadedSharedTopic, [newTopic], [oldService])).toBe(
+      'ok',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

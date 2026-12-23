@@ -1,11 +1,14 @@
 import type { Server } from 'node:net';
 import type { z } from 'zod';
-import type { EventDeliveryAck } from '../packages/contracts/src/protocol/event.ts';
 import {
   type BrokerHealth,
   BrokerHealthContractSchema,
 } from '../packages/contracts/src/protocol/broker-health.ts';
-import { type BrokerConfig, BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
+import type { EventDeliveryAck } from '../packages/contracts/src/protocol/event.ts';
+import {
+  type BrokerConfig,
+  BrokerConfigSchema,
+} from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { temporaryFile } from './temporary.ts';
 
@@ -54,7 +57,10 @@ export async function until(
  * the last one is caught by the exact assertion that follows instead of being raced past. That
  * assertion is the verdict: a count never reached shows there as the missing entries.
  */
-export async function delivered(items: { readonly length: number }, count: number): Promise<void> {
+export async function delivered(
+  items: { readonly length: number },
+  count: number,
+): Promise<void> {
   await until(() => items.length >= count);
   await settle();
 }
@@ -79,7 +85,8 @@ export async function acknowledgeEach(
 ): Promise<void> {
   const accepted: EventDeliveryAck = { accepted: true, refusal: 'none', detail: '' };
   for (let index = 0; index < count; index += 1) {
-    if (!(await until(() => held.length > index))) throw new Error(`delivery ${index + 1} never arrived`);
+    if (!(await until(() => held.length > index)))
+      throw new Error(`delivery ${index + 1} never arrived`);
     held[index]?.acknowledge(accepted);
   }
   await settle();
@@ -113,7 +120,11 @@ export async function waitConnected(
  * can binds port 0 itself (`listenLoopback`, or `Bun.serve({ port: 0 })` and its `port`) instead.
  */
 export function freePort(): number {
-  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('probe') });
+  const probe = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => new Response('probe'),
+  });
   const port = probe.port;
   probe.stop(true);
   if (port === undefined) throw new Error('ephemeral probe did not bind a port');
@@ -154,6 +165,9 @@ export function brokerConfig(
   return BrokerConfigSchema.parse({
     auditPath: temporaryFile(`audit-${crypto.randomUUID()}.jsonl`),
     ...fields,
-    nodes: Object.entries(tokens).map(([id, token]) => ({ id, tokenSha256s: [sha256(token)] })),
+    nodes: Object.entries(tokens).map(([id, token]) => ({
+      id,
+      tokenSha256s: [sha256(token)],
+    })),
   });
 }

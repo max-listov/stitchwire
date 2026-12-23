@@ -58,7 +58,8 @@ export function createMemoryProbe(directory: string) {
       const classIndex = heap.nodes[offset + 2];
       const bytes = heap.nodes[offset + 1];
       const name = classIndex === undefined ? undefined : heap.nodeClassNames[classIndex];
-      if (name === undefined || bytes === undefined) throw new Error('incomplete heap node');
+      if (name === undefined || bytes === undefined)
+        throw new Error('incomplete heap node');
       types[name] ??= { count: 0, bytes: 0 };
       const type = types[name];
       type.count += 1;
@@ -125,7 +126,11 @@ export function attachMemoryProbe(
     guarded(
       () => {
         const summary = probe.snapshot();
-        console.error('[memory-probe] captured', summary.snapshot, `in ${summary.captureMs.toFixed(1)}ms`);
+        console.error(
+          '[memory-probe] captured',
+          summary.snapshot,
+          `in ${summary.captureMs.toFixed(1)}ms`,
+        );
       },
       (error) => report('capture', error),
     );

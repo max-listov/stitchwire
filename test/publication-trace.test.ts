@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHandler } from 'stitchkit/server';
 import { createHandlerTestClient } from 'stitchkit/testing';
+import { LocalEventPublishSchema } from '../packages/contracts/src/door/requests.ts';
+import { eventDoorContract } from '../packages/contracts/src/door/streams.ts';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
+import { createEventDoorService } from '../packages/runtime/src/node/event-local.ts';
 import {
+  publicationRequestObserver,
   publicationTrace,
   publicationTraceRecords,
-  publicationRequestObserver,
 } from '../packages/runtime/src/node/publication-trace.ts';
-import { createEventDoorService } from '../packages/runtime/src/node/event-local.ts';
-import { eventDoorContract } from '../packages/contracts/src/door/streams.ts';
-import { LocalEventPublishSchema } from '../packages/contracts/src/door/requests.ts';
 
 test('publication evidence retains tuple and stages but never payload or cursor; journal is bounded', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wire-trace-'));
@@ -27,7 +27,11 @@ test('publication evidence retains tuple and stages but never payload or cursor;
     cursor: 'PRIVATE-CURSOR-SENTINEL',
   });
   for (let index = 0; index < 12; index++)
-    trace(request, 'lane-result', { lane: 'primary', elapsedMs: 12, outcome: 'accepted' });
+    trace(request, 'lane-result', {
+      lane: 'primary',
+      elapsedMs: 12,
+      outcome: 'accepted',
+    });
   await audit.flush();
   const status = audit.status();
   expect(status.journal.rotations).toBeGreaterThan(0);
@@ -66,8 +70,17 @@ test('request observer is absent without tracing and snapshots only bounded tupl
   const directory = await mkdtemp(join(tmpdir(), 'wire-phase-bound-'));
   const path = join(directory, 'audit.jsonl');
   const audit = await createAudit(path, 1, { maxBytes: 1024, keep: 1 });
-  const request = { topic: 'example.feed', bootId: crypto.randomUUID(), seq: 1, data: 'PAYLOAD-SENTINEL' };
-  const observer = publicationRequestObserver(publicationTrace(audit, 'worker'), request, 'primary');
+  const request = {
+    topic: 'example.feed',
+    bootId: crypto.randomUUID(),
+    seq: 1,
+    data: 'PAYLOAD-SENTINEL',
+  };
+  const observer = publicationRequestObserver(
+    publicationTrace(audit, 'worker'),
+    request,
+    'primary',
+  );
   request.seq = 99;
   const phase = {
     requestId: crypto.randomUUID(),

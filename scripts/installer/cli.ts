@@ -124,10 +124,13 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     const wanted = VALUE_OPTIONS.get(name);
     if (wanted !== undefined) {
       const value = equals < 0 ? argv[++i] : arg.slice(equals + 1);
-      if (value === undefined || value === '') throw new InstallerError(`${name} requires ${wanted}`);
+      if (value === undefined || value === '')
+        throw new InstallerError(`${name} requires ${wanted}`);
       if (values.has(name)) throw new InstallerError(`${name} is given twice`);
       values.set(name, value);
-    } else if (['--json', '--with-macos-app', '--no-install-bun', '-h', '--help'].includes(arg)) {
+    } else if (
+      ['--json', '--with-macos-app', '--no-install-bun', '-h', '--help'].includes(arg)
+    ) {
       flags.add(arg);
     } else {
       throw new InstallerError(`unknown option: ${arg}`);
@@ -146,11 +149,15 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
 export function validateRepo(repo: string): string {
   if (!REPO_PATTERN.test(repo)) {
-    throw new InstallerError(`STITCHWIRE_REPO must be of the form owner/repo (got '${repo}')`);
+    throw new InstallerError(
+      `STITCHWIRE_REPO must be of the form owner/repo (got '${repo}')`,
+    );
   }
   const [owner, name] = repo.split('/');
   if (owner === '.' || owner === '..' || name === '.' || name === '..') {
-    throw new InstallerError(`STITCHWIRE_REPO must be of the form owner/repo (got '${repo}')`);
+    throw new InstallerError(
+      `STITCHWIRE_REPO must be of the form owner/repo (got '${repo}')`,
+    );
   }
   return repo;
 }
@@ -158,7 +165,9 @@ export function validateRepo(repo: string): string {
 /** `X.Y.Z`; the leading `v` of a release tag is accepted and dropped. */
 export function parseVersionOption(raw: string): string {
   if (!VERSION_PIN_PATTERN.test(raw)) {
-    throw new InstallerError(`--version must be of the form X.Y.Z or vX.Y.Z (got '${raw}')`);
+    throw new InstallerError(
+      `--version must be of the form X.Y.Z or vX.Y.Z (got '${raw}')`,
+    );
   }
   return raw.replace(/^v/, '');
 }
@@ -178,7 +187,9 @@ export function compareVersions(left: string, right: string): number | null {
 export function parseSkipLaunchServices(raw: string | undefined): boolean {
   if (raw === undefined || raw === '' || raw === '0') return false;
   if (raw === '1') return true;
-  throw new InstallerError(`STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${raw}')`);
+  throw new InstallerError(
+    `STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${raw}')`,
+  );
 }
 
 export function resolveEnvironment(
@@ -204,14 +215,19 @@ export function resolveEnvironment(
   } else if (archRaw === 'x64') {
     arch = 'x64';
   } else {
-    throw new RefusalError(`unsupported architecture '${archRaw}' (supported: arm64, x64)`);
+    throw new RefusalError(
+      `unsupported architecture '${archRaw}' (supported: arm64, x64)`,
+    );
   }
 
   if (withMacosApp && platform !== 'darwin') {
     throw new InstallerError('--with-macos-app is supported on macOS (darwin) only');
   }
 
-  const repoRaw = env.STITCHWIRE_REPO && env.STITCHWIRE_REPO.length > 0 ? env.STITCHWIRE_REPO : DEFAULT_REPO;
+  const repoRaw =
+    env.STITCHWIRE_REPO && env.STITCHWIRE_REPO.length > 0
+      ? env.STITCHWIRE_REPO
+      : DEFAULT_REPO;
   const repo = validateRepo(repoRaw);
 
   // A caller that still pins this way would silently get the latest release instead of its pin.
@@ -242,7 +258,9 @@ export function resolveEnvironment(
         ? join(home, 'Applications')
         : '';
   if (withMacosApp && appDir.length === 0) {
-    throw new InstallerError('STITCHWIRE_APP_DIR or HOME must be set for --with-macos-app');
+    throw new InstallerError(
+      'STITCHWIRE_APP_DIR or HOME must be set for --with-macos-app',
+    );
   }
 
   const configDir =
@@ -252,7 +270,8 @@ export function resolveEnvironment(
         ? join(home, '.config', 'stitchwire')
         : '';
 
-  const curlCaBundle = env.CURL_CA_BUNDLE && env.CURL_CA_BUNDLE.length > 0 ? env.CURL_CA_BUNDLE : null;
+  const curlCaBundle =
+    env.CURL_CA_BUNDLE && env.CURL_CA_BUNDLE.length > 0 ? env.CURL_CA_BUNDLE : null;
   const skipLaunchServices = parseSkipLaunchServices(env.STITCHWIRE_SKIP_LAUNCHSERVICES);
 
   return {
@@ -303,10 +322,17 @@ export function buildJsonSummary(params: {
 }): InstallJsonSummary {
   const { previousVersion } = params;
   const fromVersion =
-    previousVersion !== null && SEMVER_PATTERN.test(previousVersion) ? previousVersion : null;
+    previousVersion !== null && SEMVER_PATTERN.test(previousVersion)
+      ? previousVersion
+      : null;
   return {
     tool: 'stitchwire',
-    action: fromVersion === null ? 'installed' : fromVersion === params.version ? 'noop' : 'updated',
+    action:
+      fromVersion === null
+        ? 'installed'
+        : fromVersion === params.version
+          ? 'noop'
+          : 'updated',
     fromVersion,
     toVersion: params.version,
     changed: params.changed,

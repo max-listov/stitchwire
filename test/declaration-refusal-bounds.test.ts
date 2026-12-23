@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { EventDeclareAckSchema, EventDeclareSchema } from '../packages/contracts/src/protocol/topic.ts';
+import {
+  EventDeclareAckSchema,
+  EventDeclareSchema,
+} from '../packages/contracts/src/protocol/topic.ts';
 import {
   ServiceDeclareAckSchema,
   ServiceDeclareSchema,
@@ -15,7 +18,10 @@ test('every declaration refusal fits its output contract, including aggregate gr
     scope: { kind: 'service-read' as const },
   }));
   const request = ServiceDeclareSchema.parse({ target: 'worker', grants });
-  const namespaces = Array.from({ length: 16 }, (_, index) => `${`n${index}`.padEnd(126, 'x')}.`);
+  const namespaces = Array.from(
+    { length: 16 },
+    (_, index) => `${`n${index}`.padEnd(126, 'x')}.`,
+  );
   const refused = new ServiceGrantRegistry(
     {
       serviceGrants: [],
@@ -32,9 +38,12 @@ test('every declaration refusal fits its output contract, including aggregate gr
     },
     () => false,
   ).declare('worker', request);
-  expect(ServiceDeclareAckSchema.parse(accepted)).toEqual({ accepted: 1025, refused: [] });
-  const prefix = `${'n'.repeat(120)}.`,
-    topic = `${prefix}a`;
+  expect(ServiceDeclareAckSchema.parse(accepted)).toEqual({
+    accepted: 1025,
+    refused: [],
+  });
+  const prefix = `${'n'.repeat(120)}.`;
+  const topic = `${prefix}a`;
   const registry = new TopicRegistry({
     topics: {},
     topicNamespaces: {

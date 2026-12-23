@@ -28,10 +28,16 @@ export const LocalBrokerHealthUnavailableReasonSchema = z.enum([
   'refused',
   'failed',
 ]);
-export type LocalBrokerHealthUnavailableReason = z.infer<typeof LocalBrokerHealthUnavailableReasonSchema>;
+export type LocalBrokerHealthUnavailableReason = z.infer<
+  typeof LocalBrokerHealthUnavailableReasonSchema
+>;
 
 export const LocalBrokerHealthSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('read'), lane: LaneIdSchema, health: BrokerHealthContractSchema }),
+  z.strictObject({
+    status: z.literal('read'),
+    lane: LaneIdSchema,
+    health: BrokerHealthContractSchema,
+  }),
   z.strictObject({
     status: z.literal('unavailable'),
     lane: LaneIdSchema,

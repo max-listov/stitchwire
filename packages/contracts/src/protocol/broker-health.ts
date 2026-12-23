@@ -30,13 +30,19 @@ export type EventLoopDelaySnapshot = z.infer<typeof EventLoopDelaySnapshotSchema
 export const TransportObservationSnapshotSchema = z.strictObject({
   broker: z.string(),
   lastDisconnect: z
-    .strictObject({ nodeId: NodeIdSchema, reason: z.string().max(256), observedAt: z.iso.datetime() })
+    .strictObject({
+      nodeId: NodeIdSchema,
+      reason: z.string().max(256),
+      observedAt: z.iso.datetime(),
+    })
     .nullable(),
   eventLoopDelay: EventLoopDelaySnapshotSchema,
 });
-export type TransportObservationSnapshot = z.infer<typeof TransportObservationSnapshotSchema>;
+export type TransportObservationSnapshot = z.infer<
+  typeof TransportObservationSnapshotSchema
+>;
 
-export const BrokerFleetMachineSchema = z.strictObject({
+const BrokerFleetMachineSchema = z.strictObject({
   nodeId: NodeIdSchema,
   online: z.boolean(),
   release: ReleaseStandingSchema,
@@ -52,13 +58,13 @@ export const BrokerFleetMachineSchema = z.strictObject({
  * it. Without this, a node left on an older artifact reads as `offline`, the same word a broken
  * network earns, and the two need opposite repairs.
  */
-export const BrokerFleetStatusSchema = z.strictObject({
+const BrokerFleetStatusSchema = z.strictObject({
   latest: z.string().max(64),
   latestAt: z.string().max(64).nullable(),
   machines: z.array(BrokerFleetMachineSchema),
 });
 
-export const BrokerEventsHealthSchema = z.strictObject({
+const BrokerEventsHealthSchema = z.strictObject({
   subscriptions: z.number().int().min(0),
   /** Lifetime admissions. Far above `subscriptions` means a consumer is re-opening rather than
    *  holding — the shape that once burned 17 % of a core and 400 MB of journal a day while every
@@ -82,7 +88,7 @@ export const BrokerEventsHealthSchema = z.strictObject({
 
 /** Declared bounds beside actual occupancy, because a window nobody ever falls inside and one that
  *  is always full need opposite repairs. */
-export const BrokerTopicRetentionHealthSchema = z.strictObject({
+const BrokerTopicRetentionHealthSchema = z.strictObject({
   maxAgeMs: z.number().int().min(0),
   maxBytes: z.number().int().min(0),
   events: z.number().int().min(0),
@@ -92,7 +98,7 @@ export const BrokerTopicRetentionHealthSchema = z.strictObject({
 
 /** Per-topic flow and ceilings. Transport health says the broker is alive; this says whether
  *  anything is still arriving, which is the question a silent fleet actually raises. */
-export const BrokerTopicHealthSchema = z.strictObject({
+const BrokerTopicHealthSchema = z.strictObject({
   topic: z.string(),
   /** `fleet`: declared by this broker's configuration. `owner`: declared by its producer inside a
    *  granted namespace, and gone when that producer withdraws it. */
@@ -100,7 +106,10 @@ export const BrokerTopicHealthSchema = z.strictObject({
   producer: z.string(),
   publisherLive: z.boolean(),
   sinceLastPublishMs: z.number().int().min(0).nullable(),
-  cadence: z.strictObject({ count: z.number().int().min(0), windowMs: z.number().int().min(0) }),
+  cadence: z.strictObject({
+    count: z.number().int().min(0),
+    windowMs: z.number().int().min(0),
+  }),
   publicationMode: z.enum(['periodic', 'on-change', 'unknown']),
   /** Refusals from the authenticated declared producer are visible separately from accepted flow,
    *  so a topic losing every publish cannot look merely quiet. */
@@ -118,7 +127,7 @@ export const BrokerTopicHealthSchema = z.strictObject({
 
 /** The per-caller ceilings this broker enforces. A client that knows them can pace itself; without
  *  them the only way to learn a limit is to be refused by it. */
-export const BrokerAdmissionHealthSchema = z.strictObject({
+const BrokerAdmissionHealthSchema = z.strictObject({
   maxInflightPerNode: z.number().int().min(0),
   maxCallsPerMinutePerNode: z.number().int().min(0),
   maxStreamsTotal: z.number().int().min(0),
@@ -190,7 +199,10 @@ export const BrokerHealthWithheldSchema = z.strictObject({
 export type BrokerHealthWithheld = z.infer<typeof BrokerHealthWithheldSchema>;
 
 /** The answer of `GET /health`: the whole snapshot or the withheld view, told apart by `withheld`. */
-export const BrokerHealthAnswerSchema = z.union([BrokerHealthContractSchema, BrokerHealthWithheldSchema]);
+export const BrokerHealthAnswerSchema = z.union([
+  BrokerHealthContractSchema,
+  BrokerHealthWithheldSchema,
+]);
 
 /** A node's own lane asking for the whole snapshot; an outer node is refused with the reason. */
 export const BrokerHealthReadSchema = z.discriminatedUnion('status', [

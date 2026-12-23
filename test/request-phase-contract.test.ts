@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
 import { Server } from 'socket.io';
-import { createRealtimeClient, defineRealtimeContract, type RealtimeRequestPhaseEvent } from 'stitchkit';
+import * as socketIoClient from 'socket.io-client';
+import {
+  createRealtimeClient,
+  defineRealtimeContract,
+  type RealtimeRequestPhaseEvent,
+} from 'stitchkit';
 import { z } from 'zod';
 import {
   publicationRequestObserver,
@@ -45,7 +50,7 @@ test('request-scoped phases bind exact transport tuples under reordered identica
   const client = createRealtimeClient(contract, {
     url: `http://127.0.0.1:${port}`,
     transports: ['websocket'],
-    peers: { client: () => import('socket.io-client') },
+    peers: { client: async () => socketIoClient },
     onRequestPhase: (phase) => {
       phases.push(phase);
     },
@@ -80,21 +85,36 @@ test('request-scoped phases bind exact transport tuples under reordered identica
       },
     );
     expect(await Promise.all([first, second])).toEqual([{ ok: true }, { ok: true }]);
-    const handoffs = phases.filter((p) => p.phase === 'engine-handoff').map((p) => p.requestId);
-    const receipts = phases.filter((p) => p.phase === 'engine-ack-received').map((p) => p.requestId);
+    const handoffs = phases
+      .filter((p) => p.phase === 'engine-handoff')
+      .map((p) => p.requestId);
+    const receipts = phases
+      .filter((p) => p.phase === 'engine-ack-received')
+      .map((p) => p.requestId);
     expect(handoffs).toHaveLength(2);
     expect(new Set(handoffs).size).toBe(2);
     expect(receipts).toEqual([...handoffs].reverse());
     expect(phases.filter((p) => p.phase === 'settled')).toHaveLength(2);
     for (const phase of phases) {
-      expect(Object.keys(phase).sort()).toEqual(['elapsedMs', 'event', 'phase', 'requestId']);
+      expect(Object.keys(phase).sort()).toEqual([
+        'elapsedMs',
+        'event',
+        'phase',
+        'requestId',
+      ]);
       expect(phase.elapsedMs).toBeGreaterThanOrEqual(0);
     }
     expect(JSON.stringify(phases)).not.toMatch(/first|second/);
-    expect(bound.filter((p) => p.phase === 'engine-ack-received').map((p) => p.seq)).toEqual([2, 1]);
+    expect(
+      bound.filter((p) => p.phase === 'engine-ack-received').map((p) => p.seq),
+    ).toEqual([2, 1]);
     for (const seq of [1, 2]) {
       const own = bound.filter((p) => p.seq === seq);
-      expect(own.map((p) => p.phase)).toEqual(['engine-handoff', 'engine-ack-received', 'settled']);
+      expect(own.map((p) => p.phase)).toEqual([
+        'engine-handoff',
+        'engine-ack-received',
+        'settled',
+      ]);
       expect(new Set(own.map((p) => p.requestId)).size).toBe(1);
     }
   } finally {

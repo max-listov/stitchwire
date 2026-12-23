@@ -13,7 +13,11 @@ import {
 } from '../packages/runtime/src/enrollment/observe.ts';
 import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { applyConfigFile } from '../packages/runtime/src/fleet/copy.ts';
-import { applyBrokerTables, brokerTablesOf, sameTables } from '../packages/runtime/src/fleet/projection.ts';
+import {
+  applyBrokerTables,
+  brokerTablesOf,
+  sameTables,
+} from '../packages/runtime/src/fleet/projection.ts';
 import { enrollmentEvents } from './enrollment-events.ts';
 import { materialOf, proofOf, refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
@@ -58,7 +62,9 @@ test(
       const brokerPlan = await stand.cli(stand.admission, 'plan');
       expect(brokerPlan.result.status).toBe('planned');
       expect(materialOf(brokerPlan.result)?.bundle.full).toBeNull();
-      expect(Object.keys(materialOf(brokerPlan.result)?.bundle.slices ?? {})).toEqual(['worker']);
+      expect(Object.keys(materialOf(brokerPlan.result)?.bundle.slices ?? {})).toEqual([
+        'worker',
+      ]);
       expect((await stand.cli(stand.admission, 'apply')).result.status).toBe('admitted');
       const registered = readFileSync(stand.brokerConfig);
       expect((await stand.cli(stand.admission, 'apply')).result.status).toBe('admitted');
@@ -69,7 +75,11 @@ test(
       const applied = await stand.cli(request, 'apply');
       expect(applied.result.status).toBe('ready');
       // The history lists the steps that ran: for an existing agent nothing is installed or started.
-      expect(applied.result.completed).toEqual(['credential', 'configuration', 'verification']);
+      expect(applied.result.completed).toEqual([
+        'credential',
+        'configuration',
+        'verification',
+      ]);
       expect(proofOf(applied.result)).toEqual({ httpStatus: 200 });
       expect(stand.reached.slice(reachedBefore)).toContainEqual({
         caller: 'worker',
@@ -95,7 +105,10 @@ test(
       if (status === null) throw new Error('the agent answers no status');
       expect(status.services.declarations.descriptors[0]?.state).toBe('loaded');
       expect(status.events.declarations.descriptors[0]?.state).toBe('loaded');
-      expect(status.events.declarations.lanes[0]).toMatchObject({ accepted: 1, refused: [] });
+      expect(status.events.declarations.lanes[0]).toMatchObject({
+        accepted: 1,
+        refused: [],
+      });
       const owned = ownedDeclarations(
         stand.config(),
         stand.worker.config,
@@ -103,12 +116,17 @@ test(
         status.events,
       );
       expect(() => checkDeclarationAcks(status, request, owned)).not.toThrow();
-      for (const declarations of [status.services.declarations, status.events.declarations]) {
+      for (const declarations of [
+        status.services.declarations,
+        status.events.declarations,
+      ]) {
         const lane = declarations.lanes[0];
         if (lane === undefined) throw new Error('missing fixture lane');
         const accepted = lane.accepted;
         lane.accepted = 0;
-        expect(() => checkDeclarationAcks(status, request, owned)).toThrow('declaration-refused');
+        expect(() => checkDeclarationAcks(status, request, owned)).toThrow(
+          'declaration-refused',
+        );
         lane.accepted = accepted;
       }
       const firstEvents = await enrollmentEvents(reader, publisher, stand.first.topic);
@@ -148,14 +166,17 @@ test('preflight distinguishes version, bundle, credential and unsafe proof failu
   try {
     const before = readFileSync(stand.worker.config);
     const run = (request: unknown) => executeEnrollment(request, 'plan');
-    expect(refusalOf(await run({ ...stand.request, expectedVersion: '999.0.0' }))?.code).toBe(
-      'version-mismatch',
-    );
+    expect(
+      refusalOf(await run({ ...stand.request, expectedVersion: '999.0.0' }))?.code,
+    ).toBe('version-mismatch');
     expect(
       refusalOf(
         await run({
           ...stand.request,
-          proof: { ...stand.request.proof, call: { ...stand.request.proof.call, operation: 'write' } },
+          proof: {
+            ...stand.request.proof,
+            call: { ...stand.request.proof.call, operation: 'write' },
+          },
         }),
       )?.code,
     ).toBe('proof-not-read');
@@ -166,13 +187,22 @@ test('preflight distinguishes version, bundle, credential and unsafe proof failu
     };
     stand.write(stand.worker.config, {
       ...stand.config(),
-      services: { ...stand.config().services, descriptors: [stand.first.declarationPath] },
+      services: {
+        ...stand.config().services,
+        descriptors: [stand.first.declarationPath],
+      },
     });
-    expect(refusalOf(await executeEnrollment(foreign, 'apply'))?.code).toBe('owner-conflict');
+    expect(refusalOf(await executeEnrollment(foreign, 'apply'))?.code).toBe(
+      'owner-conflict',
+    );
     expect((await executeEnrollment(stand.admission, 'apply')).status).toBe('admitted');
     expect(
       refusalOf(
-        await run({ ...stand.admission, requestId: crypto.randomUUID(), tokenSha256: 'f'.repeat(64) }),
+        await run({
+          ...stand.admission,
+          requestId: crypto.randomUUID(),
+          tokenSha256: 'f'.repeat(64),
+        }),
       )?.code,
     ).toBe('credential-conflict');
     expect(readFileSync(stand.worker.config)).not.toEqual(before);
@@ -196,7 +226,8 @@ test('broker admission writes raw projected tables so FleetKeeper sees aligned w
       project: (config) => applyBrokerTables(config, manifest),
       tablesOf: brokerTablesOf,
       same: sameTables,
-      validate: (config) => (BrokerConfigSchema.safeParse(config).success ? null : 'invalid'),
+      validate: (config) =>
+        BrokerConfigSchema.safeParse(config).success ? null : 'invalid',
     });
     expect(applied).toEqual({ state: 'aligned' });
     expect(readFileSync(stand.brokerConfig, 'utf8')).toBe(afterAdmit);

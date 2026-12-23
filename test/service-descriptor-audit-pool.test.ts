@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bindUnixSocket } from 'stitchkit/files';
 import type { UnixClientTransport, UnixClientTransportConfig } from 'stitchkit/server';
+import { z } from 'zod';
 import { createServiceIngress, createWireClient } from '../packages/client/src/index.ts';
 import {
   ServiceOutcomeSchema,
@@ -45,7 +46,10 @@ import {
   serviceTraceRecords,
 } from '../packages/runtime/src/service/trace.ts';
 import { readJournalFiles } from './journal-files.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+
+const ModeSchema = z.looseObject({ mode: z.string().optional() });
 
 class CountingDescriptorStore extends ServiceDescriptorStore {
   reads = 0;
@@ -60,7 +64,9 @@ class ObservedServiceExecutor extends ServiceExecutor {
   readonly transports: UnixClientTransport[] = [];
   readonly configs: UnixClientTransportConfig[] = [];
 
-  protected override createTransport(config: UnixClientTransportConfig): UnixClientTransport {
+  protected override createTransport(
+    config: UnixClientTransportConfig,
+  ): UnixClientTransport {
     this.configs.push(config);
     const transport = super.createTransport(config);
     this.transports.push(transport);
@@ -93,18 +99,25 @@ function makeDescriptor(revision: string, timeoutMs = 1000, service = 'example.c
 }
 
 /** Read active and rotated journal generations oldest-to-newest so rotation tests verify zero loss. */
-async function readAllJournalEvents(dir: string, fileName: string): Promise<Array<Record<string, unknown>>> {
+async function readAllJournalEvents(
+  dir: string,
+  fileName: string,
+): Promise<Array<Record<string, unknown>>> {
   const events: Array<Record<string, unknown>> = [];
   for (const { content } of await readJournalFiles(join(dir, fileName))) {
     for (const line of content.toString('utf8').split('\n')) {
       if (line.trim() === '') continue;
-      events.push(JSON.parse(line).event as Record<string, unknown>);
+      events.push(fieldsOf(JSON.parse(line).event));
     }
   }
   return events;
 }
 
-function makeBinding(descriptorPath: string, socketPath: string, service = 'example.cache') {
+function makeBinding(
+  descriptorPath: string,
+  socketPath: string,
+  service = 'example.cache',
+) {
   return ServiceBindingSchema.parse({
     service,
     descriptorPath,
@@ -177,7 +190,9 @@ test('ServiceDescriptorStore caches valid descriptors fail-closed across racy-st
       expect(parseSpy).toHaveBeenCalledTimes(2);
 
       // Binding service mismatch is still refused on cached descriptors without poisoning the valid service.
-      expect(await store.load(makeBinding(path, socketPath, 'example.other'))).toMatchObject({
+      expect(
+        await store.load(makeBinding(path, socketPath, 'example.other')),
+      ).toMatchObject({
         state: 'invalid',
         detail: expect.stringContaining("does not match binding 'example.other'"),
       });
@@ -222,7 +237,9 @@ test('ServiceDescriptorStore caches valid descriptors fail-closed across racy-st
       const entryPath = join(capDir, `desc-${index}.json`);
       paths.push(entryPath);
       await writeFile(entryPath, bodyV1);
-      expect((await boundedStore.load(makeBinding(entryPath, socketPath))).state).toBe('loaded');
+      expect((await boundedStore.load(makeBinding(entryPath, socketPath))).state).toBe(
+        'loaded',
+      );
     }
     expect(boundedStore.reads).toBe(260);
     // Past the racy-stat window of the last file, however long writing them all took.
@@ -230,11 +247,16 @@ test('ServiceDescriptorStore caches valid descriptors fail-closed across racy-st
     // Newest entry is still cached (pure stat hit, zero reads).
     const newestPath = paths[259];
     const oldestPath = paths[0];
-    if (newestPath === undefined || oldestPath === undefined) throw new Error('missing cap paths');
-    expect((await boundedStore.load(makeBinding(newestPath, socketPath))).state).toBe('loaded');
+    if (newestPath === undefined || oldestPath === undefined)
+      throw new Error('missing cap paths');
+    expect((await boundedStore.load(makeBinding(newestPath, socketPath))).state).toBe(
+      'loaded',
+    );
     expect(boundedStore.reads).toBe(260);
     // Oldest entry was evicted when capacity exceeded 256, so loading it re-reads from disk.
-    expect((await boundedStore.load(makeBinding(oldestPath, socketPath))).state).toBe('loaded');
+    expect((await boundedStore.load(makeBinding(oldestPath, socketPath))).state).toBe(
+      'loaded',
+    );
     expect(boundedStore.reads).toBe(261);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -248,10 +270,19 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
   const tightPath = join(root, 'tight.jsonl');
   const tinyQueuePath = join(root, 'tiny.jsonl');
 
-  const serviceAudit = await createAudit(servicePath, 2048, { maxBytes: 8 * 1024 * 1024, keep: 2 });
-  const pubAudit = await createAudit(pubPath, 2048, { maxBytes: 8 * 1024 * 1024, keep: 2 });
+  const serviceAudit = await createAudit(servicePath, 2048, {
+    maxBytes: 8 * 1024 * 1024,
+    keep: 2,
+  });
+  const pubAudit = await createAudit(pubPath, 2048, {
+    maxBytes: 8 * 1024 * 1024,
+    keep: 2,
+  });
   const tightAudit = await createAudit(tightPath, 2048, { maxBytes: 1024, keep: 8 });
-  const tinyAudit = await createAudit(tinyQueuePath, 2, { maxBytes: 8 * 1024 * 1024, keep: 2 });
+  const tinyAudit = await createAudit(tinyQueuePath, 2, {
+    maxBytes: 8 * 1024 * 1024,
+    keep: 2,
+  });
 
   try {
     const sTrace = serviceTrace(serviceAudit, 'reader');
@@ -267,14 +298,30 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
     // Incomplete trace stays buffered in `queued` until terminal or explicit `audit.flush()`.
     sTrace({ traceId }, 'door-entry', 0);
     expect(serviceAudit.status().queued).toBe(1);
-    sTrace({ traceId, to: 'worker', service: 'example.cache', operation: 'read' }, 'door-parsed', 1);
     sTrace(
-      { traceId, id: requestId, to: 'worker', service: 'example.cache', operation: 'read' },
+      { traceId, to: 'worker', service: 'example.cache', operation: 'read' },
+      'door-parsed',
+      1,
+    );
+    sTrace(
+      {
+        traceId,
+        id: requestId,
+        to: 'worker',
+        service: 'example.cache',
+        operation: 'read',
+      },
       'lane-dispatch',
       2,
     );
     sTrace(
-      { traceId, id: requestId, to: 'worker', service: 'example.cache', operation: 'read' },
+      {
+        traceId,
+        id: requestId,
+        to: 'worker',
+        service: 'example.cache',
+        operation: 'read',
+      },
       'lane-result',
       3,
       okOutcome,
@@ -291,7 +338,12 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
     const failedTraceId = crypto.randomUUID();
     sTrace({ traceId: failedTraceId }, 'door-entry', 0);
     sTrace(
-      { traceId: failedTraceId, to: 'worker', service: 'example.cache', operation: 'read' },
+      {
+        traceId: failedTraceId,
+        to: 'worker',
+        service: 'example.cache',
+        operation: 'read',
+      },
       'lane-result',
       2,
       serviceFailure('denied'),
@@ -307,7 +359,9 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
 
     const serviceLines = (await readFile(servicePath, 'utf8')).trim().split('\n');
     const serviceRawEvents = serviceLines.map((line) => JSON.parse(line).event);
-    expect(serviceRawEvents.some((event) => event.kind === 'service-phase-batch')).toBe(true);
+    expect(serviceRawEvents.some((event) => event.kind === 'service-phase-batch')).toBe(
+      true,
+    );
     // 6 caller phases + 2 failed phases + 1 pending phase = 9 logical phases packed into 3 frames.
     expect(serviceLines).toHaveLength(3);
     const expandedService = serviceTraceRecords(serviceRawEvents);
@@ -326,7 +380,11 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
       operation: 'read',
     });
     expect(expandedService[2]?.requestId).toBe(requestId);
-    expect(expandedService[5]).toMatchObject({ traceId, phase: 'door-terminal', outcome: 'received' });
+    expect(expandedService[5]).toMatchObject({
+      traceId,
+      phase: 'door-terminal',
+      outcome: 'received',
+    });
     expect(expandedService[5]?.target).toBeUndefined();
 
     // Publication batch packs door + lane phases into one frame and drains pending batches on flush().
@@ -334,8 +392,16 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
     const pubTuple = { topic: 'generic.burst', bootId: crypto.randomUUID(), seq: 1 };
     pTrace(pubTuple, 'door-received', { elapsedMs: 0 });
     pTrace(pubTuple, 'lane-dispatch', { lane: 'primary', elapsedMs: 0 });
-    pTrace(pubTuple, 'lane-result', { lane: 'primary', elapsedMs: 2, outcome: 'accepted' });
-    pTrace(pubTuple, 'door-response-ready', { elapsedMs: 3, outcome: 'accepted', callerAborted: false });
+    pTrace(pubTuple, 'lane-result', {
+      lane: 'primary',
+      elapsedMs: 2,
+      outcome: 'accepted',
+    });
+    pTrace(pubTuple, 'door-response-ready', {
+      elapsedMs: 3,
+      outcome: 'accepted',
+      callerAborted: false,
+    });
     const pendingPubTuple = { topic: 'generic.burst', bootId: pubTuple.bootId, seq: 2 };
     pTrace(pendingPubTuple, 'door-received', { elapsedMs: 0 });
     await pubAudit.flush();
@@ -343,7 +409,9 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
     const pubLines = (await readFile(pubPath, 'utf8')).trim().split('\n');
     expect(pubLines).toHaveLength(2);
     expect(JSON.parse(pubLines[0] ?? 'null').event.kind).toBe('publication-phase-batch');
-    const expandedPub = publicationTraceRecords(pubLines.map((line) => JSON.parse(line).event));
+    const expandedPub = publicationTraceRecords(
+      pubLines.map((line) => JSON.parse(line).event),
+    );
     expect(expandedPub.map((entry) => entry.phase)).toEqual([
       'door-received',
       'lane-dispatch',
@@ -394,7 +462,9 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
       'terminal',
     ]);
     expect(
-      expandedTight.every((entry) => entry.traceId === tightTraceId && entry.requestId === tightReqId),
+      expandedTight.every(
+        (entry) => entry.traceId === tightTraceId && entry.requestId === tightReqId,
+      ),
     ).toBe(true);
 
     // Negative control: `queueLimit <= 2` bypasses batching so drop ceilings stay directly observable.
@@ -420,7 +490,14 @@ test('agent trace batchers flush on terminal/failure/flush(), split under tight 
         kind: 'service-phase-batch',
         node: 'reader',
         traceId,
-        phases: [{ phase: 'door-entry', elapsedMs: 0, ts: new Date().toISOString(), payload: 'SECRET' }],
+        phases: [
+          {
+            phase: 'door-entry',
+            elapsedMs: 0,
+            ts: new Date().toISOString(),
+            payload: 'SECRET',
+          },
+        ],
       }).success,
     ).toBe(false);
     expect(
@@ -456,8 +533,14 @@ test('audit.write fallback splits oversized service-phase-batch and publication-
   const root = await mkdtemp(join(tmpdir(), 'wire-audit-batch-split-'));
   const serviceSplitPath = join(root, 'service-split.jsonl');
   const pubSplitPath = join(root, 'pub-split.jsonl');
-  const serviceSplitAudit = await createAudit(serviceSplitPath, 2048, { maxBytes: 1024, keep: 16 });
-  const pubSplitAudit = await createAudit(pubSplitPath, 2048, { maxBytes: 1024, keep: 16 });
+  const serviceSplitAudit = await createAudit(serviceSplitPath, 2048, {
+    maxBytes: 1024,
+    keep: 16,
+  });
+  const pubSplitAudit = await createAudit(pubSplitPath, 2048, {
+    maxBytes: 1024,
+    keep: 16,
+  });
 
   try {
     const traceId = crypto.randomUUID();
@@ -496,7 +579,9 @@ test('audit.write fallback splits oversized service-phase-batch and publication-
     };
     // Exceeds the 1024-byte rotation ceiling on its own so only the fallback split in `audit.ts`
     // can deliver all phases without an oversized refusal.
-    expect(Buffer.byteLength(JSON.stringify(oversizedServiceBatch))).toBeGreaterThan(1024);
+    expect(Buffer.byteLength(JSON.stringify(oversizedServiceBatch))).toBeGreaterThan(
+      1024,
+    );
     serviceSplitAudit.write(oversizedServiceBatch);
     await serviceSplitAudit.flush();
     expect(serviceSplitAudit.status().dropped).toBe(0);
@@ -552,8 +637,12 @@ test('audit.write fallback splits oversized service-phase-batch and publication-
     expect(rawPubEvents.every((event) => event.kind === 'publication-phase')).toBe(true);
     const expandedPub = publicationTraceRecords(rawPubEvents);
     expect(expandedPub).toHaveLength(pubPhases.length);
-    expect(expandedPub.map((entry) => entry.requestId)).toEqual(pubPhases.map((row) => row.requestId));
-    expect(expandedPub.every((entry) => entry.bootId === bootId && entry.seq === 7)).toBe(true);
+    expect(expandedPub.map((entry) => entry.requestId)).toEqual(
+      pubPhases.map((row) => row.requestId),
+    );
+    expect(expandedPub.every((entry) => entry.bootId === bootId && entry.seq === 7)).toBe(
+      true,
+    );
 
     // Negative control: a refused batch with empty `phases` must count as 1 drop, never subtract -1.
     serviceSplitAudit.write({
@@ -561,7 +650,7 @@ test('audit.write fallback splits oversized service-phase-batch and publication-
       node: 'worker',
       traceId,
       phases: [],
-    } as unknown as AuditEvent);
+    });
     await serviceSplitAudit.flush();
     expect(serviceSplitAudit.status().dropped).toBe(1);
   } finally {
@@ -592,7 +681,10 @@ test('burst RPC and publication traffic through live broker and agents loses zer
         descriptor,
         handler: async (request) => {
           const text = await request.text();
-          return new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
+          return new Response(text, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
         },
       }),
     }),
@@ -685,7 +777,10 @@ test('burst RPC and publication traffic through live broker and agents loses zer
     // Wait on observable condition (empty audit queues), never a fixed sleep.
     expect(
       await until(async () => {
-        const [rStatus, wStatus] = await Promise.all([readerClient.status(), workerClient.status()]);
+        const [rStatus, wStatus] = await Promise.all([
+          readerClient.status(),
+          workerClient.status(),
+        ]);
         return (
           rStatus.serviceAudit?.queued === 0 &&
           wStatus.serviceAudit?.queued === 0 &&
@@ -694,7 +789,10 @@ test('burst RPC and publication traffic through live broker and agents loses zer
       }, 15_000),
     ).toBe(true);
 
-    const [rStatus, wStatus] = await Promise.all([readerClient.status(), workerClient.status()]);
+    const [rStatus, wStatus] = await Promise.all([
+      readerClient.status(),
+      workerClient.status(),
+    ]);
     expect(rStatus.serviceAudit?.dropped).toBe(0);
     expect(rStatus.serviceAudit?.writeFailures).toBe(0);
     expect(wStatus.serviceAudit?.dropped).toBe(0);
@@ -702,9 +800,18 @@ test('burst RPC and publication traffic through live broker and agents loses zer
     expect(wStatus.publicationAudit?.dropped).toBe(0);
     expect(wStatus.publicationAudit?.writeFailures).toBe(0);
 
-    const readerAuditText = await readFile(join(root, 'reader.sock.service-audit.jsonl'), 'utf8');
-    const workerAuditText = await readFile(join(root, 'worker.sock.service-audit.jsonl'), 'utf8');
-    const pubAuditText = await readFile(join(root, 'worker.sock.publication-audit.jsonl'), 'utf8');
+    const readerAuditText = await readFile(
+      join(root, 'reader.sock.service-audit.jsonl'),
+      'utf8',
+    );
+    const workerAuditText = await readFile(
+      join(root, 'worker.sock.service-audit.jsonl'),
+      'utf8',
+    );
+    const pubAuditText = await readFile(
+      join(root, 'worker.sock.publication-audit.jsonl'),
+      'utf8',
+    );
     expect(readerAuditText).not.toContain('PRIVATE-RPC-PAYLOAD');
     expect(workerAuditText).not.toContain('PRIVATE-RPC-PAYLOAD');
     expect(pubAuditText).not.toContain('PRIVATE-EVENT-PAYLOAD');
@@ -729,9 +836,15 @@ test('burst RPC and publication traffic through live broker and agents loses zer
     const readerPhases = serviceTraceRecords(readerRaw);
     const workerPhases = serviceTraceRecords(workerRaw);
     const pubPhases = publicationTraceRecords(pubRaw);
-    expect(readerPhases.filter((entry) => entry.phase === 'door-terminal')).toHaveLength(rpcTotal);
-    expect(workerPhases.filter((entry) => entry.phase === 'terminal')).toHaveLength(rpcTotal);
-    expect(pubPhases.filter((entry) => entry.phase === 'door-response-ready')).toHaveLength(publishTotal);
+    expect(readerPhases.filter((entry) => entry.phase === 'door-terminal')).toHaveLength(
+      rpcTotal,
+    );
+    expect(workerPhases.filter((entry) => entry.phase === 'terminal')).toHaveLength(
+      rpcTotal,
+    );
+    expect(
+      pubPhases.filter((entry) => entry.phase === 'door-response-ready'),
+    ).toHaveLength(publishTotal);
   } finally {
     readerClient.close();
     workerClient.close();
@@ -798,10 +911,18 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
     // 1. Sequential and concurrent unary calls reuse one pooled transport and never close it per call.
     const seq1 = await executor.execute(makeCall(), new AbortController().signal);
     const seq2 = await executor.execute(makeCall(), new AbortController().signal);
-    expect(seq1).toMatchObject({ status: 'response', payload: JSON.stringify({ generation: 1 }) });
-    expect(seq2).toMatchObject({ status: 'response', payload: JSON.stringify({ generation: 1 }) });
+    expect(seq1).toMatchObject({
+      status: 'response',
+      payload: JSON.stringify({ generation: 1 }),
+    });
+    expect(seq2).toMatchObject({
+      status: 'response',
+      payload: JSON.stringify({ generation: 1 }),
+    });
     const concurrent = await Promise.all(
-      Array.from({ length: 8 }, () => executor.execute(makeCall(), new AbortController().signal)),
+      Array.from({ length: 8 }, () =>
+        executor.execute(makeCall(), new AbortController().signal),
+      ),
     );
     expect(concurrent.every((outcome) => outcome.status === 'response')).toBe(true);
     expect(executor.transports).toHaveLength(1);
@@ -810,7 +931,10 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
     expect(unaryTransport.closed).toBe(false);
 
     // 2. Streaming calls share the same pooled transport via `withOptions(...)` and closing one stream never closes it.
-    const stream1 = await executor.openStream(makeCall('stream'), new AbortController().signal);
+    const stream1 = await executor.openStream(
+      makeCall('stream'),
+      new AbortController().signal,
+    );
     if (!stream1.accepted) throw new Error('expected stream1 accepted');
     expect(await stream1.response.text()).toBe('{"seq":1}\n');
     await stream1.close();
@@ -818,7 +942,10 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
     expect(unaryTransport.closed).toBe(false);
     expect(executor.configs[0]?.rejectWorldAccessible).toBe(true);
 
-    const stream2 = await executor.openStream(makeCall('stream'), new AbortController().signal);
+    const stream2 = await executor.openStream(
+      makeCall('stream'),
+      new AbortController().signal,
+    );
     if (!stream2.accepted) throw new Error('expected stream2 accepted');
     expect(await stream2.response.text()).toBe('{"seq":1}\n');
     await stream2.close();
@@ -826,12 +953,14 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
     expect(unaryTransport.closed).toBe(false);
 
     // 3. Equivalent policy refresh preserves the pool; a real policy replacement closes and evicts all transports.
-    executor.usePolicy({
+    executor.replacePolicy({
       bindings: policy.bindings.map((entry) => ({ ...entry })),
       grants: policy.grants.map((entry) => ({ ...entry })),
     });
     expect(unaryTransport.closed).toBe(false);
-    expect((await executor.execute(makeCall(), new AbortController().signal)).status).toBe('response');
+    expect(
+      (await executor.execute(makeCall(), new AbortController().signal)).status,
+    ).toBe('response');
     expect(executor.transports).toHaveLength(1);
 
     const updatedPolicy = ServicePolicySchema.parse({
@@ -841,18 +970,23 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
       })),
       grants: policy.grants,
     });
-    executor.usePolicy(updatedPolicy);
+    executor.replacePolicy(updatedPolicy);
     expect(unaryTransport.closed).toBe(true);
 
-    expect((await executor.execute(makeCall(), new AbortController().signal)).status).toBe('response');
+    expect(
+      (await executor.execute(makeCall(), new AbortController().signal)).status,
+    ).toBe('response');
     expect(executor.transports).toHaveLength(2);
     const afterPolicyTransport = executor.transports[1];
-    if (afterPolicyTransport === undefined) throw new Error('expected fresh transport after policy change');
+    if (afterPolicyTransport === undefined)
+      throw new Error('expected fresh transport after policy change');
     expect(afterPolicyTransport.closed).toBe(false);
 
     // 4. Insecure socket permissions (`chmod 0o666`) fail closed and immediately evict & close pooled transports.
     await chmod(socketPath, 0o666);
-    expect(await executor.execute(makeCall(), new AbortController().signal)).toMatchObject({
+    expect(
+      await executor.execute(makeCall(), new AbortController().signal),
+    ).toMatchObject({
       status: 'failure',
       code: 'denied',
       delivery: 'not-dispatched',
@@ -861,10 +995,13 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
 
     // Restoring private mode creates a new transport cleanly.
     await chmod(socketPath, 0o600);
-    expect((await executor.execute(makeCall(), new AbortController().signal)).status).toBe('response');
+    expect(
+      (await executor.execute(makeCall(), new AbortController().signal)).status,
+    ).toBe('response');
     expect(executor.transports).toHaveLength(3);
     const beforeReplaceTransport = executor.transports[2];
-    if (beforeReplaceTransport === undefined) throw new Error('expected transport after chmod restore');
+    if (beforeReplaceTransport === undefined)
+      throw new Error('expected transport after chmod restore');
     expect(beforeReplaceTransport.closed).toBe(false);
 
     // 5. Replacing the socket inode evicts & closes the old pooled transport and dials the replacement owner.
@@ -882,7 +1019,8 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
     expect(beforeReplaceTransport.closed).toBe(true);
     expect(executor.transports).toHaveLength(4);
     const replacementTransport = executor.transports[3];
-    if (replacementTransport === undefined) throw new Error('expected replacement transport');
+    if (replacementTransport === undefined)
+      throw new Error('expected replacement transport');
     expect(replacementTransport.closed).toBe(false);
 
     // 6. `drain()` closes every remaining pooled transport.
@@ -919,7 +1057,7 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
         descriptor: descriptorA,
         handler: async (request) => {
           const { pathname } = new URL(request.url);
-          const body = (await request.json()) as { mode?: string };
+          const body = ModeSchema.parse(await request.json());
           if (pathname === '/cache/read') {
             if (body.mode === 'hold') {
               unaryEntered.resolve();
@@ -1006,7 +1144,10 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     grants: [grantA, grantB],
   });
   const policyWithUpdatedB = ServicePolicySchema.parse({
-    bindings: [bindingA, { ...bindingB, limits: { ...bindingB.limits, timeoutMs: 4_000 } }],
+    bindings: [
+      bindingA,
+      { ...bindingB, limits: { ...bindingB.limits, timeoutMs: 4_000 } },
+    ],
     grants: [grantA, grantB],
   });
 
@@ -1024,7 +1165,7 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
 
   let openDrainStream: Awaited<ReturnType<ServiceExecutor['openStream']>> | undefined;
   try {
-    // 1. In-flight unary call on service A survives `usePolicy()` updating service B; a new call
+    // 1. In-flight unary call on service A survives `replacePolicy()` updating service B; a new call
     //    opens a fresh transport under the new edition while the retired transport closes once drained.
     const heldCall = executor.execute(
       makeCallA('read', JSON.stringify({ mode: 'hold' })),
@@ -1033,10 +1174,11 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     await unaryEntered.promise;
     expect(executor.transports).toHaveLength(1);
     const retiredUnaryTransport = executor.transports[0];
-    if (retiredUnaryTransport === undefined) throw new Error('expected initial unary transport');
+    if (retiredUnaryTransport === undefined)
+      throw new Error('expected initial unary transport');
     expect(retiredUnaryTransport.closed).toBe(false);
 
-    executor.usePolicy(policyWithB);
+    executor.replacePolicy(policyWithB);
     expect(retiredUnaryTransport.closed).toBe(false);
 
     const freshCall = await executor.execute(
@@ -1050,7 +1192,8 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     });
     expect(executor.transports).toHaveLength(2);
     const freshUnaryTransport = executor.transports[1];
-    if (freshUnaryTransport === undefined) throw new Error('expected fresh unary transport');
+    if (freshUnaryTransport === undefined)
+      throw new Error('expected fresh unary transport');
     expect(freshUnaryTransport).not.toBe(retiredUnaryTransport);
     expect(freshUnaryTransport.closed).toBe(false);
     expect(retiredUnaryTransport.closed).toBe(false);
@@ -1066,7 +1209,7 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     expect(freshUnaryTransport.closed).toBe(false);
 
     // 2. Active open stream on service A reuses the current edition's pooled transport, survives
-    //    `usePolicy()`, delivers chunks emitted after the policy update, closes its retired transport
+    //    `replacePolicy()`, delivers chunks emitted after the policy update, closes its retired transport
     //    upon `stream.close()`, and next stream opens fresh.
     const stream1 = await executor.openStream(
       makeCallA('stream', JSON.stringify({ mode: 'two-chunk' })),
@@ -1074,8 +1217,8 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     );
     if (!stream1.accepted) throw new Error('expected stream1 accepted');
     expect(executor.transports).toHaveLength(2);
-    const retiredStreamTransport = freshUnaryTransport;
-    expect(retiredStreamTransport.closed).toBe(false);
+    // The transport that served the fresh unary call is the one this stream now holds.
+    expect(freshUnaryTransport.closed).toBe(false);
 
     const reader1 = stream1.response.body?.getReader();
     if (reader1 === undefined) throw new Error('expected readable stream body');
@@ -1085,8 +1228,8 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     expect(decoder.decode(firstChunk.value)).toBe('{"chunk":1}\n');
     await streamEntered.promise;
 
-    executor.usePolicy(policyWithUpdatedB);
-    expect(retiredStreamTransport.closed).toBe(false);
+    executor.replacePolicy(policyWithUpdatedB);
+    expect(freshUnaryTransport.closed).toBe(false);
 
     streamRelease.resolve();
     let tail = '';
@@ -1097,9 +1240,9 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     }
     tail += decoder.decode();
     expect(tail).toBe('{"chunk":2}\n');
-    expect(retiredStreamTransport.closed).toBe(false);
+    expect(freshUnaryTransport.closed).toBe(false);
     await stream1.close();
-    expect(retiredStreamTransport.closed).toBe(true);
+    expect(freshUnaryTransport.closed).toBe(true);
 
     // 3. A subsequent stream opens a new transport under the updated edition, and `drain()` still
     //    force-closes any retired transport that remains active at shutdown.
@@ -1110,8 +1253,9 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     if (!openDrainStream.accepted) throw new Error('expected drain stream accepted');
     expect(executor.transports).toHaveLength(3);
     const drainStreamTransport = executor.transports[2];
-    if (drainStreamTransport === undefined) throw new Error('expected fresh stream transport');
-    expect(drainStreamTransport).not.toBe(retiredStreamTransport);
+    if (drainStreamTransport === undefined)
+      throw new Error('expected fresh stream transport');
+    expect(drainStreamTransport).not.toBe(freshUnaryTransport);
     expect(drainStreamTransport.closed).toBe(false);
 
     const reader2 = openDrainStream.response.body?.getReader();
@@ -1121,7 +1265,7 @@ test('ServiceExecutor usePolicy retires pooled transports non-disruptively for i
     expect(decoder.decode(drainChunk.value)).toBe('{"drain":1}\n');
     await drainStreamEntered.promise;
 
-    executor.usePolicy(policyWithB);
+    executor.replacePolicy(policyWithB);
     expect(drainStreamTransport.closed).toBe(false);
 
     await executor.drain();

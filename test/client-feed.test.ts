@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { createWireClient } from '../packages/client/src/index.ts';
-import { withDoor, chunk, end, deferred } from './client-fixture.ts';
+import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { chunk, deferred, end, withDoor } from './client-fixture.ts';
 
 test('stream decodes payload, validates sequence and yields explicit terminal', async () => {
   const frame = chunk();
@@ -79,7 +79,9 @@ test('NDJSON bytes are bounded before a newline arrives', async () => {
     },
     async (socketPath) => {
       using client = createWireClient({ socketPath, maxFrameBytes: 128 });
-      await expect(client.stream({ to: 'worker', profile: 'logs' }).next()).rejects.toMatchObject({
+      await expect(
+        client.stream({ to: 'worker', profile: 'logs' }).next(),
+      ).rejects.toMatchObject({
         code: 'limit',
       });
     },
@@ -178,7 +180,10 @@ test('events preserve gap reasons, successor boot and decoded payload without hi
     },
     async (socketPath) => {
       using client = createWireClient({ socketPath });
-      const feed = client.subscribe({ topic: 'generic.events', resume: { bootId, afterSeq: 8 } });
+      const feed = client.subscribe({
+        topic: 'generic.events',
+        resume: { bootId, afterSeq: 8 },
+      });
       expect((await feed.next()).value).toMatchObject({
         kind: 'gap',
         frame: { nextBootId, reason: 'boot-change' },
@@ -222,7 +227,10 @@ test('abort at a yielded frame releases the client slot without requiring anothe
     async (socketPath) => {
       using client = createWireClient({ socketPath, maxConcurrentRequests: 1 });
       const controller = new AbortController();
-      const first = client.stream({ to: 'worker', profile: 'logs' }, { signal: controller.signal });
+      const first = client.stream(
+        { to: 'worker', profile: 'logs' },
+        { signal: controller.signal },
+      );
       expect((await first.next()).value?.kind).toBe('chunk');
       controller.abort();
       const second = client.stream({ to: 'worker', profile: 'logs' });
@@ -269,7 +277,9 @@ test('terminal frees the only slot before yield and ignores trailing frames with
       requests++;
       const frame = chunk();
       response.writeHead(200, { 'content-type': 'application/x-ndjson' });
-      response.write(`${JSON.stringify(end(frame.streamId, -1))}\n${JSON.stringify(frame)}\n`);
+      response.write(
+        `${JSON.stringify(end(frame.streamId, -1))}\n${JSON.stringify(frame)}\n`,
+      );
     },
     async (socketPath) => {
       using client = createWireClient({ socketPath, maxConcurrentRequests: 1 });

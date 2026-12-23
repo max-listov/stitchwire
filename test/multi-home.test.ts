@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  EventFrameSchema,
+  EventGapSchema,
+} from '../packages/contracts/src/protocol/event.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
-import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
+import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { MultiHomeEventConsumer } from '../packages/runtime/src/node/multi-home-events.ts';
-import { EventFrameSchema, EventGapSchema } from '../packages/contracts/src/protocol/event.ts';
 import { brokerConfig, brokerHealth, freePort, until, waitConnected } from './support.ts';
 
 const PORT_A = freePort();
@@ -68,7 +71,12 @@ function authorEvent(subscriptionId: string, seq: number, bootId = BOOT): EventD
   });
 }
 
-function laneBroker(port: number, callerToken: string, executorToken: string, eventRate = 100) {
+function laneBroker(
+  port: number,
+  callerToken: string,
+  executorToken: string,
+  eventRate = 100,
+) {
   return brokerConfig(
     { caller: callerToken, executor: executorToken },
     {
@@ -131,7 +139,11 @@ test('merge rejects duplicates/reorder, reports an uncovered range and preserves
   expect((await merged.next()).value).toMatchObject({ subscriptionId: localId, seq: 5 });
   right.push(authorEvent(rightId, 5));
   left.push(authorEvent(leftId, 7));
-  expect((await merged.next()).value).toMatchObject({ fromSeq: 6, toSeq: 6, reason: 'overflow' });
+  expect((await merged.next()).value).toMatchObject({
+    fromSeq: 6,
+    toSeq: 6,
+    reason: 'overflow',
+  });
   expect((await merged.next()).value).toMatchObject({ seq: 7 });
   right.push(authorEvent(rightId, 6));
 
@@ -149,7 +161,10 @@ test('merge rejects duplicates/reorder, reports an uncovered range and preserves
     }),
   );
   left.push(authorEvent(leftId, 0, nextBoot));
-  expect((await merged.next()).value).toMatchObject({ reason: 'boot-change', bootId: BOOT });
+  expect((await merged.next()).value).toMatchObject({
+    reason: 'boot-change',
+    bootId: BOOT,
+  });
   expect((await merged.next()).value).toMatchObject({ seq: 0, bootId: nextBoot });
   right.push(authorEvent(rightId, 7));
   const duplicate = await Promise.race([merged.next(), Bun.sleep(100).then(() => null)]);
@@ -227,7 +242,9 @@ describe('multi-home agent', () => {
       nodeId: 'caller',
       brokers: [{ id: 'primary', url: 'https://broker.invalid', token: CALLER_A }],
     });
-    expect(single.brokers).toEqual([{ id: 'primary', url: 'https://broker.invalid', token: CALLER_A }]);
+    expect(single.brokers).toEqual([
+      { id: 'primary', url: 'https://broker.invalid', token: CALLER_A },
+    ]);
     expect(() =>
       NodeConfigSchema.parse({
         nodeId: 'caller',
@@ -259,7 +276,10 @@ describe('multi-home agent', () => {
   });
 
   test('fanout is exactly-once locally and partial publish success stays explicit', async () => {
-    const subscription = caller.subscribeEvents({ topic: 'generic.multi-home', resume: null });
+    const subscription = caller.subscribeEvents({
+      topic: 'generic.multi-home',
+      resume: null,
+    });
     // A subscription starts live: publish only once both brokers hold it.
     expect(await until(() => brokersHold(1))).toBe(true);
     const firstAck = await executor.publishEvent({
@@ -293,10 +313,16 @@ describe('multi-home agent', () => {
     await brokerA.stop();
     expect(
       await until(
-        async () => (await caller.status()).lanes.find((lane) => lane.id === 'lane-a')?.connected === false,
+        async () =>
+          (await caller.status()).lanes.find((lane) => lane.id === 'lane-a')
+            ?.connected === false,
       ),
     ).toBe(true);
-    const result = await caller.call({ to: 'executor', argv: ['echo', 'healthy-lane'], stdin: null });
+    const result = await caller.call({
+      to: 'executor',
+      argv: ['echo', 'healthy-lane'],
+      stdin: null,
+    });
     expect(result).toMatchObject({ failure: 'none', stdout: 'healthy-lane\n' });
     const stream = caller.openStream({
       to: 'executor',
@@ -315,7 +341,10 @@ describe('multi-home agent', () => {
     brokerA = await startBroker(laneBroker(PORT_A, CALLER_A, EXECUTOR_A));
     expect(
       await until(async () => {
-        const [callerStatus, executorStatus] = await Promise.all([caller.status(), executor.status()]);
+        const [callerStatus, executorStatus] = await Promise.all([
+          caller.status(),
+          executor.status(),
+        ]);
         return (
           callerStatus.lanes.every((lane) => lane.connected) &&
           executorStatus.lanes.every((lane) => lane.connected) &&
@@ -330,7 +359,9 @@ describe('multi-home agent', () => {
         const lanes = (await caller.status()).lanes;
         return (
           lanes.every((lane) => lane.presence === 'ready') &&
-          health.every((answer) => answer.nodes.some((node) => node.nodeId === 'executor' && node.serves))
+          health.every((answer) =>
+            answer.nodes.some((node) => node.nodeId === 'executor' && node.serves),
+          )
         );
       }),
     ).toBe(true);
@@ -344,12 +375,17 @@ describe('multi-home agent', () => {
   test('subscription survives partition and rejoin without replaying duplicate author frames', async () => {
     // The earlier subscription is withdrawn asynchronously; start from brokers holding none.
     expect(await until(() => brokersHold(0))).toBe(true);
-    const subscription = caller.subscribeEvents({ topic: 'generic.multi-home', resume: null });
+    const subscription = caller.subscribeEvents({
+      topic: 'generic.multi-home',
+      resume: null,
+    });
     expect(await until(() => brokersHold(1))).toBe(true);
     await brokerA.stop();
     expect(
       await until(
-        async () => (await caller.status()).lanes.find((lane) => lane.id === 'lane-a')?.connected === false,
+        async () =>
+          (await caller.status()).lanes.find((lane) => lane.id === 'lane-a')
+            ?.connected === false,
       ),
     ).toBe(true);
     const whilePartitioned = await executor.publishEvent({
@@ -365,7 +401,11 @@ describe('multi-home agent', () => {
     expect(!second.done && 'seq' in second.value && second.value.seq).toBe(2);
 
     brokerA = await startBroker(laneBroker(PORT_A, CALLER_A, EXECUTOR_A));
-    expect(await until(async () => (await caller.status()).lanes.every((lane) => lane.connected))).toBe(true);
+    expect(
+      await until(async () =>
+        (await caller.status()).lanes.every((lane) => lane.connected),
+      ),
+    ).toBe(true);
     // The restarted broker knows no subscription until the caller's lane asks again.
     expect(await until(() => brokersHold(1))).toBe(true);
     const afterRejoin = await executor.publishEvent({
@@ -380,7 +420,10 @@ describe('multi-home agent', () => {
     const third = await nextEvent(subscription);
     expect(!third.done && 'seq' in third.value && third.value.seq).toBe(3);
     const nextAfterThird = subscription.next();
-    const duplicate = await Promise.race([nextAfterThird, Bun.sleep(200).then(() => null)]);
+    const duplicate = await Promise.race([
+      nextAfterThird,
+      Bun.sleep(200).then(() => null),
+    ]);
     expect(duplicate).toBeNull();
 
     const nextBoot = crypto.randomUUID();
@@ -395,12 +438,20 @@ describe('multi-home agent', () => {
     expect(bootAck.ok).toBe(true);
     const marker = await nextAfterThird;
     const firstNewBoot = await nextEvent(subscription);
-    expect(!marker.done && 'reason' in marker.value && marker.value.reason).toBe('boot-change');
+    expect(!marker.done && 'reason' in marker.value && marker.value.reason).toBe(
+      'boot-change',
+    );
     expect(
       !firstNewBoot.done &&
-        'seq' in firstNewBoot.value && [firstNewBoot.value.bootId, firstNewBoot.value.seq],
+        'seq' in firstNewBoot.value && [
+          firstNewBoot.value.bootId,
+          firstNewBoot.value.seq,
+        ],
     ).toEqual([nextBoot, 0]);
-    const duplicateBoot = await Promise.race([subscription.next(), Bun.sleep(200).then(() => null)]);
+    const duplicateBoot = await Promise.race([
+      subscription.next(),
+      Bun.sleep(200).then(() => null),
+    ]);
     expect(duplicateBoot).toBeNull();
     await subscription.return?.();
   });

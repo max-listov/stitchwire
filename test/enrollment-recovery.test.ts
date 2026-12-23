@@ -37,7 +37,10 @@ test(
     }
     // A resume right after a killed writer asks again on the exact busy of the configuration lock,
     // as an orchestrator does: the dead writer's lock is taken over by the next caller that finds it.
-    const resume = (request: EnrollmentRequest, operation: 'prepare' | 'apply' | 'detach') =>
+    const resume = (
+      request: EnrollmentRequest,
+      operation: 'prepare' | 'apply' | 'detach',
+    ) =>
       pastBusy(
         () => executeEnrollment(request, operation),
         (answer) => answer,
@@ -76,10 +79,15 @@ test(
         at: new Date().toISOString(),
         systemCode: null,
       });
-      expect((await executeEnrollment(request, 'apply')).firstFailure?.code).toBe('supervisor-failed');
+      expect((await executeEnrollment(request, 'apply')).firstFailure?.code).toBe(
+        'supervisor-failed',
+      );
       expect(
         refusalOf(
-          await executeEnrollment({ ...request, owner: { ...request.owner, id: 'changed' } }, 'apply'),
+          await executeEnrollment(
+            { ...request, owner: { ...request.owner, id: 'changed' } },
+            'apply',
+          ),
         )?.code,
       ).toBe('request-conflict');
       const update = {
@@ -100,13 +108,20 @@ test(
       // poll that encountered our crashed writer's lock has reconciled; persistent drift fails.
       let observed = await executeEnrollment(detach, 'status');
       await until(async () => {
-        if (refusalOf(observed)?.code === 'bundle-conflict' && refusalOf(observed)?.phase === 'verification')
+        if (
+          refusalOf(observed)?.code === 'bundle-conflict' &&
+          refusalOf(observed)?.phase === 'verification'
+        )
           observed = await executeEnrollment(detach, 'status');
         return (
-          refusalOf(observed)?.code !== 'bundle-conflict' || refusalOf(observed)?.phase !== 'verification'
+          refusalOf(observed)?.code !== 'bundle-conflict' ||
+          refusalOf(observed)?.phase !== 'verification'
         );
       }, 5000);
-      expect(refusalOf(observed)).toMatchObject({ code: 'declaration-refused', phase: 'verification' });
+      expect(refusalOf(observed)).toMatchObject({
+        code: 'declaration-refused',
+        phase: 'verification',
+      });
       await crash(detach, 'detach', 'owner-config');
       expect((await resume(detach, 'detach')).status).toBe('detached');
       expect(stand.config().services.descriptors).toEqual([]);
@@ -125,7 +140,10 @@ test('a live config lock excludes fleet projection and the next projection reads
   const configFile = join(root, 'broker.json');
   writeFileSync(configFile, JSON.stringify({ capabilities: {} }), { mode: 0o600 });
   try {
-    const project = (config: Record<string, unknown>) => ({ ...config, capabilities: { reader: [] } });
+    const project = (config: Record<string, unknown>) => ({
+      ...config,
+      capabilities: { reader: [] },
+    });
     const apply = () =>
       applyConfigFile(configFile, {
         project,
@@ -135,7 +153,9 @@ test('a live config lock excludes fleet projection and the next projection reads
       });
     await withFixtureConfigLock(configFile, async () => {
       const value = JSON.parse(readFileSync(configFile, 'utf8'));
-      writeFileSync(configFile, JSON.stringify({ ...value, auditQueueLimit: 123 }), { mode: 0o600 });
+      writeFileSync(configFile, JSON.stringify({ ...value, auditQueueLimit: 123 }), {
+        mode: 0o600,
+      });
       await expect(apply()).rejects.toMatchObject({ code: 'LOCK_TIMEOUT' });
       // A file that already carries the projection needs no transaction: under the same held lock
       // the answer is `aligned` at once, so a poll with nothing to write never makes a writer busy.

@@ -66,10 +66,41 @@ main() {
 
   STITCHWIRE_RELEASE_PUBLIC_KEY="$RELEASE_PUBLIC_KEY" exec "$bun" --no-install - -- "$@" <<'__STITCHWIRE_INSTALLER_EOF__'
 // @bun
+// scripts/installer/env.ts
+var processEnv = process.env;
+
 // scripts/installer/main.ts
-import { writeSync as writeSync4 } from "fs";
+import { writeSync as writeSync3 } from "fs";
 import { tmpdir } from "os";
 import { dirname as dirname6, join as join7 } from "path";
+
+// scripts/installer/app-files.ts
+function errnoCode(error) {
+  if (typeof error !== "object" || error === null || !("code" in error))
+    return;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+var MACOS_APP_NAME = "StitchWire.app";
+function tryLstat(fsOps, path) {
+  try {
+    return fsOps.lstatSync(path);
+  } catch (err) {
+    const code = errnoCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return null;
+    throw err;
+  }
+}
+function tryStat(fsOps, path) {
+  try {
+    return fsOps.statSync(path);
+  } catch (err) {
+    const code = errnoCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return null;
+    throw err;
+  }
+}
 
 // scripts/installer/cli.ts
 import { join } from "path";
@@ -360,7 +391,7 @@ async function runProcess(argv, options) {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: options.env ?? process.env,
+    env: options.env ?? processEnv,
     cwd: options.cwd
   });
   let timedOut = false;
@@ -536,19 +567,17 @@ function refuseAboveCeiling(brief, version) {
 
 // scripts/installer/install.ts
 import { createHash } from "crypto";
-import * as nodeFs from "fs";
+import nodeFs from "fs";
 
 // scripts/installer/macos-app.ts
-import {
-  constants as fsConstants3
-} from "fs";
+import { constants as fsConstants3 } from "fs";
 import { dirname as dirname2, join as join3 } from "path";
 
 // scripts/installer/macos-launchservices.ts
 import { constants as fsConstants2 } from "fs";
 import { dirname, join as join2, resolve } from "path";
-var MACOS_APP_BUNDLE_ID = "com.stitchwire.app";
 var LSREGISTER_PATH = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+var MACOS_APP_BUNDLE_ID = "com.stitchwire.app";
 function canonicalFsPath(fsOps, targetPath) {
   const resolved = resolve(targetPath);
   if (fsOps.realpathSync === undefined || tryLstat(fsOps, resolved) === null)
@@ -592,13 +621,14 @@ function resolveInstallerAppStagingRoot(appDir, fsOps, options = {}) {
   return appDir;
 }
 function resolveLaunchServicesTarget(appPath, fsOps) {
-  if (fsOps.realpathSync === undefined)
+  const { lstatSync, realpathSync } = fsOps;
+  if (realpathSync === undefined)
     return appPath;
-  if (fsOps.lstatSync !== undefined && tryLstat(fsOps, appPath) === null) {
+  if (lstatSync !== undefined && tryLstat({ lstatSync }, appPath) === null) {
     return appPath;
   }
   try {
-    return fsOps.realpathSync(appPath);
+    return realpathSync(appPath);
   } catch {
     return appPath;
   }
@@ -647,35 +677,7 @@ async function registerLaunchServices(params) {
 }
 
 // scripts/installer/macos-app.ts
-var MACOS_APP_NAME = "StitchWire.app";
 var REQUIRED_MACOS_TOOLS = ["tar", "codesign", "plutil", "ditto"];
-function errnoCode(err) {
-  if (typeof err === "object" && err !== null && "code" in err) {
-    const code = err.code;
-    return typeof code === "string" ? code : undefined;
-  }
-  return;
-}
-function tryLstat(fsOps, path) {
-  try {
-    return fsOps.lstatSync(path);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === "ENOENT" || code === "ENOTDIR")
-      return null;
-    throw err;
-  }
-}
-function tryStat(fsOps, path) {
-  try {
-    return fsOps.statSync(path);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === "ENOENT" || code === "ENOTDIR")
-      return null;
-    throw err;
-  }
-}
 function checkAncestorDirs(targetPath, fsOps) {
   let current = dirname2(targetPath);
   while (true) {
@@ -981,7 +983,9 @@ function backupExistingDestination(dest, prevPath, fsOps) {
         fsOps.linkSync(dest, prevPath);
         return true;
       } catch (linkErr) {
-        throw new InstallerError(`cannot back up unreadable destination ${dest}`, { cause: linkErr });
+        throw new InstallerError(`cannot back up unreadable destination ${dest}`, {
+          cause: linkErr
+        });
       }
     }
     throw err;
@@ -1076,7 +1080,15 @@ function verifyInstalledFiles(targets, fsOps) {
 
 // scripts/installer/lock.ts
 import { createHash as createHash2 } from "crypto";
-import { linkSync as linkSync2, mkdirSync as mkdirSync2, readFileSync, renameSync as renameSync2, rmdirSync as rmdirSync2, unlinkSync, writeFileSync } from "fs";
+import {
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync
+} from "fs";
 import { dirname as dirname3, join as join4 } from "path";
 var LOCK_FILE = ".stitchwire-install.lock";
 var MAX_TAKEOVERS = 3;
@@ -1131,7 +1143,7 @@ function removeQuietly(path) {
 }
 function linkExclusively(source, path) {
   try {
-    linkSync2(source, path);
+    linkSync(source, path);
     return true;
   } catch (error) {
     if (error instanceof Error && Reflect.get(error, "code") === "EEXIST")
@@ -1144,7 +1156,7 @@ function removeCreated(created, prefix) {
     return;
   for (let path = prefix;path.startsWith(created); path = dirname3(path)) {
     try {
-      rmdirSync2(path);
+      rmdirSync(path);
     } catch {
       return;
     }
@@ -1168,8 +1180,8 @@ function hold(path, mine, prefix, depth = 0) {
     if (readText(path) !== seen)
       throw new RefusalError(`another installation into ${prefix} is starting`);
     const next = `${mine}.${depth}`;
-    linkSync2(mine, next);
-    renameSync2(next, path);
+    linkSync(mine, next);
+    renameSync(next, path);
   } finally {
     removeQuietly(claim);
   }
@@ -1179,13 +1191,17 @@ function acquireInstallLock(prefix, suffix) {
   const mine = join4(prefix, `${LOCK_FILE}.${suffix}`);
   let created;
   try {
-    created = mkdirSync2(prefix, { recursive: true });
+    created = mkdirSync(prefix, { recursive: true });
   } catch (cause) {
     throw new InstallerError(`cannot create the installation prefix ${prefix}: ${detailOf(cause)}`, {
       cause
     });
   }
-  const text = JSON.stringify({ pid: process.pid, started: startedAt(process.pid), run: suffix });
+  const text = JSON.stringify({
+    pid: process.pid,
+    started: startedAt(process.pid),
+    run: suffix
+  });
   let held = false;
   try {
     writeFileSync(mine, text, { flag: "wx", mode: 384 });
@@ -1242,7 +1258,10 @@ async function performPhase2Swap(params) {
     backupExistingDestination(target.dest, paths.prevPath, fsOps);
   }
   if (appPending && stagedAppState !== null) {
-    const appStagingRoot = resolveInstallerAppStagingRoot(appDir, fsOps, { home, ...appStaging });
+    const appStagingRoot = resolveInstallerAppStagingRoot(appDir, fsOps, {
+      home,
+      ...appStaging
+    });
     tx.appStagingRoot = appStagingRoot !== appDir ? appStagingRoot : null;
     tx.appStageDir = await copyAppBesideDestination({
       stagedApp: stagedAppState.stagedApp,
@@ -1386,7 +1405,10 @@ async function launchdServices(runtime, query, uid) {
 `)) {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
     if (match)
-      processes.set(Number(match[1]), { parent: Number(match[2]), command: match[3] ?? "" });
+      processes.set(Number(match[1]), {
+        parent: Number(match[2]),
+        command: match[3] ?? ""
+      });
   }
   const ancestors = new Set;
   for (let pid = process.pid;pid > 1 && !ancestors.has(pid); pid = processes.get(pid)?.parent ?? 0)
@@ -1409,7 +1431,11 @@ async function launchdServices(runtime, query, uid) {
     if (ancestors.has(Number(pid)))
       refuseInside(label);
     const domain = uid === 0 ? "system" : `gui/${uid}`;
-    found.push({ name: label, role, restart: ["launchctl", "kickstart", "-k", `${domain}/${label}`] });
+    found.push({
+      name: label,
+      role,
+      restart: ["launchctl", "kickstart", "-k", `${domain}/${label}`]
+    });
   }
   return found;
 }
@@ -1429,7 +1455,10 @@ async function findServices(params) {
   return found.sort((left, right) => Number(right.role === "broker") - Number(left.role === "broker"));
 }
 async function restartService(service, runner, signal) {
-  const restarted = await runner(service.restart, { timeoutMs: RESTART_TIMEOUT_MS, signal });
+  const restarted = await runner(service.restart, {
+    timeoutMs: RESTART_TIMEOUT_MS,
+    signal
+  });
   throwIfAborted(signal);
   if (restarted.exitCode !== 0 || restarted.timedOut) {
     const detail = restarted.stderr.trim().split(`
@@ -1472,28 +1501,28 @@ async function confirmServices(params) {
 // scripts/installer/source.ts
 import { createHash as createHash4 } from "crypto";
 import {
-  closeSync as closeSync3,
+  closeSync as closeSync2,
   constants as fsConstants6,
-  fstatSync as fstatSync2,
-  fsyncSync as fsyncSync3,
-  openSync as openSync3,
-  readSync as readSync2,
+  fstatSync,
+  fsyncSync as fsyncSync2,
+  openSync as openSync2,
+  readSync,
   unlinkSync as unlinkSync3,
-  writeSync as writeSync3
+  writeSync as writeSync2
 } from "fs";
 import { join as join6, resolve as resolve2 } from "path";
 
 // scripts/installer/transport.ts
 import { createHash as createHash3, X509Certificate } from "crypto";
 import {
-  closeSync as closeSync2,
+  closeSync,
   constants as fsConstants5,
-  fsyncSync as fsyncSync2,
-  openSync as openSync2,
+  fsyncSync,
+  openSync,
   readFileSync as readFileSync3,
-  statSync as statSync2,
+  statSync,
   unlinkSync as unlinkSync2,
-  writeSync as writeSync2
+  writeSync
 } from "fs";
 var MAX_REDIRECTS = 10;
 var METADATA_TIMEOUT_MS = 30000;
@@ -1556,9 +1585,11 @@ function loadCustomCa(curlCaBundlePath) {
     return;
   let isRegularFile = false;
   try {
-    isRegularFile = statSync2(curlCaBundlePath).isFile();
+    isRegularFile = statSync(curlCaBundlePath).isFile();
   } catch (cause) {
-    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, { cause });
+    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, {
+      cause
+    });
   }
   if (!isRegularFile) {
     throw new InstallerError(`CURL_CA_BUNDLE (${curlCaBundlePath}) is not a regular file`);
@@ -1567,7 +1598,9 @@ function loadCustomCa(curlCaBundlePath) {
   try {
     pem = readFileSync3(curlCaBundlePath, "utf8");
   } catch (cause) {
-    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, { cause });
+    throw new InstallerError(`cannot read CURL_CA_BUNDLE (${curlCaBundlePath})`, {
+      cause
+    });
   }
   const blocks = pem.match(CERT_PEM_BLOCK_PATTERN) ?? [];
   const beginCount = pem.split(CERT_BEGIN_MARKER).length - 1;
@@ -1594,7 +1627,9 @@ function combineSignals(timeoutMs, shutdownSignal) {
 var LOCAL_SYSCALLS = new Set(["open", "write", "fsync", "close"]);
 function classifyFetchFailure(initialUrl, err, shutdownSignal) {
   if (shutdownSignal?.aborted) {
-    return new InstallerAbortError("download interrupted", { cause: shutdownSignal.reason });
+    return new InstallerAbortError("download interrupted", {
+      cause: shutdownSignal.reason
+    });
   }
   if (err instanceof InstallerError || err instanceof InstallerAbortError)
     return err;
@@ -1621,7 +1656,9 @@ async function openResponse(initialUrl, timeoutMs, options) {
   }
   for (let redirects = 0;; redirects += 1) {
     if (options.signal?.aborted) {
-      throw new InstallerAbortError("download interrupted", { cause: options.signal.reason });
+      throw new InstallerAbortError("download interrupted", {
+        cause: options.signal.reason
+      });
     }
     let response;
     try {
@@ -1681,7 +1718,9 @@ async function checkDeclaredLengthOrCancel(initialUrl, response, maxBytes) {
 }
 function throwIfSignalAborted(initialUrl, combinedSignal, shutdownSignal) {
   if (shutdownSignal?.aborted) {
-    throw new InstallerAbortError("download interrupted", { cause: shutdownSignal.reason });
+    throw new InstallerAbortError("download interrupted", {
+      cause: shutdownSignal.reason
+    });
   }
   if (combinedSignal.aborted) {
     throw classifyFetchFailure(initialUrl, combinedSignal.reason ?? new Error("request timed out"), shutdownSignal);
@@ -1747,7 +1786,7 @@ async function fetchToFile(url, destPath, options = {}) {
   await checkDeclaredLengthOrCancel(url, response, maxBytes);
   let fd;
   try {
-    fd = openSync2(destPath, fsConstants5.O_WRONLY | fsConstants5.O_CREAT | fsConstants5.O_EXCL | fsConstants5.O_NOFOLLOW, 384);
+    fd = openSync(destPath, fsConstants5.O_WRONLY | fsConstants5.O_CREAT | fsConstants5.O_EXCL | fsConstants5.O_NOFOLLOW, 384);
   } catch (err) {
     await cancelBodySafely(response.body);
     throw classifyFetchFailure(url, err, options.signal);
@@ -1784,7 +1823,7 @@ async function fetchToFile(url, destPath, options = {}) {
           hash.update(value);
           let written = 0;
           while (written < value.byteLength) {
-            written += writeSync2(fd, value, written, value.byteLength - written);
+            written += writeSync(fd, value, written, value.byteLength - written);
           }
         }
       } catch (err) {
@@ -1797,14 +1836,14 @@ async function fetchToFile(url, destPath, options = {}) {
         reader.releaseLock();
       }
     }
-    fsyncSync2(fd);
-    closeSync2(fd);
+    fsyncSync(fd);
+    closeSync(fd);
     closed = true;
     return { bytes: total, sha256: hash.digest("hex") };
   } catch (err) {
     if (!closed) {
       try {
-        closeSync2(fd);
+        closeSync(fd);
       } catch {}
     }
     try {
@@ -1831,17 +1870,17 @@ function openMember(folder, name, maxBytes) {
   const path = join6(folder, name);
   let fd;
   try {
-    fd = openSync3(path, fsConstants6.O_RDONLY | fsConstants6.O_NOFOLLOW);
+    fd = openSync2(path, fsConstants6.O_RDONLY | fsConstants6.O_NOFOLLOW);
   } catch (cause) {
     throw new ReleaseSetError(`${path} cannot be opened as a regular file`, { cause });
   }
-  const stat = fstatSync2(fd);
+  const stat = fstatSync(fd);
   if (!stat.isFile()) {
-    closeSync3(fd);
+    closeSync2(fd);
     throw new ReleaseSetError(`${path} is not a regular file`);
   }
   if (stat.size > maxBytes) {
-    closeSync3(fd);
+    closeSync2(fd);
     throw new ReleaseSetError(`${path} exceeds the maximum size of ${maxBytes} bytes`);
   }
   return { fd, size: stat.size };
@@ -1861,7 +1900,7 @@ function folderSource(folder, signal) {
         const bytes = new Uint8Array(size);
         let offset = 0;
         while (offset < size) {
-          const read = readSync2(fd, bytes, offset, size - offset, offset);
+          const read = readSync(fd, bytes, offset, size - offset, offset);
           if (read === 0)
             break;
           offset += read;
@@ -1870,7 +1909,7 @@ function folderSource(folder, signal) {
           throw new ReleaseSetError(`${join6(root, name)} changed while it was read`);
         return bytes;
       } finally {
-        closeSync3(fd);
+        closeSync2(fd);
       }
     },
     async verifyListed(sums) {
@@ -1882,7 +1921,7 @@ function folderSource(folder, signal) {
           let total = 0;
           while (total < size) {
             checkAbort();
-            const read = readSync2(fd, buffer, 0, buffer.byteLength, total);
+            const read = readSync(fd, buffer, 0, buffer.byteLength, total);
             if (read === 0)
               break;
             total += read;
@@ -1892,7 +1931,7 @@ function folderSource(folder, signal) {
           if (got !== wanted)
             throw new ReleaseSetError(`${name} checksum mismatch (expected ${wanted}, got ${got})`);
         } finally {
-          closeSync3(fd);
+          closeSync2(fd);
         }
       }
     },
@@ -1901,13 +1940,13 @@ function folderSource(folder, signal) {
       const { fd, size } = openMember(root, name, MAX_ARTIFACT_BYTES);
       let out = null;
       try {
-        out = openSync3(dest, fsConstants6.O_WRONLY | fsConstants6.O_CREAT | fsConstants6.O_EXCL | fsConstants6.O_NOFOLLOW, 384);
+        out = openSync2(dest, fsConstants6.O_WRONLY | fsConstants6.O_CREAT | fsConstants6.O_EXCL | fsConstants6.O_NOFOLLOW, 384);
         const hash = createHash4("sha256");
         const buffer = new Uint8Array(CHUNK_BYTES);
         let total = 0;
         while (true) {
           checkAbort();
-          const read = readSync2(fd, buffer, 0, buffer.byteLength, total);
+          const read = readSync(fd, buffer, 0, buffer.byteLength, total);
           if (read === 0)
             break;
           total += read;
@@ -1917,18 +1956,18 @@ function folderSource(folder, signal) {
           hash.update(chunk);
           let written = 0;
           while (written < read)
-            written += writeSync3(out, chunk, written, read - written);
+            written += writeSync2(out, chunk, written, read - written);
         }
         if (total !== size)
           throw new ReleaseSetError(`${join6(root, name)} changed while it was copied`);
-        fsyncSync3(out);
-        closeSync3(out);
+        fsyncSync2(out);
+        closeSync2(out);
         out = null;
         return { bytes: total, sha256: hash.digest("hex") };
       } catch (error) {
         if (out !== null) {
           try {
-            closeSync3(out);
+            closeSync2(out);
           } catch {}
           try {
             unlinkSync3(dest);
@@ -1936,7 +1975,7 @@ function folderSource(folder, signal) {
         }
         throw error;
       } finally {
-        closeSync3(fd);
+        closeSync2(fd);
       }
     }
   };
@@ -2151,7 +2190,7 @@ class InstallTransaction {
 
 // scripts/installer/verify.ts
 import { createHash as createHash5, createPublicKey, verify } from "crypto";
-import { accessSync as accessSync2, constants as fsConstants7, readFileSync as readFileSync4, statSync as statSync3 } from "fs";
+import { accessSync, constants as fsConstants7, readFileSync as readFileSync4, statSync as statSync2 } from "fs";
 var EMBEDDED_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 var SPKI_PEM_PATTERN = /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/;
 var SIGNATURE_BYTES = 64;
@@ -2169,7 +2208,7 @@ function validateEmbeddedPublicKey(raw) {
 function loadExternalPublicKey(pubkeyFile) {
   let isFile = false;
   try {
-    isFile = statSync3(pubkeyFile).isFile();
+    isFile = statSync2(pubkeyFile).isFile();
   } catch {
     isFile = false;
   }
@@ -2177,7 +2216,7 @@ function loadExternalPublicKey(pubkeyFile) {
     throw new InstallerError(`public key file not found: ${pubkeyFile}`);
   }
   try {
-    accessSync2(pubkeyFile, fsConstants7.R_OK);
+    accessSync(pubkeyFile, fsConstants7.R_OK);
   } catch (cause) {
     throw new InstallerError(`public key file is not readable: ${pubkeyFile}`, { cause });
   }
@@ -2333,10 +2372,10 @@ var EMBEDDED_PUBLIC_KEY_ENV = "STITCHWIRE_RELEASE_PUBLIC_KEY";
 function defaultStreams() {
   return {
     writeStdout(text) {
-      writeSync4(1, text);
+      writeSync3(1, text);
     },
     writeStderr(text) {
-      writeSync4(2, text);
+      writeSync3(2, text);
     }
   };
 }
@@ -2357,7 +2396,11 @@ function releaseSource(params) {
     repo: resolved.repo,
     pinnedVersion: cli.version
   });
-  return networkSource(baseUrl, { ...transport, caPem: loadCustomCa(resolved.curlCaBundle), signal });
+  return networkSource(baseUrl, {
+    ...transport,
+    caPem: loadCustomCa(resolved.curlCaBundle),
+    signal
+  });
 }
 async function runInstall(params) {
   const { cli, resolved, embeddedPublicKey, logger, tx, restarted, signal, deps } = params;
@@ -2477,7 +2520,7 @@ async function runInstall(params) {
     binary,
     bunExecPath,
     env: {
-      ...process.env,
+      ...processEnv,
       STITCHWIRE_CONFIG_DIR: resolved.configDir,
       ...resolved.home === "" ? {} : { HOME: resolved.home }
     },
@@ -2491,7 +2534,12 @@ async function runInstall(params) {
       before = await askBrief(binTarget.staged);
       refuseAboveCeiling(before, version);
     }
-    services = await findServices({ platform: resolved.platform, runtime: binDest, runner, signal });
+    services = await findServices({
+      platform: resolved.platform,
+      runtime: binDest,
+      runner,
+      signal
+    });
   }
   if (changed) {
     await performPhase2Swap({
@@ -2691,7 +2739,7 @@ async function runInstallerMain(argv, env, options = {}) {
 }
 
 // scripts/installer/entry.ts
-var exitCode = await runInstallerMain(process.argv.slice(2), process.env);
+var exitCode = await runInstallerMain(process.argv.slice(2), processEnv);
 process.exit(exitCode);
 __STITCHWIRE_INSTALLER_EOF__
 }

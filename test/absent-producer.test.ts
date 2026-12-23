@@ -15,22 +15,18 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
+import {
+  EventPublishSchema,
+  type EventSubscribe,
+} from '../packages/contracts/src/protocol/event.ts';
+import { AdmissionMinutes } from '../packages/runtime/src/broker/admission-minutes.ts';
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, delivered, until } from './support.ts';
 
 const TOKEN_P = 'p'.repeat(40);
 const TOKEN_S = 'q'.repeat(40);
 const BOOT = crypto.randomUUID();
-
-type SubscriptionInternals = {
-  recordAdmission(now: number): void;
-  admissionsByMinute: Map<number, number>;
-};
-
-function subscriptionInternals(router: EventRouter): SubscriptionInternals {
-  return (router as unknown as { subscriptions: SubscriptionInternals }).subscriptions;
-}
 
 function config() {
   return brokerConfig(
@@ -71,11 +67,16 @@ function publish(seq: number, bootId = BOOT, topic = 'generic.events') {
 }
 
 function subscription(topic = 'generic.events'): EventSubscribe {
-  return { subscriptionId: crypto.randomUUID(), topic, subscriber: 'subscriber', resume: null };
+  return {
+    subscriptionId: crypto.randomUUID(),
+    topic,
+    subscriber: 'subscriber',
+    resume: null,
+  };
 }
 
-const seqOf = (items: ReadonlyArray<{ value: unknown }>): number[] =>
-  items.flatMap((d) => ('seq' in (d.value as object) ? [(d.value as { seq: number }).seq] : []));
+const sequences = (items: ReadonlyArray<Parameters<EventSink['deliver']>[1]>): number[] =>
+  items.flatMap((d) => (d.kind === 'event' ? [d.value.seq] : []));
 
 function collector() {
   const deliveries: Array<Parameters<EventSink['deliver']>[1]> = [];
@@ -124,12 +125,16 @@ describe('an absent producer', () => {
     // broker did not see its start and cannot demand an invented zero; it is `boot-change` that tells
     // the subscriber the truth.
     const restarted = crypto.randomUUID();
-    expect(router.publish('publisher', publish(41, restarted), 'publisher-socket-2').ok).toBe(true);
-    expect(router.publish('publisher', publish(42, restarted), 'publisher-socket-2').ok).toBe(true);
+    expect(
+      router.publish('publisher', publish(41, restarted), 'publisher-socket-2').ok,
+    ).toBe(true);
+    expect(
+      router.publish('publisher', publish(42, restarted), 'publisher-socket-2').ok,
+    ).toBe(true);
     expect(await until(() => deliveries.some((d) => 'reason' in d.value))).toBe(true);
 
     const gaps = deliveries.filter((d) => 'reason' in d.value);
-    expect(gaps.map((g) => (g.value as { reason: string }).reason)).toContain('boot-change');
+    expect(gaps.map((g) => fieldsOf(g.value).reason)).toContain('boot-change');
     expect(failures(deliveries)).toEqual([]);
   });
 
@@ -140,15 +145,19 @@ describe('an absent producer', () => {
     expect(router.publish('publisher', publish(0), 'publisher-socket').ok).toBe(true);
 
     const competingBoot = crypto.randomUUID();
-    const refused = router.publish('publisher', publish(7, competingBoot), 'competing-socket');
+    const refused = router.publish(
+      'publisher',
+      publish(7, competingBoot),
+      'competing-socket',
+    );
     expect(refused.ok).toBe(false);
     expect(refused.failure).toBe('rejected');
     expect(router.publish('publisher', publish(1), 'publisher-socket').ok).toBe(true);
-    expect(await until(() => seqOf(deliveries).length >= 2)).toBe(true);
+    expect(await until(() => sequences(deliveries).length >= 2)).toBe(true);
 
     // Exactly these two: the competing publish was refused synchronously above, so a third here
     // would be an admission this test exists to forbid.
-    expect(seqOf(deliveries)).toEqual([0, 1]);
+    expect(sequences(deliveries)).toEqual([0, 1]);
   });
 
   test('a producer that returns on the SAME epoch keeps its sequence', async () => {
@@ -163,9 +172,9 @@ describe('an absent producer', () => {
     // with seq=1 started a new base — that is, a break in continuity that nobody was told about.
     const back = router.publish('publisher', publish(1), 'publisher-socket-2');
     expect(back.ok).toBe(true);
-    expect(await until(() => seqOf(deliveries).length >= 2)).toBe(true);
+    expect(await until(() => sequences(deliveries).length >= 2)).toBe(true);
 
-    expect(seqOf(deliveries)).toEqual([0, 1]);
+    expect(sequences(deliveries)).toEqual([0, 1]);
     expect(failures(deliveries)).toEqual([]);
   });
 
@@ -173,29 +182,31 @@ describe('an absent producer', () => {
     const { sink } = collector();
     const router = new EventRouter(config(), sink);
     expect(router.publish('publisher', publish(0), 'publisher-socket').ok).toBe(true);
-    expect(router.topics(Date.now()).find((t) => t.topic === 'generic.events')?.publisherLive).toBe(true);
+    expect(
+      router.topics(Date.now()).find((t) => t.topic === 'generic.events')?.publisherLive,
+    ).toBe(true);
 
     router.disconnect('publisher-socket', 'publisher');
     // The subscriptions are alive but the publisher is gone — and the report must say exactly that, not
     // both at once.
-    expect(router.topics(Date.now()).find((t) => t.topic === 'generic.events')?.publisherLive).toBe(false);
+    expect(
+      router.topics(Date.now()).find((t) => t.topic === 'generic.events')?.publisherLive,
+    ).toBe(false);
   });
 });
 
 describe('admission rate', () => {
   test('a recent window answers "is churn happening now", which a lifetime counter cannot', () => {
-    const { sink } = collector();
-    const router = new EventRouter(config(), sink);
+    const admitted = new AdmissionMinutes();
 
     // Three admitted subscriptions "ten minutes ago" and two "now". A lifetime counter would show
     // five and say nothing about four of the ten minutes having been empty.
     const now = 1_800_000_000_000;
     const tenMinutesAgo = now - 10 * 60_000;
-    const internals = subscriptionInternals(router);
-    for (let i = 0; i < 3; i += 1) internals.recordAdmission(tenMinutesAgo);
-    for (let i = 0; i < 2; i += 1) internals.recordAdmission(now);
+    for (let i = 0; i < 3; i += 1) admitted.record(tenMinutesAgo);
+    for (let i = 0; i < 2; i += 1) admitted.record(now);
 
-    const recent = router.admissions(5, now);
+    const recent = admitted.within(5, now);
     expect(recent.count).toBe(2);
     // `now` is exactly on a minute boundary, so the current minute has elapsed by zero and a window of
     // five buckets covers exactly four minutes. That is why windowMs is returned rather than computed
@@ -204,25 +215,24 @@ describe('admission rate', () => {
     expect(recent.windowMs).toBe(4 * 60_000);
 
     // Thirty seconds later in the same minute the window really is wider, and this number says so.
-    expect(router.admissions(5, now + 30_000).windowMs).toBe(4 * 60_000 + 30_000);
+    expect(admitted.within(5, now + 30_000).windowMs).toBe(4 * 60_000 + 30_000);
 
     // The hour window sees both batches — literally a different answer to a different question.
-    expect(router.admissions(60, now).count).toBe(5);
+    expect(admitted.within(60, now).count).toBe(5);
   });
 
   test('buckets older than an hour are dropped, so the ring is bounded by construction', () => {
-    const { sink } = collector();
-    const router = new EventRouter(config(), sink);
+    const admitted = new AdmissionMinutes();
     const now = 1_800_000_000_000;
-    const internals = subscriptionInternals(router);
 
-    for (let minute = 0; minute < 500; minute += 1) internals.recordAdmission(now + minute * 60_000);
+    for (let minute = 0; minute < 500; minute += 1)
+      admitted.record(now + minute * 60_000);
     const end = now + 499 * 60_000;
 
     // Five hundred minutes of admissions, but only the last hour is kept: the limit here is by design,
     // not by a ceiling that would start lying exactly where the turnover count matters most.
-    expect(internals.admissionsByMinute.size).toBeLessThanOrEqual(60);
-    expect(router.admissions(60, end).count).toBe(60);
-    expect(router.admissions(5, end).count).toBe(5);
+    expect(admitted.size).toBeLessThanOrEqual(60);
+    expect(admitted.within(60, end).count).toBe(60);
+    expect(admitted.within(5, end).count).toBe(5);
   });
 });

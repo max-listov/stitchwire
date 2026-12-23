@@ -8,9 +8,12 @@ import {
   type FleetTrust,
   MAX_FLEET_BUNDLE_BYTES,
 } from '../../../contracts/src/fleet/bundle.ts';
-import type { FleetKeptManifest, FleetManifest } from '../../../contracts/src/fleet/manifest.ts';
+import type {
+  FleetKeptManifest,
+  FleetManifest,
+} from '../../../contracts/src/fleet/manifest.ts';
 import { firstIssue } from '../../../contracts/src/protocol/schema-parse.ts';
-import { sortedDeep, ownEntry } from '../json.ts';
+import { ownEntry, sortedDeep } from '../json.ts';
 import { nodeTables, sameTables } from './projection.ts';
 import { openDocument, signDocument } from './signature.ts';
 
@@ -36,7 +39,9 @@ export function buildBundle(input: {
 }): FleetBundle {
   const { manifest, serial, issuedAt, keyId, privateKeyPem } = input;
   const slices: Record<string, FleetBundle['full'] & object> = {};
-  for (const [node, member] of Object.entries(manifest.members).sort(([a], [b]) => a.localeCompare(b)))
+  for (const [node, member] of Object.entries(manifest.members).sort(([a], [b]) =>
+    a.localeCompare(b),
+  ))
     if (member.copy === 'own')
       slices[node] = signDocument(
         { kind: 'slice', serial, issuedAt, node, tables: nodeTables(manifest, node) },
@@ -46,7 +51,11 @@ export function buildBundle(input: {
   return {
     format: FLEET_BUNDLE_FORMAT,
     serial,
-    full: signDocument({ kind: 'full', serial, issuedAt, manifest }, keyId, privateKeyPem),
+    full: signDocument(
+      { kind: 'full', serial, issuedAt, manifest },
+      keyId,
+      privateKeyPem,
+    ),
     slices,
   };
 }
@@ -70,7 +79,8 @@ export function openBundle(
   const bundle = parsed.data;
   if (JSON.stringify(bundle).length > MAX_FLEET_BUNDLE_BYTES)
     return refuse(`bundle exceeds ${MAX_FLEET_BUNDLE_BYTES} bytes`);
-  if (bundle.full === null && options.requireFull) return refuse('the bundle carries no full part');
+  if (bundle.full === null && options.requireFull)
+    return refuse('the bundle carries no full part');
 
   let manifest: FleetKeptManifest | null = null;
   let issuedAt: string | null = null;
@@ -81,7 +91,9 @@ export function openBundle(
     const payload = FleetFullPayloadSchema.safeParse(opened.document);
     if (!payload.success) return refuse(`full part: ${firstIssue(payload.error)}`);
     if (payload.data.serial !== bundle.serial)
-      return refuse(`full part is edition ${payload.data.serial}, the bundle says ${bundle.serial}`);
+      return refuse(
+        `full part is edition ${payload.data.serial}, the bundle says ${bundle.serial}`,
+      );
     manifest = payload.data.manifest;
     issuedAt = payload.data.issuedAt;
     signer = opened.keyId;
@@ -96,7 +108,9 @@ export function openBundle(
     if (payload.data.node !== node)
       return refuse(`slice filed under ${node} is signed for ${payload.data.node}`);
     if (payload.data.serial !== bundle.serial)
-      return refuse(`slice ${node} is edition ${payload.data.serial}, the bundle says ${bundle.serial}`);
+      return refuse(
+        `slice ${node} is edition ${payload.data.serial}, the bundle says ${bundle.serial}`,
+      );
     slices.set(node, payload.data.tables);
     issuedAt ??= payload.data.issuedAt;
     signer ??= opened.keyId;
@@ -114,11 +128,16 @@ export function openBundle(
       );
     for (const [node, tables] of slices)
       if (!sameTables(tables, nodeTables(manifest, node)))
-        return refuse(`slice ${node} differs from the full manifest's projection for that node`);
+        return refuse(
+          `slice ${node} differs from the full manifest's projection for that node`,
+        );
   }
   if (issuedAt === null || signer === null)
     return refuse('the bundle carries neither a full part nor a slice');
-  return { ok: true, opened: { bundle, serial: bundle.serial, issuedAt, signer, manifest, slices } };
+  return {
+    ok: true,
+    opened: { bundle, serial: bundle.serial, issuedAt, signer, manifest, slices },
+  };
 }
 
 /**
@@ -137,13 +156,20 @@ export function reduceBundle(opened: OpenedBundle, node: string): FleetBundle | 
   const slice = ownEntry(opened.bundle.slices, node);
   return slice === undefined
     ? null
-    : { format: FLEET_BUNDLE_FORMAT, serial: opened.serial, full: null, slices: { [node]: slice } };
+    : {
+        format: FLEET_BUNDLE_FORMAT,
+        serial: opened.serial,
+        full: null,
+        slices: { [node]: slice },
+      };
 }
 
 /** This node's fleet tables in this edition; null when the edition says nothing about the node. */
 export function tablesFor(opened: OpenedBundle, node: string): FleetNodeTables | null {
   if (opened.manifest !== null)
-    return ownEntry(opened.manifest.members, node) === undefined ? null : nodeTables(opened.manifest, node);
+    return ownEntry(opened.manifest.members, node) === undefined
+      ? null
+      : nodeTables(opened.manifest, node);
   return opened.slices.get(node) ?? null;
 }
 

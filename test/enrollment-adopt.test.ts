@@ -48,7 +48,10 @@ test(
 
       // Without an explicit intent the bindings stay nobody's: the ordinary apply is refused.
       const ordinary = (await stand.cli(stand.request, 'apply')).result;
-      expect(refusalOf(ordinary)).toMatchObject({ code: 'owner-conflict', phase: 'preflight' });
+      expect(refusalOf(ordinary)).toMatchObject({
+        code: 'owner-conflict',
+        phase: 'preflight',
+      });
       expect(readFileSync(stand.worker.config)).toEqual(before);
 
       // A kind the configuration does not hold the path under is not an adoption.
@@ -61,7 +64,9 @@ test(
           descriptors: [{ kind: 'topic' as const, path: stand.first.declarationPath }],
         },
       };
-      expect(refusalOf((await stand.cli(otherKind, 'apply')).result)?.code).toBe('owner-conflict');
+      expect(refusalOf((await stand.cli(otherKind, 'apply')).result)?.code).toBe(
+        'owner-conflict',
+      );
 
       // Adopting: ready, and the agent runs exactly what it ran — same bytes, no new declaration.
       const adopting = {
@@ -91,10 +96,14 @@ test(
       const owned = { ...stand.request, requestId: crypto.randomUUID() };
       expect((await stand.cli(owned, 'apply')).result.status).toBe('ready');
       expect(readFileSync(stand.worker.config)).toEqual(before);
-      const detached = (await stand.cli({ ...stand.request, requestId: crypto.randomUUID() }, 'detach'))
-        .result;
+      const detached = (
+        await stand.cli({ ...stand.request, requestId: crypto.randomUUID() }, 'detach')
+      ).result;
       expect(detached.status).toBe('detached');
-      expect([stand.config().services.descriptors, stand.config().events.descriptors]).toEqual([[], []]);
+      expect([
+        stand.config().services.descriptors,
+        stand.config().events.descriptors,
+      ]).toEqual([[], []]);
     } finally {
       client.close();
       await stand.stop();

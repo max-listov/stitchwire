@@ -24,7 +24,13 @@ test('quiet command response uses its operation budget, not the stream-opening b
     async (socketPath) => {
       using client = createWireClient({ socketPath, openTimeoutMs: 40 });
       expect(
-        (await client.call({ to: 'worker', argv: ['read'], timeoutMs: MAX_COMMAND_TIMEOUT_MS })).failure,
+        (
+          await client.call({
+            to: 'worker',
+            argv: ['read'],
+            timeoutMs: MAX_COMMAND_TIMEOUT_MS,
+          })
+        ).failure,
       ).toBe('none');
     },
   );
@@ -43,7 +49,10 @@ test('short status deadline stays independent while a quiet command is pending',
     async (socketPath) => {
       using client = createWireClient({ socketPath, openTimeoutMs: 40 });
       const pending = client.call({ to: 'worker', argv: ['read'], timeoutMs: 1000 });
-      await expect(client.status()).rejects.toMatchObject({ code: 'timeout', delivery: 'unknown' });
+      await expect(client.status()).rejects.toMatchObject({
+        code: 'timeout',
+        delivery: 'unknown',
+      });
       expect((await pending).failure).toBe('none');
     },
   );
@@ -81,7 +90,12 @@ test('RPC sends fixed local request, fills deadline and accepts additive respons
         body += part;
       });
       request.on('end', () => {
-        expect(JSON.parse(body)).toEqual({ to: 'worker', argv: ['echo'], stdin: null, timeoutMs: 30_000 });
+        expect(JSON.parse(body)).toEqual({
+          to: 'worker',
+          argv: ['echo'],
+          stdin: null,
+          timeoutMs: 30_000,
+        });
         response.setHeader('content-type', 'application/json');
         response.end(JSON.stringify(result({ future: { enabled: true } })));
       });
@@ -129,10 +143,12 @@ test('foreign door version is distinguished from malformed JSON and shape', asyn
       },
       async (socketPath) => {
         using client = createWireClient({ socketPath });
-        await expect(client.call({ to: 'worker', argv: ['echo'] })).rejects.toMatchObject({
-          code,
-          delivery: 'unknown',
-        });
+        await expect(client.call({ to: 'worker', argv: ['echo'] })).rejects.toMatchObject(
+          {
+            code,
+            delivery: 'unknown',
+          },
+        );
       },
     );
   }
@@ -147,7 +163,9 @@ test('invalid requests and pre-aborted requests do not touch the socket', async 
     },
     async (socketPath) => {
       using client = createWireClient({ socketPath });
-      expect(() => client.call({ to: '../bad', argv: ['echo'] })).toThrow(WireClientError);
+      expect(() => client.call({ to: '../bad', argv: ['echo'] })).toThrow(
+        WireClientError,
+      );
       expect(() => client.call({ to: 'worker', argv: [] })).toThrow(WireClientError);
       await expect(
         client.call({ to: 'worker', argv: ['echo'] }, { signal: AbortSignal.abort() }),
@@ -161,10 +179,16 @@ test('missing socket is a local unavailable/not-sent error', async () => {
   const root = mkdtempSync('/tmp/wire-missing-');
   try {
     using client = createWireClient({ socketPath: `${root}/missing.sock` });
-    await expect(client.status()).rejects.toMatchObject({ code: 'unavailable', delivery: 'not-sent' });
+    await expect(client.status()).rejects.toMatchObject({
+      code: 'unavailable',
+      delivery: 'not-sent',
+    });
     symlinkSync(root, `${root}/alias`);
     using refused = createWireClient({ socketPath: `${root}/alias/missing.sock` });
-    await expect(refused.status()).rejects.toMatchObject({ code: 'permission', delivery: 'not-sent' });
+    await expect(refused.status()).rejects.toMatchObject({
+      code: 'permission',
+      delivery: 'not-sent',
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -221,10 +245,16 @@ test('client caps concurrency and close aborts in-flight work and rejects new ca
       using client = createWireClient({ socketPath, maxConcurrentRequests: 1 });
       const first = client.status().catch((error: unknown) => error);
       await opened.promise;
-      await expect(client.status()).rejects.toMatchObject({ code: 'capacity', delivery: 'not-sent' });
+      await expect(client.status()).rejects.toMatchObject({
+        code: 'capacity',
+        delivery: 'not-sent',
+      });
       client.close();
       expect(await first).toMatchObject({ code: 'closed', delivery: 'unknown' });
-      await expect(client.status()).rejects.toMatchObject({ code: 'closed', delivery: 'not-sent' });
+      await expect(client.status()).rejects.toMatchObject({
+        code: 'closed',
+        delivery: 'not-sent',
+      });
     },
   );
 });
@@ -240,7 +270,12 @@ test('publication acknowledgement is unversioned and never automatically replaye
     async (socketPath) => {
       using client = createWireClient({ socketPath });
       await expect(
-        client.publish({ topic: 'generic.events', bootId: crypto.randomUUID(), seq: 0, data: '{}' }),
+        client.publish({
+          topic: 'generic.events',
+          bootId: crypto.randomUUID(),
+          seq: 0,
+          data: '{}',
+        }),
       ).rejects.toMatchObject({ code: 'invalid-response', delivery: 'unknown' });
       expect(requests).toBe(1);
     },
@@ -266,7 +301,12 @@ test('publication accepts additive ack fields and preserves capacity hint', asyn
     async (socketPath) => {
       using client = createWireClient({ socketPath });
       expect(
-        await client.publish({ topic: 'generic.events', bootId: crypto.randomUUID(), seq: 0, data: '{}' }),
+        await client.publish({
+          topic: 'generic.events',
+          bootId: crypto.randomUUID(),
+          seq: 0,
+          data: '{}',
+        }),
       ).toMatchObject({ ok: false, refusal: 'capacity', retryAfterMs: 500 });
     },
   );

@@ -41,7 +41,9 @@ function recordFile(config: string): string {
 }
 
 /** Null for an existing agent: enrollment installs nothing and supervises nothing for it. */
-export function requestedInstallation(request: EnrollmentNodeRequest): Installation | null {
+export function requestedInstallation(
+  request: EnrollmentNodeRequest,
+): Installation | null {
   const { supervisor } = request;
   if (supervisor.kind === 'existing') return null;
   let bun: string;
@@ -91,7 +93,10 @@ export function keptSupervision(config: string): Supervision | null {
  * record that differs from the request is a conflict; `reserved` says whether this exact
  * installation holds the configuration.
  */
-export function installationReserved(config: string, installation: Installation): boolean {
+export function installationReserved(
+  config: string,
+  installation: Installation,
+): boolean {
   const file = recordFile(config);
   if (!existsSync(file)) return false;
   // Both sides in the schema's own key order: the comparison is of values, never of spellings.
@@ -101,8 +106,9 @@ export function installationReserved(config: string, installation: Installation)
     sha256: installation.artifact.sha256,
   });
   if (
-    JSON.stringify(readValue(file, InstallationRecordSchema, ENROLLMENT_REQUEST_BYTES)) !==
-    JSON.stringify(wanted)
+    JSON.stringify(
+      readValue(file, InstallationRecordSchema, ENROLLMENT_REQUEST_BYTES),
+    ) !== JSON.stringify(wanted)
   )
     throw new EnrollmentError('runtime-conflict');
   return true;

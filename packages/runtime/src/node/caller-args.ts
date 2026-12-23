@@ -1,18 +1,27 @@
-import { ownEntry } from '../json.ts';
 import type { CallerArgsPolicy } from '../config/profiles.ts';
+import { ownEntry } from '../json.ts';
 
 function callerArgBytes(args: string[]): number {
   return Buffer.byteLength(args.join('\0'));
 }
 
 /** Validate every caller-controlled argument before an owner executable is admitted or spawned. */
-export function validateCallerArgs(args: string[], policy: CallerArgsPolicy): string | null {
-  if (policy.mode === 'none') return args.length === 0 ? null : 'profile does not accept caller arguments';
+export function validateCallerArgs(
+  args: string[],
+  policy: CallerArgsPolicy,
+): string | null {
+  if (policy.mode === 'none')
+    return args.length === 0 ? null : 'profile does not accept caller arguments';
 
   if (policy.mode === 'append') {
-    if (args.length > policy.maxCount) return `caller argument count exceeds ${policy.maxCount}`;
-    if (callerArgBytes(args) > policy.maxBytes) return `caller arguments exceed ${policy.maxBytes} bytes`;
-    if (policy.allowedValues !== undefined && args.some((arg) => !policy.allowedValues?.includes(arg))) {
+    if (args.length > policy.maxCount)
+      return `caller argument count exceeds ${policy.maxCount}`;
+    if (callerArgBytes(args) > policy.maxBytes)
+      return `caller arguments exceed ${policy.maxBytes} bytes`;
+    if (
+      policy.allowedValues !== undefined &&
+      args.some((arg) => !policy.allowedValues?.includes(arg))
+    ) {
       return 'caller argument is outside allowedValues';
     }
     return null;
@@ -30,7 +39,8 @@ export function validateCallerArgs(args: string[], policy: CallerArgsPolicy): st
 
     if (option.type === 'opaque') {
       const bytes = Buffer.byteLength(value);
-      if (!/^[A-Za-z0-9_-]+$/.test(value)) return `caller option '${name}' must be an opaque token`;
+      if (!/^[A-Za-z0-9_-]+$/.test(value))
+        return `caller option '${name}' must be an opaque token`;
       if (bytes < option.minBytes || bytes > option.maxBytes) {
         return `caller option '${name}' must contain ${option.minBytes}..${option.maxBytes} bytes`;
       }
@@ -40,7 +50,8 @@ export function validateCallerArgs(args: string[], policy: CallerArgsPolicy): st
       continue;
     }
 
-    if (!/^(0|[1-9][0-9]*)$/.test(value)) return `caller option '${name}' must be a canonical integer`;
+    if (!/^(0|[1-9][0-9]*)$/.test(value))
+      return `caller option '${name}' must be a canonical integer`;
     const number = Number(value);
     if (!Number.isSafeInteger(number) || number < option.min || number > option.max) {
       return `caller option '${name}' must be between ${option.min} and ${option.max}`;

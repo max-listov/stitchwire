@@ -117,8 +117,12 @@ function fleetManifestShape<T extends z.ZodType>(memberSchema: T) {
       }),
     access: z.array(FleetAccessSchema).max(1024),
     topics: z.record(TopicNameSchema, FleetTopicSchema).default({}),
-    topicNamespaces: z.record(TopicNamespaceSchema, FleetTopicNamespaceSchema).default({}),
-    serviceNamespaces: z.record(NodeIdSchema, z.array(ServiceNamespaceSchema).min(1).max(16)).default({}),
+    topicNamespaces: z
+      .record(TopicNamespaceSchema, FleetTopicNamespaceSchema)
+      .default({}),
+    serviceNamespaces: z
+      .record(NodeIdSchema, z.array(ServiceNamespaceSchema).min(1).max(16))
+      .default({}),
   });
 }
 
@@ -133,11 +137,13 @@ function refineFleetManifest(
   ctx: z.RefinementCtx,
 ): void {
   const members = new Set(Object.keys(manifest.members));
-  if (members.size === 0) ctx.addIssue({ code: 'custom', path: ['members'], message: 'a fleet has members' });
+  if (members.size === 0)
+    ctx.addIssue({ code: 'custom', path: ['members'], message: 'a fleet has members' });
   // A node named anywhere but not a member would receive nothing: its grants would read as
   // authority and reach no machine. The line that names it is the one to fix.
   const member = (node: string, path: Array<string | number>): void => {
-    if (!members.has(node)) ctx.addIssue({ code: 'custom', path, message: `'${node}' is not a member` });
+    if (!members.has(node))
+      ctx.addIssue({ code: 'custom', path, message: `'${node}' is not a member` });
   };
   // An outer node answers the calls inner nodes are granted and calls nobody, and it reads only
   // what it produces itself: a line that says otherwise is refused here, where it was written.
@@ -154,7 +160,11 @@ function refineFleetManifest(
     if (entry.to !== '*') member(entry.to, ['access', index, 'to']);
     const key = `${entry.from} ${entry.to}`;
     if (seen.has(key))
-      ctx.addIssue({ code: 'custom', path: ['access', index], message: 'duplicate access pair' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['access', index],
+        message: 'duplicate access pair',
+      });
     seen.add(key);
     for (const [service, scopes] of Object.entries(entry.services ?? {}))
       if (new Set(scopes).size !== scopes.length)
@@ -164,10 +174,18 @@ function refineFleetManifest(
           message: 'duplicate scope',
         });
     if (entry.commands && new Set(entry.commands).size !== entry.commands.length)
-      ctx.addIssue({ code: 'custom', path: ['access', index, 'commands'], message: 'duplicate command' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['access', index, 'commands'],
+        message: 'duplicate command',
+      });
     // A pair that grants nothing is a line that reads as authority and carries none.
     if (!entry.services && !entry.commands && !entry.peer && !entry.stream)
-      ctx.addIssue({ code: 'custom', path: ['access', index], message: 'access entry grants nothing' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['access', index],
+        message: 'access entry grants nothing',
+      });
   }
   for (const [topic, declaration] of Object.entries(manifest.topics)) {
     member(declaration.producer, ['topics', topic, 'producer']);
@@ -196,11 +214,19 @@ function refineFleetManifest(
         });
     }
     if (new Set(grant.subscribers).size !== grant.subscribers.length)
-      ctx.addIssue({ code: 'custom', path: ['topicNamespaces', prefix], message: 'duplicate subscriber' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['topicNamespaces', prefix],
+        message: 'duplicate subscriber',
+      });
     // The broker refuses overlap too; refusing it here names the manifest line, not a broker boot.
     for (const other of prefixes.slice(index + 1))
       if (namespacesOverlap(prefix, other))
-        ctx.addIssue({ code: 'custom', path: ['topicNamespaces', prefix], message: `overlaps '${other}'` });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['topicNamespaces', prefix],
+          message: `overlaps '${other}'`,
+        });
   }
   for (const [node, granted] of Object.entries(manifest.serviceNamespaces)) {
     member(node, ['serviceNamespaces', node]);
@@ -213,7 +239,8 @@ function refineFleetManifest(
   }
 }
 
-export const FleetManifestSchema = fleetManifestShape(FleetMemberSchema).superRefine(refineFleetManifest);
+export const FleetManifestSchema =
+  fleetManifestShape(FleetMemberSchema).superRefine(refineFleetManifest);
 export type FleetManifest = z.output<typeof FleetManifestSchema>;
 
 export const FleetKeptManifestSchema =

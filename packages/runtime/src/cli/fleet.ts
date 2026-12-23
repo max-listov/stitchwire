@@ -57,7 +57,8 @@ const USAGE = `usage:
 
 function required(argv: string[], flag: string, what: string): string {
   const value = flagValue(argv, flag);
-  if (value === undefined || value.startsWith('--')) fail(`missing ${flag} <${what}>\n${USAGE}`);
+  if (value === undefined || value.startsWith('--'))
+    fail(`missing ${flag} <${what}>\n${USAGE}`);
   return value;
 }
 
@@ -69,13 +70,19 @@ function readManifest(path: string) {
   if (!parsed.success)
     fail(
       `${path} is not a valid fleet manifest:\n${parsed.error.issues
-        .map((issue) => `  ${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
+        .map(
+          (issue) =>
+            `  ${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`,
+        )
         .join('\n')}`,
     );
   return parsed.data;
 }
 
-function nodeSettings(configPath: string): { config: NodeConfig; fleet: NonNullable<NodeConfig['fleet']> } {
+function nodeSettings(configPath: string): {
+  config: NodeConfig;
+  fleet: NonNullable<NodeConfig['fleet']>;
+} {
   const config = loadNodeConfig(configPath);
   if (config.fleet === undefined)
     fail(
@@ -84,7 +91,11 @@ function nodeSettings(configPath: string): { config: NodeConfig; fleet: NonNulla
   return { config, fleet: config.fleet };
 }
 
-function openKept(path: string, trust: FleetTrust, requireFull: boolean): OpenedBundle | null {
+function openKept(
+  path: string,
+  trust: FleetTrust,
+  requireFull: boolean,
+): OpenedBundle | null {
   const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
   if (reading.state === 'missing') return null;
   if (reading.state !== 'read') fail(`${path}: ${reading.detail}`);
@@ -100,12 +111,23 @@ function sign(argv: string[], current: number | null): FleetBundle {
   const privateKeyPem = readSigningKey(keyPath);
   const serialFlag = flagValue(argv, '--serial');
   const serial = serialFlag === undefined ? nextSerial(current) : Number(serialFlag);
-  if (!Number.isSafeInteger(serial) || serial < 1) fail('--serial expects a positive whole number');
-  const bundle = buildBundle({ manifest, serial, issuedAt: nowIso(), keyId, privateKeyPem });
-  // The signer checks its own work with the public half, exactly as every receiver will.
-  const self = openBundle(bundle, [{ id: keyId, publicKey: publicKeyOf(privateKeyPem) }], {
-    requireFull: true,
+  if (!Number.isSafeInteger(serial) || serial < 1)
+    fail('--serial expects a positive whole number');
+  const bundle = buildBundle({
+    manifest,
+    serial,
+    issuedAt: nowIso(),
+    keyId,
+    privateKeyPem,
   });
+  // The signer checks its own work with the public half, exactly as every receiver will.
+  const self = openBundle(
+    bundle,
+    [{ id: keyId, publicKey: publicKeyOf(privateKeyPem) }],
+    {
+      requireFull: true,
+    },
+  );
   if (!self.ok) fail(`the bundle just signed does not verify: ${self.detail}`);
   return bundle;
 }
@@ -117,9 +139,12 @@ function install(bundle: unknown, configPath: string, source: string): number {
   if (!opening.ok) fail(`${source} is refused: ${opening.detail}`);
   const kept = openKept(fleet.copy, fleet.trust, false);
   if (kept !== null && opening.opened.serial < kept.serial)
-    fail(`${source} is edition ${opening.opened.serial}, older than the kept edition ${kept.serial}`);
+    fail(
+      `${source} is edition ${opening.opened.serial}, older than the kept edition ${kept.serial}`,
+    );
   const reduced = reduceBundle(opening.opened, config.nodeId);
-  if (reduced === null) fail(`edition ${opening.opened.serial} has no part for ${config.nodeId}`);
+  if (reduced === null)
+    fail(`edition ${opening.opened.serial} has no part for ${config.nodeId}`);
   if (kept !== null && opening.opened.serial === kept.serial) {
     if (!sameEdition(reduced, kept.bundle))
       fail(`edition ${kept.serial} conflicts with the kept signed edition`);
@@ -130,7 +155,9 @@ function install(bundle: unknown, configPath: string, source: string): number {
   console.log(
     `kept edition ${reduced.serial} for ${config.nodeId} (${reduced.full === null ? 'own slice' : 'full bundle'}) at ${fleet.copy}`,
   );
-  console.log(`the running agent applies it and hands it to its brokers within ${fleet.pollMs} ms`);
+  console.log(
+    `the running agent applies it and hands it to its brokers within ${fleet.pollMs} ms`,
+  );
   return 0;
 }
 
@@ -142,11 +169,14 @@ export async function runFleet(argv: string[]): Promise<number> {
   if (action === 'keygen') {
     const keyId = required(rest, '--id', 'key-id');
     const keyPath = flagValue(rest, '--key') ?? paths.fleetSigningKey;
-    if (existsSync(keyPath)) fail(`${keyPath} already exists — a signing key is never overwritten`);
+    if (existsSync(keyPath))
+      fail(`${keyPath} already exists — a signing key is never overwritten`);
     const { privateKeyPem, publicKey } = generateSigningKey();
     mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
     writeFileAtomicSync(keyPath, privateKeyPem, { mode: 0o600, replace: false });
-    console.log(`wrote ${keyPath} (mode 600): the private half, which never leaves this machine`);
+    console.log(
+      `wrote ${keyPath} (mode 600): the private half, which never leaves this machine`,
+    );
     console.log(
       '\nadd this entry to fleet.trust on every node and broker that accepts bundles from this key:',
     );
@@ -158,7 +188,9 @@ export async function runFleet(argv: string[]): Promise<number> {
     const out = required(rest, '--out', 'path');
     const bundle = sign(rest, null);
     writeFileAtomic(out, `${JSON.stringify(bundle, null, 2)}\n`);
-    console.log(`signed edition ${bundle.serial} with ${bundle.full?.keyId ?? '?'} → ${out}`);
+    console.log(
+      `signed edition ${bundle.serial} with ${bundle.full?.keyId ?? '?'} → ${out}`,
+    );
     return 0;
   }
 
@@ -167,7 +199,9 @@ export async function runFleet(argv: string[]): Promise<number> {
     const { fleet } = nodeSettings(node);
     const kept = openKept(fleet.copy, fleet.trust, false);
     const bundle = sign(rest, kept?.serial ?? null);
-    const also = rest.filter((entry, index) => rest[index - 1] === '--also' && !entry.startsWith('--'));
+    const also = rest.filter(
+      (entry, index) => rest[index - 1] === '--also' && !entry.startsWith('--'),
+    );
     for (const path of also) {
       writeFileAtomic(path, `${JSON.stringify(bundle, null, 2)}\n`);
       console.log(`wrote edition ${bundle.serial} to ${path}`);
@@ -192,7 +226,8 @@ export async function runFleet(argv: string[]): Promise<number> {
     if (reading.state !== 'read')
       fail(`${path}: ${reading.state === 'missing' ? 'no such file' : reading.detail}`);
     const trust = config?.fleet?.trust;
-    if (trust === undefined) fail(`${node} names no fleet.trust, so ${path} cannot be verified here`);
+    if (trust === undefined)
+      fail(`${node} names no fleet.trust, so ${path} cannot be verified here`);
     const opening = openBundle(reading.value, trust, { requireFull: false });
     if (!opening.ok) fail(`${path} is refused: ${opening.detail}`);
     const opened = opening.opened;
@@ -253,7 +288,9 @@ export async function runFleet(argv: string[]): Promise<number> {
       const kept = openKept(copyPath, fleet.trust, false);
       const tables = kept === null ? null : tablesFor(kept, config.nodeId);
       if (tables === null) {
-        console.log(`unknown: no verified bundle with a part for ${config.nodeId} kept at ${copyPath}`);
+        console.log(
+          `unknown: no verified bundle with a part for ${config.nodeId} kept at ${copyPath}`,
+        );
         return 2;
       }
       project = (raw) => applyNodeTables(raw, tables);
@@ -263,12 +300,18 @@ export async function runFleet(argv: string[]): Promise<number> {
         return parsed.success ? null : firstIssue(parsed.error);
       };
     }
-    const applied = await applyConfigFile(path, { project, tablesOf, same: sameTables, validate });
+    const applied = await applyConfigFile(path, {
+      project,
+      tablesOf,
+      same: sameTables,
+      validate,
+    });
     if (applied.state === 'refused') {
       console.error(`refused: ${applied.detail}`);
       return 2;
     }
-    if (applied.state === 'aligned') console.log(`aligned: ${path} already matches the bundle`);
+    if (applied.state === 'aligned')
+      console.log(`aligned: ${path} already matches the bundle`);
     else
       console.log(
         `written: ${path} now matches the bundle (previous file kept at ${applied.backup}); a running ${broker ? 'broker' : 'agent'} with fleet trust reloads on its next check`,

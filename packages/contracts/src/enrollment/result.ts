@@ -78,9 +78,17 @@ const EnrollmentRuntimeSchema = z.strictObject({
 });
 export type EnrollmentRuntime = z.infer<typeof EnrollmentRuntimeSchema>;
 
-const shell = resultShell(EnrollmentOperationSchema, EnrollmentPhaseSchema, EnrollmentFailureSchema);
+const shell = resultShell(
+  EnrollmentOperationSchema,
+  EnrollmentPhaseSchema,
+  EnrollmentFailureSchema,
+);
 /** A node's results name the digest of the credential it holds for each broker it dials. */
-const node = { ...shell, kind: z.literal('node'), credentials: z.array(EnrollmentCredentialSchema) };
+const node = {
+  ...shell,
+  kind: z.literal('node'),
+  credentials: z.array(EnrollmentCredentialSchema),
+};
 /** A broker's results carry the bootstrap material and the digests it admits the node under. */
 const admission = {
   ...shell,
@@ -98,7 +106,11 @@ const admission = {
  * `ready` with `proof: null` certifies transport and declarations; the service route is unchecked.
  */
 export const EnrollmentResultSchema = z.union([
-  z.strictObject({ ...shell, status: z.literal('failed'), failure: EnrollmentFailureSchema }),
+  z.strictObject({
+    ...shell,
+    status: z.literal('failed'),
+    failure: EnrollmentFailureSchema,
+  }),
   z.strictObject({ ...node, status: z.literal('planned') }),
   z.strictObject({ ...node, status: z.literal('prepared') }),
   z.strictObject({
@@ -108,7 +120,11 @@ export const EnrollmentResultSchema = z.union([
     /** The answer of the requested read through a broker; null when no proof was requested. */
     proof: z.strictObject({ httpStatus: z.number().int() }).nullable(),
   }),
-  z.strictObject({ ...node, status: z.literal('detached'), runtime: EnrollmentRuntimeSchema }),
+  z.strictObject({
+    ...node,
+    status: z.literal('detached'),
+    runtime: EnrollmentRuntimeSchema,
+  }),
   z.strictObject({ ...admission, status: z.literal('planned') }),
   z.strictObject({ ...admission, status: z.literal('admitted') }),
 ]);

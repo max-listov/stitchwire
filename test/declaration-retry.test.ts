@@ -39,7 +39,10 @@ function broker(answerAfterMs = 0) {
 
 test('an unanswered topic declaration is asked again until the broker answers, and the answer reaches the status', async () => {
   const path = join(root, 'topics.json');
-  writeFileSync(path, JSON.stringify({ topics: { 'example.data': { delivery: 'ordered' } } }));
+  writeFileSync(
+    path,
+    JSON.stringify({ topics: { 'example.data': { delivery: 'ordered' } } }),
+  );
   const lane = broker();
   const topics = new TopicDeclarer(
     'worker',
@@ -103,7 +106,11 @@ test('a late answer to an older declaration does not replace the answer to a new
   const write = (topics: string[]) =>
     writeFileSync(
       path,
-      JSON.stringify({ topics: Object.fromEntries(topics.map((topic) => [topic, { delivery: 'ordered' }])) }),
+      JSON.stringify({
+        topics: Object.fromEntries(
+          topics.map((topic) => [topic, { delivery: 'ordered' }]),
+        ),
+      }),
     );
   write(['example.first']);
   const topics = new TopicDeclarer(
@@ -142,7 +149,11 @@ test('a late answer to an older declaration does not end the retry of a newer on
   const write = (topics: string[]) =>
     writeFileSync(
       path,
-      JSON.stringify({ topics: Object.fromEntries(topics.map((topic) => [topic, { delivery: 'ordered' }])) }),
+      JSON.stringify({
+        topics: Object.fromEntries(
+          topics.map((topic) => [topic, { delivery: 'ordered' }]),
+        ),
+      }),
     );
   write(['example.first']);
   const topics = new TopicDeclarer(
@@ -174,7 +185,11 @@ test('a late answer to an older declaration does not end the retry of a newer on
 }, 30_000);
 
 test('empty startup withdraws the last bindings, retries a lost ack without reconnect and then stops polling', async () => {
-  const topics = new TopicDeclarer('worker', { descriptors: [], namespaces: { publish: [] } }, POLL_MS);
+  const topics = new TopicDeclarer(
+    'worker',
+    { descriptors: [], namespaces: { publish: [] } },
+    POLL_MS,
+  );
   declarers.push(topics);
   let sends = 0;
   topics.attach('lane', {
@@ -209,7 +224,10 @@ test('empty startup withdraws the last bindings, retries a lost ack without reco
 
 test('a positive old acknowledgement disappears while the changed declaration awaits its own answer', async () => {
   const path = join(root, 'current-ack.json');
-  writeFileSync(path, JSON.stringify({ topics: { 'example.first': { delivery: 'ordered' } } }));
+  writeFileSync(
+    path,
+    JSON.stringify({ topics: { 'example.first': { delivery: 'ordered' } } }),
+  );
   const topics = new TopicDeclarer(
     'worker',
     { descriptors: [path], namespaces: { publish: ['example.'] } },

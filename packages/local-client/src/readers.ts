@@ -11,14 +11,18 @@ import {
 } from '../../contracts/src/door/results.ts';
 import { refusalRefinement } from '../../contracts/src/protocol/failure.ts';
 import { canonicalBase64ByteLength } from '../../contracts/src/protocol/payload.ts';
-import { LocalServiceResultSchema, ServiceOutcomeSchema } from '../../contracts/src/service/contracts.ts';
-import { ServiceDiagnosticsSchema, ServicePhaseSchema } from '../../contracts/src/service/diagnostics.ts';
+import {
+  LocalServiceResultSchema,
+  ServiceOutcomeSchema,
+} from '../../contracts/src/service/contracts.ts';
+import {
+  ServiceDiagnosticsSchema,
+  ServicePhaseSchema,
+} from '../../contracts/src/service/diagnostics.ts';
 import {
   type CallResult,
   CallResultSchema,
-  type PeerResult,
   PeerResultSchema,
-  type PublishResult,
   PublishResultSchema,
   type StatusResult,
   StatusResultSchema,
@@ -31,37 +35,53 @@ const diagnosticsReader = ServiceDiagnosticsSchema.extend({
 
 export const ServiceResultReaderSchema = LocalServiceResultSchema.extend({
   outcome: z.discriminatedUnion('status', [
-    ServiceOutcomeSchema.options[0].extend({ diagnostics: diagnosticsReader.optional() }).strip(),
-    ServiceOutcomeSchema.options[1].strip().safeExtend({ diagnostics: diagnosticsReader.optional() }),
+    ServiceOutcomeSchema.options[0]
+      .extend({ diagnostics: diagnosticsReader.optional() })
+      .strip(),
+    ServiceOutcomeSchema.options[1]
+      .strip()
+      .safeExtend({ diagnostics: diagnosticsReader.optional() }),
   ]),
 }).strip();
 
 export {
   type CallResult,
   CallResultSchema,
-  type PeerResult,
   PeerResultSchema,
-  type PublishResult,
   PublishResultSchema,
   type StatusResult,
   StatusResultSchema,
 };
 
 const version = z.object({ v: z.number().int() });
-export function readResponse<T>(schema: z.ZodType<T>, value: unknown, versioned = true): T {
+export function readResponse<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  versioned = true,
+): T {
   if (versioned) {
     const result = version.safeParse(value);
     if (result.success && result.data.v !== LOCAL_API_VERSION) {
-      throw new WireClientError('version', 'Unsupported local Wire door version', 'unknown', {
-        actualVersion: result.data.v,
-      });
+      throw new WireClientError(
+        'version',
+        'Unsupported local Wire door version',
+        'unknown',
+        {
+          actualVersion: result.data.v,
+        },
+      );
     }
   }
   const parsed = schema.safeParse(value);
   if (!parsed.success)
-    throw new WireClientError('invalid-response', 'Invalid Wire response envelope', 'unknown', {
-      cause: parsed.error,
-    });
+    throw new WireClientError(
+      'invalid-response',
+      'Invalid Wire response envelope',
+      'unknown',
+      {
+        cause: parsed.error,
+      },
+    );
   return parsed.data;
 }
 
@@ -73,39 +93,72 @@ type NativeFromBase64 = (
   },
 ) => Uint8Array;
 
-const nativeFromBase64: NativeFromBase64 | undefined = (
-  Uint8Array as Uint8ArrayConstructor & { fromBase64?: NativeFromBase64 }
-).fromBase64;
-
-function invalidWireDataError(): WireClientError {
-  return new WireClientError('invalid-response', 'Wire payload encoding or byte count is invalid', 'unknown');
+/** A function is all a runtime can say of it; the standard fixes the rest of the signature. */
+function isNativeFromBase64(candidate: unknown): candidate is NativeFromBase64 {
+  return typeof candidate === 'function';
 }
 
-export function decodeWireData(frame: { data: string; bytes: number }): Uint8Array {
-  const { data, bytes } = frame;
+/** Read by name: not every typing this SDK is compiled against declares the method yet. */
+const declaredFromBase64: unknown = Reflect.get(Uint8Array, 'fromBase64');
+const nativeFromBase64 = isNativeFromBase64(declaredFromBase64)
+  ? declaredFromBase64
+  : undefined;
+
+function invalidWireDataError(): WireClientError {
+  return new WireClientError(
+    'invalid-response',
+    'Wire payload encoding or byte count is invalid',
+    'unknown',
+  );
+}
+
+type EncodedFrame = { data: string; bytes: number };
+
+/** Strict base64 through the runtime's own decoder. */
+function decodeNatively(
+  { data, bytes }: EncodedFrame,
+  fromBase64: NativeFromBase64,
+): Uint8Array {
   const len = data.length;
-  if (nativeFromBase64 !== undefined) {
-    if ((len & 3) !== 0) throw invalidWireDataError();
-    const pad =
-      len === 0 ? 0 : data.charCodeAt(len - 1) === 61 ? (data.charCodeAt(len - 2) === 61 ? 2 : 1) : 0;
-    const expectedBytes = len === 0 ? 0 : (len >>> 2) * 3 - pad;
-    if (expectedBytes !== bytes) throw invalidWireDataError();
-    if (len === 0) return new Uint8Array(0);
-    let decoded: Uint8Array;
-    try {
-      decoded = nativeFromBase64(data, { alphabet: 'base64', lastChunkHandling: 'strict' });
-    } catch {
-      throw invalidWireDataError();
-    }
-    // Matching `decoded.byteLength === bytes` against `(len >>> 2) * 3 - pad` proves zero skipped
-    // ASCII whitespace in addition to strict RFC 4648 alphabet, padding and zero trailing bits.
-    if (decoded.byteLength !== bytes) throw invalidWireDataError();
-    return decoded;
+  if ((len & 3) !== 0) throw invalidWireDataError();
+  const pad =
+    len === 0
+      ? 0
+      : data.charCodeAt(len - 1) === 61
+        ? data.charCodeAt(len - 2) === 61
+          ? 2
+          : 1
+        : 0;
+  const expectedBytes = len === 0 ? 0 : (len >>> 2) * 3 - pad;
+  if (expectedBytes !== bytes) throw invalidWireDataError();
+  if (len === 0) return new Uint8Array(0);
+  let decoded: Uint8Array;
+  try {
+    decoded = fromBase64(data, {
+      alphabet: 'base64',
+      lastChunkHandling: 'strict',
+    });
+  } catch {
+    throw invalidWireDataError();
   }
+  // Matching `decoded.byteLength === bytes` against `(len >>> 2) * 3 - pad` proves zero skipped
+  // ASCII whitespace in addition to strict RFC 4648 alphabet, padding and zero trailing bits.
+  if (decoded.byteLength !== bytes) throw invalidWireDataError();
+  return decoded;
+}
+
+/** The same strictness on a runtime whose `Uint8Array` has no base64 decoder of its own. */
+export function decodeThroughBuffer({ data, bytes }: EncodedFrame): Uint8Array {
   if (canonicalBase64ByteLength(data) !== bytes) throw invalidWireDataError();
   const decoded = Buffer.from(data, 'base64');
   if (decoded.byteLength !== bytes) throw invalidWireDataError();
   return decoded;
+}
+
+export function decodeWireData(frame: EncodedFrame): Uint8Array {
+  return nativeFromBase64 === undefined
+    ? decodeThroughBuffer(frame)
+    : decodeNatively(frame, nativeFromBase64);
 }
 
 export type StreamItem =

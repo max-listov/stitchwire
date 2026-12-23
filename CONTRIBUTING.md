@@ -6,8 +6,7 @@ own dependency installation and compares runtime hashes. The packed gate runs ES
 the checkout on Bun and Node, including Unix-only routing, redirects, cancellation and pressure.
 
 On macOS the suite also compiles the launcher and builds the app icon, so `bun run check` needs
-`clang` (Xcode Command Line Tools), `iconutil` and `sips` (part of macOS) and `rsvg-convert`
-(`brew install librsvg`). Signing the bundle with `bun scripts/macos-bundle.ts` additionally needs
+`clang` (Xcode Command Line Tools); everything else it uses is part of macOS. Signing the bundle with `bun scripts/macos-bundle.ts` additionally needs
 your own Developer ID Application identity; no test requires one.
 
 Keep schemas in `packages/contracts/src`; client never imports runtime and runtime never imports

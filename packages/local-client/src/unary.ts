@@ -1,8 +1,8 @@
 import type { z } from 'zod';
-import type { ClientSession } from './operation.ts';
-import { checkResponse, openDoor, readJson, type DoorPath } from './http.ts';
-import { readResponse } from './readers.ts';
 import { WireClientError } from './errors.ts';
+import { checkResponse, type DoorPath, openDoor, readJson } from './http.ts';
+import type { ClientSession } from './operation.ts';
+import { readResponse } from './readers.ts';
 
 export async function unary<T>(
   session: ClientSession,
@@ -32,7 +32,10 @@ export async function unary<T>(
     phase = 'body';
     const raw = await readJson(
       response,
-      Math.min(options.maxBytes ?? session.options.maxResponseBytes, session.options.maxResponseBytes),
+      Math.min(
+        options.maxBytes ?? session.options.maxResponseBytes,
+        session.options.maxResponseBytes,
+      ),
     );
     return readResponse(schema, raw, options.versioned);
   } catch (error) {
@@ -49,7 +52,8 @@ export async function unary<T>(
       },
     });
   } finally {
-    if (response?.body && !response.body.locked) await response.body.cancel().catch(() => undefined);
+    if (response?.body && !response.body.locked)
+      await response.body.cancel().catch(() => undefined);
     operation.finish();
   }
 }

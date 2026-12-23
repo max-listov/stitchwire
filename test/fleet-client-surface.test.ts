@@ -36,7 +36,11 @@ test('the fleet entry of the SDK exports exactly its documented names', () => {
     'hasEnrollingReplicas',
     'sameAddresses',
   ]);
-  expect(FLEET_STORE_FILES).toEqual(['fleet-access.json', 'fleet-replicas.json', 'fleet-trust.json']);
+  expect(FLEET_STORE_FILES).toEqual([
+    'fleet-access.json',
+    'fleet-replicas.json',
+    'fleet-trust.json',
+  ]);
 });
 
 test('FleetInventorySchema validates node addresses and rejects broker addresses, bad IPs and duplicate identities', () => {
@@ -59,7 +63,10 @@ test('FleetInventorySchema validates node addresses and rejects broker addresses
     service: { manager: 'systemd' as const, unit: 'stitchwire-agent' },
     addresses: ['203.0.113.7'],
   };
-  const parsed = FleetInventorySchema.parse({ version: 1, replicas: [outerNode, baseBroker] });
+  const parsed = FleetInventorySchema.parse({
+    version: 1,
+    replicas: [outerNode, baseBroker],
+  });
   expect(hasEnrollingReplicas(parsed)).toBe(false);
 
   const enrolling = FleetInventorySchema.parse({
@@ -81,7 +88,10 @@ test('FleetInventorySchema validates node addresses and rejects broker addresses
   for (const invalid of [
     { version: 1, replicas: [{ ...baseBroker, addresses: ['203.0.113.7'] }] },
     { version: 1, replicas: [{ ...outerNode, addresses: ['not-an-ip'] }] },
-    { version: 1, replicas: [{ ...outerNode, addresses: ['203.0.113.7', '203.0.113.7'] }] },
+    {
+      version: 1,
+      replicas: [{ ...outerNode, addresses: ['203.0.113.7', '203.0.113.7'] }],
+    },
     { version: 1, replicas: [outerNode, outerNode] },
   ]) {
     expect(FleetInventorySchema.safeParse(invalid).success).toBe(false);
@@ -90,13 +100,22 @@ test('FleetInventorySchema validates node addresses and rejects broker addresses
 
 test('FleetTrustFileSchema, sameAddresses and fleetManifestMatchesBundle enforce exact store consistency', () => {
   const { privateKeyPem, publicKey } = generateSigningKey();
-  expect(FleetTrustFileSchema.safeParse({ version: 1, keys: [{ id: 'k1', publicKey }] }).success).toBe(true);
+  expect(
+    FleetTrustFileSchema.safeParse({ version: 1, keys: [{ id: 'k1', publicKey }] })
+      .success,
+  ).toBe(true);
   expect(FleetTrustFileSchema.safeParse({ version: 1, keys: [] }).success).toBe(false);
   expect(
-    FleetTrustFileSchema.safeParse({ version: 1, keys: [{ id: 'k1', publicKey }], extra: true }).success,
+    FleetTrustFileSchema.safeParse({
+      version: 1,
+      keys: [{ id: 'k1', publicKey }],
+      extra: true,
+    }).success,
   ).toBe(false);
 
-  expect(sameAddresses(['::ffff:203.0.113.7', '2001:db8::1'], ['2001:db8::1', '203.0.113.7'])).toBe(true);
+  expect(
+    sameAddresses(['::ffff:203.0.113.7', '2001:db8::1'], ['2001:db8::1', '203.0.113.7']),
+  ).toBe(true);
   expect(sameAddresses(['203.0.113.7'], ['203.0.113.8'])).toBe(false);
 
   const authored = {

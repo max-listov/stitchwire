@@ -87,7 +87,9 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
       return;
     }
     if (this.channel.offer(chunk).outcome === 'refused') {
-      this.fail(capacityRefusal('local stream buffer ceiling exceeded', null, 'rejected'));
+      this.fail(
+        capacityRefusal('local stream buffer ceiling exceeded', null, 'rejected'),
+      );
       return;
     }
     this.expectedSeq += 1;
@@ -96,7 +98,12 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
   pushEnd(end: StreamEnd): void {
     if (this.terminal) return;
     if (end.lastSeq !== this.expectedSeq - 1) {
-      this.fail(unclassifiedFailure('rejected', 'stream terminal sequence does not match local delivery'));
+      this.fail(
+        unclassifiedFailure(
+          'rejected',
+          'stream terminal sequence does not match local delivery',
+        ),
+      );
       return;
     }
     this.terminal = true;
@@ -121,7 +128,11 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
   }
 
   private cancel(reason: string): Promise<StreamAck> {
-    this.cancellation ??= this.transport.cancel({ streamId: this.streamId, from: this.nodeId, reason });
+    this.cancellation ??= this.transport.cancel({
+      streamId: this.streamId,
+      from: this.nodeId,
+      reason,
+    });
     return this.cancellation;
   }
 

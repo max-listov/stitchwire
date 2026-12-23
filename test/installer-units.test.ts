@@ -14,12 +14,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LSREGISTER_PATH } from 'stitchkit/service-host/macos';
 import {
   buildJsonSummary,
   InstallerAbortError,
   parseCliArgs,
-  parseVersionOption,
   parseSkipLaunchServices,
+  parseVersionOption,
   resolveEnvironment,
   validateRepo,
 } from '../scripts/installer/cli.ts';
@@ -29,9 +30,12 @@ import {
   type FsOps,
   writeExclusiveCopy,
 } from '../scripts/installer/install.ts';
-import { checkAppSlot, checkMacosAppTools, findAppEntry } from '../scripts/installer/macos-app.ts';
 import {
-  LSREGISTER_PATH,
+  checkAppSlot,
+  checkMacosAppTools,
+  findAppEntry,
+} from '../scripts/installer/macos-app.ts';
+import {
   MACOS_APP_BUNDLE_ID,
   registerLaunchServices,
   resolveInstallerAppStagingRoot,
@@ -65,7 +69,14 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       help: false,
     });
     expect(
-      parseCliArgs(['--json', '--version', 'v1.2.3', '--pubkey', '/tmp/a.pem', '--with-macos-app']),
+      parseCliArgs([
+        '--json',
+        '--version',
+        'v1.2.3',
+        '--pubkey',
+        '/tmp/a.pem',
+        '--with-macos-app',
+      ]),
     ).toEqual({
       jsonMode: true,
       version: '1.2.3',
@@ -74,7 +85,9 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       withMacosApp: true,
       help: false,
     });
-    expect(parseCliArgs(['--pubkey=/tmp/b.pem', '--from=/tmp/set', '--no-install-bun', '-h'])).toEqual({
+    expect(
+      parseCliArgs(['--pubkey=/tmp/b.pem', '--from=/tmp/set', '--no-install-bun', '-h']),
+    ).toEqual({
       jsonMode: false,
       version: null,
       fromFolder: '/tmp/set',
@@ -87,14 +100,25 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
     expect(() => parseCliArgs(['--pubkey', ''])).toThrow('--pubkey requires a path');
     expect(() => parseCliArgs(['--pubkey='])).toThrow('--pubkey requires a path');
     expect(() => parseCliArgs(['--from'])).toThrow('--from requires a path');
-    expect(() => parseCliArgs(['--version='])).toThrow('--version requires a release version');
-    expect(() => parseCliArgs(['--version', '1.2.3', '--version=1.2.4'])).toThrow('--version is given twice');
+    expect(() => parseCliArgs(['--version='])).toThrow(
+      '--version requires a release version',
+    );
+    expect(() => parseCliArgs(['--version', '1.2.3', '--version=1.2.4'])).toThrow(
+      '--version is given twice',
+    );
     expect(() => parseCliArgs(['--json=1'])).toThrow('unknown option: --json=1');
     expect(() => parseCliArgs(['--'])).toThrow('unknown option: --');
     expect(() => parseCliArgs(['--nope'])).toThrow('unknown option: --nope');
 
     expect(validateRepo('owner-1/repo_2.js')).toBe('owner-1/repo_2.js');
-    for (const badRepo of ['noslash', '../evil', 'a/b/c', './repo', 'owner/..', 'a b/c']) {
+    for (const badRepo of [
+      'noslash',
+      '../evil',
+      'a/b/c',
+      './repo',
+      'owner/..',
+      'a b/c',
+    ]) {
       expect(() => validateRepo(badRepo)).toThrow('STITCHWIRE_REPO');
     }
 
@@ -104,14 +128,18 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       expect(() => parseVersionOption(badVer)).toThrow('--version must be of the form');
     }
 
-    expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'win32', 'x64', false)).toThrow('unsupported OS');
-    expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'linux', 'ia32', false)).toThrow(
-      'unsupported architecture',
-    );
+    expect(() =>
+      resolveEnvironment({ HOME: '/tmp/home' }, 'win32', 'x64', false),
+    ).toThrow('unsupported OS');
+    expect(() =>
+      resolveEnvironment({ HOME: '/tmp/home' }, 'linux', 'ia32', false),
+    ).toThrow('unsupported architecture');
     expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'linux', 'x64', true)).toThrow(
       'macOS (darwin) only',
     );
-    expect(() => resolveEnvironment({}, 'linux', 'x64', false)).toThrow('STITCHWIRE_PREFIX or HOME');
+    expect(() => resolveEnvironment({}, 'linux', 'x64', false)).toThrow(
+      'STITCHWIRE_PREFIX or HOME',
+    );
 
     expect(parseSkipLaunchServices(undefined)).toBe(false);
     expect(parseSkipLaunchServices('')).toBe(false);
@@ -139,12 +167,20 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       ).toThrow('STITCHWIRE_SKIP_LAUNCHSERVICES');
     }
     expect(
-      resolveEnvironment({ HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '1' }, 'linux', 'x64', false)
-        .skipLaunchServices,
+      resolveEnvironment(
+        { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '1' },
+        'linux',
+        'x64',
+        false,
+      ).skipLaunchServices,
     ).toBe(true);
     expect(
-      resolveEnvironment({ HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '0' }, 'darwin', 'arm64', true)
-        .skipLaunchServices,
+      resolveEnvironment(
+        { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '0' },
+        'darwin',
+        'arm64',
+        true,
+      ).skipLaunchServices,
     ).toBe(false);
 
     expect(
@@ -180,15 +216,30 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       const edPrivPath = join(work, 'ed.priv.pem');
       const rsaPubPath = join(work, 'rsa.pub.pem');
 
-      writeFileSync(edPubPath, ed.publicKey.export({ type: 'spki', format: 'pem' }).toString());
-      writeFileSync(edPrivPath, ed.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
-      writeFileSync(rsaPubPath, rsa.publicKey.export({ type: 'spki', format: 'pem' }).toString());
+      writeFileSync(
+        edPubPath,
+        ed.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      );
+      writeFileSync(
+        edPrivPath,
+        ed.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      );
+      writeFileSync(
+        rsaPubPath,
+        rsa.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      );
 
       const loadedEd = loadExternalPublicKey(edPubPath);
       expect(loadedEd.asymmetricKeyType).toBe('ed25519');
-      expect(() => loadExternalPublicKey(edPrivPath)).toThrow('invalid release checksum signature');
-      expect(() => loadExternalPublicKey(rsaPubPath)).toThrow('invalid release checksum signature');
-      expect(() => validateEmbeddedPublicKey('short')).toThrow('embedded release public key');
+      expect(() => loadExternalPublicKey(edPrivPath)).toThrow(
+        'invalid release checksum signature',
+      );
+      expect(() => loadExternalPublicKey(rsaPubPath)).toThrow(
+        'invalid release checksum signature',
+      );
+      expect(() => validateEmbeddedPublicKey('short')).toThrow(
+        'embedded release public key',
+      );
 
       const sumsBytes = new TextEncoder().encode(`${'a'.repeat(64)}  manifest.json\n`);
       const goodSig = sign(null, sumsBytes, ed.privateKey);
@@ -199,7 +250,9 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
         [goodSig, otherSig],
         [otherSig, goodSig],
       ])
-        expect(() => verifySumsSignature(sumsBytes, Buffer.concat(pair), loadedEd)).not.toThrow();
+        expect(() =>
+          verifySumsSignature(sumsBytes, Buffer.concat(pair), loadedEd),
+        ).not.toThrow();
       const unverified = [
         new Uint8Array(),
         goodSig.subarray(0, 63),
@@ -213,14 +266,22 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
           'invalid release checksum signature',
         );
 
-      expect(() => parseSha256Sums(new Uint8Array([0xff, 0xfe]))).toThrow('not valid UTF-8');
-      expect(() => parseSha256Sums(new TextEncoder().encode('not-a-valid-line\n'))).toThrow('malformed line');
+      expect(() => parseSha256Sums(new Uint8Array([0xff, 0xfe]))).toThrow(
+        'not valid UTF-8',
+      );
+      expect(() =>
+        parseSha256Sums(new TextEncoder().encode('not-a-valid-line\n')),
+      ).toThrow('malformed line');
       expect(() =>
         parseSha256Sums(
-          new TextEncoder().encode(`${'a'.repeat(64)}  file.bin\n${'b'.repeat(64)}  file.bin\n`),
+          new TextEncoder().encode(
+            `${'a'.repeat(64)}  file.bin\n${'b'.repeat(64)}  file.bin\n`,
+          ),
         ),
       ).toThrow('duplicate entry');
-      const tabSums = parseSha256Sums(new TextEncoder().encode(`${'c'.repeat(64)}\tfile.bin\n`));
+      const tabSums = parseSha256Sums(
+        new TextEncoder().encode(`${'c'.repeat(64)}\tfile.bin\n`),
+      );
       expect(tabSums.get('file.bin')).toBe('c'.repeat(64));
 
       const manifestBytes = new TextEncoder().encode(
@@ -228,7 +289,9 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
           schema: 'stitch-release/1',
           tool: 'stitchwire',
           version: '1.2.3',
-          requires: [{ tool: 'bun', version: '1.4.4', note: 'a field this reader does not know' }],
+          requires: [
+            { tool: 'bun', version: '1.4.4', note: 'a field this reader does not know' },
+          ],
           assets: [{ name: 'stitchwire-1.2.3', kind: 'candidate', nested: { ok: true } }],
           own: { ok: true },
         }),
@@ -248,7 +311,11 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       ).toThrow('not valid UTF-8');
       const badJson = new TextEncoder().encode('{bad');
       expect(() =>
-        verifyAndParseManifest(badJson, new Map([['manifest.json', sha256Hex(badJson)]]), null),
+        verifyAndParseManifest(
+          badJson,
+          new Map([['manifest.json', sha256Hex(badJson)]]),
+          null,
+        ),
       ).toThrow('not valid JSON');
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -264,7 +331,9 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
     expect(isLoopbackHost('foo.localhost')).toBe(false);
     expect(isLoopbackHost('[::ffff:7f00:1]')).toBe(false);
     expect(isLoopbackHost('127.0.0.256')).toBe(false);
-    expect(validateReleaseBase('https://example.invalid/releases/')).toBe('https://example.invalid/releases');
+    expect(validateReleaseBase('https://example.invalid/releases/')).toBe(
+      'https://example.invalid/releases',
+    );
     expect(() => validateReleaseBase('https://example.invalid/releases?')).toThrow(
       'query string or fragment',
     );
@@ -304,7 +373,10 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       mkdirSync(dirCa);
       expect(() => loadCustomCa(dirCa)).toThrow('not a regular file');
       const badPem = join(work, 'bad-x509.pem');
-      writeFileSync(badPem, '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n');
+      writeFileSync(
+        badPem,
+        '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n',
+      );
       expect(() => loadCustomCa(badPem)).toThrow('invalid X.509 certificate');
       const unclosedPem = join(work, 'unclosed.pem');
       writeFileSync(unclosedPem, '-----BEGIN CERTIFICATE-----\ngarbage\n');
@@ -312,24 +384,35 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       const mkfifoPath = Bun.which('mkfifo');
       if (mkfifoPath !== null) {
         const fifoCa = join(work, 'ca.fifo');
-        expect(Bun.spawnSync([mkfifoPath, fifoCa], { stdout: 'pipe', stderr: 'pipe' }).exitCode).toBe(0);
+        expect(
+          Bun.spawnSync([mkfifoPath, fifoCa], { stdout: 'pipe', stderr: 'pipe' })
+            .exitCode,
+        ).toBe(0);
         expect(() => loadCustomCa(fifoCa)).toThrow('not a regular file');
       }
 
       const base = `http://127.0.0.1:${server.port}`;
-      await expect(fetchBytes(`${base}/stall`, { metadataTimeoutMs: 150 })).rejects.toThrow('cannot fetch');
-      await expect(fetchBytes(`${base}/big`, { maxMetadataBytes: 512 })).rejects.toThrow('maximum size');
+      await expect(
+        fetchBytes(`${base}/stall`, { metadataTimeoutMs: 150 }),
+      ).rejects.toThrow('cannot fetch');
+      await expect(fetchBytes(`${base}/big`, { maxMetadataBytes: 512 })).rejects.toThrow(
+        'maximum size',
+      );
 
       const dlDir = join(work, 'dl');
       mkdirSync(dlDir);
       const partialDest = join(dlDir, 'partial.bin');
-      await expect(fetchToFile(`${base}/big`, partialDest, { maxArtifactBytes: 512 })).rejects.toThrow(
-        'maximum size',
-      );
+      await expect(
+        fetchToFile(`${base}/big`, partialDest, { maxArtifactBytes: 512 }),
+      ).rejects.toThrow('maximum size');
       expect(defaultFsOps.readdirSync(dlDir)).toEqual([]);
 
-      await expect(fetchBytes(`${base}/redir-creds`)).rejects.toThrow('must not carry credentials');
-      await expect(fetchBytes(`${base}/redir-no-loc`)).rejects.toThrow('missing Location header');
+      await expect(fetchBytes(`${base}/redir-creds`)).rejects.toThrow(
+        'must not carry credentials',
+      );
+      await expect(fetchBytes(`${base}/redir-no-loc`)).rejects.toThrow(
+        'missing Location header',
+      );
 
       // Verify response streams are ALWAYS cancelled on Content-Length overflow and openSync EEXIST failure.
       let cancelCount = 0;
@@ -394,7 +477,9 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       chmodSync(unreadable, 0o000);
       try {
         const hardlinkPrev = join(work, 'secret.node.prev.1');
-        expect(backupExistingDestination(unreadable, hardlinkPrev, defaultFsOps)).toBe(true);
+        expect(backupExistingDestination(unreadable, hardlinkPrev, defaultFsOps)).toBe(
+          true,
+        );
         expect(lstatSync(hardlinkPrev).ino).toBe(lstatSync(unreadable).ino);
 
         const failLinkFs: FsOps = {
@@ -404,7 +489,11 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
           },
         };
         expect(() =>
-          backupExistingDestination(unreadable, join(work, 'secret.node.prev.2'), failLinkFs),
+          backupExistingDestination(
+            unreadable,
+            join(work, 'secret.node.prev.2'),
+            failLinkFs,
+          ),
         ).toThrow('cannot back up unreadable destination');
       } finally {
         chmodSync(unreadable, 0o644);
@@ -417,9 +506,12 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
   test('runProcess enforces timeout, readiness-gated abort termination, and output capping', async () => {
     const work = mkdtempSync(join(tmpdir(), 'stitchwire-proc-unit-'));
     try {
-      const timed = await runProcess([process.execPath, '-e', 'await Bun.sleep(10000);'], {
-        timeoutMs: 150,
-      });
+      const timed = await runProcess(
+        [process.execPath, '-e', 'await Bun.sleep(10000);'],
+        {
+          timeoutMs: 150,
+        },
+      );
       expect(timed.timedOut).toBe(true);
 
       // Wait on a real child-readiness sentinel file (bounded ceiling, no fixed sleep) before aborting.
@@ -435,17 +527,21 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       );
       const deadline = Date.now() + 5_000;
       while (!existsSync(readyFile)) {
-        if (Date.now() > deadline) throw new Error('timed out waiting for child readiness sentinel');
+        if (Date.now() > deadline)
+          throw new Error('timed out waiting for child readiness sentinel');
         await Bun.sleep(10);
       }
       controller.abort(new Error('SIGTERM'));
       const aborted = await pending;
       expect(aborted.aborted).toBe(true);
 
-      const capped = await runProcess([process.execPath, '-e', 'process.stdout.write("A".repeat(4096));'], {
-        timeoutMs: 5_000,
-        maxOutputBytes: 128,
-      });
+      const capped = await runProcess(
+        [process.execPath, '-e', 'process.stdout.write("A".repeat(4096));'],
+        {
+          timeoutMs: 5_000,
+          maxOutputBytes: 128,
+        },
+      );
       expect(capped.exitCode).toBe(0);
       expect(capped.stdout.length).toBe(128);
     } finally {
@@ -467,11 +563,13 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       symlinkSync(join(appDir, 'stitchwire.app'), join(badAppDir, 'StitchWire.app'));
       expect(() => checkAppSlot(badAppDir, defaultFsOps)).toThrow('not a directory');
 
-      expect(() => checkMacosAppTools((cmd) => (cmd === 'ditto' ? null : `/usr/bin/${cmd}`))).toThrow(
-        'ditto is required for --with-macos-app',
-      );
+      expect(() =>
+        checkMacosAppTools((cmd) => (cmd === 'ditto' ? null : `/usr/bin/${cmd}`)),
+      ).toThrow('ditto is required for --with-macos-app');
 
-      const env: Record<string, string | undefined> = { [EMBEDDED_PUBLIC_KEY_ENV]: 'A'.repeat(43) };
+      const env: Record<string, string | undefined> = {
+        [EMBEDDED_PUBLIC_KEY_ENV]: 'A'.repeat(43),
+      };
       let out = '';
       const code = await runInstallerMain(['--help'], env, {
         attachProcessSignals: false,
@@ -491,7 +589,14 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       const okAccess = { accessSync() {} };
       const spyRunner = async (argv: readonly string[]) => {
         calls.push([...argv]);
-        return { exitCode: 0, signalCode: null, stdout: '', stderr: '', timedOut: false, aborted: false };
+        return {
+          exitCode: 0,
+          signalCode: null,
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+        };
       };
       await registerLaunchServices({
         appDir: '/tmp/Apps',

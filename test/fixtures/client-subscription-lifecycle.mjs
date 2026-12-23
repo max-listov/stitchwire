@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { LOCAL_API_VERSION, createWireClient } from '@stitchwire/client';
+import { createWireClient, LOCAL_API_VERSION } from '@stitchwire/client';
 import { line, openDoor, readJson, runtime } from './_door.mjs';
 
 const responses = [];
@@ -13,7 +13,11 @@ const door = await openDoor('subscription-lifecycle', async (request, response) 
   response.write('\n');
   responses.push(response);
   if (parsed.topic === 'test.timeout') return;
-  const frame = { v: LOCAL_API_VERSION, topic: parsed.topic, subscriptionId: crypto.randomUUID() };
+  const frame = {
+    v: LOCAL_API_VERSION,
+    topic: parsed.topic,
+    subscriptionId: crypto.randomUUID(),
+  };
   response.write(line({ ...frame, subscriptionState: 'opening', lanes: [] }));
   response.write(line({ ...frame, subscriptionState: 'ready', lanes: ['broker'] }));
 });

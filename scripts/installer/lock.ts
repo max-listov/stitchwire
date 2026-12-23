@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { InstallerError, RefusalError } from './cli.ts';
 
@@ -60,7 +68,8 @@ function readText(path: string): string | null {
   }
 }
 
-const detailOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const detailOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 function removeQuietly(path: string): void {
   try {
@@ -106,14 +115,18 @@ function hold(path: string, mine: string, prefix: string, depth = 0): void {
   if (seen === null || depth === MAX_TAKEOVERS)
     throw new RefusalError(`another installation into ${prefix} is starting`);
   const owner = parseOwner(seen);
-  if (owner === null) throw new RefusalError(`${path} is not an installer's lock; remove it to continue`);
+  if (owner === null)
+    throw new RefusalError(`${path} is not an installer's lock; remove it to continue`);
   if (isAlive(owner))
-    throw new RefusalError(`another installation into ${prefix} is running (pid ${owner.pid})`);
+    throw new RefusalError(
+      `another installation into ${prefix} is running (pid ${owner.pid})`,
+    );
   const digest = createHash('sha256').update(seen).digest('hex').slice(0, 16);
   const claim = join(prefix, `${LOCK_FILE}.claim.${digest}`);
   hold(claim, mine, prefix, depth + 1);
   try {
-    if (readText(path) !== seen) throw new RefusalError(`another installation into ${prefix} is starting`);
+    if (readText(path) !== seen)
+      throw new RefusalError(`another installation into ${prefix} is starting`);
     // A second name of the same file, so `mine` stays for the caller and the replacement is one step.
     const next = `${mine}.${depth}`;
     linkSync(mine, next);
@@ -135,12 +148,19 @@ export function acquireInstallLock(prefix: string, suffix: string): () => void {
   try {
     created = mkdirSync(prefix, { recursive: true });
   } catch (cause) {
-    throw new InstallerError(`cannot create the installation prefix ${prefix}: ${detailOf(cause)}`, {
-      cause,
-    });
+    throw new InstallerError(
+      `cannot create the installation prefix ${prefix}: ${detailOf(cause)}`,
+      {
+        cause,
+      },
+    );
   }
   // The suffix makes the content of every lock its own, also for two runs of one process.
-  const text = JSON.stringify({ pid: process.pid, started: startedAt(process.pid), run: suffix });
+  const text = JSON.stringify({
+    pid: process.pid,
+    started: startedAt(process.pid),
+    run: suffix,
+  });
   let held = false;
   try {
     writeFileSync(mine, text, { flag: 'wx', mode: 0o600 });
@@ -148,9 +168,12 @@ export function acquireInstallLock(prefix: string, suffix: string): () => void {
     held = true;
   } catch (error) {
     if (error instanceof InstallerError) throw error;
-    throw new InstallerError(`cannot lock the installation prefix ${prefix}: ${detailOf(error)}`, {
-      cause: error,
-    });
+    throw new InstallerError(
+      `cannot lock the installation prefix ${prefix}: ${detailOf(error)}`,
+      {
+        cause: error,
+      },
+    );
   } finally {
     removeQuietly(mine);
     if (!held) removeCreated(created, prefix);

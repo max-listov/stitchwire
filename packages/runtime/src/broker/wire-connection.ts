@@ -1,6 +1,13 @@
-import { FleetPublishAckSchema, FleetSyncAckSchema } from '../../../contracts/src/fleet/bundle.ts';
+import {
+  FleetPublishAckSchema,
+  FleetSyncAckSchema,
+} from '../../../contracts/src/fleet/bundle.ts';
 import type { BrokerHealth } from '../../../contracts/src/protocol/broker-health.ts';
-import type { Failure, Refusal, TransportCause } from '../../../contracts/src/protocol/failure.ts';
+import type {
+  Failure,
+  Refusal,
+  TransportCause,
+} from '../../../contracts/src/protocol/failure.ts';
 import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { Presence } from '../../../contracts/src/protocol/presence.ts';
 import {
@@ -14,9 +21,15 @@ import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import { observeLaneVolume } from '../transport/lane-volume.ts';
 import type { Audit } from './audit.ts';
-import * as eventPlane from './handlers/events.ts';
-import * as rpcPlane from './handlers/rpc.ts';
-import * as streamPlane from './handlers/streams.ts';
+import {
+  type EventPlaneDeps,
+  handlePublish,
+  handleSubscribe,
+  handleTopicDeclare,
+  handleUnsubscribe,
+} from './handlers/events.ts';
+import { handleCall, type RpcPlaneDeps } from './handlers/rpc.ts';
+import { handleStreamOpen, type StreamPlaneDeps } from './handlers/streams.ts';
 import type { Registry } from './registry.ts';
 import type { WireRealtime } from './sinks.ts';
 import type { BrokerTransportObservation } from './transport-observation.ts';
@@ -76,22 +89,41 @@ export function bindConnections(input: {
   /** Supported protocol window announced in `broker:welcome`. */
   protocolWindow?: ProtocolWindow;
 }): void {
-  const { realtime, registry, audit, parts, transportObservation, presence, presenceOf, health } = input;
+  const {
+    realtime,
+    registry,
+    audit,
+    parts,
+    transportObservation,
+    presence,
+    presenceOf,
+    health,
+  } = input;
   const brokerVersion = input.brokerVersion ?? RELEASE_VERSION;
   const protocolWindow = input.protocolWindow ?? DEFAULT_WIRE_PROTOCOL_WINDOW;
-  const { calls, peers, streams, eventTargets, eventsRouter, commands, fleet, serviceGrants, serviceRouter } =
-    parts;
+  const {
+    calls,
+    peers,
+    streams,
+    eventTargets,
+    eventsRouter,
+    commands,
+    fleet,
+    serviceGrants,
+    serviceRouter,
+  } = parts;
 
-  const rpcPlaneDeps: rpcPlane.RpcPlaneDeps = {
+  const rpcPlaneDeps: RpcPlaneDeps = {
     audit,
     registry,
     calls,
     commands,
-    dispatch: (socketId, invocation) => realtime.to(socketId).emit('rpc:invoke', invocation),
+    dispatch: (socketId, invocation) =>
+      realtime.to(socketId).emit('rpc:invoke', invocation),
     auditCall,
   };
-  const eventPlaneDeps: eventPlane.EventPlaneDeps = { audit, registry, eventsRouter };
-  const streamPlaneDeps: streamPlane.StreamPlaneDeps = {
+  const eventPlaneDeps: EventPlaneDeps = { audit, registry, eventsRouter };
+  const streamPlaneDeps: StreamPlaneDeps = {
     audit,
     registry,
     streams,
@@ -113,7 +145,12 @@ export function bindConnections(input: {
 
   realtime.onConnection(({ raw, events }) => {
     const { nodeId, serves, version, protocolVersion } = raw.data;
-    const stopVolume = observeLaneVolume(raw.id, nodeId, raw.conn, transportObservation.volume);
+    const stopVolume = observeLaneVolume(
+      raw.id,
+      nodeId,
+      raw.conn,
+      transportObservation.volume,
+    );
     const since = nowIso();
     const outer = registry.isOuter(nodeId);
     events.on('service:call', (call) => {
@@ -126,7 +163,11 @@ export function bindConnections(input: {
           nodeId,
           detail: 'outer node sent non-JSON service request payload',
         });
-        audit.write({ kind: 'protocol-rejected', direction: 'server-inbound', event: 'service:call' });
+        audit.write({
+          kind: 'protocol-rejected',
+          direction: 'server-inbound',
+          event: 'service:call',
+        });
         return;
       }
       serviceRouter.call(raw.id, nodeId, call);
@@ -134,19 +175,29 @@ export function bindConnections(input: {
     events.on('service:result', (result) => {
       // Inner executors validate owner response JSON with ServiceOutcomeSchema before emitting;
       // outer nodes are untrusted wire peers so the broker refuses non-JSON response payloads here.
-      if (outer && result.outcome.status === 'response' && !isValidJson(result.outcome.payload)) {
+      if (
+        outer &&
+        result.outcome.status === 'response' &&
+        !isValidJson(result.outcome.payload)
+      ) {
         wireLogger.error('[wire] realtime event rejected', {
           direction: 'server-inbound',
           event: 'service:result',
           nodeId,
           detail: 'outer node sent non-JSON service response payload',
         });
-        audit.write({ kind: 'protocol-rejected', direction: 'server-inbound', event: 'service:result' });
+        audit.write({
+          kind: 'protocol-rejected',
+          direction: 'server-inbound',
+          event: 'service:result',
+        });
         return;
       }
       serviceRouter.result(raw.id, result);
     });
-    events.on('service:cancel', (cancel) => serviceRouter.cancel(raw.id, cancel.id, cancel.origin));
+    events.on('service:cancel', (cancel) =>
+      serviceRouter.cancel(raw.id, cancel.id, cancel.origin),
+    );
 
     registry.attach(raw.id, { socketId: raw.id, nodeId, serves, version, since });
     // Tell the admitted node this broker's release and protocol version synchronously before any
@@ -182,7 +233,7 @@ export function bindConnections(input: {
     events.on('peer:echo', (reply) => peers.answer(raw.id, reply.id));
 
     events.on('rpc:call', (invocation, acknowledge) =>
-      rpcPlane.call(rpcPlaneDeps, nodeId, raw.id, invocation, acknowledge),
+      handleCall(rpcPlaneDeps, nodeId, raw.id, invocation, acknowledge),
     );
     // A caller withdrawing: stop the work on the target, and settle this side as cancelled.
     events.on('rpc:cancel', (cancel) => commands.cancel(raw.id, cancel));
@@ -203,16 +254,21 @@ export function bindConnections(input: {
     // The whole snapshot is the fleet's map: an inner node reads it over its own lane, an outer one
     // is told why not.
     events.on('broker:health', (acknowledge) => {
-      const refusal = registry.outerRefusal(nodeId, 'read the broker health of the fleet');
+      const refusal = registry.outerRefusal(
+        nodeId,
+        'read the broker health of the fleet',
+      );
       acknowledge(
-        refusal === null ? { status: 'read', health: health() } : { status: 'refused', detail: refusal },
+        refusal === null
+          ? { status: 'read', health: health() }
+          : { status: 'refused', detail: refusal },
       );
     });
 
     // The opening decision lives in `handlers/streams.ts`; the five frame handlers below are
     // one-line delegations and stay where the contract types them.
     events.on('stream:open', (request, acknowledge) =>
-      streamPlane.open(streamPlaneDeps, nodeId, raw.id, request, acknowledge),
+      handleStreamOpen(streamPlaneDeps, nodeId, raw.id, request, acknowledge),
     );
     events.on('stream:window', (window, acknowledge) => {
       acknowledge(streams.window(raw.id, nodeId, window));
@@ -231,16 +287,16 @@ export function bindConnections(input: {
     });
 
     events.on('event:subscribe', (request, acknowledge) =>
-      eventPlane.subscribe(eventPlaneDeps, nodeId, raw.id, request, acknowledge),
+      handleSubscribe(eventPlaneDeps, nodeId, raw.id, request, acknowledge),
     );
     events.on('event:unsubscribe', (request, acknowledge) =>
-      eventPlane.unsubscribe(eventPlaneDeps, nodeId, raw.id, request, acknowledge),
+      handleUnsubscribe(eventPlaneDeps, nodeId, raw.id, request, acknowledge),
     );
     events.on('event:publish', (event, acknowledge) =>
-      eventPlane.publish(eventPlaneDeps, nodeId, raw.id, event, acknowledge),
+      handlePublish(eventPlaneDeps, nodeId, raw.id, event, acknowledge),
     );
     events.on('event:declare', (request, acknowledge) =>
-      eventPlane.declare(eventPlaneDeps, nodeId, request, acknowledge),
+      handleTopicDeclare(eventPlaneDeps, nodeId, request, acknowledge),
     );
     // A serving node states who may call its owners' services; each grant gets its verdict.
     events.on('service:declare', (request, acknowledge) => {
@@ -266,7 +322,9 @@ export function bindConnections(input: {
       const refusal = registry.outerRefusal(nodeId, 'publish a fleet edition');
       acknowledge(
         FleetPublishAckSchema.parse(
-          refusal === null ? fleet.publish(nodeId, request) : fleet.refusePublish(nodeId, request, refusal),
+          refusal === null
+            ? fleet.publish(nodeId, request)
+            : fleet.refusePublish(nodeId, request, refusal),
         ),
       );
     });

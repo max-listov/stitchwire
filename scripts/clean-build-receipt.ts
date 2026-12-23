@@ -39,7 +39,9 @@ export function parseBunTestReceipt(output: string): BunTestReceipt {
 
   const tail = output.slice((lastMatch.index ?? 0) + lastMatch[0].length);
   if (TRAILING_SUMMARY_BLOCK.test(tail)) {
-    throw new Error('Missing successful full-test receipt: trailing unmatched test summary');
+    throw new Error(
+      'Missing successful full-test receipt: trailing unmatched test summary',
+    );
   }
 
   const passRaw = lastMatch[1];
@@ -59,10 +61,14 @@ export function parseBunTestReceipt(output: string): BunTestReceipt {
     throw new Error(`Missing successful full-test receipt: ${fail} failed test(s)`);
   }
   if (!Number.isSafeInteger(pass) || pass <= 0) {
-    throw new Error(`Missing successful full-test receipt: expected at least 1 passing test, got ${pass}`);
+    throw new Error(
+      `Missing successful full-test receipt: expected at least 1 passing test, got ${pass}`,
+    );
   }
   if (!Number.isSafeInteger(skip) || skip < 0) {
-    throw new Error(`Missing successful full-test receipt: invalid skipped test count ${skip}`);
+    throw new Error(
+      `Missing successful full-test receipt: invalid skipped test count ${skip}`,
+    );
   }
   if (!Number.isSafeInteger(assertions) || assertions <= 0) {
     throw new Error(

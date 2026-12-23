@@ -8,6 +8,10 @@ import { type WriteFileAtomicOwner, writeFileAtomicSync } from 'stitchkit/files'
  * projection and config updates preserve non-root ownership and exact `0600` mode (including under
  * restrictive umasks) while propagating raw OS errors (`EPERM`/`EACCES`) on failure.
  */
-export function writePrivateText(path: string, text: string, targetOwner?: WriteFileAtomicOwner): void {
+export function writePrivateText(
+  path: string,
+  text: string,
+  targetOwner?: WriteFileAtomicOwner,
+): void {
   writeFileAtomicSync(path, text, { mode: 0o600, owner: targetOwner ?? 'preserve' });
 }

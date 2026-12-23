@@ -1,7 +1,8 @@
 import type { StatusResult } from '../../../local-client/src/contracts.ts';
 import type { DiagnosticCheck } from './doctor-report.ts';
 
-type DescriptorState = StatusResult['events']['declarations']['descriptors'][number]['state'];
+type DescriptorState =
+  StatusResult['events']['declarations']['descriptors'][number]['state'];
 
 /** A declaration file as the agent read it: loaded is fine, missing or invalid fails, and a state
  * this release does not recognize is unknown — never fine. */
@@ -104,7 +105,9 @@ export function serviceDeclarationChecks(status: StatusResult): DiagnosticCheck[
       detail:
         answer.refused.length > 0
           ? `${lane.id}: ${answer.accepted} accepted; refused ${answer.refused
-              .map((refusal) => `${refusal.service} ← ${refusal.caller} (${refusal.detail})`)
+              .map(
+                (refusal) => `${refusal.service} ← ${refusal.caller} (${refusal.detail})`,
+              )
               .join('; ')}`
           : `${lane.id}: ${answer.accepted} accepted at ${answer.declaredAt}`,
     });

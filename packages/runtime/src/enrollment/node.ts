@@ -39,7 +39,14 @@ import { OwnersLedger } from './owners.ts';
 import type { Outcome, Steps } from './steps.ts';
 import { supervisorIdentity } from './supervisor-identity.ts';
 import { checkUnit, publishUnit, startUnit, unitActive } from './systemd.ts';
-import { AT_ONCE, KEPT_EDITION, OWN_EFFECTS, type Patience, patience, settled } from './wait.ts';
+import {
+  AT_ONCE,
+  KEPT_EDITION,
+  OWN_EFFECTS,
+  type Patience,
+  patience,
+  settled,
+} from './wait.ts';
 
 /** Delivered material is definitive; a kept copy is followed until it agrees with the brokers. */
 function editionWait(request: EnrollmentNodeRequest): Patience {
@@ -47,7 +54,10 @@ function editionWait(request: EnrollmentNodeRequest): Patience {
 }
 
 function credentialsOf(config: NodeConfig): EnrollmentCredential[] {
-  return config.brokers.map((broker) => ({ broker: broker.id, sha256: sha256(broker.token) }));
+  return config.brokers.map((broker) => ({
+    broker: broker.id,
+    sha256: sha256(broker.token),
+  }));
 }
 
 /** Canonical key for one binding entry, matching `OwnersLedger` across parser kinds at the same path. */
@@ -57,7 +67,9 @@ function bindingKey(entry: EnrollmentDescriptor): string {
 
 /** Bindings this owner currently manages in the configuration, excluding released detached history. */
 function managedBindings(ledger: OwnersLedger, owner: string): EnrollmentDescriptor[] {
-  return ledger.bindings(owner).filter((entry) => ledger.manages(owner, entry.path, entry.kind));
+  return ledger
+    .bindings(owner)
+    .filter((entry) => ledger.manages(owner, entry.path, entry.kind));
 }
 
 /**
@@ -86,7 +98,10 @@ export function fixedFacts(request: EnrollmentNodeRequest, check = checkArtifact
   return {
     installation,
     artifactChecked() {
-      checked ??= installation === null ? Promise.resolve() : check(installation, request.expectedVersion);
+      checked ??=
+        installation === null
+          ? Promise.resolve()
+          : check(installation, request.expectedVersion);
       return checked;
     },
   };
@@ -108,7 +123,8 @@ async function observe(request: EnrollmentNodeRequest, fixed: Fixed, detached: b
   await brokersObserved(request.brokers, request.expectedVersion, opened.serial);
   // An unreachable door is not proof that an external agent stopped. A systemd enrollment may
   // resume only the reservation that preceded this configuration's birth.
-  const reserved = installation !== null && installationReserved(request.config, installation);
+  const reserved =
+    installation !== null && installationReserved(request.config, installation);
   if (config !== null) {
     if (
       (installation !== null && !reserved) ||
@@ -129,11 +145,16 @@ async function observe(request: EnrollmentNodeRequest, fixed: Fixed, detached: b
     checkNodeIdentity(running, request);
     if (running.bundle.serial !== null && running.bundle.serial > opened.serial)
       throw new EnrollmentError('bundle-stale');
-    if (config?.fleet !== undefined && running.bundle.serial !== null && !existsSync(config.fleet.copy))
+    if (
+      config?.fleet !== undefined &&
+      running.bundle.serial !== null &&
+      !existsSync(config.fleet.copy)
+    )
       throw new EnrollmentError('bundle-conflict');
     if (config === null) throw new EnrollmentError('runtime-conflict');
   }
-  if (installation === null && config === null) throw new EnrollmentError('runtime-unavailable');
+  if (installation === null && config === null)
+    throw new EnrollmentError('runtime-unavailable');
   if (!detached) {
     await fixed.artifactChecked();
     if (running !== null) await supervised(request, installation);
@@ -168,7 +189,10 @@ export function prepareNode(
       nodeId: request.nodeId,
       agentSocket: request.agentSocket,
       brokers: request.brokers.map((broker) => ({ ...broker, token: freshToken() })),
-      fleet: { trust: observed.material.trust, copy: join(root, `${request.nodeId}.fleet.json`) },
+      fleet: {
+        trust: observed.material.trust,
+        copy: join(root, `${request.nodeId}.fleet.json`),
+      },
     };
     config = NodeConfigSchema.parse(applyNodeTables(value, observed.tables));
     // Reserve the validated supervisor before config birth, under the caller's config lock.
@@ -186,7 +210,10 @@ export function prepareNode(
 }
 
 /** What runs this node, measured after verification rather than repeated from the request. */
-function runtimeOf(status: LocalStatus, supervision: Supervision | null): EnrollmentRuntime {
+function runtimeOf(
+  status: LocalStatus,
+  supervision: Supervision | null,
+): EnrollmentRuntime {
   return {
     version: status.version,
     installation:
@@ -195,7 +222,11 @@ function runtimeOf(status: LocalStatus, supervision: Supervision | null): Enroll
         : {
             path: supervision.destination,
             sha256: fileDigest(supervision.destination),
-            service: { manager: 'systemd', scope: supervision.scope, unit: supervision.unit },
+            service: {
+              manager: 'systemd',
+              scope: supervision.scope,
+              unit: supervision.unit,
+            },
           },
   };
 }
@@ -218,19 +249,23 @@ async function verified(
     request.material === undefined
       ? offeredEdition(request, loadNodeConfig(request.config)).opened.serial
       : delivered;
-  const desired: readonly EnrollmentDescriptor[] = detached ? [] : request.owner.descriptors;
+  const desired: readonly EnrollmentDescriptor[] = detached
+    ? []
+    : request.owner.descriptors;
   let removed: EnrollmentDescriptor[];
   if (detached) {
     // Union pre-mutation managed bindings with remaining ledger bindings so a detach retry after
     // `ledger.confirm` (when `previousManaged` is already empty) still verifies removal from disk
     // and the live agent, while excluding any path another owner has since adopted.
     const seen = new Set<string>();
-    removed = [...(previousManaged ?? []), ...ledger.bindings(request.owner.id)].filter((entry) => {
-      const key = bindingKey(entry);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return !ledger.managedByAnother(request.owner.id, entry.path);
-    });
+    removed = [...(previousManaged ?? []), ...ledger.bindings(request.owner.id)].filter(
+      (entry) => {
+        const key = bindingKey(entry);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return !ledger.managedByAnother(request.owner.id, entry.path);
+      },
+    );
   } else {
     const desiredKeys = new Set(desired.map(bindingKey));
     const prior = previousManaged ?? managedBindings(ledger, request.owner.id);
@@ -251,7 +286,8 @@ export const nodeFlow = {
     steps: Steps,
   ): Promise<Outcome> {
     const detached =
-      operation === 'status' && OwnersLedger.read(request.config).attached(request.owner.id) === false;
+      operation === 'status' &&
+      OwnersLedger.read(request.config).attached(request.owner.id) === false;
     const fixed = fixedFacts(request);
     const { installation } = fixed;
     const observed = await steps.run('preflight', () =>
@@ -261,53 +297,82 @@ export const nodeFlow = {
     if (operation === 'plan') return { kind: 'node', status: 'planned', credentials };
     return steps.run('verification', async () => {
       const { status, supervision } = await settled(
-        () => verified(request, installation, observed.opened.serial, detached, observed.ledger),
+        () =>
+          verified(
+            request,
+            installation,
+            observed.opened.serial,
+            detached,
+            observed.ledger,
+          ),
         editionWait(request),
       );
       const runtime = runtimeOf(status, supervision);
       if (detached) return { kind: 'node', status: 'detached', credentials, runtime };
-      return { kind: 'node', status: 'ready', credentials, runtime, proof: await serviceProof(request) };
+      return {
+        kind: 'node',
+        status: 'ready',
+        credentials,
+        runtime,
+        proof: await serviceProof(request),
+      };
     });
   },
 
-  async mutation(request: EnrollmentNodeRequest, operation: 'prepare' | 'apply' | 'detach', steps: Steps) {
+  async mutation(
+    request: EnrollmentNodeRequest,
+    operation: 'prepare' | 'apply' | 'detach',
+    steps: Steps,
+  ) {
     const detached = operation === 'detach';
     const fixed = fixedFacts(request);
     const { installation } = fixed;
     await steps.run('preflight', () =>
-      settled(() => observe(request, fixed, detached), patience(OWN_EFFECTS, editionWait(request))),
+      settled(
+        () => observe(request, fixed, detached),
+        patience(OWN_EFFECTS, editionWait(request)),
+      ),
     );
     return async (journal: RequestJournal): Promise<Outcome> => {
       if (operation === 'prepare') journal.save();
       else journal.intend(detached ? 'detach' : 'attach');
-      const { serial, ledger, credentials, previousManaged } = await steps.run('configuration', () =>
-        withConfigLock(request.config, async () => {
-          const observed = await steps.run('preflight', () => observe(request, fixed, detached));
-          // Snapshot managed bindings before `attachOwner` confirms and mutates `observed.ledger` in place.
-          const previousManaged = managedBindings(observed.ledger, request.owner.id);
-          if (!detached) await steps.record('credential', () => prepareNode(request, observed, installation));
-          if (operation !== 'prepare')
-            await steps.record(detached ? 'detach' : 'configuration', () => {
-              if (!existsSync(request.config)) throw new EnrollmentError('runtime-unavailable');
-              attachOwner(
-                request,
-                loadNodeConfig(request.config),
-                observed.tables,
-                observed.ledger,
-                detached,
-                observed.agentConfig,
+      const { serial, ledger, credentials, previousManaged } = await steps.run(
+        'configuration',
+        () =>
+          withConfigLock(request.config, async () => {
+            const observed = await steps.run('preflight', () =>
+              observe(request, fixed, detached),
+            );
+            // Snapshot managed bindings before `attachOwner` confirms and mutates `observed.ledger` in place.
+            const previousManaged = managedBindings(observed.ledger, request.owner.id);
+            if (!detached)
+              await steps.record('credential', () =>
+                prepareNode(request, observed, installation),
               );
-            });
-          return {
-            serial: observed.opened.serial,
-            ledger: observed.ledger,
-            // Read back under the same lock: the credentials reported are the ones this run left.
-            credentials: credentialsOf(loadNodeConfig(request.config)),
-            previousManaged,
-          };
-        }),
+            if (operation !== 'prepare')
+              await steps.record(detached ? 'detach' : 'configuration', () => {
+                if (!existsSync(request.config))
+                  throw new EnrollmentError('runtime-unavailable');
+                attachOwner(
+                  request,
+                  loadNodeConfig(request.config),
+                  observed.tables,
+                  observed.ledger,
+                  detached,
+                  observed.agentConfig,
+                );
+              });
+            return {
+              serial: observed.opened.serial,
+              ledger: observed.ledger,
+              // Read back under the same lock: the credentials reported are the ones this run left.
+              credentials: credentialsOf(loadNodeConfig(request.config)),
+              previousManaged,
+            };
+          }),
       );
-      if (operation === 'prepare') return { kind: 'node', status: 'prepared', credentials };
+      if (operation === 'prepare')
+        return { kind: 'node', status: 'prepared', credentials };
       if (!detached && installation !== null) {
         await steps.record('artifact', () => installArtifact(installation.artifact));
         await steps.record('supervisor-unit', () => publishUnit(installation));
@@ -315,17 +380,28 @@ export const nodeFlow = {
       }
       return steps.record('verification', async () => {
         const { status, supervision } = await settled(
-          () => verified(request, installation, serial, detached, ledger, previousManaged),
+          () =>
+            verified(request, installation, serial, detached, ledger, previousManaged),
           patience(OWN_EFFECTS, editionWait(request)),
         ).catch(async (cause: unknown) => {
           // A unit that is not running explains every unanswered observation after it.
-          if (!detached && installation !== null && !(await unitActive(installation.supervision)))
+          if (
+            !detached &&
+            installation !== null &&
+            !(await unitActive(installation.supervision))
+          )
             throw new EnrollmentError('supervisor-failed', { cause });
           throw cause;
         });
         const runtime = runtimeOf(status, supervision);
         if (detached) return { kind: 'node', status: 'detached', credentials, runtime };
-        return { kind: 'node', status: 'ready', credentials, runtime, proof: await serviceProof(request) };
+        return {
+          kind: 'node',
+          status: 'ready',
+          credentials,
+          runtime,
+          proof: await serviceProof(request),
+        };
       });
     };
   },

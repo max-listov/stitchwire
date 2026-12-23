@@ -28,7 +28,8 @@ export function serviceDescriptorFromContract<T extends Record<string, EndpointD
       const endpoint = contract.endpoints[id];
       if (!endpoint) throw new TypeError(`Missing StitchKit endpoint '${id}'`);
       const path = endpoint.path.replace(/^\/+|\/+$/g, '');
-      const exposedOnHttp = endpoint.expose === undefined || endpoint.expose.includes('HTTP');
+      const exposedOnHttp =
+        endpoint.expose === undefined || endpoint.expose.includes('HTTP');
       if (
         endpoint.method !== 'POST' ||
         !exposedOnHttp ||
@@ -59,7 +60,9 @@ export function serviceDescriptorFromContract<T extends Record<string, EndpointD
             ? { kind: 'unary' as const }
             : {
                 kind: 'stream' as const,
-                ...(stream.lifetimeMs === undefined ? {} : { lifetimeMs: stream.lifetimeMs }),
+                ...(stream.lifetimeMs === undefined
+                  ? {}
+                  : { lifetimeMs: stream.lifetimeMs }),
                 ...(stream.idleTimeoutSeconds === undefined
                   ? {}
                   : { idleTimeoutMs: stream.idleTimeoutSeconds * 1000 }),

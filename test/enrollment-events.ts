@@ -3,7 +3,11 @@ import type { WireClient } from '../packages/local-client/src/client.ts';
 import type { EventItem } from '../packages/local-client/src/readers.ts';
 
 /** One admitted feed, held across other owners' configuration changes; no reopen or retained proof. */
-export async function enrollmentEvents(reader: WireClient, publisher: WireClient, topic: string) {
+export async function enrollmentEvents(
+  reader: WireClient,
+  publisher: WireClient,
+  topic: string,
+) {
   const feed = reader.subscribe({ topic, lifecycle: true });
   let subscriptionId: string | undefined;
   // A ceiling for missing delivery, not a startup delay. Timeout permanently closes this feed.
@@ -20,7 +24,10 @@ export async function enrollmentEvents(reader: WireClient, publisher: WireClient
         }),
       ]);
       assert(!item.done, 'subscription ended');
-      assert(item.value.kind !== 'error', `subscription refused: ${JSON.stringify(item.value)}`);
+      assert(
+        item.value.kind !== 'error',
+        `subscription refused: ${JSON.stringify(item.value)}`,
+      );
       return item.value;
     } finally {
       clearTimeout(timer);
@@ -49,7 +56,10 @@ export async function enrollmentEvents(reader: WireClient, publisher: WireClient
       for (;;) {
         const item = await next();
         if (item.kind === 'subscription')
-          assert(item.frame.subscriptionState === 'ready', 'the existing subscription was reopened');
+          assert(
+            item.frame.subscriptionState === 'ready',
+            'the existing subscription was reopened',
+          );
         if (item.kind !== 'event') continue;
         assert.equal(item.frame.subscriptionId, subscriptionId);
         assert.equal(item.frame.topic, topic);

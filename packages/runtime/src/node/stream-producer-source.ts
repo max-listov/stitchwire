@@ -1,6 +1,9 @@
 import { parseNDJSON } from 'stitchkit';
 import { z } from 'zod';
-import { StreamChannelSchema, type StreamInvoke } from '../../../contracts/src/protocol/stream.ts';
+import {
+  StreamChannelSchema,
+  type StreamInvoke,
+} from '../../../contracts/src/protocol/stream.ts';
 import { ProducerFailure } from './stream-failure.ts';
 
 const FramedChunkSchema = z
@@ -14,7 +17,10 @@ const FramedChunkSchema = z
 /** Sentinel returned when a speculative microtask peek sees no queued chunk ready yet. */
 const NOT_READY = Symbol('not-ready');
 
-function awaitReadWithIdleTimeout<T>(read: Promise<T>, idleTimeoutMs?: number): Promise<T> {
+function awaitReadWithIdleTimeout<T>(
+  read: Promise<T>,
+  idleTimeoutMs?: number,
+): Promise<T> {
   if (idleTimeoutMs === undefined || idleTimeoutMs === 0) return read;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
@@ -62,7 +68,10 @@ export class ProducerSourceReader {
     idleTimeoutMs?: number,
   ): Promise<void> {
     if (stream === null) return;
-    const chunkLimit = Math.min(this.invoke.limits.maxChunkBytes, this.invoke.limits.maxWindowBytes);
+    const chunkLimit = Math.min(
+      this.invoke.limits.maxChunkBytes,
+      this.invoke.limits.maxWindowBytes,
+    );
     const reader = stream.getReader();
     // Unsettled speculative read preserved across outer iterations so interactive streams keep
     // reading the exact same promise under `idleTimeoutMs` without creating duplicate reads.
@@ -102,13 +111,17 @@ export class ProducerSourceReader {
           // Mark rejections observed on the derived promise so an upstream abort during `send()`
           // or lock release never triggers an unhandled rejection while preserving the error on
           // `nextRead` itself when awaited on the next iteration.
+          // tolerates: the rejection stays on `nextRead`, which is awaited on the next iteration
           nextRead.catch(() => {});
           pendingRead = nextRead;
           // Two microtask hops allow a synchronous `ReadableStream` `pull()` to enqueue into
           // `nextRead`, while still stopping with zero timer delay on interactive streams.
           let peek: Awaited<ReturnType<typeof reader.read>> | typeof NOT_READY;
           try {
-            peek = await Promise.race([nextRead, Promise.resolve().then((): typeof NOT_READY => NOT_READY)]);
+            peek = await Promise.race([
+              nextRead,
+              Promise.resolve().then((): typeof NOT_READY => NOT_READY),
+            ]);
           } catch {
             // Leave `pendingRead` intact so already-buffered bytes flush first and the next outer
             // iteration surfaces the stream error in causal order.
@@ -135,12 +148,16 @@ export class ProducerSourceReader {
         await this.send(channel, concatChunks(parts, buffered), null);
       }
     } finally {
+      // tolerates: releasing the lock rejects a read nobody is waiting for any more
       pendingRead?.catch(() => {});
       reader.releaseLock();
     }
   }
 
-  async readFramed(stream: ReadableStream<Uint8Array> | null, stableCursor: boolean): Promise<void> {
+  async readFramed(
+    stream: ReadableStream<Uint8Array> | null,
+    stableCursor: boolean,
+  ): Promise<void> {
     if (stream === null) return;
     try {
       for await (const raw of parseNDJSON<unknown>(new Response(stream), {
@@ -172,18 +189,28 @@ export class ProducerSourceReader {
        * the reader to the transport; the issue path sends them to the flag.
        */
       const issue = parsed.error.issues[0];
-      const where = issue === undefined ? 'unknown field' : `'${issue.path.join('.') || '(root)'}'`;
+      const where =
+        issue === undefined ? 'unknown field' : `'${issue.path.join('.') || '(root)'}'`;
       throw new ProducerFailure(
         'error',
         `producer emitted an invalid framed chunk at ${where}: ${issue?.message ?? 'does not match { channel?, data, cursor }'} — an ndjson profile expects the envelope, not the payload`,
       );
     }
     if (stableCursor && parsed.data.cursor === null) {
-      throw new ProducerFailure('error', 'stable-cursor producer emitted a chunk without a cursor');
+      throw new ProducerFailure(
+        'error',
+        'stable-cursor producer emitted a chunk without a cursor',
+      );
     }
     const bytes = new TextEncoder().encode(parsed.data.data);
-    if (bytes.byteLength > Math.min(this.invoke.limits.maxChunkBytes, this.invoke.limits.maxWindowBytes)) {
-      throw new ProducerFailure('limit', 'framed chunk exceeds the per-chunk byte ceiling');
+    if (
+      bytes.byteLength >
+      Math.min(this.invoke.limits.maxChunkBytes, this.invoke.limits.maxWindowBytes)
+    ) {
+      throw new ProducerFailure(
+        'limit',
+        'framed chunk exceeds the per-chunk byte ceiling',
+      );
     }
     await this.send(parsed.data.channel, bytes, parsed.data.cursor);
   }

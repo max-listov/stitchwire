@@ -3,7 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PolledJsonFile } from 'stitchkit/files';
-import { createServiceFetch, createServiceIngress, createWireClient } from '../packages/client/src/index.ts';
+import {
+  createServiceFetch,
+  createServiceIngress,
+  createWireClient,
+} from '../packages/client/src/index.ts';
 import { SERVICE_MAX_DESCRIPTOR_BYTES } from '../packages/contracts/src/service/contracts.ts';
 import { OwnerRoutePathSchema } from '../packages/contracts/src/service/owner-route-path.ts';
 import {
@@ -12,7 +16,11 @@ import {
 } from '../packages/contracts/src/service/policy-schema.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES } from '../packages/runtime/src/config/io.ts';
 import { ServiceDescriptorStore } from '../packages/runtime/src/service/descriptor-store.ts';
-import { catalogDescriptor, catalogOperation, startServiceStand } from './service-stand.ts';
+import {
+  catalogDescriptor,
+  catalogOperation,
+  startServiceStand,
+} from './service-stand.ts';
 import { CALL_POLL_MS, until } from './support.ts';
 
 /**
@@ -21,7 +29,15 @@ import { CALL_POLL_MS, until } from './support.ts';
  * One schema judges the path of an operation and the endpoint of a binding.
  */
 
-const accepted = ['/wire', '/a/b-c_d', '/a.b', '/v1.2/x', '/a/.hidden', '/a/b..c', '/a/...'];
+const accepted = [
+  '/wire',
+  '/a/b-c_d',
+  '/a.b',
+  '/v1.2/x',
+  '/a/.hidden',
+  '/a/b..c',
+  '/a/...',
+];
 const refused = [
   '/',
   '/wire/',
@@ -46,14 +62,18 @@ const binding = (endpointPath: string) => ({
   maxInflight: 1,
   limits,
 });
-const descriptor = (path: string) => catalogDescriptor([catalogOperation('peek', path, 'read')]);
+const descriptor = (path: string) =>
+  catalogDescriptor([catalogOperation('peek', path, 'read')]);
 
 describe('one rule judges every owner route path', () => {
-  test.each(accepted)('%s is accepted as an operation path and as an endpoint', (path) => {
-    expect(OwnerRoutePathSchema.safeParse(path).success).toBe(true);
-    expect(ServiceDescriptorSchema.safeParse(descriptor(path)).success).toBe(true);
-    expect(ServiceBindingSchema.safeParse(binding(path)).success).toBe(true);
-  });
+  test.each(accepted)(
+    '%s is accepted as an operation path and as an endpoint',
+    (path) => {
+      expect(OwnerRoutePathSchema.safeParse(path).success).toBe(true);
+      expect(ServiceDescriptorSchema.safeParse(descriptor(path)).success).toBe(true);
+      expect(ServiceBindingSchema.safeParse(binding(path)).success).toBe(true);
+    },
+  );
   test.each(refused)('%p is refused as an operation path and as an endpoint', (path) => {
     expect(OwnerRoutePathSchema.safeParse(path).success).toBe(false);
     expect(ServiceDescriptorSchema.safeParse(descriptor(path)).success).toBe(false);
@@ -72,7 +92,9 @@ describe('a client builds nothing from a descriptor that would hide a write rout
     catalogOperation('erase', '/catalog/erase', 'write'),
   ]);
   test('the owner door and the caller fetch both refuse it', () => {
-    expect(() => createServiceIngress({ descriptor: hidden, handler: () => new Response() })).toThrow();
+    expect(() =>
+      createServiceIngress({ descriptor: hidden, handler: () => new Response() }),
+    ).toThrow();
     expect(() =>
       createServiceFetch(createWireClient({ socketPath: '/nonexistent/wire.sock' }), {
         to: 'worker',
@@ -150,7 +172,14 @@ describe('a descriptor file is bounded and must be a regular file', () => {
   });
   test('bytes that are not UTF-8 are refused, not decoded with replacements', async () => {
     const path = join(root, 'latin1.json');
-    writeFileSync(path, Buffer.concat([Buffer.from('{"service":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+    writeFileSync(
+      path,
+      Buffer.concat([
+        Buffer.from('{"service":"'),
+        Buffer.from([0xff]),
+        Buffer.from('"}'),
+      ]),
+    );
     const loaded = await store.load(bindingFor(path));
     expect(loaded.state).toBe('invalid');
     if (loaded.state === 'loaded') throw new Error('a non-UTF-8 descriptor was loaded');
@@ -165,14 +194,21 @@ describe('a polled declaration file is read as strict UTF-8', () => {
     const root = mkdtempSync(join(tmpdir(), 'wire-strict-utf8-'));
     try {
       const path = join(root, 'declaration.json');
-      writeFileSync(path, Buffer.concat([Buffer.from('{"note":"'), Buffer.from([0xff]), Buffer.from('"}')]));
-      expect(new PolledJsonFile(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES }).read()).toMatchObject({
+      writeFileSync(
+        path,
+        Buffer.concat([Buffer.from('{"note":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+      );
+      expect(
+        new PolledJsonFile(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES }).read(),
+      ).toMatchObject({
         state: 'invalid',
         reason: 'encoding',
         detail: expect.stringContaining('Not strict UTF-8'),
       });
       writeFileSync(path, '{"note":"é"}');
-      expect(new PolledJsonFile(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES }).read()).toMatchObject({
+      expect(
+        new PolledJsonFile(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES }).read(),
+      ).toMatchObject({
         state: 'read',
         value: { note: 'é' },
       });

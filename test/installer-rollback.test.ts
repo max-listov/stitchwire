@@ -25,6 +25,7 @@ import {
   resealed,
   soleEntry,
 } from './install-stand.ts';
+import { fieldsOf } from './narrow.ts';
 
 describe('standalone installer file/sidecar rollback and fault injection', () => {
   const s: InstallStand = installStand();
@@ -183,7 +184,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
       expect(failed.exitCode).toBe(1);
       expect(failed.stderr).not.toContain('the previous installation was put back');
       expect(failed.stderr).toContain(join(prefix, 'bin/stitchwire'));
-      expect(s.installed(prefix)).toEqual({ binary: next.binary, sidecar: before.sidecar });
+      expect(s.installed(prefix)).toEqual({
+        binary: next.binary,
+        sidecar: before.sidecar,
+      });
 
       const prevBackups = readdirSync(join(prefix, 'bin')).filter((name) =>
         /^stitchwire\.prev\.[0-9a-f]+$/.test(name),
@@ -232,19 +236,22 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
       const eaccesFsOps: FsOps = {
         ...defaultFsOps,
         renameSync(oldPath, newPath) {
-          if (String(newPath).endsWith('.node') && String(oldPath).includes('.install.')) {
+          if (
+            String(newPath).endsWith('.node') &&
+            String(oldPath).includes('.install.')
+          ) {
             sidecarSwapFailed = true;
             throw new Error('injected sidecar swap failure');
           }
           return defaultFsOps.renameSync(oldPath, newPath);
         },
-        lstatSync: ((path: Parameters<FsOps['lstatSync']>[0]) => {
+        lstatSync: Object.assign((path: Parameters<FsOps['lstatSync']>[0]) => {
           if (sidecarSwapFailed && String(path).includes('/bin/stitchwire.prev.')) {
             const err = Object.assign(new Error('permission denied'), { code: 'EACCES' });
             throw err;
           }
           return defaultFsOps.lstatSync(path);
-        }) as FsOps['lstatSync'],
+        }, defaultFsOps.lstatSync),
       };
       const eaccesRes = await invokeInstallerDirect(s, {
         prefix: eaccesPrefix,
@@ -260,7 +267,9 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
         /^stitchwire\.prev\.[0-9a-f]+$/.test(n),
       );
       expect(keptEacces).toHaveLength(1);
-      expect(eaccesRes.stderr).toContain(join(eaccesPrefix, 'bin', soleEntry(keptEacces, 'EACCES backup')));
+      expect(eaccesRes.stderr).toContain(
+        join(eaccesPrefix, 'bin', soleEntry(keptEacces, 'EACCES backup')),
+      );
       expect(leftovers(eaccesPrefix)).toEqual(keptEacces);
       expect(readdirSync(eaccesScratch)).toEqual([]);
     },
@@ -315,7 +324,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
       expect(lstatSync(sidecarPath).isFile()).toBe(true);
       expect(modeOf(sidecarPath)).toBe(0o644);
     }
-    const probe = Bun.spawnSync([process.execPath, binPath, '--version'], { stdout: 'pipe', stderr: 'pipe' });
+    const probe = Bun.spawnSync([process.execPath, binPath, '--version'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
     expect(probe.exitCode).toBe(0);
     expect(probe.stdout.toString().trim()).toBe('0.99.1');
     expect(leftovers(prefix)).toEqual([]);
@@ -333,7 +345,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
     let removedAfterVersionCheck = false;
     const runner: ProcessRunner = async (argv, options) => {
       const result = await runProcess(argv, options);
-      if (argv.some((arg) => arg.endsWith('/install/bin/stitchwire')) && !removedAfterVersionCheck) {
+      if (
+        argv.some((arg) => arg.endsWith('/install/bin/stitchwire')) &&
+        !removedAfterVersionCheck
+      ) {
         removedAfterVersionCheck = true;
         unlinkSync(binPath);
       }
@@ -408,7 +423,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
             throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
           },
         };
-        const refused = await invokeInstallerDirect(s, { prefix, deps: { fsOps: failLinkFs } });
+        const refused = await invokeInstallerDirect(s, {
+          prefix,
+          deps: { fsOps: failLinkFs },
+        });
         expect(refused.exitCode).toBe(1);
         expect(refused.stderr).toContain('cannot back up unreadable destination');
         expect(modeOf(sidecarPath)).toBe(0o000);
@@ -431,7 +449,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
             return defaultFsOps.closeSync(fd);
           },
         };
-        const rolledBack = await invokeInstallerDirect(s, { prefix, deps: { fsOps: corruptModeFs } });
+        const rolledBack = await invokeInstallerDirect(s, {
+          prefix,
+          deps: { fsOps: corruptModeFs },
+        });
         expect(rolledBack.exitCode).toBe(1);
         expect(rolledBack.stderr).toContain('the previous installation was put back');
         expect(modeOf(sidecarPath)).toBe(0o000);
@@ -449,7 +470,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
 
     for (const pin of ['0.58.0', 'v0.58.0']) {
       const prefix = join(s.work, `unsigned-0580-${pin}`);
-      const refused = await invokeInstallerDirect(s, { prefix, args: ['--version', pin] });
+      const refused = await invokeInstallerDirect(s, {
+        prefix,
+        args: ['--version', pin],
+      });
       expect({ pin, exitCode: refused.exitCode }).toEqual({ pin, exitCode: 3 });
       expect(refused.stderr).toContain('cannot fetch release checksum signature');
       expect(existsSync(prefix)).toBe(false);
@@ -457,7 +481,7 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
 
     const nestedPrefix = join(s.work, 'nested-manifest-prefix');
     s.published = resealed(release('0.99.4'), (text) => {
-      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const parsed = fieldsOf(JSON.parse(text));
       return JSON.stringify({
         metadata: { version: '9.9.9', build: { nested: true } },
         ...parsed,
@@ -465,7 +489,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
       });
     });
     const ok = await invokeInstallerDirect(s, { prefix: nestedPrefix });
-    expect({ exitCode: ok.exitCode, stderr: ok.stderr }).toEqual({ exitCode: 0, stderr: '' });
+    expect({ exitCode: ok.exitCode, stderr: ok.stderr }).toEqual({
+      exitCode: 0,
+      stderr: '',
+    });
     expect(s.installed(nestedPrefix).binary).toBe(s.published.binary);
 
     // Staged binary `--version` timeout leaves prior installation untouched.
@@ -476,7 +503,10 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
 
     s.published = release('0.99.2');
     const runner: ProcessRunner = async (argv, options) => {
-      if (argv.includes('--version') && argv.some((arg) => arg.endsWith('/install/bin/stitchwire'))) {
+      if (
+        argv.includes('--version') &&
+        argv.some((arg) => arg.endsWith('/install/bin/stitchwire'))
+      ) {
         return {
           exitCode: null,
           signalCode: 'SIGTERM',
@@ -488,9 +518,14 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
       }
       return runProcess(argv, options);
     };
-    const refused = await invokeInstallerDirect(s, { prefix: timeoutPrefix, deps: { runner } });
+    const refused = await invokeInstallerDirect(s, {
+      prefix: timeoutPrefix,
+      deps: { runner },
+    });
     expect(refused.exitCode).toBe(1);
-    expect(refused.stderr).toContain('timed out reporting --version; existing installation untouched');
+    expect(refused.stderr).toContain(
+      'timed out reporting --version; existing installation untouched',
+    );
     expect(s.installed(timeoutPrefix)).toEqual(before);
     expect(leftovers(timeoutPrefix)).toEqual([]);
   });

@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
+import { MACOS_APP_NAME, tryLstat } from './app-files.ts';
 import { defaultFsOps, type FsOps, type TargetPaths } from './install.ts';
-import { findAppEntry, MACOS_APP_NAME, tryLstat } from './macos-app.ts';
+import { findAppEntry } from './macos-app.ts';
 
 function tryRemoveDirIfEmpty(fsOps: Pick<FsOps, 'rmdirSync'>, path: string): void {
   try {
@@ -28,7 +29,11 @@ function tryMoveAndConfirmGone(fsOps: FsOps, src: string, dst: string): boolean 
   }
 }
 
-function tryRemoveAndConfirmGone(fsOps: FsOps, path: string, recursive: boolean): boolean {
+function tryRemoveAndConfirmGone(
+  fsOps: FsOps,
+  path: string,
+  recursive: boolean,
+): boolean {
   try {
     fsOps.rmSync(path, recursive ? { recursive: true, force: true } : { force: true });
     return tryLstat(fsOps, path) === null;
@@ -117,7 +122,9 @@ export class InstallTransaction {
       writeErr(`stitchwire-install: error: rollback failed for target: ${target}`);
     }
     for (const backup of this.keptBackups) {
-      writeErr(`stitchwire-install: error: backup preserved for manual recovery: ${backup}`);
+      writeErr(
+        `stitchwire-install: error: backup preserved for manual recovery: ${backup}`,
+      );
     }
   }
 
@@ -191,7 +198,12 @@ export class InstallTransaction {
       }
     }
 
-    if (!appDestClear || this.appPrev === null || appTarget === null || this.appDest === null) {
+    if (
+      !appDestClear ||
+      this.appPrev === null ||
+      appTarget === null ||
+      this.appDest === null
+    ) {
       return;
     }
 
@@ -227,7 +239,8 @@ export class InstallTransaction {
   private cleanupStagingSync(): void {
     for (const target of this.targets) {
       tryRemove(this.fsOps, target.installPath, false);
-      if (!this.keptBackups.has(target.prevPath)) tryRemove(this.fsOps, target.prevPath, false);
+      if (!this.keptBackups.has(target.prevPath))
+        tryRemove(this.fsOps, target.prevPath, false);
     }
     if (this.appStageDir !== null) tryRemove(this.fsOps, this.appStageDir, true);
     if (this.appPrev !== null && !this.keptBackups.has(this.appPrev)) {

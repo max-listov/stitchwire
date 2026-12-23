@@ -15,7 +15,11 @@ export function fleetSigner(keyId: string) {
     privateKeyPem,
     publicKey,
     trust,
-    edition(manifest: unknown, serial: number, issuedAt: string = new Date().toISOString()): FleetBundle {
+    edition(
+      manifest: unknown,
+      serial: number,
+      issuedAt: string = new Date().toISOString(),
+    ): FleetBundle {
       return buildBundle({
         manifest: FleetManifestSchema.parse(manifest),
         serial,

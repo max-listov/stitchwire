@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { createRealtimeClient } from 'stitchkit';
 import { bindRealtimeServer, createServer, createSocketIOServer } from 'stitchkit/server';
 import { FleetBundleSchema } from '../packages/contracts/src/fleet/bundle.ts';
-import { StreamAckSchema, type StreamAck } from '../packages/contracts/src/protocol/stream.ts';
+import {
+  type StreamAck,
+  StreamAckSchema,
+} from '../packages/contracts/src/protocol/stream.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { laneStreamAck } from '../packages/runtime/src/node/lane-ack.ts';
 import { createLaneControl } from '../packages/runtime/src/node/lane-control.ts';
@@ -32,7 +35,10 @@ test('stream acknowledgement settles on offline, success or timeout and ignores 
     return true;
   }, ACK_TIMEOUT_MS);
   const answer = await pending;
-  expect(answer).toMatchObject({ ok: false, detail: 'broker stream acknowledgement timed out' });
+  expect(answer).toMatchObject({
+    ok: false,
+    detail: 'broker stream acknowledgement timed out',
+  });
   // A lower bound only: the timeout must not fire early. Load can make it later, never earlier.
   expect(performance.now() - started).toBeGreaterThanOrEqual(ACK_TIMEOUT_MS - 5);
   late(StreamAckSchema.parse({ ok: true, detail: '' }));

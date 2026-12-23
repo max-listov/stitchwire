@@ -25,7 +25,10 @@ test('overflow cancels the source and retains Wire limit classification when cle
       throw new Error('cleanup failed');
     },
   });
-  await expect(readJson(new Response(body), 4)).rejects.toMatchObject({ code: 'limit', delivery: 'unknown' });
+  await expect(readJson(new Response(body), 4)).rejects.toMatchObject({
+    code: 'limit',
+    delivery: 'unknown',
+  });
   expect(cancelled).toBe(true);
   expect(body.locked).toBe(false);
 });
@@ -39,7 +42,9 @@ test('source errors survive body cleanup and invalid UTF-8 remains invalid-respo
   });
   await expect(readJson(new Response(body), 4)).rejects.toBe(failure);
   expect(body.locked).toBe(false);
-  await expect(readJson(new Response(new Uint8Array([34, 255, 34])), 3)).rejects.toMatchObject({
+  await expect(
+    readJson(new Response(new Uint8Array([34, 255, 34])), 3),
+  ).rejects.toMatchObject({
     code: 'invalid-response',
     delivery: 'unknown',
   });

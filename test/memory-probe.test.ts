@@ -18,16 +18,21 @@ test('live signal capture detects retained objects and their release without exp
   const reader = child.stdout.getReader();
   const ready = async () => {
     const result = await reader.read();
-    if (result.done) throw new Error(`probe exited: ${await new Response(child.stderr).text()}`);
+    if (result.done)
+      throw new Error(`probe exited: ${await new Response(child.stderr).text()}`);
   };
   const capture = async (n: number) => {
     child.kill('SIGUSR2');
     expect(
       await until(
-        async () => (await readdir(root)).filter((name) => name.endsWith('.summary.json')).length === n,
+        async () =>
+          (await readdir(root)).filter((name) => name.endsWith('.summary.json'))
+            .length === n,
       ),
     ).toBe(true);
-    const files = (await readdir(root)).filter((name) => name.endsWith('.summary.json')).sort();
+    const files = (await readdir(root))
+      .filter((name) => name.endsWith('.summary.json'))
+      .sort();
     const latest = files.at(-1);
     if (latest === undefined) throw new Error('snapshot summary did not arrive');
     const text = await Bun.file(join(root, latest)).text();
@@ -38,10 +43,13 @@ test('live signal capture detects retained objects and their release without exp
     expect(summary.pid).toBe(child.pid);
     expect((await stat(join(root, summary.snapshot))).mode & 0o777).toBe(0o600);
     const graph = await Bun.file(join(root, summary.snapshot)).text();
-    expect(new Bun.CryptoHasher('sha256').update(graph).digest('hex')).toBe(summary.sha256);
+    expect(new Bun.CryptoHasher('sha256').update(graph).digest('hex')).toBe(
+      summary.sha256,
+    );
     // The retained objects hang off a named property, so the path to them crosses an edge with that
     // name and the private graph holds it: both checks that it stays out can fail.
-    if ((summary.types.ProbeRetained?.count ?? 0) > 0) expect(graph).toContain('fixturePrivateProperty');
+    if ((summary.types.ProbeRetained?.count ?? 0) > 0)
+      expect(graph).toContain('fixturePrivateProperty');
     const paths = retainingPaths(JSON.parse(graph), 'ProbeRetained');
     expect(JSON.stringify(paths)).not.toContain('fixture-private-payload');
     expect(JSON.stringify(paths)).not.toContain('fixturePrivateProperty');
@@ -59,11 +67,15 @@ test('live signal capture detects retained objects and their release without exp
     await ready();
     const retained = await capture(2);
     expect(retained.types.ProbeRetained?.count).toBe(4000);
-    expect(compareMemory(first, retained, 0).types.find((type) => type.type === 'ProbeRetained')?.count).toBe(
-      4000,
-    );
+    expect(
+      compareMemory(first, retained, 0).types.find(
+        (type) => type.type === 'ProbeRetained',
+      )?.count,
+    ).toBe(4000);
     expect(() => compareMemory(first, retained, 24)).toThrow('shorter than 24h');
-    expect(() => compareMemory(first, { ...retained, pid: retained.pid + 1 }, 0)).toThrow('process epochs');
+    expect(() => compareMemory(first, { ...retained, pid: retained.pid + 1 }, 0)).toThrow(
+      'process epochs',
+    );
     await ready();
     child.stdin.write('release\n');
     await child.stdin.flush();
@@ -71,7 +83,9 @@ test('live signal capture detects retained objects and their release without exp
     const released = await capture(3);
     expect(released.types.ProbeRetained?.count ?? 0).toBe(0);
     expect(
-      compareMemory(retained, released, 0).types.find((type) => type.type === 'ProbeRetained')?.count,
+      compareMemory(retained, released, 0).types.find(
+        (type) => type.type === 'ProbeRetained',
+      )?.count,
     ).toBe(-4000);
   } finally {
     child.kill('SIGTERM');
@@ -95,7 +109,9 @@ test('a probe that cannot start, sample or capture reports it and never reaches 
     if (detach === null) throw new Error('probe did not attach');
     await rm(directory, { recursive: true });
     process.emit('SIGUSR2', 'SIGUSR2');
-    expect(await until(() => reports.includes('sample') && reports.includes('capture'))).toBe(true);
+    expect(
+      await until(() => reports.includes('sample') && reports.includes('capture')),
+    ).toBe(true);
     detach();
   } finally {
     await rm(root, { recursive: true, force: true });

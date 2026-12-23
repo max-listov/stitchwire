@@ -1,14 +1,24 @@
 import { expect, test } from 'bun:test';
-import { createRealtimeClient, defineRealtimeContract, type RealtimeRejectedEventHook } from 'stitchkit';
+import {
+  createRealtimeClient,
+  defineRealtimeContract,
+  type RealtimeRejectedEventHook,
+} from 'stitchkit';
 import { bindRealtimeServer, createServer, createSocketIOServer } from 'stitchkit/server';
-import { createRealtimeProbeDriver, defineRealtimeProbe, runSurfaceProbes } from 'stitchkit/testing';
+import {
+  createRealtimeProbeDriver,
+  defineRealtimeProbe,
+  runSurfaceProbes,
+} from 'stitchkit/testing';
 import { z } from 'zod';
 import { PresenceSchema } from '../packages/contracts/src/protocol/presence.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 
 test('production contract rejects peer schema skew before handler dispatch and remains usable', async () => {
   const socket = await createSocketIOServer({});
-  const realtime = bindRealtimeServer(wireContract, socket, { onRejected: () => undefined });
+  const realtime = bindRealtimeServer(wireContract, socket, {
+    onRejected: () => undefined,
+  });
   let calls = 0;
   realtime.onConnection(({ events }) => {
     events.on('nodes:list', (ack) => {
@@ -55,7 +65,8 @@ test('production contract rejects peer schema skew before handler dispatch and r
         observe = onRejected;
         return {
           connected: () => client.connected,
-          invoke: () => client.request('nodes:list', 'unexpected argument', { timeoutMs: 1000 }),
+          invoke: () =>
+            client.request('nodes:list', 'unexpected argument', { timeoutMs: 1000 }),
           dispose: () => client.disconnect(),
         };
       },

@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createWireClient } from '../packages/client/src/index.ts';
-import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { budgetBroker, budgetToken, budgetTopic } from './subscription-budget-fixture.ts';
 import { freePort, until, waitConnected } from './support.ts';
 
@@ -35,7 +35,10 @@ test('real quiet readers have independent admission, reconnect readiness and can
     if (firstOpening.done) throw new Error('missing admission');
     const firstId = firstOpening.value.frame.subscriptionId;
     const ready = {
-      value: { kind: 'subscription', frame: { subscriptionState: 'ready', lanes: ['test-lane'] } },
+      value: {
+        kind: 'subscription',
+        frame: { subscriptionState: 'ready', lanes: ['test-lane'] },
+      },
     };
     expect(await first.next()).toMatchObject(ready);
     // A late live reader inherits acknowledged upstream readiness, not a synthetic reconnect.
@@ -44,24 +47,34 @@ test('real quiet readers have independent admission, reconnect readiness and can
     if (secondReady.done) throw new Error('missing admission');
     expect(firstId).not.toBe(secondReady.value.frame.subscriptionId);
     const excess = client.subscribe({ topic: budgetTopic, lifecycle: true });
-    expect(await excess.next()).toMatchObject({ value: { kind: 'error', frame: { refusal: 'capacity' } } });
+    expect(await excess.next()).toMatchObject({
+      value: { kind: 'error', frame: { refusal: 'capacity' } },
+    });
     expect((await client.status()).events.activeSubscriptions).toBe(2);
     const lostFirst = first.next();
     const lostSecond = second.next();
     await broker.stop();
     expect(await lostFirst).toMatchObject({
-      value: { frame: { subscriptionId: firstId, subscriptionState: 'opening', lanes: [] } },
+      value: {
+        frame: { subscriptionId: firstId, subscriptionState: 'opening', lanes: [] },
+      },
     });
-    expect(await lostSecond).toMatchObject({ value: { frame: { subscriptionState: 'opening' } } });
+    expect(await lostSecond).toMatchObject({
+      value: { frame: { subscriptionState: 'opening' } },
+    });
     broker = await startBroker(budgetBroker(port));
     expect(await first.next()).toMatchObject(ready);
     expect(await second.next()).toMatchObject(ready);
     const pending = first.next().catch((error: unknown) => error);
     await first.return();
     expect(await pending).toMatchObject({ code: 'cancelled' });
-    expect(await until(async () => (await client.status()).events.activeSubscriptions === 1)).toBe(true);
+    expect(
+      await until(async () => (await client.status()).events.activeSubscriptions === 1),
+    ).toBe(true);
     await second.return();
-    expect(await until(async () => (await client.status()).events.activeSubscriptions === 0)).toBe(true);
+    expect(
+      await until(async () => (await client.status()).events.activeSubscriptions === 0),
+    ).toBe(true);
   } finally {
     client.close();
     await agent.stop();
@@ -92,7 +105,9 @@ test('broker policy refusal cannot produce ready and closes an admitted quiet ha
     expect(items.map((item) => item.kind)).toEqual(['subscription', 'error']);
     expect(items[0]).toMatchObject({ frame: { subscriptionState: 'opening' } });
     expect(items[1]).toMatchObject({ frame: { refusal: 'policy' } });
-    expect(await until(async () => (await client.status()).events.activeSubscriptions === 0)).toBe(true);
+    expect(
+      await until(async () => (await client.status()).events.activeSubscriptions === 0),
+    ).toBe(true);
     const localDenied = client.subscribe({ topic: 'test.undeclared', lifecycle: true });
     expect(await localDenied.next()).toMatchObject({
       value: { kind: 'error', frame: { refusal: 'policy' } },

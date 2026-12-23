@@ -5,7 +5,11 @@ import type {
   LocalEventPublishResult,
 } from '../../../contracts/src/door/results.ts';
 import { MAX_EVENT_BYTES } from '../../../contracts/src/protocol/bounds.ts';
-import { type EventAck, type EventPublish, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
+import {
+  type EventAck,
+  type EventPublish,
+  rejectedEventAck,
+} from '../../../contracts/src/protocol/event.ts';
 import {
   capacityRefusal,
   transportFailure,
@@ -19,12 +23,17 @@ import type { LocalEventBus } from './local-events.ts';
 import { firstAcceptedPublish } from './publish-fanout.ts';
 
 /** One checked envelope is reused by every physical lane and the local source. */
-export function prepareEventPublish(nodeId: string, request: LocalEventPublish): EventPublish {
+export function prepareEventPublish(
+  nodeId: string,
+  request: LocalEventPublish,
+): EventPublish {
   const bytes = Buffer.from(request.data, 'utf8');
   // `LocalEventPublishSchema` already validated request fields at door ingress; enforce the exact
   // UTF-8 byte bounds here so direct callers cannot construct empty or oversized wire frames.
   if (bytes.byteLength < 1 || bytes.byteLength > MAX_EVENT_BYTES) {
-    throw new RangeError(`event payload byte length ${bytes.byteLength} outside 1..${MAX_EVENT_BYTES}`);
+    throw new RangeError(
+      `event payload byte length ${bytes.byteLength} outside 1..${MAX_EVENT_BYTES}`,
+    );
   }
   return {
     topic: request.topic,
@@ -41,15 +50,19 @@ export function prepareEventPublish(nodeId: string, request: LocalEventPublish):
 
 /** The caller withdrew before the event left this node. */
 function withdrawnBeforeDispatch(): EventAck {
-  return rejectedEventAck(unclassifiedFailure('cancelled', 'the caller withdrew before publish dispatch'));
+  return rejectedEventAck(
+    unclassifiedFailure('cancelled', 'the caller withdrew before publish dispatch'),
+  );
 }
 
 /** Truthful offline publish detail distinguishing accepted local queues from overflowed ones. */
 function offlinePublishDetail({ accepted, dropped }: LocalEventDeliveryCounts): string {
   const base = 'no broker lane connected before publish dispatch deadline';
   if (accepted === 0 && dropped === 0) return base;
-  if (accepted > 0 && dropped === 0) return `${base}; delivered to ${accepted} local subscriber(s)`;
-  if (accepted === 0 && dropped > 0) return `${base}; dropped for ${dropped} full local queue(s)`;
+  if (accepted > 0 && dropped === 0)
+    return `${base}; delivered to ${accepted} local subscriber(s)`;
+  if (accepted === 0 && dropped > 0)
+    return `${base}; dropped for ${dropped} full local queue(s)`;
   return `${base}; delivered to ${accepted} local subscriber(s), dropped for ${dropped} full local queue(s)`;
 }
 
@@ -83,7 +96,10 @@ export class MultiHomePublisher {
     });
   }
 
-  async publish(request: LocalEventPublish, signal?: AbortSignal): Promise<LocalEventPublishResult> {
+  async publish(
+    request: LocalEventPublish,
+    signal?: AbortSignal,
+  ): Promise<LocalEventPublishResult> {
     const denied = eventTopicRefusal(this.allowance, request.topic, 'publish');
     if (denied !== null) return rejectedEventAck(denied);
     if (signal?.aborted === true) return withdrawnBeforeDispatch();
@@ -106,7 +122,10 @@ export class MultiHomePublisher {
     // the local readers have the event regardless.
     const local = this.localBus.publish(event);
     try {
-      const selected = await this.selector.selectConnected(this.admission.publishAckTimeoutMs, signal);
+      const selected = await this.selector.selectConnected(
+        this.admission.publishAckTimeoutMs,
+        signal,
+      );
       if (selected.state === 'aborted') return withdrawnBeforeDispatch();
       if (selected.state === 'selected') {
         return firstAcceptedPublish(

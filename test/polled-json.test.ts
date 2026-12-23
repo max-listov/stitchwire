@@ -43,7 +43,10 @@ test('cache budget limits retained editions without refusing larger valid input'
     { limit: MAX_CONFIG_FILE_BYTES, maxCacheBytes: MAX_POLLED_JSON_CACHE_BYTES },
   );
   try {
-    writeFileSync(path, JSON.stringify({ value: 'x'.repeat(MAX_POLLED_JSON_CACHE_BYTES) }));
+    writeFileSync(
+      path,
+      JSON.stringify({ value: 'x'.repeat(MAX_POLLED_JSON_CACHE_BYTES) }),
+    );
     expect(file.read().state).toBe('read');
     expect(file.read().state).toBe('read');
     expect(parses).toBe(2);
@@ -64,7 +67,9 @@ test('unchanged bytes reuse validation, same-size same-mtime edits do not; delet
       safeParse: (value) => {
         parses++;
         const parsed = schema.safeParse(value);
-        return parsed.success ? { success: true, data: parsed.data } : { success: false, error: 'bad grant' };
+        return parsed.success
+          ? { success: true, data: parsed.data }
+          : { success: false, error: 'bad grant' };
       },
     },
     { limit: 64 },
@@ -181,7 +186,10 @@ test('configuration reconciliation verifies every repair', async () => {
     // A new edition's tables revoke a grant even though the file bytes have not changed yet.
     expect(await reconcile(input('b'))).toEqual({ state: 'reload', wrote: true });
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ grant: 'b' });
-    expect(await reconcile(input('b', { grant: 'b' }))).toEqual({ state: 'aligned', wrote: false });
+    expect(await reconcile(input('b', { grant: 'b' }))).toEqual({
+      state: 'aligned',
+      wrote: false,
+    });
     writeFileSync(path, '{ not json');
     expect((await reconcile(input('b'))).state).toBe('drifted');
     unlinkSync(path);

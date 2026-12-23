@@ -37,10 +37,9 @@
     "build": "bun scripts/build.ts",
     "build:installer": "bun scripts/build-installer.ts",
     "check:installer": "bun scripts/build-installer.ts --check",
-    "check:prose": "devkit quality prose-scripts",
     "check": "bun run typecheck && bun run lint && bun run test",
-    "lint": "bun x --no-install biome check --assist-enabled=false packages scripts examples test",
-    "format": "bun x --no-install biome format --write packages scripts examples test",
+    "lint": "devkit quality check",
+    "format": "bun x --no-install biome check --write .",
     "verify": "bun scripts/verify.ts",
     "audit:content": "bun scripts/content-audit.ts --secrets",
     "pack:runtime": "bun scripts/pack-runtime-package.ts",
@@ -77,14 +76,14 @@
     "@socket.io/bun-engine": "^0.1.2",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
-    "stitchkit": "0.149.0",
+    "stitchkit": "0.150.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "stitchdevkit": "0.327.0",
+    "stitchdevkit": "0.328.0",
     "typescript": "^7.1.2"
   },
   "releaseUnits": [

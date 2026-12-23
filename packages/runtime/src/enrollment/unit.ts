@@ -11,7 +11,11 @@
  */
 
 import { join } from 'node:path';
-import { defaultConfigDir, defaultNodeConfigPath, defaultStateDir } from '../../../local-client/src/paths.ts';
+import {
+  defaultConfigDir,
+  defaultNodeConfigPath,
+  defaultStateDir,
+} from '../../../local-client/src/paths.ts';
 
 /** The canonical agent unit: the example's name, and the default of an enrollment installation. */
 export const AGENT_UNIT = 'stitchwire-agent.service';
@@ -31,7 +35,10 @@ type UnitLayout = {
 /** systemd expands percent specifiers even inside quotes; ExecStart also expands `$` references. */
 function quote(prefix: string, path: UnitPath, exec: boolean): string {
   const literal = (text: string) => {
-    const quoted = text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%');
+    const quoted = text
+      .replaceAll('\\', '\\\\')
+      .replaceAll('"', '\\"')
+      .replaceAll('%', '%%');
     return exec ? quoted.split('$').join('$$') : quoted;
   };
   return typeof path === 'string'
@@ -40,8 +47,8 @@ function quote(prefix: string, path: UnitPath, exec: boolean): string {
 }
 
 export function renderUnit(layout: UnitLayout): string {
-  const exec = [layout.bun, layout.runtime, layout.role, '--config', layout.config].map((part) =>
-    quote('', part, true),
+  const exec = [layout.bun, layout.runtime, layout.role, '--config', layout.config].map(
+    (part) => quote('', part, true),
   );
   const environment = [
     quote('STITCHWIRE_CONFIG_DIR=', layout.configDir, false),
@@ -84,7 +91,9 @@ export function exampleUnit(role: UnitLayout['role']): string {
     bun: home('/.bun/bin/bun'),
     runtime: home('/.local/bin/stitchwire'),
     config: underHome(
-      role === 'agent' ? defaultNodeConfigPath(layout) : join(defaultConfigDir(layout), 'broker.json'),
+      role === 'agent'
+        ? defaultNodeConfigPath(layout)
+        : join(defaultConfigDir(layout), 'broker.json'),
     ),
     configDir: underHome(defaultConfigDir(layout)),
     stateDir: underHome(defaultStateDir(layout)),

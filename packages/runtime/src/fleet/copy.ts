@@ -33,7 +33,9 @@ export type ConfigProjection = {
 };
 
 type ConfigApplication =
-  { state: 'aligned' } | { state: 'written'; backup: string } | { state: 'refused'; detail: string };
+  | { state: 'aligned' }
+  | { state: 'written'; backup: string }
+  | { state: 'refused'; detail: string };
 
 /**
  * Rewrite the fleet's tables in one configuration file, or say why not.
@@ -53,11 +55,17 @@ export async function applyConfigFile(
   // atomically, so one reading is one whole edition of it. A poll that took the lock to write
   // nothing would answer `busy` to the writer behind it, and would race that writer to take over a
   // lock its dead holder left.
-  if (projection.isCurrent?.() !== false && plannedWrite(target, projection).state === 'aligned')
+  if (
+    projection.isCurrent?.() !== false &&
+    plannedWrite(target, projection).state === 'aligned'
+  )
     return { state: 'aligned' };
   return withConfigLock(target, () => {
     if (projection.isCurrent?.() === false)
-      return { state: 'refused', detail: 'fleet edition changed before config publication' };
+      return {
+        state: 'refused',
+        detail: 'fleet edition changed before config publication',
+      };
     const plan = plannedWrite(target, projection);
     if (plan.state !== 'write') return plan;
     const backup = `${target}.before-bundle`;
@@ -75,15 +83,22 @@ function plannedWrite(
   | { state: 'aligned' }
   | { state: 'refused'; detail: string }
   | { state: 'write'; previous: string; projected: Json } {
-  const reading: JsonFileReading<unknown> = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
-  if (reading.state === 'missing') return { state: 'refused', detail: `no configuration at ${path}` };
+  const reading: JsonFileReading<unknown> = readJsonOnce(path, anyJson, {
+    limit: MAX_CONFIG_FILE_BYTES,
+  });
+  if (reading.state === 'missing')
+    return { state: 'refused', detail: `no configuration at ${path}` };
   if (reading.state !== 'read') return { state: 'refused', detail: reading.detail };
   const current = reading.value;
-  if (!isRecord(current)) return { state: 'refused', detail: `${path} is not a JSON object` };
+  if (!isRecord(current))
+    return { state: 'refused', detail: `${path} is not a JSON object` };
   const projected = project(current);
   if (same(tablesOf(current), tablesOf(projected))) return { state: 'aligned' };
   const invalid = validate(projected);
   if (invalid !== null)
-    return { state: 'refused', detail: `the projected configuration is invalid: ${invalid}` };
+    return {
+      state: 'refused',
+      detail: `the projected configuration is invalid: ${invalid}`,
+    };
   return { state: 'write', previous: reading.text, projected };
 }

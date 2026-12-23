@@ -72,7 +72,9 @@ export async function supervise<C, H extends { stop(): Promise<unknown> }>(input
           // An unreadable file has no bytes to name its edition by; the reason names it instead.
           const seen = now ?? `unreadable: ${String(error)}`;
           if (refused !== seen)
-            console.error(`[wire] ${what} reload refused, the running configuration stays: ${String(error)}`);
+            console.error(
+              `[wire] ${what} reload refused, the running configuration stays: ${String(error)}`,
+            );
           refused = seen;
           return;
         }
@@ -80,12 +82,16 @@ export async function supervise<C, H extends { stop(): Promise<unknown> }>(input
           await handle.stop();
         } catch (error) {
           // A half-stopped half is replaced anyway; a start that then fails exits below.
-          console.error(`[wire] ${what} did not stop cleanly before a reload: ${String(error)}`);
+          console.error(
+            `[wire] ${what} did not stop cleanly before a reload: ${String(error)}`,
+          );
         }
         try {
           handle = await start(next, reload);
         } catch (error) {
-          console.error(`[wire] ${what} did not start again after a reload: ${String(error)}`);
+          console.error(
+            `[wire] ${what} did not start again after a reload: ${String(error)}`,
+          );
           process.exit(1);
         }
         loaded = now;

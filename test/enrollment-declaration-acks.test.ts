@@ -1,29 +1,36 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { LocalStatus } from '../packages/contracts/src/door/status.ts';
-import type {
-  EnrollmentDescriptor,
-  EnrollmentNodeRequest,
-} from '../packages/contracts/src/enrollment/request.ts';
+import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import type { EnrollmentDescriptor } from '../packages/contracts/src/enrollment/request.ts';
 import type { EventDeclareAck } from '../packages/contracts/src/protocol/topic.ts';
+import { ServiceOutcomeSchema } from '../packages/contracts/src/service/contracts.ts';
 import type { ServiceDeclareAck } from '../packages/contracts/src/service/declaration.ts';
 import type { WireClient } from '../packages/local-client/src/client.ts';
 import { WireClientError } from '../packages/local-client/src/errors.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { ownedDeclarations } from '../packages/runtime/src/enrollment/bindings.ts';
-import { EnrollmentError, failureOf } from '../packages/runtime/src/enrollment/failure.ts';
-import { checkDeclarationAcks, serviceProof } from '../packages/runtime/src/enrollment/observe.ts';
+import {
+  EnrollmentError,
+  failureOf,
+} from '../packages/runtime/src/enrollment/failure.ts';
+import {
+  checkDeclarationAcks,
+  serviceProof,
+} from '../packages/runtime/src/enrollment/observe.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
 import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
+import { present } from './narrow.ts';
 
 // A short root: socket paths named in declarations are bounded by the Unix socket path limit.
 const root = realpathSync(mkdtempSync('/tmp/wda-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const limits = { requestBytes: 1024, responseBytes: 4096, timeoutMs: 2000 };
 const reader = [{ caller: 'reader', scope: { kind: 'service-read' } }];
-const request = { brokers: [{ id: 'primary', url: 'https://broker.example' }] } as EnrollmentNodeRequest;
+const request = { brokers: [{ id: 'primary', url: 'https://broker.example' }] };
+type ProofClient = Pick<WireClient, 'invokeService' | 'close'>;
+type Outcome = Awaited<ReturnType<ProofClient['invokeService']>>['outcome'];
 const namespaces = { publish: ['owner.'], subscribe: [] };
 let serial = 0;
 
@@ -46,12 +53,14 @@ function declaration(path: string, service: string, socket: string): string {
   return path;
 }
 function topics(path: string, ...names: string[]): string {
-  const declared = Object.fromEntries(names.map((name) => [name, { delivery: 'ordered' }]));
+  const declared = Object.fromEntries(
+    names.map((name) => [name, { delivery: 'ordered' }]),
+  );
   writeFileSync(path, JSON.stringify({ topics: declared }), { mode: 0o600 });
   return path;
 }
 
-type Answer<Ack> = (sent: Ack) => ServiceDeclareAck | EventDeclareAck | null;
+type Answer<Sent, Ack> = (sent: Sent) => Ack | null;
 const acceptAll = {
   services: (sent: { grants: unknown[] }): ServiceDeclareAck => ({
     accepted: sent.grants.length,
@@ -71,8 +80,8 @@ async function observed(
   dir: string,
   bindings: EnrollmentDescriptor[],
   answers: {
-    services?: Answer<{ grants: unknown[] }>;
-    topics?: Answer<{ topics: Record<string, unknown> }>;
+    services?: Answer<{ grants: unknown[] }, ServiceDeclareAck>;
+    topics?: Answer<{ topics: Record<string, unknown> }, EventDeclareAck>;
   } = {},
 ) {
   const config = NodeConfigSchema.parse({
@@ -82,25 +91,39 @@ async function observed(
       bindings: [],
       grants: [],
       namespaces: ['owner.'],
-      descriptors: bindings.filter(({ kind }) => kind === 'service').map(({ path }) => path),
+      descriptors: bindings
+        .filter(({ kind }) => kind === 'service')
+        .map(({ path }) => path),
       dropInDir: join(dir, 'services.d'),
     },
     events: {
       namespaces,
-      descriptors: bindings.filter(({ kind }) => kind === 'topic').map(({ path }) => path),
+      descriptors: bindings
+        .filter(({ kind }) => kind === 'topic')
+        .map(({ path }) => path),
       dropInDir: join(dir, 'events.d'),
     },
   });
-  const services = new ServiceDeclarer('worker', config.services, () => {}, 60_000, join(dir, 'services.d'));
+  const services = new ServiceDeclarer(
+    'worker',
+    config.services,
+    () => {},
+    60_000,
+    join(dir, 'services.d'),
+  );
   services.attach('primary', {
     connected: true,
-    declareServices: async (sent) =>
-      (answers.services ?? acceptAll.services)(sent) as ServiceDeclareAck | null,
+    declareServices: async (sent) => (answers.services ?? acceptAll.services)(sent),
   });
-  const events = new TopicDeclarer('worker', config.events, 60_000, join(dir, 'events.d'));
+  const events = new TopicDeclarer(
+    'worker',
+    config.events,
+    60_000,
+    join(dir, 'events.d'),
+  );
   events.attach('primary', {
     connected: true,
-    declareTopics: async (sent) => (answers.topics ?? acceptAll.topics)(sent) as EventDeclareAck | null,
+    declareTopics: async (sent) => (answers.topics ?? acceptAll.topics)(sent),
   });
   await Promise.all([services.refresh(), events.refresh()]);
   services.stop();
@@ -108,8 +131,11 @@ async function observed(
   const status = {
     services: { namespaces: ['owner.'], declarations: services.snapshot() },
     events: { publish: [], namespaces, declarations: events.snapshot() },
-  } as unknown as Pick<LocalStatus, 'services' | 'events'>;
-  const owned = ownedDeclarations(config, join(dir, 'worker.json'), bindings, { namespaces, publish: [] });
+  };
+  const owned = ownedDeclarations(config, join(dir, 'worker.json'), bindings, {
+    namespaces,
+    publish: [],
+  });
   return { status, owned };
 }
 
@@ -131,9 +157,9 @@ describe('after the write, only refusals of the owner request refuse it', () => 
     const own = declaration(join(dir, 'own.json'), 'owner.mine', 'mine.sock');
     const observation = await observed(dir, [{ kind: 'service', path: own }]);
     // The agent did refuse b.json: the status shows a foreign local refusal.
-    expect(observation.status.services.declarations.refused.map((entry) => entry.service)).toEqual([
-      'owner.dup',
-    ]);
+    expect(
+      observation.status.services.declarations.refused.map((entry) => entry.service),
+    ).toEqual(['owner.dup']);
     expect(verdict(observation)).toBe('ok');
   });
 
@@ -146,17 +172,27 @@ describe('after the write, only refusals of the owner request refuse it', () => 
       refused: [{ service, caller: 'reader', detail: 'refused by this broker' }],
     });
     expect(
-      verdict(await observed(dir, [{ kind: 'service', path: own }], { services: refusing('owner.foreign') })),
+      verdict(
+        await observed(dir, [{ kind: 'service', path: own }], {
+          services: refusing('owner.foreign'),
+        }),
+      ),
     ).toBe('ok');
     expect(
-      verdict(await observed(dir, [{ kind: 'service', path: own }], { services: refusing('owner.mine') })),
+      verdict(
+        await observed(dir, [{ kind: 'service', path: own }], {
+          services: refusing('owner.mine'),
+        }),
+      ),
     ).toBe('declaration-refused');
   });
 
   test("the agent refusing the owner's own file refuses the request", async () => {
     const dir = workDir();
     const own = declaration(join(dir, 'own.json'), 'elsewhere.mine', 'mine.sock');
-    expect(verdict(await observed(dir, [{ kind: 'service', path: own }]))).toBe('declaration-refused');
+    expect(verdict(await observed(dir, [{ kind: 'service', path: own }]))).toBe(
+      'declaration-refused',
+    );
   });
 
   test('a lane still showing its answer to the earlier set is refused', async () => {
@@ -183,10 +219,14 @@ describe('after the write, only refusals of the owner request refuse it', () => 
   test('an empty set is refused while a lane has not answered it, and accepted once it has', async () => {
     const dir = workDir();
     const own = declaration(join(dir, 'gone.json'), 'owner.gone', 'gone.sock');
-    const detached = (answer: Answer<{ grants: unknown[] }>) =>
+    const detached = (answer: Answer<{ grants: unknown[] }, ServiceDeclareAck>) =>
       observed(dir, [], { services: answer }).then(({ status }) => ({
         status,
-        owned: { paths: new Set([own]), topics: new Set<string>(), held: new Set<string>() },
+        owned: {
+          paths: new Set([own]),
+          topics: new Set<string>(),
+          held: new Set<string>(),
+        },
       }));
     expect(verdict(await detached(() => null))).toBe('declaration-refused');
     expect(verdict(await detached(acceptAll.services))).toBe('ok');
@@ -198,10 +238,9 @@ describe('after the write, only refusals of the owner request refuse it', () => 
     topics(join(dir, 'events.d', 'b.json'), 'owner.events.dup', 'owner.events.mine');
     const own = topics(join(dir, 'own.json'), 'owner.events.mine');
     const observation = await observed(dir, [{ kind: 'topic', path: own }]);
-    expect(observation.status.events.declarations.refused.map((entry) => entry.topic).sort()).toEqual([
-      'owner.events.dup',
-      'owner.events.mine',
-    ]);
+    expect(
+      observation.status.events.declarations.refused.map((entry) => entry.topic).sort(),
+    ).toEqual(['owner.events.dup', 'owner.events.mine']);
     expect(verdict(observation)).toBe('ok');
   });
 
@@ -209,17 +248,23 @@ describe('after the write, only refusals of the owner request refuse it', () => 
     const dir = workDir();
     topics(join(dir, 'events.d', 'foreign.json'), 'owner.events.foreign');
     const outside = topics(join(dir, 'outside.json'), 'elsewhere.events.mine');
-    expect(verdict(await observed(dir, [{ kind: 'topic', path: outside }]))).toBe('declaration-refused');
+    expect(verdict(await observed(dir, [{ kind: 'topic', path: outside }]))).toBe(
+      'declaration-refused',
+    );
     const own = topics(join(dir, 'own.json'), 'owner.events.mine');
     const refusing = (topic: string) => (sent: { topics: Record<string, unknown> }) => ({
       accepted: Object.keys(sent.topics).filter((name) => name !== topic),
       refused: [{ topic, detail: 'refused by this broker' }],
     });
     const bindings: EnrollmentDescriptor[] = [{ kind: 'topic', path: own }];
-    expect(verdict(await observed(dir, bindings, { topics: refusing('owner.events.foreign') }))).toBe('ok');
-    expect(verdict(await observed(dir, bindings, { topics: refusing('owner.events.mine') }))).toBe(
-      'declaration-refused',
-    );
+    expect(
+      verdict(
+        await observed(dir, bindings, { topics: refusing('owner.events.foreign') }),
+      ),
+    ).toBe('ok');
+    expect(
+      verdict(await observed(dir, bindings, { topics: refusing('owner.events.mine') })),
+    ).toBe('declaration-refused');
   });
 });
 
@@ -232,7 +277,15 @@ describe('the proof waits out a settling route and nothing else', () => {
       service: 'example.probe',
       revision: '1',
       maxInflight: 4,
-      operations: [{ id: 'read', path: '/read', effect: 'read', limits, response: { kind: 'unary' } }],
+      operations: [
+        {
+          id: 'read',
+          path: '/read',
+          effect: 'read',
+          limits,
+          response: { kind: 'unary' },
+        },
+      ],
     }),
     { mode: 0o600 },
   );
@@ -249,37 +302,48 @@ describe('the proof waits out a settling route and nothing else', () => {
     nodeId: 'worker',
     agentSocket: join(dir, 'agent.sock'),
     proof: { descriptor, call, responseSha256: sha256(payload) },
-  } as EnrollmentNodeRequest;
+  };
   /** A client whose answers are these outcomes in turn, counting the calls it was asked. */
-  function scripted(outcomes: unknown[]) {
+  function scripted(outcomes: Outcome[]) {
     const asked = { calls: 0 };
-    const client = {
-      invokeService: async () => ({ outcome: outcomes[Math.min(asked.calls++, outcomes.length - 1)] }),
+    const client: ProofClient = {
+      invokeService: async () => ({
+        v: LOCAL_API_VERSION,
+        traceId: crypto.randomUUID(),
+        outcome: present(outcomes[Math.min(asked.calls++, outcomes.length - 1)]),
+      }),
       close: () => {},
-    } as unknown as Pick<WireClient, 'invokeService' | 'close'>;
+    };
     return { asked, connect: () => client };
   }
-  const failure = (code: string, detail?: string) => ({
-    status: 'failure',
-    code,
-    delivery: 'not-dispatched',
-    ...(detail === undefined ? {} : { detail }),
+  const response = (httpStatus: number, body: string): Outcome => ({
+    status: 'response',
+    delivery: 'received',
+    httpStatus,
+    payload: body,
   });
+  const failure = (code: string, detail?: string): Outcome =>
+    ServiceOutcomeSchema.parse({
+      status: 'failure',
+      code,
+      delivery: 'not-dispatched',
+      retryAfterMs: null,
+      refusal: code === 'denied' ? 'policy' : 'none',
+      transportCause: null,
+      ...(detail === undefined ? {} : { detail }),
+    });
   function throwing(error: unknown) {
     const asked = { calls: 0 };
-    const client = {
+    const client: ProofClient = {
       invokeService: async () => {
         asked.calls++;
         throw error;
       },
       close: () => {},
-    } as unknown as Pick<WireClient, 'invokeService' | 'close'>;
+    };
     return { asked, connect: () => client };
   }
-  async function proofFailure(
-    connect: () => Pick<WireClient, 'invokeService' | 'close'>,
-    ceilingMs?: number,
-  ) {
+  async function proofFailure(connect: () => ProofClient, ceilingMs?: number) {
     try {
       await serviceProof(proven, connect, ceilingMs);
     } catch (error) {
@@ -293,7 +357,7 @@ describe('the proof waits out a settling route and nothing else', () => {
       failure('offline'),
       failure('offline'),
       failure('unavailable'),
-      { status: 'response', httpStatus: 200, payload },
+      response(200, payload),
     ]);
     expect(await serviceProof(proven, connect)).toEqual({ httpStatus: 200 });
     expect(asked.calls).toBe(4);
@@ -302,7 +366,7 @@ describe('the proof waits out a settling route and nothing else', () => {
   test('a policy refusal is final at its first answer and surfaces PROOF_DENIED without detail text', async () => {
     const { asked, connect } = scripted([
       failure('denied', 'secret-policy-detail'),
-      { status: 'response', httpStatus: 200, payload },
+      response(200, payload),
     ]);
     const result = await proofFailure(connect);
     expect(result).toMatchObject({
@@ -315,9 +379,7 @@ describe('the proof waits out a settling route and nothing else', () => {
   });
 
   test('non-2xx responses, digest mismatches, timeouts, and client/transport failures surface structured codes without leaking payload text', async () => {
-    const http503 = scripted([
-      { status: 'response', httpStatus: 503, payload: '{"secret":"leak-http-body"}' },
-    ]);
+    const http503 = scripted([response(503, '{"secret":"leak-http-body"}')]);
     const httpResult = await proofFailure(http503.connect);
     expect(httpResult).toMatchObject({
       code: 'proof-failed',
@@ -327,9 +389,7 @@ describe('the proof waits out a settling route and nothing else', () => {
     expect(JSON.stringify(httpResult)).not.toContain('leak-http-body');
     expect(http503.asked.calls).toBe(1);
 
-    const mismatch = scripted([
-      { status: 'response', httpStatus: 200, payload: '{"detail":"unexposed-digest-body"}' },
-    ]);
+    const mismatch = scripted([response(200, '{"detail":"unexposed-digest-body"}')]);
     const mismatchResult = await proofFailure(mismatch.connect);
     expect(mismatchResult).toMatchObject({
       code: 'proof-failed',
@@ -341,7 +401,7 @@ describe('the proof waits out a settling route and nothing else', () => {
 
     const timeout = scripted([
       failure('timeout', 'secret-timeout-detail'),
-      { status: 'response', httpStatus: 200, payload },
+      response(200, payload),
     ]);
     const timeoutResult = await proofFailure(timeout.connect);
     expect(timeoutResult).toMatchObject({
@@ -371,9 +431,14 @@ describe('the proof waits out a settling route and nothing else', () => {
     expect(JSON.stringify(unavailableResult)).not.toContain('secret-unavailable-detail');
 
     const clientTimeout = throwing(
-      new WireClientError('timeout', 'Wire operation timeout: secret-client-detail', 'unknown', {
-        cancellationOrigin: 'caller-deadline',
-      }),
+      new WireClientError(
+        'timeout',
+        'Wire operation timeout: secret-client-detail',
+        'unknown',
+        {
+          cancellationOrigin: 'caller-deadline',
+        },
+      ),
     );
     const clientTimeoutResult = await proofFailure(clientTimeout.connect);
     expect(clientTimeoutResult).toMatchObject({
@@ -384,9 +449,12 @@ describe('the proof waits out a settling route and nothing else', () => {
     expect(JSON.stringify(clientTimeoutResult)).not.toContain('secret-client-detail');
     expect(clientTimeout.asked.calls).toBe(1);
 
-    const osRefused = Object.assign(new Error('connect ECONNREFUSED /private/agent.sock'), {
-      code: 'ECONNREFUSED',
-    });
+    const osRefused = Object.assign(
+      new Error('connect ECONNREFUSED /private/agent.sock'),
+      {
+        code: 'ECONNREFUSED',
+      },
+    );
     const rawTransport = throwing(osRefused);
     const rawTransportResult = await proofFailure(rawTransport.connect);
     expect(rawTransportResult).toMatchObject({
@@ -397,7 +465,9 @@ describe('the proof waits out a settling route and nothing else', () => {
     expect(JSON.stringify(rawTransportResult)).not.toContain('/private/agent.sock');
 
     const wrappedTransport = throwing(
-      new WireClientError('unavailable', 'Local Wire agent is unavailable', 'not-sent', { cause: osRefused }),
+      new WireClientError('unavailable', 'Local Wire agent is unavailable', 'not-sent', {
+        cause: osRefused,
+      }),
     );
     const wrappedTransportResult = await proofFailure(wrappedTransport.connect);
     expect(wrappedTransportResult).toMatchObject({
@@ -410,7 +480,11 @@ describe('the proof waits out a settling route and nothing else', () => {
     // Negative control: a plain non-client error without an OS code keeps systemCode null and leaks nothing.
     const plain = throwing(new Error('secret-plain-failure'));
     const plainResult = await proofFailure(plain.connect);
-    expect(plainResult).toMatchObject({ code: 'proof-failed', phase: 'verification', systemCode: null });
+    expect(plainResult).toMatchObject({
+      code: 'proof-failed',
+      phase: 'verification',
+      systemCode: null,
+    });
     expect(JSON.stringify(plainResult)).not.toContain('secret-plain-failure');
   });
 });

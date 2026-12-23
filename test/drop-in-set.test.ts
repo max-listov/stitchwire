@@ -68,10 +68,17 @@ describe("the synchronous read keeps the asynchronous one's options", () => {
     const link = join(dir, 'link.json');
     symlinkSync(target, link);
     const guarded = new PolledJsonFile(link, anyJson, { limit: 1024, noFollow: true });
-    expect(guarded.read()).toMatchObject({ state: 'unreadable', reason: 'symbolic-link' });
+    expect(guarded.read()).toMatchObject({
+      state: 'unreadable',
+      reason: 'symbolic-link',
+    });
     const asyncSet = new PolledJsonFiles(anyJson, { limit: 1024, noFollow: true });
     expect(await asyncSet.refreshAsync([{ path: link }])).toMatchObject([
-      { kind: 'changed', path: link, reading: { state: 'unreadable', reason: 'symbolic-link' } },
+      {
+        kind: 'changed',
+        path: link,
+        reading: { state: 'unreadable', reason: 'symbolic-link' },
+      },
     ]);
     expect(new PolledJsonFile(link, anyJson, { limit: 1024 }).read().state).toBe('read');
   });
@@ -80,7 +87,11 @@ describe("the synchronous read keeps the asynchronous one's options", () => {
 describe('enrollment judges the set the agent reads, drop-in files included', () => {
   const tables: FleetNodeTables = {
     services: { grants: [], namespaces: ['owner.'] },
-    events: { publish: [], subscribe: [], namespaces: { publish: ['owner.'], subscribe: [] } },
+    events: {
+      publish: [],
+      subscribe: [],
+      namespaces: { publish: ['owner.'], subscribe: [] },
+    },
   };
   const config = { services: nodeConfig.services, events: nodeConfig.events };
   function enroll(
@@ -88,9 +99,16 @@ describe('enrollment judges the set the agent reads, drop-in files included', ()
     descriptors: EnrollmentNodeRequest['owner']['descriptors'],
     agentConfig?: string,
   ) {
-    const request = { config: configPath, owner: { id: 'first', descriptors } } as EnrollmentNodeRequest;
+    const request = { owner: { id: 'first', descriptors } };
     try {
-      checkOwner(request, config, tables, OwnersLedger.read(configPath), false, agentConfig ?? configPath);
+      checkOwner(
+        request,
+        config,
+        tables,
+        OwnersLedger.read(configPath),
+        false,
+        agentConfig ?? configPath,
+      );
       return 'ready';
     } catch (error) {
       if (error instanceof EnrollmentError) return error.code;
@@ -108,9 +126,24 @@ describe('enrollment judges the set the agent reads, drop-in files included', ()
       topics: { 'owner.events.live': { delivery: 'ordered' } },
     });
 
-    const sameService = service(dir, join(dir, 'same-service.json'), 'owner.live', 'other.sock');
-    const sameSocket = service(dir, join(dir, 'same-socket.json'), 'owner.other', 'live.sock');
-    const otherService = service(dir, join(dir, 'other-service.json'), 'owner.other', 'other.sock');
+    const sameService = service(
+      dir,
+      join(dir, 'same-service.json'),
+      'owner.live',
+      'other.sock',
+    );
+    const sameSocket = service(
+      dir,
+      join(dir, 'same-socket.json'),
+      'owner.other',
+      'live.sock',
+    );
+    const otherService = service(
+      dir,
+      join(dir, 'other-service.json'),
+      'owner.other',
+      'other.sock',
+    );
     const sameTopic = privateFile(join(dir, 'same-topic.json'), {
       topics: { 'owner.events.live': { delivery: 'ordered' } },
     });
@@ -118,14 +151,22 @@ describe('enrollment judges the set the agent reads, drop-in files included', ()
       topics: { 'owner.events.other': { delivery: 'ordered' } },
     });
 
-    expect(enroll(nodePath, [{ kind: 'service', path: sameService }])).toBe('declaration-invalid');
-    expect(enroll(nodePath, [{ kind: 'service', path: sameSocket }])).toBe('declaration-invalid');
-    expect(enroll(nodePath, [{ kind: 'topic', path: sameTopic }])).toBe('declaration-invalid');
+    expect(enroll(nodePath, [{ kind: 'service', path: sameService }])).toBe(
+      'declaration-invalid',
+    );
+    expect(enroll(nodePath, [{ kind: 'service', path: sameSocket }])).toBe(
+      'declaration-invalid',
+    );
+    expect(enroll(nodePath, [{ kind: 'topic', path: sameTopic }])).toBe(
+      'declaration-invalid',
+    );
     // Negative controls: names nobody holds are ready.
     expect(enroll(nodePath, [{ kind: 'service', path: otherService }])).toBe('ready');
     expect(enroll(nodePath, [{ kind: 'topic', path: otherTopic }])).toBe('ready');
     // The same files beside a configuration of another name: it has no default drop-in directory.
-    expect(enroll(join(dir, 'worker.json'), [{ kind: 'service', path: sameService }])).toBe('ready');
+    expect(
+      enroll(join(dir, 'worker.json'), [{ kind: 'service', path: sameService }]),
+    ).toBe('ready');
   });
 
   test('a conflict already inside the drop-in directory does not block an unrelated request', () => {
@@ -134,11 +175,18 @@ describe('enrollment judges the set the agent reads, drop-in files included', ()
     mkdirSync(join(dir, 'services.d'), { mode: 0o700 });
     service(dir, join(dir, 'services.d', 'a.json'), 'owner.dup', 'a.sock');
     service(dir, join(dir, 'services.d', 'b.json'), 'owner.dup', 'b.sock');
-    const unrelated = service(dir, join(dir, 'unrelated.json'), 'owner.unrelated', 'u.sock');
+    const unrelated = service(
+      dir,
+      join(dir, 'unrelated.json'),
+      'owner.unrelated',
+      'u.sock',
+    );
     expect(enroll(nodePath, [{ kind: 'service', path: unrelated }])).toBe('ready');
     // Taking the service b.json already lost to a.json still takes it from a.json: refused.
     const taker = service(dir, join(dir, 'taker.json'), 'owner.dup', 't.sock');
-    expect(enroll(nodePath, [{ kind: 'service', path: taker }])).toBe('declaration-invalid');
+    expect(enroll(nodePath, [{ kind: 'service', path: taker }])).toBe(
+      'declaration-invalid',
+    );
   });
 
   test("a judge running as another user reads the drop-in files as the agent's user, the owner of node.json", () => {
@@ -154,12 +202,16 @@ describe('enrollment judges the set the agent reads, drop-in files included', ()
     process.getuid = () => uid + 1;
     try {
       expect(dropInOwner(nodePath)).toBe(uid);
-      expect(enroll(nodePath, [{ kind: 'service', path: taker }])).toBe('declaration-invalid');
+      expect(enroll(nodePath, [{ kind: 'service', path: taker }])).toBe(
+        'declaration-invalid',
+      );
     } finally {
       process.getuid = own;
     }
     // The agent's own user — root over root's own agent, a system unit without User= — judges alike.
-    expect(enroll(nodePath, [{ kind: 'service', path: taker }])).toBe('declaration-invalid');
+    expect(enroll(nodePath, [{ kind: 'service', path: taker }])).toBe(
+      'declaration-invalid',
+    );
     // A configuration not written yet is born to the process that judges it.
     expect(dropInOwner(join(dir, 'absent', 'node.json'))).toBe(uid);
   });
@@ -174,7 +226,9 @@ describe('enrollment judges the set the agent reads, drop-in files included', ()
     const taker = service(dir, join(dir, 'taker.json'), 'owner.live', 'other.sock');
     const descriptors = [{ kind: 'service' as const, path: taker }];
     // The agent was started as `linked/node.json`: its drop-in directory is beside that spelling.
-    expect(enroll(file, descriptors, join(linked, 'node.json'))).toBe('declaration-invalid');
+    expect(enroll(file, descriptors, join(linked, 'node.json'))).toBe(
+      'declaration-invalid',
+    );
     // Judged beside the file itself, the drop-in directory is not seen at all.
     expect(enroll(file, descriptors)).toBe('ready');
   });
@@ -205,11 +259,23 @@ describe('config validate service --node judges the drop-in set', () => {
     expect(refused.stderr).toContain('this service is already bound on this node');
 
     const fresh = service(dir, join(dir, 'fresh.json'), 'owner.fresh', 'fresh.sock');
-    const accepted = await run('config', 'validate', 'service', fresh, '--node', nodePath);
+    const accepted = await run(
+      'config',
+      'validate',
+      'service',
+      fresh,
+      '--node',
+      nodePath,
+    );
     expect(accepted.stderr).toBe('');
     expect(accepted.code).toBe(0);
 
-    const loose = service(dir, join(dir, 'services.d', 'loose.json'), 'owner.loose', 'loose.sock');
+    const loose = service(
+      dir,
+      join(dir, 'services.d', 'loose.json'),
+      'owner.loose',
+      'loose.sock',
+    );
     chmodSync(loose, 0o664);
     const unread = await run('config', 'validate', 'service', loose, '--node', nodePath);
     expect(unread.code).not.toBe(0);
@@ -228,13 +294,27 @@ describe('config validate service --node judges the drop-in set', () => {
     const taker = service(dir, join(dir, 'taker.json'), 'owner.live', 'other.sock');
     const preload = join(import.meta.dir, 'fixtures/another-uid.ts');
     const child = Bun.spawn(
-      ['bun', '--preload', preload, main, 'config', 'validate', 'service', taker, '--node', nodePath],
+      [
+        'bun',
+        '--preload',
+        preload,
+        main,
+        'config',
+        'validate',
+        'service',
+        taker,
+        '--node',
+        nodePath,
+      ],
       {
         stdout: 'pipe',
         stderr: 'pipe',
       },
     );
-    const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    const [stderr, code] = await Promise.all([
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
     expect(code).not.toBe(0);
     expect(stderr).toContain('this service is already bound on this node');
   });
@@ -247,11 +327,22 @@ describe('config validate service --node judges the drop-in set', () => {
     mkdirSync(linked, { mode: 0o700 });
     symlinkSync(file, join(linked, 'node.json'));
     const fresh = service(dir, join(dir, 'fresh.json'), 'owner.fresh', 'fresh.sock');
-    const ambiguous = await run('config', 'validate', 'service', fresh, '--node', join(linked, 'node.json'));
+    const ambiguous = await run(
+      'config',
+      'validate',
+      'service',
+      fresh,
+      '--node',
+      join(linked, 'node.json'),
+    );
     expect(ambiguous.code).not.toBe(0);
-    expect(ambiguous.stderr).toContain('cannot tell which drop-in directory the node reads');
+    expect(ambiguous.stderr).toContain(
+      'cannot tell which drop-in directory the node reads',
+    );
     // Controls: the file by its own name has no default directory, and an explicit one is unambiguous.
-    expect((await run('config', 'validate', 'service', fresh, '--node', file)).code).toBe(0);
+    expect((await run('config', 'validate', 'service', fresh, '--node', file)).code).toBe(
+      0,
+    );
     const explicit = join(dir, 'explicit.json');
     writeFileSync(
       explicit,
@@ -265,9 +356,18 @@ describe('config validate service --node judges the drop-in set', () => {
     const named = join(dir, 'named');
     mkdirSync(named, { mode: 0o700 });
     symlinkSync(explicit, join(named, 'node.json'));
-    expect((await run('config', 'validate', 'service', fresh, '--node', join(named, 'node.json'))).code).toBe(
-      0,
-    );
+    expect(
+      (
+        await run(
+          'config',
+          'validate',
+          'service',
+          fresh,
+          '--node',
+          join(named, 'node.json'),
+        )
+      ).code,
+    ).toBe(0);
   });
 });
 
@@ -284,26 +384,37 @@ describe('the SDK writer', () => {
     });
   });
   test('a filesystem failure is permission only when access was denied', async () => {
-    const enospc = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    const enospc = Object.assign(new Error('no space left on device'), {
+      code: 'ENOSPC',
+    });
     expect(filesystemFailure('write', enospc)).toMatchObject({
       code: 'transport',
       metadata: { cause: enospc },
     });
-    expect(filesystemFailure('write', Object.assign(new Error('denied'), { code: 'EACCES' })).code).toBe(
-      'permission',
-    );
+    expect(
+      filesystemFailure('write', Object.assign(new Error('denied'), { code: 'EACCES' }))
+        .code,
+    ).toBe('permission');
     const dir = workDir();
     // A real non-permission failure through the writer: a path component is a regular file (ENOTDIR).
     const file = privateFile(join(dir, 'plain-file'), {});
     await expect(
-      writeTopicDescriptorFile('x', { topics: {} }, { dropInDir: join(file, 'events.d') }),
+      writeTopicDescriptorFile(
+        'x',
+        { topics: {} },
+        { dropInDir: join(file, 'events.d') },
+      ),
     ).rejects.toMatchObject({ code: 'transport' });
     // Negative control: a real denial stays permission.
     if (process.getuid?.() !== 0) {
       const locked = join(dir, 'locked');
       mkdirSync(locked, { mode: 0o500 });
       await expect(
-        writeTopicDescriptorFile('x', { topics: {} }, { dropInDir: join(locked, 'events.d') }),
+        writeTopicDescriptorFile(
+          'x',
+          { topics: {} },
+          { dropInDir: join(locked, 'events.d') },
+        ),
       ).rejects.toMatchObject({ code: 'permission' });
       chmodSync(locked, 0o700);
     }

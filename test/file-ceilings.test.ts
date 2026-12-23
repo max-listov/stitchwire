@@ -2,7 +2,6 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { EnrollmentNodeRequest } from '../packages/contracts/src/enrollment/request.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { loadNodeConfig } from '../packages/runtime/src/config/io.ts';
@@ -11,6 +10,7 @@ import { EnrollmentError } from '../packages/runtime/src/enrollment/failure.ts';
 import { verifiedCopy } from '../packages/runtime/src/enrollment/material.ts';
 import { checkProofDescriptor } from '../packages/runtime/src/enrollment/observe.ts';
 import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
+import { instanceOf } from './narrow.ts';
 import { fleetSigner } from './signed-fleet.ts';
 
 /**
@@ -29,7 +29,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 /** The same JSON value, padded with insignificant whitespace to exactly `bytes`. */
 function padded(value: unknown, bytes: number): string {
   const text = JSON.stringify(value);
-  if (text.length + 1 > bytes) throw new Error('the value is larger than the padding target');
+  if (text.length + 1 > bytes)
+    throw new Error('the value is larger than the padding target');
   return `${text}${' '.repeat(bytes - text.length - 1)}\n`;
 }
 
@@ -62,7 +63,13 @@ test('a kept copy between 1 and 16 MiB is the edition for the agent and for enro
   expect(statSync(copy).size).toBe(WITHIN);
   expect(verifiedCopy(copy, key.trust, false).serial).toBe(7);
   const config = NodeConfigSchema.parse(nodeConfig(copy));
-  const follower = new FleetFollower('reader', config.fleet, config, undefined, undefined);
+  const follower = new FleetFollower(
+    'reader',
+    config.fleet,
+    config,
+    undefined,
+    undefined,
+  );
   try {
     follower.start();
     // The first poll reads the kept copy synchronously inside `start`.
@@ -81,7 +88,13 @@ test('a kept copy above 16 MiB is refused by the agent and by enrollment', () =>
   });
   writeFileSync(copy, padded(key.edition(manifest, 7), ABOVE), { mode: 0o600 });
   const config = NodeConfigSchema.parse(nodeConfig(copy));
-  const follower = new FleetFollower('reader', config.fleet, config, undefined, undefined);
+  const follower = new FleetFollower(
+    'reader',
+    config.fleet,
+    config,
+    undefined,
+    undefined,
+  );
   try {
     follower.start();
     const status = follower.snapshot();
@@ -97,8 +110,10 @@ test('a kept copy above 16 MiB is refused by the agent and by enrollment', () =>
     refusal = error;
   }
   expect(refusal).toBeInstanceOf(EnrollmentError);
-  expect((refusal as EnrollmentError).code).toBe('state-invalid');
-  expect(((refusal as EnrollmentError).cause as Error).message).toContain(`exceeds ${16 * MiB}-byte limit`);
+  expect(instanceOf(EnrollmentError, refusal).code).toBe('state-invalid');
+  expect(instanceOf(Error, instanceOf(EnrollmentError, refusal).cause).message).toContain(
+    `exceeds ${16 * MiB}-byte limit`,
+  );
 });
 
 test('a proof descriptor is read with the descriptor ceiling the agent applies, 256 KiB', () => {
@@ -117,9 +132,18 @@ test('a proof descriptor is read with the descriptor ceiling the agent applies, 
       },
     ],
   });
-  const call = { to: 'observer', service: 'example.probe', revision: '1', operation: 'read' };
-  // Only the fields the check reads; the request schema is held by its own tests.
-  const request = { nodeId: 'reader', proof: { descriptor, call } } as unknown as EnrollmentNodeRequest;
+  const call = {
+    to: 'observer',
+    service: 'example.probe',
+    revision: '1',
+    operation: 'read',
+    payload: '{}',
+    timeoutMs: 1000,
+  };
+  const request = {
+    nodeId: 'reader',
+    proof: { descriptor, call, responseSha256: 'a'.repeat(64) },
+  };
   writeFileSync(descriptor, padded(value, 256 * 1024), { mode: 0o600 });
   expect(() => checkProofDescriptor(request)).not.toThrow();
   writeFileSync(descriptor, padded(value, 256 * 1024 + 1), { mode: 0o600 });
@@ -129,6 +153,8 @@ test('a proof descriptor is read with the descriptor ceiling the agent applies, 
   } catch (error) {
     refusal = error;
   }
-  expect((refusal as EnrollmentError).code).toBe('state-invalid');
-  expect(((refusal as EnrollmentError).cause as Error).message).toContain(`exceeds ${256 * 1024}-byte limit`);
+  expect(instanceOf(EnrollmentError, refusal).code).toBe('state-invalid');
+  expect(instanceOf(Error, instanceOf(EnrollmentError, refusal).cause).message).toContain(
+    `exceeds ${256 * 1024}-byte limit`,
+  );
 });

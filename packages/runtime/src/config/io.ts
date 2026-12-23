@@ -29,7 +29,9 @@ function readConfigJsonIfPresent(
   const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
   if (reading.state === 'missing') return { found: false };
   if (reading.state !== 'read')
-    throw new Error(`${what} config at ${path} is not valid UTF-8 JSON: ${reading.detail}`);
+    throw new Error(
+      `${what} config at ${path} is not valid UTF-8 JSON: ${reading.detail}`,
+    );
   return { found: true, value: reading.value };
 }
 
@@ -43,7 +45,9 @@ function readConfigJson(path: string, what: string): unknown {
 function parseOrThrow<T>(schema: z.ZodType<T>, raw: unknown, path: string): T {
   const parsed = schema.safeParse(raw);
   if (parsed.success) return parsed.data;
-  const issues = parsed.error.issues.map((i) => `  ${i.path.join('.') || '(root)'}: ${i.message}`).join('\n');
+  const issues = parsed.error.issues
+    .map((i) => `  ${i.path.join('.') || '(root)'}: ${i.message}`)
+    .join('\n');
   throw new Error(`invalid config at ${path}:\n${issues}`, { cause: parsed.error });
 }
 
@@ -51,15 +55,28 @@ function parseConfigJsonBytes(bytes: Uint8Array, path: string, what: string): un
   try {
     return parseJsonBytes(bytes);
   } catch (error) {
-    throw new Error(`${what} config at ${path} is not valid UTF-8 JSON: ${String(error)}`, { cause: error });
+    throw new Error(
+      `${what} config at ${path} is not valid UTF-8 JSON: ${String(error)}`,
+      { cause: error },
+    );
   }
 }
 
-export function parseBrokerConfigBytes(bytes: Uint8Array, path = paths.brokerConfig): BrokerConfig {
-  return parseOrThrow(BrokerConfigSchema, parseConfigJsonBytes(bytes, path, 'broker'), path);
+export function parseBrokerConfigBytes(
+  bytes: Uint8Array,
+  path = paths.brokerConfig,
+): BrokerConfig {
+  return parseOrThrow(
+    BrokerConfigSchema,
+    parseConfigJsonBytes(bytes, path, 'broker'),
+    path,
+  );
 }
 
-export function parseNodeConfigBytes(bytes: Uint8Array, path = paths.nodeConfig): NodeConfig {
+export function parseNodeConfigBytes(
+  bytes: Uint8Array,
+  path = paths.nodeConfig,
+): NodeConfig {
   return parseOrThrow(NodeConfigSchema, parseConfigJsonBytes(bytes, path, 'node'), path);
 }
 

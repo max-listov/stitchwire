@@ -1,10 +1,20 @@
 import { expect, test } from 'bun:test';
 import { chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { EnrollmentError, failureOf } from '../packages/runtime/src/enrollment/failure.ts';
-import { executeEnrollment, resultOf } from '../packages/runtime/src/enrollment/operation.ts';
+import {
+  EnrollmentError,
+  failureOf,
+} from '../packages/runtime/src/enrollment/failure.ts';
+import {
+  executeEnrollment,
+  resultOf,
+} from '../packages/runtime/src/enrollment/operation.ts';
 import { Steps } from '../packages/runtime/src/enrollment/steps.ts';
-import { AT_ONCE, OWN_EFFECTS, settled } from '../packages/runtime/src/enrollment/wait.ts';
+import {
+  AT_ONCE,
+  OWN_EFFECTS,
+  settled,
+} from '../packages/runtime/src/enrollment/wait.ts';
 import { withFixtureConfigLock } from './enrollment-lock.ts';
 import { refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
@@ -18,9 +28,16 @@ test('a refusal belongs to the step it interrupts, whichever function threw it',
   const sharedCheck = (): string => {
     throw new EnrollmentError('runtime-conflict');
   };
-  for (const phase of ['preflight', 'supervisor', 'verification'] satisfies (typeof steps.phase)[]) {
+  for (const phase of [
+    'preflight',
+    'supervisor',
+    'verification',
+  ] satisfies (typeof steps.phase)[]) {
     const error = await steps.run(phase, sharedCheck).catch((thrown: unknown) => thrown);
-    expect(failureOf(error, steps.phase)).toMatchObject({ code: 'runtime-conflict', phase });
+    expect(failureOf(error, steps.phase)).toMatchObject({
+      code: 'runtime-conflict',
+      phase,
+    });
   }
   // A step that returned gives the phase back: what refuses after it belongs to the step around it.
   const around = await steps
@@ -29,22 +46,32 @@ test('a refusal belongs to the step it interrupts, whichever function threw it',
       return sharedCheck();
     })
     .catch((thrown: unknown) => thrown);
-  expect(failureOf(around, steps.phase)).toMatchObject({ code: 'runtime-conflict', phase: 'configuration' });
+  expect(failureOf(around, steps.phase)).toMatchObject({
+    code: 'runtime-conflict',
+    phase: 'configuration',
+  });
   // Negative control: the refusal of the inner step itself keeps the inner step.
-  await steps.run('configuration', () => steps.run('credential', sharedCheck)).catch(() => {});
+  await expect(
+    steps.run('configuration', () => steps.run('credential', sharedCheck)),
+  ).rejects.toBeInstanceOf(EnrollmentError);
   expect(steps.phase).toBe('credential');
   // A recorded step is recovery evidence only once it finished.
   const recorded: string[] = [];
   steps.recordInto((phase) => recorded.push(phase));
   await steps.record('artifact', () => 'installed');
-  await steps.record('supervisor-unit', sharedCheck).catch(() => {});
+  await expect(steps.record('supervisor-unit', sharedCheck)).rejects.toBeInstanceOf(
+    EnrollmentError,
+  );
   expect(recorded).toEqual(['artifact']);
 });
 
 test('the operating system code is kept wherever it was measured, and a local refusal is not a fleet decision', () => {
   // Wrapped in an enrollment refusal: the code names enrollment's verdict, systemCode what the OS said.
   const wrapped = new EnrollmentError('artifact-mismatch', { cause: osError('ENOENT') });
-  expect(failureOf(wrapped, 'preflight')).toMatchObject({ code: 'artifact-mismatch', systemCode: 'ENOENT' });
+  expect(failureOf(wrapped, 'preflight')).toMatchObject({
+    code: 'artifact-mismatch',
+    systemCode: 'ENOENT',
+  });
   const deep = new EnrollmentError('declaration-invalid', {
     cause: new EnrollmentError('state-invalid', { cause: osError('EISDIR') }),
   });
@@ -59,9 +86,15 @@ test('the operating system code is kept wherever it was measured, and a local re
     code: 'admission-denied',
     systemCode: null,
   });
-  expect(failureOf(osError('ENOSPC'), 'artifact')).toMatchObject({ code: 'io-failed', systemCode: 'ENOSPC' });
+  expect(failureOf(osError('ENOSPC'), 'artifact')).toMatchObject({
+    code: 'io-failed',
+    systemCode: 'ENOSPC',
+  });
   // Negative control: an error with no measured code claims none.
-  expect(failureOf(new Error('plain'), 'preflight')).toMatchObject({ code: 'io-failed', systemCode: null });
+  expect(failureOf(new Error('plain'), 'preflight')).toMatchObject({
+    code: 'io-failed',
+    systemCode: null,
+  });
 });
 
 test('a wait retries only what its patience names, and ends on the first final refusal', async () => {
@@ -87,7 +120,12 @@ test('a wait retries only what its patience names, and ends on the first final r
 });
 
 test('an outcome outside the contract is still answered as one refusal', () => {
-  const shell: Parameters<typeof resultOf>[0] = { v: 1, requestId: null, nodeId: null, operation: 'status' };
+  const shell: Parameters<typeof resultOf>[0] = {
+    v: 1,
+    requestId: null,
+    nodeId: null,
+    operation: 'status',
+  };
   const ready = (version: string): Parameters<typeof resultOf>[1] => ({
     kind: 'node',
     status: 'ready',
@@ -96,8 +134,17 @@ test('an outcome outside the contract is still answered as one refusal', () => {
     proof: null,
   });
   // The defect is this program's, not the machine's I/O, and the journal's history stays readable.
-  const result = resultOf(shell, ready('x'.repeat(65)), 'verification', ['credential'], null);
-  expect(refusalOf(result)).toMatchObject({ code: 'state-invalid', phase: 'verification' });
+  const result = resultOf(
+    shell,
+    ready('x'.repeat(65)),
+    'verification',
+    ['credential'],
+    null,
+  );
+  expect(refusalOf(result)).toMatchObject({
+    code: 'state-invalid',
+    phase: 'verification',
+  });
   expect(result.completed).toEqual(['credential']);
   // Positive control: the same outcome inside the contract is returned as it is.
   expect(resultOf(shell, ready('1.2.3'), 'verification', [], null).status).toBe('ready');
@@ -106,10 +153,16 @@ test('an outcome outside the contract is still answered as one refusal', () => {
 test('an operation the request cannot have is refused before any wait, record or lock', async () => {
   const stand = await enrollmentStand();
   try {
-    const journal = join(`${stand.brokerConfig}.enrollment`, `${stand.admission.requestId}.json`);
+    const journal = join(
+      `${stand.brokerConfig}.enrollment`,
+      `${stand.admission.requestId}.json`,
+    );
     for (const operation of ['detach', 'prepare'] satisfies ('detach' | 'prepare')[]) {
       const refused = await executeEnrollment(stand.admission, operation);
-      expect(refusalOf(refused)).toMatchObject({ code: 'invalid-request', phase: 'preflight' });
+      expect(refusalOf(refused)).toMatchObject({
+        code: 'invalid-request',
+        phase: 'preflight',
+      });
       expect(refused.firstFailure).toBeNull();
       expect(existsSync(journal)).toBe(false);
     }
@@ -146,7 +199,11 @@ test('a busy configuration is reported and is not the first failure of the reque
     const repeated = { ...stand.admission, requestId: crypto.randomUUID() };
     chmodSync(stand.brokerConfig, 0o400);
     const refused = await executeEnrollment(repeated, 'apply');
-    const denied = { code: 'permission-denied', phase: 'admission', systemCode: 'EACCES' };
+    const denied = {
+      code: 'permission-denied',
+      phase: 'admission',
+      systemCode: 'EACCES',
+    };
     expect(refusalOf(refused)).toMatchObject(denied);
     expect(refused.firstFailure).toMatchObject(denied);
     chmodSync(stand.brokerConfig, 0o600);
@@ -182,8 +239,13 @@ test(
       });
 
       // Positive control: the matching digest on the same live stand succeeds.
-      const matching = await stand.cli({ ...stand.request, requestId: crypto.randomUUID() }, 'apply');
-      expect([matching.code, matching.result.status, refusalOf(matching.result)]).toEqual([0, 'ready', null]);
+      const matching = await stand.cli(
+        { ...stand.request, requestId: crypto.randomUUID() },
+        'apply',
+      );
+      expect([matching.code, matching.result.status, refusalOf(matching.result)]).toEqual(
+        [0, 'ready', null],
+      );
     } finally {
       await stand.stop();
     }

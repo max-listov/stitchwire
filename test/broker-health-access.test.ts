@@ -10,12 +10,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
-import { readBrokerHealth, readBrokerLiveness } from '../packages/local-client/src/broker-health.ts';
+import {
+  readBrokerHealth,
+  readBrokerLiveness,
+} from '../packages/local-client/src/broker-health.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import { WireClientError } from '../packages/local-client/src/errors.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { readsOnThisMachine } from '../packages/runtime/src/broker/wire-health.ts';
-import { DiagnosticReadError, readLaneObservation } from '../packages/runtime/src/cli/doctor-read.ts';
+import {
+  DiagnosticReadError,
+  readLaneObservation,
+} from '../packages/runtime/src/cli/doctor-read.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
@@ -36,9 +42,15 @@ test('only a loopback peer that no proxy forwarded reads on the broker machine',
   expect(readsOnThisMachine('::1', none)).toBe(true);
   expect(readsOnThisMachine('::ffff:127.0.0.1', none)).toBe(true);
   expect(readsOnThisMachine('::ffff:203.0.113.9', none)).toBe(false);
-  expect(readsOnThisMachine('127.0.0.1', new Headers({ 'x-forwarded-for': '127.0.0.1' }))).toBe(false);
-  expect(readsOnThisMachine('127.0.0.1', new Headers({ forwarded: 'for=203.0.113.9' }))).toBe(false);
-  expect(readsOnThisMachine('127.0.0.1', new Headers({ 'x-real-ip': '203.0.113.9' }))).toBe(false);
+  expect(
+    readsOnThisMachine('127.0.0.1', new Headers({ 'x-forwarded-for': '127.0.0.1' })),
+  ).toBe(false);
+  expect(
+    readsOnThisMachine('127.0.0.1', new Headers({ forwarded: 'for=203.0.113.9' })),
+  ).toBe(false);
+  expect(
+    readsOnThisMachine('127.0.0.1', new Headers({ 'x-real-ip': '203.0.113.9' })),
+  ).toBe(false);
   expect(readsOnThisMachine('203.0.113.9', none)).toBe(false);
   expect(readsOnThisMachine(undefined, none)).toBe(false);
 });
@@ -54,7 +66,10 @@ describe("a broker's health, by who asks", () => {
 
   /** The proxy in front of the broker connects from loopback and appends the client's address. */
   const throughProxy = (input: string | URL | Request, init?: RequestInit) =>
-    fetch(input, { ...init, headers: { ...init?.headers, 'x-forwarded-for': '203.0.113.9' } });
+    fetch(input, {
+      ...init,
+      headers: { ...init?.headers, 'x-forwarded-for': '203.0.113.9' },
+    });
 
   beforeAll(async () => {
     broker = await startBroker(
@@ -89,10 +104,14 @@ describe("a broker's health, by who asks", () => {
   });
 
   test('a reader on the broker machine gets the whole snapshot; a relayed one only liveness', async () => {
-    const whole = BrokerHealthContractSchema.parse(await (await fetch(`${url}/health`)).json());
+    const whole = BrokerHealthContractSchema.parse(
+      await (await fetch(`${url}/health`)).json(),
+    );
     expect(whole.nodes.map((row) => row.nodeId).sort()).toEqual(['edge', 'hub']);
 
-    const relayed = await fetch(`${url}/health`, { headers: { 'x-forwarded-for': '203.0.113.9' } });
+    const relayed = await fetch(`${url}/health`, {
+      headers: { 'x-forwarded-for': '203.0.113.9' },
+    });
     const text = await relayed.text();
     const withheld = JSON.parse(text);
     expect(Object.keys(withheld).sort()).toEqual(WITHHELD_FIELDS);
@@ -109,7 +128,9 @@ describe("a broker's health, by who asks", () => {
 
   test('the SDK refuses a withheld answer as permission; liveness reads either answer', async () => {
     expect((await readBrokerHealth(url)).nodes).toHaveLength(2);
-    const refused = await readBrokerHealth(url, { fetch: throughProxy }).catch((error: unknown) => error);
+    const refused = await readBrokerHealth(url, { fetch: throughProxy }).catch(
+      (error: unknown) => error,
+    );
     expect(refused).toBeInstanceOf(WireClientError);
     expect(refused).toMatchObject({ code: 'permission' });
 
@@ -123,13 +144,18 @@ describe("a broker's health, by who asks", () => {
     const inner = await rawLane(port, 'hub', TOKENS.hub);
     const outer = await rawLane(port, 'edge', TOKENS.edge);
     lanes.push(inner, outer);
-    const read = await inner.client.request('broker:health', { timeoutMs: RAW_REQUEST_TIMEOUT_MS });
+    const read = await inner.client.request('broker:health', {
+      timeoutMs: RAW_REQUEST_TIMEOUT_MS,
+    });
     expect(read.status).toBe('read');
     if (read.status === 'read')
       expect(read.health.nodes.map((row) => row.nodeId).sort()).toEqual(['edge', 'hub']);
-    expect(await outer.client.request('broker:health', { timeoutMs: RAW_REQUEST_TIMEOUT_MS })).toEqual({
+    expect(
+      await outer.client.request('broker:health', { timeoutMs: RAW_REQUEST_TIMEOUT_MS }),
+    ).toEqual({
       status: 'refused',
-      detail: 'edge is an outer node: it answers calls and may not read the broker health of the fleet',
+      detail:
+        'edge is an outer node: it answers calls and may not read the broker health of the fleet',
     });
   });
 

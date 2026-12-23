@@ -6,7 +6,9 @@ import { configIdentity } from '../packages/runtime/src/config/identity.ts';
 test('canonical path callbacks accept 42 ordinary descriptors while real excessive symlink traversal refuses', () => {
   const root = realpathSync(mkdtempSync('/tmp/wire-path-depth-'));
   try {
-    const paths = Array.from({ length: 42 }, (_, index) => join(root, `descriptor-${index}.json`));
+    const paths = Array.from({ length: 42 }, (_, index) =>
+      join(root, `descriptor-${index}.json`),
+    );
     for (const path of paths) writeFileSync(path, '{}');
     expect(paths.map(configIdentity)).toEqual(paths);
     for (let index = 42; index >= 0; index--)

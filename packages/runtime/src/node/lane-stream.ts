@@ -1,7 +1,10 @@
 import type { BoundedAdmission } from 'stitchkit/application';
 import type { LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
 import { MAX_STREAM_WINDOW_BYTES } from '../../../contracts/src/protocol/bounds.ts';
-import { capacityRefusal, transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  capacityRefusal,
+  transportFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type {
   StreamAdmission,
@@ -14,7 +17,8 @@ import { StreamConsumer, type StreamConsumerEvent } from './stream-consumer.ts';
 import type { StreamProducerManager } from './stream-producer.ts';
 
 /** Refusal detail shared by brokered lanes and local service-stream loopback on consumer capacity. */
-export const LOCAL_STREAM_CONSUMER_LIMIT_DETAIL = 'node local stream consumer limit reached';
+export const LOCAL_STREAM_CONSUMER_LIMIT_DETAIL =
+  'node local stream consumer limit reached';
 
 /** Realtime validates incoming frames before handing them to lane-local stream owners. */
 export function bindLaneStreams(
@@ -23,7 +27,9 @@ export function bindLaneStreams(
   producers: StreamProducerManager,
 ): void {
   client.on('stream:invoke', (invoke) => producers.start(invoke));
-  client.on('stream:window', (window) => producers.addCredit(window.streamId, window.creditBytes));
+  client.on('stream:window', (window) =>
+    producers.addCredit(window.streamId, window.creditBytes),
+  );
   client.on('stream:cancel', (cancel) => producers.cancel(cancel));
   client.on('stream:chunk', (chunk) => consumers.get(chunk.streamId)?.pushChunk(chunk));
   client.on('stream:end', (end) => consumers.get(end.streamId)?.pushEnd(end));

@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import type { EnrollmentNodeRequest } from '../../packages/contracts/src/enrollment/request.ts';
 import { sameTables } from '../../packages/runtime/src/fleet/projection.ts';
-import { refusalOf } from '../enrollment-results.ts';
 import { runEnrollmentCrash } from '../enrollment-crash-runner.ts';
+import { refusalOf } from '../enrollment-results.ts';
 import type { enrollmentStand } from '../enrollment-stand.ts';
 
 /** Each interruption changes both tables; a receipt on an unchanged configuration proves nothing. */
@@ -38,7 +38,10 @@ export async function bindingCrashControls(
         observed.services.descriptors,
         afterWrite ? [target.declarationPath] : before.services.descriptors,
       ) &&
-        sameTables(observed.events.descriptors, afterWrite ? [target.topicPath] : before.events.descriptors),
+        sameTables(
+          observed.events.descriptors,
+          afterWrite ? [target.topicPath] : before.events.descriptors,
+        ),
       `both config tables reflect the real write boundary at ${cut}`,
     );
     const resumed = (await stand.cli(latest, 'apply')).result;

@@ -66,19 +66,27 @@ export const BriefStatusSchema = z.strictObject({
   /** What each of the node's brokers answered, in configuration order. */
   brokers: z.array(BrokerReadingSchema),
 });
-export type BriefStatus = z.infer<typeof BriefStatusSchema>;
+type BriefStatus = z.infer<typeof BriefStatusSchema>;
 type BrokerReading = z.infer<typeof BrokerReadingSchema>;
 type DaemonReading = z.infer<typeof DaemonReadingSchema>;
 
 /** The kind of a failure, never its message or cause: those may carry a URL. */
-const kindOf = (error: unknown): string => (error instanceof WireClientError ? error.code : 'unknown');
+const kindOf = (error: unknown): string =>
+  error instanceof WireClientError ? error.code : 'unknown';
 
 async function readBroker(lane: NodeConfig['brokers'][number]): Promise<BrokerReading> {
   try {
-    const { brokerVersion } = await readBrokerLiveness(lane.url, { timeoutMs: BROKER_DEADLINE_MS });
-    if (brokerVersion === null) return { lane: lane.id, version: null, error: 'states no release' };
+    const { brokerVersion } = await readBrokerLiveness(lane.url, {
+      timeoutMs: BROKER_DEADLINE_MS,
+    });
+    if (brokerVersion === null)
+      return { lane: lane.id, version: null, error: 'states no release' };
     if (!SEMVER.test(brokerVersion))
-      return { lane: lane.id, version: null, error: 'states a release that cannot be ranked' };
+      return {
+        lane: lane.id,
+        version: null,
+        error: 'states a release that cannot be ranked',
+      };
     return { lane: lane.id, version: brokerVersion };
   } catch (error) {
     return { lane: lane.id, version: null, error: `did not answer (${kindOf(error)})` };
@@ -86,7 +94,9 @@ async function readBroker(lane: NodeConfig['brokers'][number]): Promise<BrokerRe
 }
 
 /** The ceiling the node's brokers set: the oldest of them, or this build when one of them is silent. */
-export function brokerCeiling(readings: readonly BrokerReading[]): z.infer<typeof UpdateCeilingSchema> {
+function brokerCeiling(
+  readings: readonly BrokerReading[],
+): z.infer<typeof UpdateCeilingSchema> {
   let oldest: { lane: string; version: string } | null = null;
   for (const { lane, version, error } of readings) {
     if (version === null)
@@ -94,9 +104,14 @@ export function brokerCeiling(readings: readonly BrokerReading[]): z.infer<typeo
         maxVersion: RELEASE_VERSION,
         reason: `broker ${lane} ${error ?? 'did not answer'}, and a node never runs ahead of its brokers`,
       };
-    if (oldest === null || compareVersions(version, oldest.version) < 0) oldest = { lane, version };
+    if (oldest === null || compareVersions(version, oldest.version) < 0)
+      oldest = { lane, version };
   }
-  if (oldest === null) return { maxVersion: RELEASE_VERSION, reason: 'the brokers of this node are unknown' };
+  if (oldest === null)
+    return {
+      maxVersion: RELEASE_VERSION,
+      reason: 'the brokers of this node are unknown',
+    };
   return {
     maxVersion: oldest.version,
     reason: `broker ${oldest.lane} runs ${oldest.version}, and a node never runs ahead of its brokers`,
@@ -104,13 +119,23 @@ export function brokerCeiling(readings: readonly BrokerReading[]): z.infer<typeo
 }
 
 async function readNodeDaemon(): Promise<DaemonReading> {
-  const stopped = { role: 'node', running: false, version: null, connected: null } as const;
+  const stopped = {
+    role: 'node',
+    running: false,
+    version: null,
+    connected: null,
+  } as const;
   try {
     const socketPath = agentSocketPath();
     if (!existsSync(socketPath)) return stopped;
     using wire = createNodeDefaultWireClient({ socketPath });
     const status = await wire.status({ signal: AbortSignal.timeout(LOCAL_DEADLINE_MS) });
-    return { role: 'node', running: true, version: status.version, connected: status.connected };
+    return {
+      role: 'node',
+      running: true,
+      version: status.version,
+      connected: status.connected,
+    };
   } catch {
     // An unusable configuration, a dead socket and a silent agent are one answer here: it does not run.
     return stopped;
@@ -123,7 +148,9 @@ async function readBrokerDaemon(): Promise<DaemonReading> {
     // A broker bound to every interface is reached on its own machine through loopback.
     const local = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
     const url = `http://${local.includes(':') ? `[${local}]` : local}:${port}`;
-    const { brokerVersion } = await readBrokerLiveness(url, { timeoutMs: LOCAL_DEADLINE_MS });
+    const { brokerVersion } = await readBrokerLiveness(url, {
+      timeoutMs: LOCAL_DEADLINE_MS,
+    });
     return { role: 'broker', running: true, version: brokerVersion, connected: null };
   } catch {
     return { role: 'broker', running: false, version: null, connected: null };
@@ -148,10 +175,14 @@ function oldestDaemon(daemons: readonly DaemonReading[]): string | null {
   return versions.sort(compareVersions)[0] ?? null;
 }
 
-export async function briefStatus(): Promise<BriefStatus> {
+async function briefStatus(): Promise<BriefStatus> {
   const isNode = existsSync(paths.nodeConfig);
   const isBroker = existsSync(paths.brokerConfig);
-  const identity = { tool: 'stitchwire', version: RELEASE_VERSION, configured: isNode || isBroker } as const;
+  const identity = {
+    tool: 'stitchwire',
+    version: RELEASE_VERSION,
+    configured: isNode || isBroker,
+  } as const;
   if (!identity.configured)
     return {
       ...identity,
@@ -163,7 +194,10 @@ export async function briefStatus(): Promise<BriefStatus> {
     };
 
   const [daemons, brokers] = await Promise.all([
-    Promise.all([...(isNode ? [readNodeDaemon()] : []), ...(isBroker ? [readBrokerDaemon()] : [])]),
+    Promise.all([
+      ...(isNode ? [readNodeDaemon()] : []),
+      ...(isBroker ? [readBrokerDaemon()] : []),
+    ]),
     isNode ? readNodeBrokers() : [],
   ]);
   return {
@@ -173,7 +207,10 @@ export async function briefStatus(): Promise<BriefStatus> {
     // Brokers go first in a fleet, in an order only its operator knows, so an unattended updater
     // holds here; the operator upgrades the broker itself.
     update: isBroker
-      ? { maxVersion: RELEASE_VERSION, reason: 'this machine runs a broker, which its operator upgrades' }
+      ? {
+          maxVersion: RELEASE_VERSION,
+          reason: 'this machine runs a broker, which its operator upgrades',
+        }
       : brokerCeiling(brokers),
     daemons,
     brokers,

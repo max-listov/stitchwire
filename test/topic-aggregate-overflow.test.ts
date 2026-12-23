@@ -6,15 +6,21 @@ import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.t
 
 test('aggregate topic overflow is visible locally and broker receives a bounded complete replacement', async () => {
   const root = mkdtempSync('/tmp/wire-topic-total-');
-  const firstPath = join(root, 'first.json'),
-    secondPath = join(root, 'second.json');
+  const firstPath = join(root, 'first.json');
+  const secondPath = join(root, 'second.json');
   const paths = [firstPath, secondPath];
   const topics = (prefix: string, count: number) =>
     Object.fromEntries(
-      Array.from({ length: count }, (_, index) => [`owner.${prefix}.${index}`, { delivery: 'ordered' }]),
+      Array.from({ length: count }, (_, index) => [
+        `owner.${prefix}.${index}`,
+        { delivery: 'ordered' },
+      ]),
     );
   const sent: string[][] = [];
-  const declarer = new TopicDeclarer('worker', { descriptors: paths, namespaces: { publish: ['owner.'] } });
+  const declarer = new TopicDeclarer('worker', {
+    descriptors: paths,
+    namespaces: { publish: ['owner.'] },
+  });
   declarer.attach('lane', {
     connected: true,
     declareTopics: async (request) => {
@@ -25,7 +31,10 @@ test('aggregate topic overflow is visible locally and broker receives a bounded 
     },
   });
   try {
-    writeFileSync(firstPath, JSON.stringify({ topics: { 'owner.removed': { delivery: 'ordered' } } }));
+    writeFileSync(
+      firstPath,
+      JSON.stringify({ topics: { 'owner.removed': { delivery: 'ordered' } } }),
+    );
     writeFileSync(secondPath, JSON.stringify({ topics: {} }));
     await declarer.refresh();
     writeFileSync(firstPath, JSON.stringify({ topics: topics('a', 129) }));

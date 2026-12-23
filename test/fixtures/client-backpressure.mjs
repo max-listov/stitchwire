@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { LOCAL_API_VERSION, createWireClient } from '@stitchwire/client';
+import { createWireClient, LOCAL_API_VERSION } from '@stitchwire/client';
 import { line, openDoor, runtime } from './_door.mjs';
 
 const id = crypto.randomUUID();

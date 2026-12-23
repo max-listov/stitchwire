@@ -15,7 +15,9 @@ test('the description names the repository and the key the standalone installer 
   expect<string>(product.repository).toBe(githubRepository(manifest));
   expect<string>(product.repository).toBe(DEFAULT_REPO);
   expect(
-    Object.values(product.publicKeys).map((pem) => createPublicKey(pem).export({ format: 'jwk' })),
+    Object.values(product.publicKeys).map((pem) =>
+      createPublicKey(pem).export({ format: 'jwk' }),
+    ),
   ).toEqual([{ kty: 'OKP', crv: 'Ed25519', x: releasePublicKey() }]);
 });
 
@@ -37,7 +39,10 @@ test('the release key is written once: the installer sources and the release scr
     'scripts/release-signature.ts',
     'scripts/installer/main.ts',
   ])
-    expect({ file, holds: readFileSync(resolve(root, file), 'utf8').includes(raw) }).toEqual({
+    expect({
+      file,
+      holds: readFileSync(resolve(root, file), 'utf8').includes(raw),
+    }).toEqual({
       file,
       holds: false,
     });

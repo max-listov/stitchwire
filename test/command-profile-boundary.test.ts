@@ -30,14 +30,22 @@ test('command profiles contain only explicitly configured executables', () => {
 test('command configuration cannot install a reader, socket adapter or fallback transport', () => {
   for (const profile of [
     { transport: 'example-file-read/v1' },
-    { transport: 'example-unix-read/v1', operation: 'query', socketPath: '/tmp/example.sock' },
+    {
+      transport: 'example-unix-read/v1',
+      operation: 'query',
+      socketPath: '/tmp/example.sock',
+    },
     { socketPath: '/tmp/example.sock', operation: 'query' },
     { path: '/tmp/example.json' },
   ]) {
     for (const extra of [{}, { bin: '/bin/echo' }]) {
-      const parsed = NodeConfigSchema.safeParse({ ...node, allow: { read: { ...profile, ...extra } } });
+      const parsed = NodeConfigSchema.safeParse({
+        ...node,
+        allow: { read: { ...profile, ...extra } },
+      });
       expect(parsed.success).toBe(false);
-      if (!parsed.success) expect(parsed.error.issues.some((issue) => issue.path[0] === 'allow')).toBe(true);
+      if (!parsed.success)
+        expect(parsed.error.issues.some((issue) => issue.path[0] === 'allow')).toBe(true);
     }
   }
 });
@@ -53,12 +61,25 @@ test('command configuration cannot install a reader, socket adapter or fallback 
  */
 test('a command name the broker could never grant is refused at declaration', () => {
   const profile = { bin: '/bin/echo' };
-  for (const name of ['/bin/cat', '../escape', 'Upper', 'has space', 'trailing/', '-leading']) {
+  for (const name of [
+    '/bin/cat',
+    '../escape',
+    'Upper',
+    'has space',
+    'trailing/',
+    '-leading',
+  ]) {
     const result = NodeConfigSchema.safeParse({ ...node, allow: { [name]: profile } });
     expect({ name, ok: result.success }).toEqual({ name, ok: false });
   }
   // And the shapes that must keep working, so the guard is not merely "refuses everything".
-  for (const name of ['echo', 'node-surface-read', 'example.observation', 'a', 'x1_2-3']) {
+  for (const name of [
+    'echo',
+    'node-surface-read',
+    'example.observation',
+    'a',
+    'x1_2-3',
+  ]) {
     const result = NodeConfigSchema.safeParse({ ...node, allow: { [name]: profile } });
     expect({ name, ok: result.success }).toEqual({ name, ok: true });
   }

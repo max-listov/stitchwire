@@ -19,6 +19,7 @@ import {
   LocalEventDeliveryTracker,
   LocalEventLane,
 } from '../packages/runtime/src/node/local-events.ts';
+import { seqOf } from './narrow.ts';
 
 const BOOT = crypto.randomUUID();
 
@@ -50,7 +51,7 @@ test('a reader that keeps up receives everything — the side a guard-only test 
   }
   for (let index = 0; index < 3; index += 1) {
     const next = await lane.next();
-    received.push((next.value as { seq: number }).seq);
+    received.push(seqOf(next.value));
   }
   expect(received).toEqual([0, 1, 2]);
   expect(lane.accepted).toBe(3);
@@ -80,7 +81,7 @@ test('a reader that stops reading does not grow the queue without bound', async 
 
   // And what it did keep is still delivered: the guard bounded the queue rather than breaking it.
   const first = await lane.next();
-  expect((first.value as { seq: number }).seq).toBe(0);
+  expect(seqOf(first.value)).toBe(0);
 });
 
 test('overflow discards rather than blocking, so one slow local reader cannot stall a publish', async () => {
@@ -184,7 +185,7 @@ test('a waiting reader is handed the next frame directly, without touching the q
   const pending = lane.next();
   lane.push({ ...frame(7), subscriptionId: 'sub' });
   const delivered = await pending;
-  expect((delivered.value as { seq: number }).seq).toBe(7);
+  expect(seqOf(delivered.value)).toBe(7);
   // The bound applies to what is BUFFERED, not to what is delivered: a reader that is present never
   // sees a drop, however small its buffer.
   expect(lane.dropped).toBe(0);

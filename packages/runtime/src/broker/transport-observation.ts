@@ -1,10 +1,10 @@
 import { createManagedSchedule } from 'stitchkit/application';
+import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import { LaneVolumeMeter } from '../transport/lane-volume.ts';
 import type { Audit } from './audit.ts';
 import type { TransportObservationSnapshot } from './contracts.ts';
 import { EventLoopDelayMonitor } from './event-loop-delay.ts';
 import { StallAuditWindow } from './stall-audit.ts';
-import { LaneVolumeMeter } from '../transport/lane-volume.ts';
-import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 
 /** One owner for the broker-local transport facts exposed by health and persisted by audit. */
 export class BrokerTransportObservation {

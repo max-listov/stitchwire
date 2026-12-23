@@ -5,7 +5,10 @@ const signing = fleetSigner('key');
 const signed = signing.edition(
   {
     version: 1,
-    members: { observer: { copy: 'full', zone: 'inner' }, worker: { copy: 'own', zone: 'inner' } },
+    members: {
+      observer: { copy: 'full', zone: 'inner' },
+      worker: { copy: 'own', zone: 'inner' },
+    },
     access: [],
   },
   3,
@@ -43,7 +46,13 @@ export const admissionResultExample = {
     manifest: {
       members: { worker: { copy: 'own', zone: 'inner' } },
       serviceNamespaces: { worker: ['example.'] },
-      topicNamespaces: { 'example.worker.': { producer: 'worker', subscribers: ['observer'], maxTopics: 8 } },
+      topicNamespaces: {
+        'example.worker.': {
+          producer: 'worker',
+          subscribers: ['observer'],
+          maxTopics: 8,
+        },
+      },
     },
     records: [{ record: 'inventory', change: 'add', value: { id: 'worker' } }],
   },
@@ -60,7 +69,10 @@ export const admissionResultExample = {
         scope: 'system',
         bun: '/usr/local/bin/bun',
         unit: 'stitchwire-agent.service',
-        artifact: { destination: '/srv/stitchwire/bin/stitchwire', sha256: 'b'.repeat(64) },
+        artifact: {
+          destination: '/srv/stitchwire/bin/stitchwire',
+          sha256: 'b'.repeat(64),
+        },
       },
     },
     delivery: {

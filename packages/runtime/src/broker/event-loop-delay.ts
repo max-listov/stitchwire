@@ -26,24 +26,40 @@ export class EventLoopDelayMonitor {
   /** The worst delay per ten-second bucket, oldest first: thirty numbers, whatever the sample rate. */
   private readonly buckets: { start: number; maxMs: number }[] = [];
 
-  constructor(private readonly onSample: (snapshot: EventLoopDelaySnapshot) => void = () => {}) {}
+  constructor(
+    private readonly onSample: (snapshot: EventLoopDelaySnapshot) => void = () => {},
+  ) {}
 
   snapshot(): EventLoopDelaySnapshot {
     return this.current;
   }
 
   /** Public so the measurement rule can be falsified without starving the test runner. */
-  observe(expectedAt: number, observedAt: number, sampledAt: string): EventLoopDelaySnapshot {
+  observe(
+    expectedAt: number,
+    observedAt: number,
+    sampledAt: string,
+  ): EventLoopDelaySnapshot {
     const lastMs = Math.max(0, observedAt - expectedAt);
     const start = observedAt - (observedAt % BUCKET_MS);
     const newest = this.buckets.at(-1);
-    if (newest !== undefined && newest.start === start) newest.maxMs = Math.max(newest.maxMs, lastMs);
+    if (newest !== undefined && newest.start === start)
+      newest.maxMs = Math.max(newest.maxMs, lastMs);
     else this.buckets.push({ start, maxMs: lastMs });
-    while ((this.buckets[0]?.start ?? observedAt) <= observedAt - EVENT_LOOP_DELAY_WINDOW_MS)
+    while (
+      (this.buckets[0]?.start ?? observedAt) <=
+      observedAt - EVENT_LOOP_DELAY_WINDOW_MS
+    )
       this.buckets.shift();
     let maxMs = 0;
     for (const bucket of this.buckets) maxMs = Math.max(maxMs, bucket.maxMs);
-    this.current = { state: 'measured', sampledAt, lastMs, maxMs, windowMs: EVENT_LOOP_DELAY_WINDOW_MS };
+    this.current = {
+      state: 'measured',
+      sampledAt,
+      lastMs,
+      maxMs,
+      windowMs: EVENT_LOOP_DELAY_WINDOW_MS,
+    };
     this.onSample(this.current);
     return this.current;
   }

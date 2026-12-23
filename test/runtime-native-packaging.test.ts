@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test';
-import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { mkdtemp, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import { installRuntimeAssets, nativeSidecar, RUNTIME_ENTRY_PATH } from '../scripts/runtime-assets.ts';
+import { sha256 } from '../packages/runtime/src/config/io.ts';
+import {
+  installRuntimeAssets,
+  nativeSidecar,
+  RUNTIME_ENTRY_PATH,
+} from '../scripts/runtime-assets.ts';
 import { createRuntimeNativePackaging } from '../scripts/runtime-native-packaging.ts';
 
 const ObservationSchema = z.discriminatedUnion('state', [
@@ -68,11 +72,16 @@ test('runtime companions preserve framework hashes and refuse missing selected n
     };
     const present = await run();
     expect(present.state).toBe('observed');
-    if (present.state === 'observed') expect<string>(present.instance.platform).toBe(process.platform);
+    if (present.state === 'observed')
+      expect<string>(present.instance.platform).toBe(process.platform);
     if (process.platform === 'darwin') {
       const selected = native.assets.find((asset) => asset.architecture === process.arch);
-      if (!selected) throw new Error('Native target is not supported by this delivery probe');
-      await rename(join(scratch, 'installed', selected.outputPath), join(scratch, 'held-addon.node'));
+      if (!selected)
+        throw new Error('Native target is not supported by this delivery probe');
+      await rename(
+        join(scratch, 'installed', selected.outputPath),
+        join(scratch, 'held-addon.node'),
+      );
       const missing = await run();
       expect(missing.state).toBe('unavailable');
       if (missing.state === 'unavailable')
@@ -82,7 +91,8 @@ test('runtime companions preserve framework hashes and refuse missing selected n
           nativeCode: 'MODULE_NOT_FOUND',
         });
     } else if (process.platform === 'linux') {
-      for (const asset of native.assets) await rm(join(scratch, 'installed', asset.outputPath));
+      for (const asset of native.assets)
+        await rm(join(scratch, 'installed', asset.outputPath));
       expect((await run()).state).toBe('observed');
     }
   } finally {

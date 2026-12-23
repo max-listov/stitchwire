@@ -240,14 +240,15 @@ On macOS, `com.stitchwire.agent.plist` launches through `StitchWire.app/Contents
 so macOS attributes local-network permissions to StitchWire instead of a bare interpreter. The bundle
 is built from a source checkout:
 
-- `bun scripts/macos-bundle.ts` compiles the launcher with `clang` (Xcode Command Line Tools), builds
-  the icon with `rsvg-convert` (`brew install librsvg`), `sips` and `iconutil`, and installs
-  `~/Applications/StitchWire.app`.
+- `bun scripts/macos-bundle.ts` compiles the launcher with `clang` (Xcode Command Line Tools) for
+  macOS 13 and later, and installs `~/Applications/StitchWire.app`. Assembly, icon, signing,
+  notarization and the atomic replacement are StitchKit's (`stitchkit/service-host/macos`); the
+  launcher, the build fingerprint and the release archive are defined here.
 - It signs only with the operator's own Developer ID Application identity; there is no ad-hoc
-  fallback. `--identity <SHA-1>` names one; otherwise a keychain with identities of several teams
-  signs with the team the installed bundle is signed by, and with no installed bundle it refuses and
-  lists them. A rebuild signed by another team is refused before it replaces the installed bundle:
-  macOS ties the Local Network permission to the team, and would ask again.
+  fallback. `--identity <SHA-1>` names one; otherwise the keychain has to hold exactly one identity
+  that fits, and several are refused by name. With an installed bundle only its own team fits: macOS
+  ties the Local Network permission to the team, and a bundle of another one would ask again. Remove
+  the installed bundle to change teams on purpose.
 - Without such an identity, remove the launcher entry from `ProgramArguments` and launchd runs Bun
   directly; macOS then attributes the agent's network access to Bun.
 - An installed bundle records a fingerprint of its launcher source, compiler flags, Info.plist and

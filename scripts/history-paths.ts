@@ -1,7 +1,10 @@
 type ObjectBody = { sha: string; type: string; body: Buffer };
 
 /** Tree entries carry every historical spelling; rev-list's single name per blob cannot. */
-export function historicalPaths(objects: readonly ObjectBody[], hashBytes: number): Map<string, Set<string>> {
+export function historicalPaths(
+  objects: readonly ObjectBody[],
+  hashBytes: number,
+): Map<string, Set<string>> {
   const trees = new Map<string, Array<{ mode: string; name: string; sha: string }>>();
   const roots = new Set<string>();
   const children = new Set<string>();
@@ -24,7 +27,9 @@ export function historicalPaths(objects: readonly ObjectBody[], hashBytes: numbe
         if (space < at || zero < space || zero + 1 + hashBytes > object.body.length)
           throw new Error('truncated historical tree');
         const mode = object.body.subarray(at, space).toString('ascii');
-        const name = new TextDecoder('utf-8', { fatal: true }).decode(object.body.subarray(space + 1, zero));
+        const name = new TextDecoder('utf-8', { fatal: true }).decode(
+          object.body.subarray(space + 1, zero),
+        );
         if (
           !/^(40000|100644|100755|120000|160000)$/.test(mode) ||
           !name ||

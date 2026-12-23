@@ -40,7 +40,8 @@ interface BrokerTables {
   serviceNamespaces: Record<string, string[]>;
 }
 
-type Reach = { kind: 'roster'; nodes: ReadonlySet<string> } | { kind: 'target'; node: string };
+type Reach =
+  { kind: 'roster'; nodes: ReadonlySet<string> } | { kind: 'target'; node: string };
 export const roster = (nodes: ReadonlySet<string>): Reach => ({ kind: 'roster', nodes });
 export const servedBy = (node: string): Reach => ({ kind: 'target', node });
 
@@ -48,21 +49,30 @@ const rowOrder = (left: unknown, right: unknown): number =>
   JSON.stringify(left).localeCompare(JSON.stringify(right));
 
 function reaching(manifest: FleetKeptManifest, reach: Reach) {
-  if (reach.kind === 'target') return manifest.access.filter((entry) => entry.to === reach.node);
+  if (reach.kind === 'target')
+    return manifest.access.filter((entry) => entry.to === reach.node);
   const { nodes } = reach;
   return manifest.access.filter(
     (entry) => nodes.has(entry.from) && (entry.to === '*' || nodes.has(entry.to)),
   );
 }
 
-export function serviceGrantsFor(manifest: FleetKeptManifest, reach: Reach): ServiceGrant[] {
+export function serviceGrantsFor(
+  manifest: FleetKeptManifest,
+  reach: Reach,
+): ServiceGrant[] {
   return reaching(manifest, reach)
     .flatMap((entry) =>
       Object.entries(entry.services ?? {}).flatMap(([service, scopes]) =>
         scopes.map(
           (scope): ServiceGrant =>
             scope === 'service-read'
-              ? { caller: entry.from, target: entry.to, service, scope: { kind: 'service-read' } }
+              ? {
+                  caller: entry.from,
+                  target: entry.to,
+                  service,
+                  scope: { kind: 'service-read' },
+                }
               : {
                   caller: entry.from,
                   target: entry.to,
@@ -76,7 +86,10 @@ export function serviceGrantsFor(manifest: FleetKeptManifest, reach: Reach): Ser
 }
 
 /** The deployed shape groups targets under one caller and command; the manifest states pairs. */
-export function commandGrantsFor(manifest: FleetKeptManifest, nodes: ReadonlySet<string>): CommandGrantRow[] {
+export function commandGrantsFor(
+  manifest: FleetKeptManifest,
+  nodes: ReadonlySet<string>,
+): CommandGrantRow[] {
   const grouped = new Map<string, Set<string>>();
   for (const entry of reaching(manifest, roster(nodes)))
     for (const command of entry.commands ?? []) {
@@ -91,7 +104,10 @@ export function commandGrantsFor(manifest: FleetKeptManifest, nodes: ReadonlySet
     .sort(rowOrder);
 }
 
-function topicsFor(manifest: FleetKeptManifest, targets: ReadonlySet<string>): Record<string, unknown> {
+function topicsFor(
+  manifest: FleetKeptManifest,
+  targets: ReadonlySet<string>,
+): FleetKeptManifest['topics'] {
   return Object.fromEntries(
     Object.entries(manifest.topics)
       .filter(([, declaration]) => targets.has(declaration.producer))
@@ -99,7 +115,10 @@ function topicsFor(manifest: FleetKeptManifest, targets: ReadonlySet<string>): R
         ([name, declaration]) =>
           [
             name,
-            { ...declaration, subscribers: declaration.subscribers.filter((node) => targets.has(node)) },
+            {
+              ...declaration,
+              subscribers: declaration.subscribers.filter((node) => targets.has(node)),
+            },
           ] as const,
       )
       .filter(([, declaration]) => declaration.subscribers.length > 0)
@@ -123,7 +142,12 @@ export function namespacesFor(
         ([prefix, grant]) =>
           [
             prefix,
-            { ...grant, subscribers: grant.subscribers.filter((subscriber) => targets.has(subscriber)) },
+            {
+              ...grant,
+              subscribers: grant.subscribers.filter((subscriber) =>
+                targets.has(subscriber),
+              ),
+            },
           ] as const,
       )
       .filter(([, grant]) => grant.subscribers.length > 0)
@@ -154,9 +178,7 @@ export function capabilitiesFor(
   targets: ReadonlySet<string>,
 ): Record<string, CapabilityRow[]> {
   const carried = [
-    ...Object.values(topicsFor(manifest, targets)).map(
-      (declaration) => declaration as { producer: string; subscribers: string[] },
-    ),
+    ...Object.values(topicsFor(manifest, targets)),
     ...Object.values(namespacesFor(manifest, targets)),
   ];
   const capabilities: Record<string, CapabilityRow[]> = {};
@@ -214,7 +236,10 @@ export function nodeTables(manifest: FleetKeptManifest, nodeId: string): FleetNo
   };
 }
 
-export function brokerTables(manifest: FleetKeptManifest, nodes: ReadonlySet<string>): BrokerTables {
+export function brokerTables(
+  manifest: FleetKeptManifest,
+  nodes: ReadonlySet<string>,
+): BrokerTables {
   return {
     capabilities: capabilitiesFor(manifest, nodes),
     commandGrants: commandGrantsFor(manifest, nodes),
@@ -226,7 +251,9 @@ export function brokerTables(manifest: FleetKeptManifest, nodes: ReadonlySet<str
 }
 
 const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
 
 /** The node's roster as its broker configuration states it: the only input a broker projection reads. */
 function rosterOf(brokerConfig: Json): Set<string> {
@@ -271,10 +298,13 @@ export function applyBrokerTables(config: Json, manifest: FleetKeptManifest): Js
   const nodes = Array.isArray(config.nodes)
     ? config.nodes.map((node) => {
         const row = asJson(node);
-        const member = typeof row.id === 'string' ? ownEntry(manifest.members, row.id) : undefined;
+        const member =
+          typeof row.id === 'string' ? ownEntry(manifest.members, row.id) : undefined;
         // One-release cutover: a kept pre-zone edition omits `zone`, so existing broker rows stay
         // unchanged (aligned) until a zoned edition is published after rollout.
-        return member === undefined || member.zone === undefined ? row : { ...row, zone: member.zone };
+        return member === undefined || member.zone === undefined
+          ? row
+          : { ...row, zone: member.zone };
       })
     : config.nodes;
   return {
@@ -289,8 +319,7 @@ function zonesOf(config: Json): Record<string, unknown> {
   return Object.fromEntries(
     (Array.isArray(config.nodes) ? config.nodes : [])
       .map((node) => asJson(node))
-      .filter((row) => typeof row.id === 'string')
-      .map((row) => [row.id as string, row.zone ?? null]),
+      .flatMap((row) => (typeof row.id === 'string' ? [[row.id, row.zone ?? null]] : [])),
   );
 }
 
@@ -303,7 +332,10 @@ export function nodeTablesOf(config: Json): unknown {
     events: {
       publish: strings(events.publish),
       subscribe: strings(events.subscribe),
-      namespaces: { publish: strings(namespaces.publish), subscribe: strings(namespaces.subscribe) },
+      namespaces: {
+        publish: strings(namespaces.publish),
+        subscribe: strings(namespaces.subscribe),
+      },
     },
     services: {
       grants: Array.isArray(services.grants) ? services.grants : [],
@@ -326,5 +358,8 @@ export function brokerTablesOf(config: Json): unknown {
 
 /** Order inside a table is a rendering detail; membership is the fact two tables are compared on. */
 export function sameTables(left: unknown, right: unknown): boolean {
-  return JSON.stringify(sortedDeep(left, rowOrder)) === JSON.stringify(sortedDeep(right, rowOrder));
+  return (
+    JSON.stringify(sortedDeep(left, rowOrder)) ===
+    JSON.stringify(sortedDeep(right, rowOrder))
+  );
 }

@@ -11,7 +11,11 @@ export interface LaneRetryPolicy {
   jitter: number;
 }
 
-export const DEFAULT_LANE_RETRY: LaneRetryPolicy = { minDelayMs: 250, maxDelayMs: 30_000, jitter: 0.2 };
+export const DEFAULT_LANE_RETRY: LaneRetryPolicy = {
+  minDelayMs: 250,
+  maxDelayMs: 30_000,
+  jitter: 0.2,
+};
 
 /**
  * One lane's subscription, re-established across reconnects where it left off. Remembering the
@@ -69,7 +73,9 @@ export class ResilientLaneEventIterator implements AsyncIterableIterator<EventDe
   private async pause(reason: string): Promise<void> {
     this.attempts += 1;
     this.backoffMs =
-      this.backoffMs === 0 ? this.retry.minDelayMs : Math.min(this.backoffMs * 2, this.retry.maxDelayMs);
+      this.backoffMs === 0
+        ? this.retry.minDelayMs
+        : Math.min(this.backoffMs * 2, this.retry.maxDelayMs);
     const delay = Math.round(this.backoffMs * (1 - this.retry.jitter * Math.random()));
     // Every attempt, not only the first: a subscription that will never come back is the failure
     // this class exists to survive, and it must not survive it in silence.
@@ -116,7 +122,10 @@ export class ResilientLaneEventIterator implements AsyncIterableIterator<EventDe
         await this.wait(this.retry.minDelayMs);
         continue;
       }
-      this.current ??= this.agent.subscribeEvents({ ...this.request, resume: this.cursor });
+      this.current ??= this.agent.subscribeEvents({
+        ...this.request,
+        resume: this.cursor,
+      });
       const next = await this.current.next();
       // A consumer that went away closed this iterator first, and the lane ending is the CONSEQUENCE
       // of that, not a loss. Without this check a local reader disconnecting normally is announced

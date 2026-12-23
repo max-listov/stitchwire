@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { LSREGISTER_PATH } from 'stitchkit/service-host/macos';
 import { defaultFsOps, type FsOps } from '../scripts/installer/install.ts';
-import { LSREGISTER_PATH, MACOS_APP_BUNDLE_ID } from '../scripts/installer/macos-launchservices.ts';
+import { MACOS_APP_BUNDLE_ID } from '../scripts/installer/macos-launchservices.ts';
 import { type ProcessRunner, runProcess } from '../scripts/installer/process.ts';
 import {
   appLeftovers,
@@ -18,8 +19,10 @@ import {
 } from './install-stand.ts';
 
 const PREV_APP_BACKUP_RE = /^StitchWire\.app\.prev\.[0-9a-f]+\.noindex$/;
-const isPrevAppPath = (value: string): boolean => /\.prev\.[0-9a-f]+\.noindex(?:\/|$)/.test(value);
-const isInstallAppPath = (value: string): boolean => /\.install\.[0-9a-f]+\.noindex(?:\/|$)/.test(value);
+const isPrevAppPath = (value: string): boolean =>
+  /\.prev\.[0-9a-f]+\.noindex(?:\/|$)/.test(value);
+const isInstallAppPath = (value: string): boolean =>
+  /\.install\.[0-9a-f]+\.noindex(?:\/|$)/.test(value);
 
 describe('standalone installer macOS .app rollback and fault injection', () => {
   const s: InstallStand = installStand();
@@ -34,7 +37,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       mkdirSync(scratch, { recursive: true });
 
       const v1 = buildSignedAppArchive(s.work, 'app-rm-v1', '0.99.1', 'test-fp-old-rm');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
       expect(
         (
           await invokeInstallerDirect(s, {
@@ -47,7 +52,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       const before = s.installed(prefix);
 
       const v2 = buildSignedAppArchive(s.work, 'app-rm-v2', '0.99.2', 'test-fp-new-rm');
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
 
       const appDest = join(appDir, 'StitchWire.app');
       const runner: ProcessRunner = async (argv, options) => {
@@ -86,8 +93,12 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       const appPrevPath = join(appDir, keptName);
       expect(failed.stderr).toContain(appPrevPath);
       expect(readdirSync(appDest).some((name) => isPrevAppPath(name))).toBe(false);
-      expect(readFileSync(join(appPrevPath, 'Contents/Info.plist'), 'utf8')).toContain('test-fp-old-rm');
-      expect(readFileSync(join(appDest, 'Contents/Info.plist'), 'utf8')).toContain('test-fp-new-rm');
+      expect(readFileSync(join(appPrevPath, 'Contents/Info.plist'), 'utf8')).toContain(
+        'test-fp-old-rm',
+      );
+      expect(readFileSync(join(appDest, 'Contents/Info.plist'), 'utf8')).toContain(
+        'test-fp-new-rm',
+      );
       expect(s.installed(prefix)).toEqual(before);
       expect(leftovers(prefix)).toEqual([]);
       expect(readdirSync(scratch)).toEqual([]);
@@ -103,7 +114,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       mkdirSync(scratch, { recursive: true });
 
       const v1 = buildSignedAppArchive(s.work, 'app-mv-v1', '0.99.1', 'test-fp-old-mv');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
       expect(
         (
           await invokeInstallerDirect(s, {
@@ -116,7 +129,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       const before = s.installed(prefix);
 
       const v2 = buildSignedAppArchive(s.work, 'app-mv-v2', '0.99.2', 'test-fp-new-mv');
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
 
       const appDest = join(appDir, 'StitchWire.app');
       const failPostSwapCodesign =
@@ -159,7 +174,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       expect(keptName).toMatch(PREV_APP_BACKUP_RE);
       const appPrevPath = join(appDir, keptName);
       expect(failed.stderr).toContain(appPrevPath);
-      expect(readFileSync(join(appPrevPath, 'Contents/Info.plist'), 'utf8')).toContain('test-fp-old-mv');
+      expect(readFileSync(join(appPrevPath, 'Contents/Info.plist'), 'utf8')).toContain(
+        'test-fp-old-mv',
+      );
       expect(s.installed(prefix)).toEqual(before);
       expect(leftovers(prefix)).toEqual([]);
       expect(readdirSync(scratch)).toEqual([]);
@@ -167,7 +184,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       // APFS non-nesting guard: concurrent mismatched-case `stitchwire.app` blocks rename and preserves backup.
       const guardPrefix = join(s.work, 'app-apfs-guard-prefix');
       const guardAppDir = join(s.work, 'app-apfs-guard-apps');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
       expect(
         (
           await invokeInstallerDirect(s, {
@@ -177,7 +196,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
           })
         ).exitCode,
       ).toBe(0);
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
       const guardDest = join(guardAppDir, 'StitchWire.app');
       let restoreAttempted = false;
       const guardFsOps: FsOps = {
@@ -207,7 +228,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       const eaccesAppDir = join(s.work, 'app-eacces-apps');
       const eaccesScratch = join(s.work, 'app-eacces-tmp');
       mkdirSync(eaccesScratch, { recursive: true });
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
       expect(
         (
           await invokeInstallerDirect(s, {
@@ -218,7 +241,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
         ).exitCode,
       ).toBe(0);
       const eaccesBefore = s.installed(eaccesPrefix);
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
       const eaccesDest = join(eaccesAppDir, 'StitchWire.app');
       let removedAppInRollback = false;
       const eaccesFsOps: FsOps = {
@@ -227,12 +252,12 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
           if (String(path) === eaccesDest) removedAppInRollback = true;
           return defaultFsOps.rmSync(path, options);
         },
-        readdirSync: ((path: Parameters<FsOps['readdirSync']>[0]) => {
+        readdirSync: Object.assign((path: Parameters<FsOps['readdirSync']>[0]) => {
           if (removedAppInRollback && String(path) === eaccesAppDir) {
             throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
           }
           return defaultFsOps.readdirSync(path);
-        }) as FsOps['readdirSync'],
+        }, defaultFsOps.readdirSync),
       };
       const eaccesRes = await invokeInstallerDirect(s, {
         prefix: eaccesPrefix,
@@ -253,10 +278,24 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
   test.if(isDarwin)(
     'interruption right after backing up StitchWire.app restores cleanly, retains backup if restore fails, and preserves live app if backup move fails',
     async () => {
-      const v1 = buildSignedAppArchive(s.work, 'app-window-v1', '0.99.1', 'test-fp-old-win');
-      const v2 = buildSignedAppArchive(s.work, 'app-window-v2', '0.99.2', 'test-fp-new-win');
-      const rel1 = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
-      const rel2 = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      const v1 = buildSignedAppArchive(
+        s.work,
+        'app-window-v1',
+        '0.99.1',
+        'test-fp-old-win',
+      );
+      const v2 = buildSignedAppArchive(
+        s.work,
+        'app-window-v2',
+        '0.99.2',
+        'test-fp-new-win',
+      );
+      const rel1 = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
+      const rel2 = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
 
       for (const [mode, expectedExit] of [
         ['term-after-backup', 143],
@@ -309,11 +348,14 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
           deps: { fsOps },
           signal: controller.signal,
         });
-        expect({ mode, exitCode: stopped.exitCode }).toEqual({ mode, exitCode: expectedExit });
+        expect({ mode, exitCode: stopped.exitCode }).toEqual({
+          mode,
+          exitCode: expectedExit,
+        });
         expect(stopped.stderr).toContain('the previous installation was put back');
-        expect(readFileSync(join(appDir, 'StitchWire.app/Contents/Info.plist'), 'utf8')).toContain(
-          'test-fp-old-win',
-        );
+        expect(
+          readFileSync(join(appDir, 'StitchWire.app/Contents/Info.plist'), 'utf8'),
+        ).toContain('test-fp-old-win');
         expect(s.installed(prefix)).toEqual(before);
         expect(leftovers(prefix)).toEqual([]);
         expect(appLeftovers(appDir)).toEqual([]);
@@ -373,7 +415,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       expect(keptName).toMatch(PREV_APP_BACKUP_RE);
       const appPrevPath = join(appDir, keptName);
       expect(failed.stderr).toContain(appPrevPath);
-      expect(readFileSync(join(appPrevPath, 'Contents/Info.plist'), 'utf8')).toContain('test-fp-old-win');
+      expect(readFileSync(join(appPrevPath, 'Contents/Info.plist'), 'utf8')).toContain(
+        'test-fp-old-win',
+      );
       expect(s.installed(prefix)).toEqual(before);
       expect(leftovers(prefix)).toEqual([]);
       expect(readdirSync(scratch)).toEqual([]);
@@ -383,8 +427,15 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
   test.if(isDarwin)(
     'failing ditto or pre-swap codesign during copyAppBesideDestination cleans StitchWire.app.install.<hex>.noindex with zero leftovers; post-commit lsregister abort preserves 143',
     async () => {
-      const v1 = buildSignedAppArchive(s.work, 'app-stage-cleanup-v1', '0.99.1', 'test-fp-stage-clean');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      const v1 = buildSignedAppArchive(
+        s.work,
+        'app-stage-cleanup-v1',
+        '0.99.1',
+        'test-fp-stage-clean',
+      );
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
 
       for (const failAt of ['ditto', 'staged-codesign'] as const) {
         const prefix = join(s.work, `app-stage-clean-${failAt}-prefix`);
@@ -464,9 +515,21 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
   test.if(isDarwin)(
     'STITCHWIRE_SKIP_LAUNCHSERVICES=1 skips lsregister while 0 or unset enforces pre-swap -u, pre-rm backup -u, post-commit -f, cache staging and rollback -f recovery',
     async () => {
-      const v1 = buildSignedAppArchive(s.work, 'app-ls-toggle-v1', '0.99.1', 'test-fp-ls-toggle-v1');
-      const v2 = buildSignedAppArchive(s.work, 'app-ls-toggle-v2', '0.99.2', 'test-fp-ls-toggle-v2');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      const v1 = buildSignedAppArchive(
+        s.work,
+        'app-ls-toggle-v1',
+        '0.99.1',
+        'test-fp-ls-toggle-v1',
+      );
+      const v2 = buildSignedAppArchive(
+        s.work,
+        'app-ls-toggle-v2',
+        '0.99.2',
+        'test-fp-ls-toggle-v2',
+      );
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
 
       const lsCalls: Array<readonly string[]> = [];
       const dittoTargets: string[] = [];
@@ -508,7 +571,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
         deps: { runner: recordingRunner },
       });
       expect(withZero.exitCode).toBe(0);
-      expect(lsCalls).toEqual([[LSREGISTER_PATH, '-f', realpathSync(join(zeroDir, 'StitchWire.app'))]]);
+      expect(lsCalls).toEqual([
+        [LSREGISTER_PATH, '-f', realpathSync(join(zeroDir, 'StitchWire.app'))],
+      ]);
 
       // Unset STITCHWIRE_SKIP_LAUNCHSERVICES with mismatched on-disk casing unregisters old case before swap,
       // unregisters displaced backup before removal, then registers canonical path.
@@ -517,7 +582,10 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       mkdirSync(caseDir, { recursive: true });
       const wrongCase = join(caseDir, 'stitchwire.app');
       expect(
-        Bun.spawnSync(['ditto', v1.fakeApp, wrongCase], { stdout: 'pipe', stderr: 'pipe' }).exitCode,
+        Bun.spawnSync(['ditto', v1.fakeApp, wrongCase], {
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }).exitCode,
       ).toBe(0);
       const wrongCaseReal = realpathSync(wrongCase);
       const withUnset = await invokeInstallerDirect(s, {
@@ -532,7 +600,11 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       expect(lsCalls[1]?.[0]).toBe(LSREGISTER_PATH);
       expect(lsCalls[1]?.[1]).toBe('-u');
       expect(isPrevAppPath(lsCalls[1]?.[2] ?? '')).toBe(true);
-      expect(lsCalls[2]).toEqual([LSREGISTER_PATH, '-f', realpathSync(join(caseDir, 'StitchWire.app'))]);
+      expect(lsCalls[2]).toEqual([
+        LSREGISTER_PATH,
+        '-f',
+        realpathSync(join(caseDir, 'StitchWire.app')),
+      ]);
 
       // Watched $HOME/Applications stages and backs up in $HOME/Library/Caches/com.stitchwire.app/install.noindex,
       // cleans up empty cache dirs, and unregisters before swap + backup before removal.
@@ -544,7 +616,11 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
       const watchedPrefix = join(s.work, 'watched-ls-prefix');
       mkdirSync(watchedApps, { recursive: true });
       mkdirSync(watchedCaches, { recursive: true });
-      const cacheStagingPrefix = join(watchedCaches, MACOS_APP_BUNDLE_ID, 'install.noindex');
+      const cacheStagingPrefix = join(
+        watchedCaches,
+        MACOS_APP_BUNDLE_ID,
+        'install.noindex',
+      );
       expect(
         (
           await invokeInstallerDirect(s, {
@@ -559,14 +635,18 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
           })
         ).exitCode,
       ).toBe(0);
-      expect(dittoTargets.some((target) => target.startsWith(cacheStagingPrefix))).toBe(true);
+      expect(dittoTargets.some((target) => target.startsWith(cacheStagingPrefix))).toBe(
+        true,
+      );
       expect(existsSync(join(watchedCaches, MACOS_APP_BUNDLE_ID))).toBe(false);
       expect(appLeftovers(watchedApps)).toEqual([]);
 
       // Upgrading v1 -> v2 in watched $HOME/Applications uses cache backup + pre-swap -u + pre-rm backup -u + post-commit -f.
       lsCalls.length = 0;
       dittoTargets.length = 0;
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
       const watchedDestReal = realpathSync(join(watchedApps, 'StitchWire.app'));
       const upgraded = await invokeInstallerDirect(s, {
         prefix: watchedPrefix,
@@ -579,7 +659,9 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
         deps: { runner: recordingRunner },
       });
       expect(upgraded.exitCode).toBe(0);
-      expect(dittoTargets.some((target) => target.startsWith(cacheStagingPrefix))).toBe(true);
+      expect(dittoTargets.some((target) => target.startsWith(cacheStagingPrefix))).toBe(
+        true,
+      );
       expect(lsCalls).toHaveLength(3);
       expect(lsCalls[0]).toEqual([LSREGISTER_PATH, '-u', watchedDestReal]);
       expect(lsCalls[1]?.[0]).toBe(LSREGISTER_PATH);
@@ -592,14 +674,28 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
 
       // Rollback after post-swap codesign failure re-registers restored bundle via best-effort -f without masking failure.
       lsCalls.length = 0;
-      const v3 = buildSignedAppArchive(s.work, 'ls-toggle-v3', '0.99.3', 'test-fp-ls-toggle-v3');
-      s.published = resealed(release('0.99.3'), (text) => text, { [v3.archiveName]: v3.archiveBytes });
+      const v3 = buildSignedAppArchive(
+        s.work,
+        'ls-toggle-v3',
+        '0.99.3',
+        'test-fp-ls-toggle-v3',
+      );
+      s.published = resealed(release('0.99.3'), (text) => text, {
+        [v3.archiveName]: v3.archiveBytes,
+      });
       const watchedDest = join(watchedApps, 'StitchWire.app');
       const rollbackRunner: ProcessRunner = async (argv, options) => {
         if (argv[0] === LSREGISTER_PATH) {
           lsCalls.push([...argv]);
           if (argv[1] === '-f') throw new Error('transient lsregister recovery error');
-          return { exitCode: 0, signalCode: null, stdout: '', stderr: '', timedOut: false, aborted: false };
+          return {
+            exitCode: 0,
+            signalCode: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            aborted: false,
+          };
         }
         if (argv[0] === 'codesign' && argv[argv.length - 1] === watchedDest) {
           return {

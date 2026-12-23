@@ -10,7 +10,14 @@ const adapter = createServiceFetch(
     async invokeService(call) {
       dispatches++;
       payloads.push(call.payload);
-      return { outcome: { status: 'response', delivery: 'received', httpStatus: 200, payload: '{}' } };
+      return {
+        outcome: {
+          status: 'response',
+          delivery: 'received',
+          httpStatus: 200,
+          payload: '{}',
+        },
+      };
     },
     stream() {
       throw new Error('unexpected stream');
@@ -83,7 +90,10 @@ const pending = adapter(
 );
 await reading.promise;
 controller.abort();
-await assert.rejects(pending, (e) => e.outcome.code === 'cancelled' && e.delivery === 'not-dispatched');
+await assert.rejects(
+  pending,
+  (e) => e.outcome.code === 'cancelled' && e.delivery === 'not-dispatched',
+);
 assert.equal(cancelled, true);
 assert.equal(dispatches, before);
 console.log(

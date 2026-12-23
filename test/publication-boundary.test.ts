@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -23,7 +23,9 @@ test('content audit reports location and opaque label, never the matched materia
   expect(findings).toEqual([{ path: 'example.txt', label: 'operator-1', offset: 0 }]);
   expect(JSON.stringify(findings)).not.toContain(sensitive);
   expect(
-    inspectContent('clean.txt', 'transport only', [{ label: 'operator-1', literal: sensitive }]),
+    inspectContent('clean.txt', 'transport only', [
+      { label: 'operator-1', literal: sensitive },
+    ]),
   ).toEqual([]);
 });
 
@@ -33,7 +35,8 @@ test('an owner rule excepts only the whole public names, never a longer reposito
     literal: 'example-owner',
     except: ['example-owner/public-name', 'example-owner/other-public'],
   };
-  const found = (text: string) => inspectContent('doc.md', text, [rule]).map((finding) => finding.offset);
+  const found = (text: string) =>
+    inspectContent('doc.md', text, [rule]).map((finding) => finding.offset);
   for (const excepted of [
     'see github.com/example-owner/public-name.',
     'git+https://github.com/example-owner/public-name.git"',
@@ -52,19 +55,26 @@ test('an owner rule excepts only the whole public names, never a longer reposito
   ])
     expect(found(sibling)).toEqual([sibling.indexOf('example-owner')]);
   // An excepted name first does not hide a private one later in the same file.
-  expect(found('example-owner/public-name then example-owner/public-name-dev')).toEqual([31]);
+  expect(found('example-owner/public-name then example-owner/public-name-dev')).toEqual([
+    31,
+  ]);
   // An exception that does not extend its literal cannot be declared.
   expect(() =>
-    InventorySchema.parse([{ label: 'owner', literal: 'example-owner', except: ['other/name'] }]),
+    InventorySchema.parse([
+      { label: 'owner', literal: 'example-owner', except: ['other/name'] },
+    ]),
   ).toThrow('must start with the literal');
 });
 
 test('the publication guard accepts this tree and refuses --publish', async () => {
   await assertPublicationBoundaries(resolve(import.meta.dir, '..'));
-  const child = Bun.spawn(['bun', resolve(import.meta.dir, '../scripts/publication-guard.ts'), '--publish'], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const child = Bun.spawn(
+    ['bun', resolve(import.meta.dir, '../scripts/publication-guard.ts'), '--publish'],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const [code, stderr] = await Promise.all([
     child.exited,
     new Response(child.stderr).text(),
@@ -87,13 +97,17 @@ test('packed client documentation rejects release literals and accepts the publi
 
     const staleArchive = ['stitchwire-client', '0.5.1'].join('-');
     writeFileSync(join(directory, 'README.md'), `bun add ./${staleArchive}.tgz\n`);
-    await expect(assertClientDocumentationCurrent(root)).rejects.toThrow('versioned StitchWire archive');
+    await expect(assertClientDocumentationCurrent(root)).rejects.toThrow(
+      'versioned StitchWire archive',
+    );
 
     writeFileSync(
       join(directory, 'README.md'),
       'bun add @stitchwire/client\nStitchKit 0.80.0 is required.\n',
     );
-    await expect(assertClientDocumentationCurrent(root)).rejects.toThrow('package metadata');
+    await expect(assertClientDocumentationCurrent(root)).rejects.toThrow(
+      'package metadata',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -115,7 +129,10 @@ test('a planted literal fails the audit, and a clean tree does not', async () =>
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-audit-'));
   try {
     mkdirSync(join(root, 'nested'));
-    writeFileSync(join(root, 'nested', 'doc.md'), 'header\nplanted-operator-literal: someone\ntail\n');
+    writeFileSync(
+      join(root, 'nested', 'doc.md'),
+      'header\nplanted-operator-literal: someone\ntail\n',
+    );
     writeFileSync(join(root, 'clean.md'), 'transport only\n');
     const rules = [{ label: 'planted', literal: 'planted-operator-literal:' }];
 
@@ -126,7 +143,9 @@ test('a planted literal fails the audit, and a clean tree does not', async () =>
 
     // And the same walk over the same tree must be silent for a literal that is not there — a
     // check that reports a finding either way reports nothing at all.
-    expect(await auditContent(root, [{ label: 'absent', literal: 'not-in-this-tree' }])).toEqual([]);
+    expect(
+      await auditContent(root, [{ label: 'absent', literal: 'not-in-this-tree' }]),
+    ).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -139,7 +158,10 @@ test('the audit command exits non-zero exactly when it finds something', async (
     const run = async (literal: string): Promise<number> => {
       const inventory = join(root, `${literal.replace(/[^a-z0-9]/gi, '')}.json`);
       writeFileSync(inventory, JSON.stringify([{ label: 'probe', literal }]));
-      const child = Bun.spawn(['bun', script, '--inventory', inventory], { stdout: 'pipe', stderr: 'pipe' });
+      const child = Bun.spawn(['bun', script, '--inventory', inventory], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
       const [code] = await Promise.all([
         child.exited,
         new Response(child.stdout).text(),
@@ -194,8 +216,12 @@ test('the audit command exits non-zero exactly when it finds something', async (
 test('a literal a later commit removed is invisible to the tree and found in the history', async () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-history-'));
   const git = (...args: string[]): void => {
-    const done = Bun.spawnSync(['git', '-C', root, ...args], { stdout: 'pipe', stderr: 'pipe' });
-    if (done.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${done.stderr.toString()}`);
+    const done = Bun.spawnSync(['git', '-C', root, ...args], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    if (done.exitCode !== 0)
+      throw new Error(`git ${args[0]} failed: ${done.stderr.toString()}`);
   };
   try {
     git('init', '--quiet');
@@ -222,7 +248,11 @@ test('a literal a later commit removed is invisible to the tree and found in the
     const binary = ['planted', 'inside', 'a', 'binary'].join('-');
     writeFileSync(
       join(root, 'blob.bin'),
-      Buffer.concat([Buffer.from([0x00, 0x01, 0xff, 0xfe]), Buffer.from(binary), Buffer.from([0x00, 0xff])]),
+      Buffer.concat([
+        Buffer.from([0x00, 0x01, 0xff, 0xfe]),
+        Buffer.from(binary),
+        Buffer.from([0x00, 0xff]),
+      ]),
     );
     git('add', '.');
     git('commit', '--quiet', '-m', 'a binary artifact');
@@ -240,12 +270,16 @@ test('a literal a later commit removed is invisible to the tree and found in the
 
     // Reachable only from a tag: `--all` sees it, `HEAD` cannot.
     expect(
-      (await auditHistory(root, [{ label: 'tagged', literal: tagged }])).findings.map((f) => f.path),
+      (await auditHistory(root, [{ label: 'tagged', literal: tagged }])).findings.map(
+        (f) => f.path,
+      ),
     ).toEqual(['note.md']);
 
     // Inside a binary: skipping these was a hole dressed as prudence.
     expect(
-      (await auditHistory(root, [{ label: 'binary', literal: binary }])).findings.map((f) => f.path),
+      (await auditHistory(root, [{ label: 'binary', literal: binary }])).findings.map(
+        (f) => f.path,
+      ),
     ).toEqual(['blob.bin']);
     // The matched material never leaves the audit here either — only where it is.
     expect(JSON.stringify(walked.findings)).not.toContain('someone');
@@ -253,7 +287,9 @@ test('a literal a later commit removed is invisible to the tree and found in the
     // And the same walk over the same history is silent for a literal that was never in it: a
     // check that reports a finding either way reports nothing at all.
     const absent = ['never', 'committed', 'anywhere', 'here'].join('-');
-    expect((await auditHistory(root, [{ label: 'absent', literal: absent }])).findings).toEqual([]);
+    expect(
+      (await auditHistory(root, [{ label: 'absent', literal: absent }])).findings,
+    ).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -289,9 +325,9 @@ test('the credential shapes are found, and the exemptions do not cover a real pa
   // earlier draft of this line used a three-character sequence repeated, which the first
   // discriminator correctly exempted — the fixture was wrong, not the rule.
   const issued = ['a1B2', 'c3D4', 'e5F6', 'g7H8', 'i9J0', 'k1L2'].join('');
-  expect(inspectSecrets('config.json', `{"${'tok'}${'en'}": "${issued}"}`).map((f) => f.label)).toEqual([
-    'credential-bearing-key',
-  ]);
+  expect(
+    inspectSecrets('config.json', `{"${'tok'}${'en'}": "${issued}"}`).map((f) => f.label),
+  ).toEqual(['credential-bearing-key']);
 
   // A fixture of one repeated character is not: it cannot be a credential by construction, and
   // this is a measurement of the value rather than a whitelist of the file it lives in. Both the
@@ -303,24 +339,32 @@ test('the credential shapes are found, and the exemptions do not cover a real pa
   expect(inspectSecrets('fixture.json', `{"password": "${'7'.repeat(40)}"}`)).toEqual([]);
 
   // Hyphenated lowercase words where a machine token belongs are a phrase, not an issued secret.
-  expect(inspectSecrets('a.ts', `const token = 'service-runtime-fixture-name'`)).toEqual([]);
+  expect(inspectSecrets('a.ts', `const token = 'service-runtime-fixture-name'`)).toEqual(
+    [],
+  );
 
   // So are words joined by dots, the name of a rule; one digit makes it a possible token again.
   expect(inspectSecrets('a.ts', `const token = 'rules.example-vocabulary'`)).toEqual([]);
-  expect(inspectSecrets('a.ts', `const ${'tok'}${'en'} = 'rules.example-vocabulary7'`)).toHaveLength(1);
+  expect(
+    inspectSecrets('a.ts', `const ${'tok'}${'en'} = 'rules.example-vocabulary7'`),
+  ).toHaveLength(1);
 
   // Code that recognises a PEM key is not one. A key is, with a real or an escaped line break.
   const header = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
   expect(inspectSecrets('a.js', `/^${header}\\r?\\n[A-Za-z0-9+/]+$/`)).toEqual([]);
   for (const line of ['\nMC4CAQAw', '\r\nMC4CAQAw', '\\nMC4CAQAw', '\\r\\nMC4CAQAw', ''])
-    expect(inspectSecrets('a.pem', `${header}${line}`).map((f) => f.label)).toEqual(['pem-private-key']);
+    expect(inspectSecrets('a.pem', `${header}${line}`).map((f) => f.label)).toEqual([
+      'pem-private-key',
+    ]);
 
   // THE COUNTEREXAMPLE that scopes that exemption: the identical shape under `password` is a
   // passphrase, and exempting it would be the one way this check hides a real credential.
   const passphrase = ['correct', 'horse', 'battery', 'staple'].join('-');
-  expect(inspectSecrets('b.ts', `const ${'pass'}${'word'} = '${passphrase}'`).map((f) => f.label)).toEqual([
-    'credential-bearing-key',
-  ]);
+  expect(
+    inspectSecrets('b.ts', `const ${'pass'}${'word'} = '${passphrase}'`).map(
+      (f) => f.label,
+    ),
+  ).toEqual(['credential-bearing-key']);
 
   // And a clean line stays silent, so a check that reports either way is ruled out.
   expect(inspectSecrets('clean.md', 'the transport carries no credentials')).toEqual([]);
@@ -329,8 +373,12 @@ test('the credential shapes are found, and the exemptions do not cover a real pa
 test('a credential committed and later removed is invisible to the tree and found in the history', async () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-secrets-'));
   const git = (...args: string[]): void => {
-    const done = Bun.spawnSync(['git', '-C', root, ...args], { stdout: 'pipe', stderr: 'pipe' });
-    if (done.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${done.stderr.toString()}`);
+    const done = Bun.spawnSync(['git', '-C', root, ...args], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    if (done.exitCode !== 0)
+      throw new Error(`git ${args[0]} failed: ${done.stderr.toString()}`);
   };
   try {
     git('init', '--quiet');
@@ -348,9 +396,9 @@ test('a credential committed and later removed is invisible to the tree and foun
     expect((await auditSecrets(root, false)).findings).toEqual([]);
 
     const walked = await auditSecrets(root, true);
-    expect(walked.findings.map((f) => ({ where: f.where, label: f.label, path: f.path }))).toEqual([
-      { where: 'history', label: 'aws-access-key-id', path: 'deploy.sh' },
-    ]);
+    expect(
+      walked.findings.map((f) => ({ where: f.where, label: f.label, path: f.path })),
+    ).toEqual([{ where: 'history', label: 'aws-access-key-id', path: 'deploy.sh' }]);
     // Whether a .env was ever committed is a fact about the repository, answered by path alone —
     // its content is exactly what must not be printed to answer it.
     expect(walked.envFiles).toEqual(['.env']);
@@ -436,13 +484,17 @@ test('a repository declaring its own name is not a finding, and one more occurre
 
   // And bound to the ROOT: a nested declaration of someone else's repository inside the tree gets no
   // relaxation — otherwise it would be enough to drop your own `.passport.json` into a subdirectory.
-  expect(inspectContent('vendor/thing/.passport.json', declaration(), RULES, OWN)).toHaveLength(1);
+  expect(
+    inspectContent('vendor/thing/.passport.json', declaration(), RULES, OWN),
+  ).toHaveLength(1);
 
   // The relaxation is bound to the FILE: the same text anywhere else in the tree is a finding.
   expect(inspectContent('docs/notes.md', declaration(), RULES, OWN)).toHaveLength(1);
 
   // And to THIS tree: someone else's declared identifier exempts nothing.
-  expect(inspectContent('.passport.json', declaration(), RULES, `${OWNER}/other`)).toHaveLength(1);
+  expect(
+    inspectContent('.passport.json', declaration(), RULES, `${OWNER}/other`),
+  ).toHaveLength(1);
 
   // Without a declaration there is no relaxation at all.
   expect(inspectContent('.passport.json', declaration(), RULES)).toHaveLength(1);

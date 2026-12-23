@@ -26,7 +26,11 @@ export class EnrollmentError extends Error {
 export function systemCodeOf(error: unknown): string | null {
   let current = error;
   for (let depth = 0; current instanceof Error && depth < 8; depth++) {
-    if ('code' in current && typeof current.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(current.code))
+    if (
+      'code' in current &&
+      typeof current.code === 'string' &&
+      /^[A-Z][A-Z0-9_]{0,63}$/.test(current.code)
+    )
       return current.code;
     current = current.cause;
   }
@@ -36,10 +40,17 @@ export function systemCodeOf(error: unknown): string | null {
 function codeOf(error: unknown, systemCode: string | null): EnrollmentCode {
   if (error instanceof EnrollmentError) return error.code;
   if (error instanceof ExclusiveLockError) return 'busy';
-  return systemCode === 'EACCES' || systemCode === 'EPERM' ? 'permission-denied' : 'io-failed';
+  return systemCode === 'EACCES' || systemCode === 'EPERM'
+    ? 'permission-denied'
+    : 'io-failed';
 }
 
 export function failureOf(error: unknown, phase: EnrollmentPhase): EnrollmentFailure {
   const systemCode = systemCodeOf(error);
-  return { code: codeOf(error, systemCode), phase, at: new Date().toISOString(), systemCode };
+  return {
+    code: codeOf(error, systemCode),
+    phase,
+    at: new Date().toISOString(),
+    systemCode,
+  };
 }

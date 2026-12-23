@@ -1,9 +1,9 @@
 /** Isolated SDK/Unix benchmark; no fleet traffic and no application domain fixture. */
 import { strict as assert } from 'node:assert';
-import { createWireClient } from '../packages/client/src/index.ts';
-import { withDoor, result, chunk } from '../test/client-fixture.ts';
-import manifest from '../package.json' with { type: 'json' };
 import { setTimeout as delay } from 'node:timers/promises';
+import manifest from '../package.json' with { type: 'json' };
+import { createWireClient } from '../packages/client/src/index.ts';
+import { chunk, result, withDoor } from '../test/client-fixture.ts';
 
 const count = 100;
 const payload = 'x'.repeat(1024);
@@ -29,7 +29,10 @@ await withDoor(
     response.writeHead(200, { 'content-type': 'application/x-ndjson' });
     const pump = () => {
       while (!stopped && writes < 512) {
-        if (!response.write(`${JSON.stringify({ ...frame, seq: writes++, bytes, data })}\n`)) return;
+        if (
+          !response.write(`${JSON.stringify({ ...frame, seq: writes++, bytes, data })}\n`)
+        )
+          return;
       }
     };
     response.on('drain', pump);
@@ -73,7 +76,8 @@ console.log(
     stalledReader: { pauseMs: 100, chunkBytes: 32768, offered: 512, written: writes },
     bounded: writes < 512,
     requests,
-    caveat: 'RSS sampled, not high-water; CPU includes fixture. Not fleet latency or speedup evidence.',
+    caveat:
+      'RSS sampled, not high-water; CPU includes fixture. Not fleet latency or speedup evidence.',
   }),
 );
 if (writes === 512) process.exitCode = 1;

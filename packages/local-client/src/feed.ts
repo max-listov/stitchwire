@@ -1,9 +1,10 @@
-import type { ClientSession, Operation } from './operation.ts';
-import { checkResponse, openDoor, type DoorPath } from './http.ts';
-import { createClient, defineContract } from 'stitchkit';
+import { createClient } from 'stitchkit';
 import { z } from 'zod';
+import { defineContract } from '../../contracts/src/define-contract.ts';
 import { itemStream } from '../../contracts/src/door/streams.ts';
 import { WireClientError } from './errors.ts';
+import { checkResponse, type DoorPath, openDoor } from './http.ts';
+import type { ClientSession, Operation } from './operation.ts';
 
 export interface WireFeed<T> extends AsyncIterableIterator<T> {
   close(): void;
@@ -35,7 +36,7 @@ export function createFeed<T>(
     const current = operation;
     try {
       const contract = defineContract(
-        { prefix: path },
+        { prefix: path, scope: 'public' },
         {
           read: {
             method: 'POST',
@@ -60,7 +61,13 @@ export function createFeed<T>(
         fetch: async (_url, init) => {
           // Kit's terminal/return owns this signal, including cleanup before terminal yield.
           init?.signal?.addEventListener('abort', () => current.finish(), { once: true });
-          const response = await openDoor(session, current, path, body, init?.signal ?? undefined);
+          const response = await openDoor(
+            session,
+            current,
+            path,
+            body,
+            init?.signal ?? undefined,
+          );
           if (confirmsOpen === undefined) current.clearDeadline();
           if (durationMs !== undefined) current.deadline(durationMs);
           checkResponse(response, 'ndjson');
@@ -81,7 +88,11 @@ export function createFeed<T>(
     },
     async next() {
       if (pending)
-        throw new WireClientError('capacity', 'Concurrent feed reads are not supported', 'not-sent');
+        throw new WireClientError(
+          'capacity',
+          'Concurrent feed reads are not supported',
+          'not-sent',
+        );
       if (closed) return { done: true, value: undefined };
       pending = true;
       try {

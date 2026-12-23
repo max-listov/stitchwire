@@ -1,5 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { constants, createZstdCompress, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+import {
+  constants,
+  createZstdCompress,
+  zstdCompressSync,
+  zstdDecompressSync,
+} from 'node:zlib';
 import { MAX_STREAM_TIMEOUT_MS } from '../packages/contracts/src/protocol/bounds.ts';
 import type { ServiceRoute } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDeclareSchema } from '../packages/contracts/src/service/declaration.ts';
@@ -10,7 +15,10 @@ import {
   ServicePolicySchema,
 } from '../packages/contracts/src/service/policy-schema.ts';
 import { ServiceGrantRegistry } from '../packages/runtime/src/service/grant-registry.ts';
-import { authorizeServiceRoute, resolveService } from '../packages/runtime/src/service/policy.ts';
+import {
+  authorizeServiceRoute,
+  resolveService,
+} from '../packages/runtime/src/service/policy.ts';
 import {
   createLaneCodec,
   LANE_FRAME_HEADER_BYTES,
@@ -22,6 +30,7 @@ import {
   type LaneVolumeRow,
   laneVolumeRows,
 } from '../packages/runtime/src/transport/lane-volume.ts';
+import { fieldsOf } from './narrow.ts';
 
 const LANE_MAGIC = Buffer.from([0x53, 0x57, 1]);
 
@@ -30,8 +39,10 @@ function encodeMsgpack(value: unknown): Buffer {
   if (value === null) return Buffer.from([0xc0]);
   if (typeof value === 'boolean') return Buffer.from([value ? 0xc3 : 0xc2]);
   if (typeof value === 'number') {
-    if (Number.isInteger(value) && value >= 0 && value <= 127) return Buffer.from([value]);
-    if (Number.isInteger(value) && value >= -32 && value < 0) return Buffer.from([value & 0xff]);
+    if (Number.isInteger(value) && value >= 0 && value <= 127)
+      return Buffer.from([value]);
+    if (Number.isInteger(value) && value >= -32 && value < 0)
+      return Buffer.from([value & 0xff]);
     const buf = Buffer.allocUnsafe(9);
     buf[0] = 0xcb;
     buf.writeDoubleBE(value, 1);
@@ -39,8 +50,10 @@ function encodeMsgpack(value: unknown): Buffer {
   }
   if (typeof value === 'string') {
     const utf8 = Buffer.from(value, 'utf8');
-    if (utf8.length <= 31) return Buffer.concat([Buffer.from([0xa0 | utf8.length]), utf8]);
-    if (utf8.length <= 255) return Buffer.concat([Buffer.from([0xd9, utf8.length]), utf8]);
+    if (utf8.length <= 31)
+      return Buffer.concat([Buffer.from([0xa0 | utf8.length]), utf8]);
+    if (utf8.length <= 255)
+      return Buffer.concat([Buffer.from([0xd9, utf8.length]), utf8]);
     const head = Buffer.allocUnsafe(3);
     head[0] = 0xda;
     head.writeUInt16BE(utf8.length, 1);
@@ -48,10 +61,13 @@ function encodeMsgpack(value: unknown): Buffer {
   }
   if (Array.isArray(value)) {
     if (value.length > 15) throw new Error('fixture array too large for fixarray');
-    return Buffer.concat([Buffer.from([0x90 | value.length]), ...value.map(encodeMsgpack)]);
+    return Buffer.concat([
+      Buffer.from([0x90 | value.length]),
+      ...value.map(encodeMsgpack),
+    ]);
   }
   if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>);
+    const entries = Object.entries(value);
     if (entries.length > 15) throw new Error('fixture object too large for fixmap');
     const parts: Buffer[] = [Buffer.from([0x80 | entries.length])];
     for (const [k, v] of entries) parts.push(encodeMsgpack(k), encodeMsgpack(v));
@@ -60,7 +76,11 @@ function encodeMsgpack(value: unknown): Buffer {
   throw new Error(`unsupported fixture type: ${typeof value}`);
 }
 
-function wrapLaneFrame(body: Uint8Array, decodedBytes: number, compressed: boolean): Buffer {
+function wrapLaneFrame(
+  body: Uint8Array,
+  decodedBytes: number,
+  compressed: boolean,
+): Buffer {
   const frame = Buffer.allocUnsafe(LANE_FRAME_HEADER_BYTES + body.byteLength);
   frame.set(LANE_MAGIC);
   frame[3] = compressed ? 1 : 0;
@@ -101,7 +121,9 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
     expect(() => decodeFrame(maxClaimFrame, boundedCodec)).toThrow();
 
     const overCeilingFrame = wrapLaneFrame(bombCompressed, 4097, true);
-    expect(() => decodeFrame(overCeilingFrame, boundedCodec)).toThrow('decoded byte limit');
+    expect(() => decodeFrame(overCeilingFrame, boundedCodec)).toThrow(
+      'decoded byte limit',
+    );
   });
 
   test('ZSTD_d_windowLogMax rejects a small valid frame declaring a 16 MiB window while accepting windowLog <= 12', async () => {
@@ -110,7 +132,9 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
         const chunks: Buffer[] = [];
         // Streaming zstd omits the single-segment shortcut so the requested `ZSTD_c_windowLog`
         // is encoded verbatim in the frame header even for small payloads.
-        const stream = createZstdCompress({ params: { [constants.ZSTD_c_windowLog]: windowLog } });
+        const stream = createZstdCompress({
+          params: { [constants.ZSTD_c_windowLog]: windowLog },
+        });
         stream.on('data', (chunk: Buffer) => chunks.push(chunk));
         stream.on('end', () => resolve(Buffer.concat(chunks)));
         stream.on('error', reject);
@@ -131,9 +155,10 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
 
     // Proof that `maxOutputLength` alone accepts the 24-bit-window frame; only `ZSTD_d_windowLogMax`
     // (`Math.max(10, Math.ceil(Math.log2(4096))) === 12`) refuses it.
-    expect(zstdDecompressSync(wideWindowBody, { maxOutputLength: plain.byteLength }).byteLength).toBe(
-      plain.byteLength,
-    );
+    expect(
+      zstdDecompressSync(wideWindowBody, { maxOutputLength: plain.byteLength })
+        .byteLength,
+    ).toBe(plain.byteLength);
 
     const boundedCodec = createLaneCodec(4096);
     const wideWindowFrame = wrapLaneFrame(wideWindowBody, plain.byteLength, true);
@@ -159,7 +184,10 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
       type: 2,
       nsp: '/' as const,
       id: 1,
-      data: ['service:result', { id: 'req-1', payload: 'compressible-block-'.repeat(1200) }],
+      data: [
+        'service:result',
+        { id: 'req-1', payload: 'compressible-block-'.repeat(1200) },
+      ],
     };
     const smallerPacket = {
       type: 2,
@@ -170,7 +198,8 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
 
     const [largeFrame] = encoder.encode(largePacket);
     const [smallerFrame] = encoder.encode(smallerPacket);
-    if (largeFrame === undefined || smallerFrame === undefined) throw new Error('missing encoded frame');
+    if (largeFrame === undefined || smallerFrame === undefined)
+      throw new Error('missing encoded frame');
 
     for (const [frame, expected] of [
       [largeFrame, largePacket],
@@ -178,9 +207,12 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
     ] as const) {
       expect(frame[3]).toBe(1);
       const claimedDecodedBytes = frame.readUInt32BE(4);
-      const decompressedByZlib = zstdDecompressSync(frame.subarray(LANE_FRAME_HEADER_BYTES), {
-        maxOutputLength: claimedDecodedBytes,
-      });
+      const decompressedByZlib = zstdDecompressSync(
+        frame.subarray(LANE_FRAME_HEADER_BYTES),
+        {
+          maxOutputLength: claimedDecodedBytes,
+        },
+      );
       expect(decompressedByZlib.byteLength).toBe(claimedDecodedBytes);
       expect(decodeFrame(frame)).toEqual(expected);
     }
@@ -192,7 +224,9 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
       const slice = backing.subarray(256, 256 + 2048);
       slice.fill(0x42);
       const compressed = Bun.zstdCompressSync(slice, { level: 1 });
-      const decompressed = zstdDecompressSync(compressed, { maxOutputLength: slice.byteLength });
+      const decompressed = zstdDecompressSync(compressed, {
+        maxOutputLength: slice.byteLength,
+      });
       expect(decompressed.byteLength).toBe(2048);
       expect(decompressed.every((byte) => byte === 0x42)).toBe(true);
     }
@@ -205,7 +239,9 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
       data: ['event:event', { topic: 'example.cross', body: 'zlib-frame-'.repeat(250) }],
     };
     const rawMsgpack = encodeMsgpack(packet);
-    const zlibBody = zstdCompressSync(rawMsgpack, { params: { [constants.ZSTD_c_compressionLevel]: 3 } });
+    const zlibBody = zstdCompressSync(rawMsgpack, {
+      params: { [constants.ZSTD_c_compressionLevel]: 3 },
+    });
     expect(zlibBody.byteLength).toBeLessThan(rawMsgpack.byteLength);
     const zlibFrame = wrapLaneFrame(zlibBody, rawMsgpack.byteLength, true);
 
@@ -229,12 +265,22 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
     };
     const frame = encodePacket(withExtras);
     const facts = laneFrameFacts(frame);
-    expect(facts?.packet).toEqual({ type: 2, nsp: '/', id: 42, data: ['service:call', { id: 'c1' }] });
+    expect(facts?.packet).toEqual({
+      type: 2,
+      nsp: '/',
+      id: 42,
+      data: ['service:call', { id: 'c1' }],
+    });
     expect(facts !== undefined && 'extra' in facts.packet).toBe(false);
     expect(facts !== undefined && 'attachments' in facts.packet).toBe(false);
 
-    const decodedOutbound = decodeFrame(frame) as Record<string, unknown>;
-    expect(decodedOutbound).toEqual({ type: 2, nsp: '/', id: 42, data: ['service:call', { id: 'c1' }] });
+    const decodedOutbound = fieldsOf(decodeFrame(frame));
+    expect(decodedOutbound).toEqual({
+      type: 2,
+      nsp: '/',
+      id: 42,
+      data: ['service:call', { id: 'c1' }],
+    });
     expect(Object.keys(decodedOutbound).sort()).toEqual(['data', 'id', 'nsp', 'type']);
 
     // Unknown keys arriving on the wire must also be stripped on decode.
@@ -246,22 +292,36 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
       extra: 'from-peer',
       attachments: 1,
     });
-    const decodedInbound = decodeFrame(
-      wrapLaneFrame(rawWithExtras, rawWithExtras.byteLength, false),
-    ) as Record<string, unknown>;
-    expect(decodedInbound).toEqual({ type: 2, nsp: '/', id: 7, data: ['ping', { ok: true }] });
+    const decodedInbound = fieldsOf(
+      decodeFrame(wrapLaneFrame(rawWithExtras, rawWithExtras.byteLength, false)),
+    );
+    expect(decodedInbound).toEqual({
+      type: 2,
+      nsp: '/',
+      id: 7,
+      data: ['ping', { ok: true }],
+    });
     expect(Object.keys(decodedInbound).sort()).toEqual(['data', 'id', 'nsp', 'type']);
 
     // Valid safe-integer id boundary (0 and Number.MAX_SAFE_INTEGER) and absent optional fields.
-    expect(decodeFrame(encodePacket({ type: 1, nsp: '/' }))).toEqual({ type: 1, nsp: '/' });
-    expect(Object.keys(decodeFrame(encodePacket({ type: 1, nsp: '/' })) as object)).toEqual(['type', 'nsp']);
+    expect(decodeFrame(encodePacket({ type: 1, nsp: '/' }))).toEqual({
+      type: 1,
+      nsp: '/',
+    });
+    expect(
+      Object.keys(fieldsOf(decodeFrame(encodePacket({ type: 1, nsp: '/' })))),
+    ).toEqual(['type', 'nsp']);
     expect(decodeFrame(encodePacket({ type: 3, nsp: '/', id: 0, data: [] }))).toEqual({
       type: 3,
       nsp: '/',
       id: 0,
       data: [],
     });
-    expect(decodeFrame(encodePacket({ type: 3, nsp: '/', id: Number.MAX_SAFE_INTEGER, data: [] }))).toEqual({
+    expect(
+      decodeFrame(
+        encodePacket({ type: 3, nsp: '/', id: Number.MAX_SAFE_INTEGER, data: [] }),
+      ),
+    ).toEqual({
       type: 3,
       nsp: '/',
       id: Number.MAX_SAFE_INTEGER,
@@ -308,7 +368,9 @@ describe('lane-codec zstd bounds, cross-compatibility and manual packet guard', 
     for (const bad of invalidPackets) {
       expect(() => encodePacket(bad)).toThrow('invalid lane packet');
       const raw = encodeMsgpack(bad);
-      expect(() => decodeFrame(wrapLaneFrame(raw, raw.byteLength, false))).toThrow('invalid lane packet');
+      expect(() => decodeFrame(wrapLaneFrame(raw, raw.byteLength, false))).toThrow(
+        'invalid lane packet',
+      );
     }
     expect(() => encodePacket(undefined)).toThrow('invalid lane packet');
   });
@@ -332,7 +394,10 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
     timeoutMs,
   });
 
-  function linearAuthorize(grants: readonly ServiceGrant[], call: ServiceRoute): ServiceRoute | null {
+  function linearAuthorize(
+    grants: readonly ServiceGrant[],
+    call: ServiceRoute,
+  ): ServiceRoute | null {
     const matched = grants.some(
       (grant) =>
         grant.caller === call.from &&
@@ -404,7 +469,9 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
     // Query twice so both cold index build and warm WeakMap hit are verified.
     for (let pass = 0; pass < 2; pass++) {
       for (const probe of probes) {
-        expect(authorizeServiceRoute(grants, probe)).toEqual(linearAuthorize(grants, probe));
+        expect(authorizeServiceRoute(grants, probe)).toEqual(
+          linearAuthorize(grants, probe),
+        );
       }
     }
 
@@ -416,7 +483,13 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
       maxInflight: 4,
       operations: [
         { id: 'query', path: '/q', effect: 'read', limits, response: { kind: 'unary' } },
-        { id: 'mutate', path: '/m', effect: 'write', limits, response: { kind: 'unary' } },
+        {
+          id: 'mutate',
+          path: '/m',
+          effect: 'write',
+          limits,
+          response: { kind: 'unary' },
+        },
       ],
     });
     const policy = ServicePolicySchema.parse({
@@ -469,7 +542,8 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
     expect(Object.isFrozen(first)).toBe(true);
     expect(registry.grants()).toBe(first);
     expect(() => {
-      (first as ServiceGrant[]).push(initialGrant);
+      // @ts-expect-error the projection is read-only to the compiler as well
+      first.push(initialGrant);
     }).toThrow(TypeError);
 
     const fleetRoute = makeRoute('reader', 'worker', 'fleet.status', 'read');
@@ -483,7 +557,12 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
       ServiceDeclareSchema.parse({
         target: 'worker',
         grants: [
-          { caller: 'reader', target: 'worker', service: 'owner.items', scope: { kind: 'service-read' } },
+          {
+            caller: 'reader',
+            target: 'worker',
+            service: 'owner.items',
+            scope: { kind: 'service-read' },
+          },
         ],
       }),
     );
@@ -496,7 +575,12 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
       ServiceDeclareSchema.parse({
         target: 'worker',
         grants: [
-          { caller: 'reader', target: 'worker', service: 'owner.items', scope: { kind: 'service-read' } },
+          {
+            caller: 'reader',
+            target: 'worker',
+            service: 'owner.items',
+            scope: { kind: 'service-read' },
+          },
         ],
       }),
     );
@@ -509,7 +593,10 @@ describe('WeakMap service grant index and frozen ServiceGrantRegistry cache', ()
     expect(authorizeServiceRoute(second, declaredRoute)).toEqual(declaredRoute);
 
     // Empty declaration withdraws the node's grants and produces a fresh frozen snapshot.
-    registry.declare('worker', ServiceDeclareSchema.parse({ target: 'worker', grants: [] }));
+    registry.declare(
+      'worker',
+      ServiceDeclareSchema.parse({ target: 'worker', grants: [] }),
+    );
     const third = registry.grants();
     expect(third).not.toBe(second);
     expect(Object.isFrozen(third)).toBe(true);
@@ -584,7 +671,12 @@ describe('LaneVolumeMeter nested-Map key collision resistance and route bounds',
       );
       expect(matches).toHaveLength(1);
       const expectedFrames =
-        item.connection === 'c' && item.nodeId === 'n' && item.service === '' && item.topic === '' ? 2 : 1;
+        item.connection === 'c' &&
+        item.nodeId === 'n' &&
+        item.service === '' &&
+        item.topic === ''
+          ? 2
+          : 1;
       expect(matches[0]?.frames).toBe(expectedFrames);
     }
   });
@@ -613,7 +705,12 @@ describe('LaneVolumeMeter nested-Map key collision resistance and route bounds',
       );
     }
     for (const pair of pairs) {
-      meter.record(pair.connection, 'worker', 'out', eventFrame('service:result', { id: pair.id }));
+      meter.record(
+        pair.connection,
+        'worker',
+        'out',
+        eventFrame('service:result', { id: pair.id }),
+      );
     }
     meter.flush();
 
@@ -651,9 +748,24 @@ describe('LaneVolumeMeter nested-Map key collision resistance and route bounds',
       }
 
       // Probe oldest (evicted), second-oldest (retained), and route #4097 (retained).
-      meter.record('conn-oldest', 'worker', 'out', eventFrame('service:result', { id: 'req-0' }));
-      meter.record('conn-main', 'worker', 'out', eventFrame('service:result', { id: 'req-1' }));
-      meter.record('conn-main', 'worker', 'out', eventFrame('service:result', { id: 'req-4096' }));
+      meter.record(
+        'conn-oldest',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'req-0' }),
+      );
+      meter.record(
+        'conn-main',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'req-1' }),
+      );
+      meter.record(
+        'conn-main',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'req-4096' }),
+      );
       meter.flush();
 
       const oldestResult = rows.find(
@@ -675,15 +787,34 @@ describe('LaneVolumeMeter nested-Map key collision resistance and route bounds',
         'in',
         eventFrame('service:call', { id: 'req-4097', service: 'svc.latest' }),
       );
-      meter.record('conn-main', 'worker', 'out', eventFrame('service:result', { id: 'req-1' }));
-      meter.record('conn-main', 'worker', 'out', eventFrame('service:result', { id: 'req-2' }));
-      meter.record('conn-main', 'worker', 'out', eventFrame('service:result', { id: 'req-4097' }));
+      meter.record(
+        'conn-main',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'req-1' }),
+      );
+      meter.record(
+        'conn-main',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'req-2' }),
+      );
+      meter.record(
+        'conn-main',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'req-4097' }),
+      );
       meter.flush();
 
       const afterNextEviction = rows.filter((row) => row.event === 'service:result');
       expect(afterNextEviction.find((row) => row.service === null)?.frames).toBe(1);
-      expect(afterNextEviction.find((row) => row.service === 'svc.active')?.frames).toBe(1);
-      expect(afterNextEviction.find((row) => row.service === 'svc.latest')?.frames).toBe(1);
+      expect(afterNextEviction.find((row) => row.service === 'svc.active')?.frames).toBe(
+        1,
+      );
+      expect(afterNextEviction.find((row) => row.service === 'svc.latest')?.frames).toBe(
+        1,
+      );
     } finally {
       clock.mockRestore();
     }
@@ -734,12 +865,42 @@ describe('LaneVolumeMeter nested-Map key collision resistance and route bounds',
         );
       }
 
-      meter.record('conn', 'worker', 'out', eventFrame('service:result', { id: 'old-0' }));
-      meter.record('conn', 'worker', 'out', eventFrame('service:result', { id: 'old-2999' }));
-      meter.record('conn', 'worker', 'out', eventFrame('service:result', { id: 'mid-0' }));
-      meter.record('conn', 'worker', 'out', eventFrame('service:result', { id: 'mid-999' }));
-      meter.record('conn', 'worker', 'out', eventFrame('service:result', { id: 'fresh-0' }));
-      meter.record('conn', 'worker', 'out', eventFrame('service:result', { id: 'fresh-2999' }));
+      meter.record(
+        'conn',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'old-0' }),
+      );
+      meter.record(
+        'conn',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'old-2999' }),
+      );
+      meter.record(
+        'conn',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'mid-0' }),
+      );
+      meter.record(
+        'conn',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'mid-999' }),
+      );
+      meter.record(
+        'conn',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'fresh-0' }),
+      );
+      meter.record(
+        'conn',
+        'worker',
+        'out',
+        eventFrame('service:result', { id: 'fresh-2999' }),
+      );
       meter.flush();
 
       const results = rows.filter((row) => row.event === 'service:result');

@@ -2,14 +2,21 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bindUnixSocket } from 'stitchkit/files';
 import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { brokerConfig, brokerLane, CALL_POLL_MS, freePort, until, waitConnected } from './support.ts';
-import { bindUnixSocket } from 'stitchkit/files';
+import {
+  brokerConfig,
+  brokerLane,
+  CALL_POLL_MS,
+  freePort,
+  until,
+  waitConnected,
+} from './support.ts';
 
 const NAMESPACE = 'owner.';
 const SERVICE = 'owner.catalog';
@@ -83,7 +90,12 @@ export async function startServiceStand(): Promise<ServiceStand> {
     NodeConfigSchema.parse({
       nodeId: 'server',
       brokers: brokerLane(port, SERVER_TOKEN),
-      services: { bindings: [], grants: [], namespaces: [NAMESPACE], descriptors: [declarationPath] },
+      services: {
+        bindings: [],
+        grants: [],
+        namespaces: [NAMESPACE],
+        descriptors: [declarationPath],
+      },
     }),
     undefined,
     undefined,
@@ -111,8 +123,14 @@ export async function startServiceStand(): Promise<ServiceStand> {
     dir,
     descriptorPath,
     writeDescriptor: (content) =>
-      writeFileSync(descriptorPath, typeof content === 'string' ? content : JSON.stringify(content)),
-    writeDeclaration: (binding = {}, callers = [{ caller: 'reader', scope: { kind: 'service-read' } }]) =>
+      writeFileSync(
+        descriptorPath,
+        typeof content === 'string' ? content : JSON.stringify(content),
+      ),
+    writeDeclaration: (
+      binding = {},
+      callers = [{ caller: 'reader', scope: { kind: 'service-read' } }],
+    ) =>
       writeFileSync(
         declarationPath,
         JSON.stringify({
@@ -131,7 +149,11 @@ export async function startServiceStand(): Promise<ServiceStand> {
     writeDeclarationBytes: (bytes) => writeFileSync(declarationPath, bytes),
     invoke,
     served: (operation) =>
-      until(async () => (await invoke(operation)).status === 'response', 12_000, CALL_POLL_MS),
+      until(
+        async () => (await invoke(operation)).status === 'response',
+        12_000,
+        CALL_POLL_MS,
+      ),
     stop: async () => {
       await Promise.all([server.stop(), reader.stop()]);
       await broker.stop();

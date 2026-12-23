@@ -1,26 +1,44 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
-import type {
-  EnrollmentDescriptor,
-  EnrollmentNodeRequest,
-  EnrollmentOperation,
+import { z } from 'zod';
+import {
+  type EnrollmentDescriptor,
+  EnrollmentDescriptorSchema,
+  type EnrollmentNodeRequest,
+  type EnrollmentOperation,
 } from '../packages/contracts/src/enrollment/request.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import { EnrollmentError } from '../packages/runtime/src/enrollment/failure.ts';
 import { ENROLLMENT_REQUEST_BYTES } from '../packages/runtime/src/enrollment/files.ts';
 import { enrollmentRoot } from '../packages/runtime/src/enrollment/journal.ts';
 import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
-import { OWNERS_LEDGER_READ_MAX_BYTES, OwnersLedger } from '../packages/runtime/src/enrollment/owners.ts';
+import {
+  OWNERS_LEDGER_READ_MAX_BYTES,
+  OwnersLedger,
+} from '../packages/runtime/src/enrollment/owners.ts';
 import { proofOf, refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
 import { enrollmentLimits, enrollmentStand } from './enrollment-stand.ts';
+import { instanceOf } from './narrow.ts';
 
-type LedgerEntry = {
-  descriptors: EnrollmentDescriptor[];
-  managed: EnrollmentDescriptor[];
-  attached: boolean;
-};
+const LedgerSchema = z.record(
+  z.string(),
+  z.object({
+    descriptors: z.array(EnrollmentDescriptorSchema),
+    managed: z.array(EnrollmentDescriptorSchema),
+    attached: z.boolean(),
+  }),
+);
+type LedgerEntry = z.infer<typeof LedgerSchema>[string];
 
 const unitRoot = realpathSync(mkdtempSync('/tmp/wire-owners-ledger-'));
 afterAll(() => rmSync(unitRoot, { recursive: true, force: true }));
@@ -57,13 +75,16 @@ function buildOwnersAtExactBytes(
   const bulkPad = 'a'.repeat(650);
   const bulkKey = (index: number) => `filler-${String(index).padStart(5, '0')}`;
   const bulkEntry = (index: number): LedgerEntry => ({
-    descriptors: [{ kind: 'service', path: `${pathPrefix}/${bulkKey(index)}-${bulkPad}.json` }],
+    descriptors: [
+      { kind: 'service', path: `${pathPrefix}/${bulkKey(index)}-${bulkPad}.json` },
+    ],
     managed: [],
     attached: false,
   });
   const baseBytes = Buffer.byteLength(serialize(record), 'utf8');
   const oneEntryBytes =
-    Buffer.byteLength(serialize({ ...record, [bulkKey(0)]: bulkEntry(0) }), 'utf8') - baseBytes;
+    Buffer.byteLength(serialize({ ...record, [bulkKey(0)]: bulkEntry(0) }), 'utf8') -
+    baseBytes;
   const twoEntriesBytes =
     Buffer.byteLength(
       serialize({ ...record, [bulkKey(0)]: bulkEntry(0), [bulkKey(1)]: bulkEntry(1) }),
@@ -71,28 +92,40 @@ function buildOwnersAtExactBytes(
     ) -
     baseBytes -
     oneEntryBytes;
-  const bulkCount = Math.max(0, Math.floor((targetBytes - baseBytes - 400) / twoEntriesBytes));
+  const bulkCount = Math.max(
+    0,
+    Math.floor((targetBytes - baseBytes - 400) / twoEntriesBytes),
+  );
   for (let i = 0; i < bulkCount; i++) record[bulkKey(i)] = bulkEntry(i);
 
   let index = bulkCount;
   const tailEntry = (padLength: number): LedgerEntry => ({
-    descriptors: [{ kind: 'service', path: `${pathPrefix}/t-${'x'.repeat(padLength)}.json` }],
+    descriptors: [
+      { kind: 'service', path: `${pathPrefix}/t-${'x'.repeat(padLength)}.json` },
+    ],
     managed: [],
     attached: false,
   });
-  while (Buffer.byteLength(serialize({ ...record, 'filler-tail': tailEntry(0) }), 'utf8') > targetBytes) {
+  while (
+    Buffer.byteLength(serialize({ ...record, 'filler-tail': tailEntry(0) }), 'utf8') >
+    targetBytes
+  ) {
     if (index === 0) throw new Error(`base ledger already exceeds target ${targetBytes}`);
     index--;
     delete record[bulkKey(index)];
   }
   while (
-    targetBytes - Buffer.byteLength(serialize({ ...record, 'filler-tail': tailEntry(0) }), 'utf8') >
+    targetBytes -
+      Buffer.byteLength(serialize({ ...record, 'filler-tail': tailEntry(0) }), 'utf8') >
     900
   ) {
     record[bulkKey(index)] = bulkEntry(index);
     index++;
   }
-  const baseWithEmptyTail = Buffer.byteLength(serialize({ ...record, 'filler-tail': tailEntry(0) }), 'utf8');
+  const baseWithEmptyTail = Buffer.byteLength(
+    serialize({ ...record, 'filler-tail': tailEntry(0) }),
+    'utf8',
+  );
   const padLength = targetBytes - baseWithEmptyTail;
   record['filler-tail'] = tailEntry(padLength);
   const text = serialize(record);
@@ -116,7 +149,9 @@ describe('OwnersLedger byte-budget invariants', () => {
   test('refuses steady-state growth past 1 MiB without mutating memory or disk', () => {
     const dir = nextCaseDir();
     const config = join(dir, 'node.json');
-    const existing: EnrollmentDescriptor[] = [{ kind: 'service', path: join(dir, 'existing.json') }];
+    const existing: EnrollmentDescriptor[] = [
+      { kind: 'service', path: join(dir, 'existing.json') },
+    ];
     const content = buildOwnersAtExactBytes(
       { existing: { descriptors: existing, managed: existing, attached: true } },
       ENROLLMENT_REQUEST_BYTES - 95,
@@ -126,15 +161,17 @@ describe('OwnersLedger byte-budget invariants', () => {
     const beforeDisk = readFileSync(file);
     const ledger = OwnersLedger.read(config);
 
-    const overflow: EnrollmentDescriptor[] = [{ kind: 'service', path: join(dir, 'overflow.json') }];
+    const overflow: EnrollmentDescriptor[] = [
+      { kind: 'service', path: join(dir, 'overflow.json') },
+    ];
     const checkErr = captureError(() => ledger.checkWrite('overflow', overflow, true));
     expect(checkErr).toBeInstanceOf(EnrollmentError);
-    expect((checkErr as EnrollmentError).code).toBe('state-invalid');
-    expect((checkErr as EnrollmentError).cause).toBeInstanceOf(RangeError);
+    expect(instanceOf(EnrollmentError, checkErr).code).toBe('state-invalid');
+    expect(instanceOf(EnrollmentError, checkErr).cause).toBeInstanceOf(RangeError);
 
     const setErr = captureError(() => ledger.set('overflow', overflow, true));
     expect(setErr).toBeInstanceOf(EnrollmentError);
-    expect((setErr as EnrollmentError).code).toBe('state-invalid');
+    expect(instanceOf(EnrollmentError, setErr).code).toBe('state-invalid');
 
     // Refusal mutates neither in-memory state nor on-disk bytes.
     expect(ledger.knows('overflow')).toBe(false);
@@ -150,16 +187,26 @@ describe('OwnersLedger byte-budget invariants', () => {
     const multibyteSegment = '漢'.repeat(300);
     const utf8Entry = (index: number): LedgerEntry => ({
       descriptors: [
-        { kind: 'service', path: `${dir}/u-${multibyteSegment}-${String(index).padStart(4, '0')}.json` },
+        {
+          kind: 'service',
+          path: `${dir}/u-${multibyteSegment}-${String(index).padStart(4, '0')}.json`,
+        },
       ],
       managed: [],
       attached: false,
     });
     const record: Record<string, LedgerEntry> = {};
-    const oneEntryBytes = Buffer.byteLength(serialize({ 'utf8-0000': utf8Entry(0) }), 'utf8');
+    const oneEntryBytes = Buffer.byteLength(
+      serialize({ 'utf8-0000': utf8Entry(0) }),
+      'utf8',
+    );
     const count = Math.floor((ENROLLMENT_REQUEST_BYTES - 2000) / (oneEntryBytes - 4));
-    for (let i = 0; i < count; i++) record[`utf8-${String(i).padStart(4, '0')}`] = utf8Entry(i);
-    while (Buffer.byteLength(serialize(record), 'utf8') < ENROLLMENT_REQUEST_BYTES - 1500) {
+    for (let i = 0; i < count; i++)
+      record[`utf8-${String(i).padStart(4, '0')}`] = utf8Entry(i);
+    while (
+      Buffer.byteLength(serialize(record), 'utf8') <
+      ENROLLMENT_REQUEST_BYTES - 1500
+    ) {
       const i = Object.keys(record).length;
       record[`utf8-${String(i).padStart(4, '0')}`] = utf8Entry(i);
     }
@@ -181,11 +228,13 @@ describe('OwnersLedger byte-budget invariants', () => {
       'utf8-overflow': { descriptors: extra, managed: extra, attached: true },
     });
     expect(projectedText.length).toBeLessThan(ENROLLMENT_REQUEST_BYTES);
-    expect(Buffer.byteLength(projectedText, 'utf8')).toBeGreaterThan(ENROLLMENT_REQUEST_BYTES);
+    expect(Buffer.byteLength(projectedText, 'utf8')).toBeGreaterThan(
+      ENROLLMENT_REQUEST_BYTES,
+    );
 
     const err = captureError(() => ledger.set('utf8-overflow', extra, true));
     expect(err).toBeInstanceOf(EnrollmentError);
-    expect((err as EnrollmentError).code).toBe('state-invalid');
+    expect(instanceOf(EnrollmentError, err).code).toBe('state-invalid');
     expect(ledger.knows('utf8-overflow')).toBe(false);
     expect(readFileSync(file)).toEqual(beforeDisk);
   });
@@ -270,7 +319,7 @@ describe('OwnersLedger byte-budget invariants', () => {
     const growErr = captureError(() =>
       ledger.set('extra', [{ kind: 'service', path: join(dir, 'extra.json') }], true),
     );
-    expect((growErr as EnrollmentError).code).toBe('state-invalid');
+    expect(instanceOf(EnrollmentError, growErr).code).toBe('state-invalid');
     expect(ledger.knows('extra')).toBe(false);
     expect(readFileSync(file)).toEqual(beforeGrowth);
 
@@ -294,7 +343,9 @@ describe('OwnersLedger byte-budget invariants', () => {
     const unconfirmedFile = writeLedger(
       unconfirmedConfig,
       buildOwnersAtExactBytes(
-        { unconfirmed: { descriptors: unconfirmedBindings, managed: [], attached: true } },
+        {
+          unconfirmed: { descriptors: unconfirmedBindings, managed: [], attached: true },
+        },
         OWNERS_LEDGER_READ_MAX_BYTES - 200,
         join(unconfirmedDir, 'f'),
       ),
@@ -303,8 +354,10 @@ describe('OwnersLedger byte-budget invariants', () => {
     const unconfirmedLedger = OwnersLedger.read(unconfirmedConfig);
     const confirmErr = captureError(() => unconfirmedLedger.confirm('unconfirmed'));
     expect(confirmErr).toBeInstanceOf(EnrollmentError);
-    expect((confirmErr as EnrollmentError).code).toBe('state-invalid');
-    expect(unconfirmedLedger.manages('unconfirmed', unconfirmedBindings[0]?.path ?? '')).toBe(false);
+    expect(instanceOf(EnrollmentError, confirmErr).code).toBe('state-invalid');
+    expect(
+      unconfirmedLedger.manages('unconfirmed', unconfirmedBindings[0]?.path ?? ''),
+    ).toBe(false);
     expect(readFileSync(unconfirmedFile)).toEqual(unconfirmedBefore);
 
     // Negative controls: > 4 MiB valid JSON and corrupted JSON both fail read as `state-invalid`.
@@ -314,14 +367,22 @@ describe('OwnersLedger byte-budget invariants', () => {
       hugeConfig,
       buildOwnersAtExactBytes({}, OWNERS_LEDGER_READ_MAX_BYTES + 1, join(hugeDir, 'f')),
     );
-    expect((captureError(() => OwnersLedger.read(hugeConfig)) as EnrollmentError).code).toBe('state-invalid');
+    expect(
+      instanceOf(
+        EnrollmentError,
+        captureError(() => OwnersLedger.read(hugeConfig)),
+      ).code,
+    ).toBe('state-invalid');
 
     const corruptDir = nextCaseDir();
     const corruptConfig = join(corruptDir, 'node.json');
     writeLedger(corruptConfig, '{ "first": ');
-    expect((captureError(() => OwnersLedger.read(corruptConfig)) as EnrollmentError).code).toBe(
-      'state-invalid',
-    );
+    expect(
+      instanceOf(
+        EnrollmentError,
+        captureError(() => OwnersLedger.read(corruptConfig)),
+      ).code,
+    ).toBe('state-invalid');
   });
 });
 
@@ -334,13 +395,17 @@ describe('enrollment end-to-end owners ledger budget and recovery', () => {
     async () => {
       const stand = await enrollmentStand();
       try {
-        expect((await executeEnrollment(stand.admission, 'apply')).status).toBe('admitted');
+        expect((await executeEnrollment(stand.admission, 'apply')).status).toBe(
+          'admitted',
+        );
         await stand.startWorker();
         await stand.awaitProofRoute();
         expect((await executeEnrollment(stand.request, 'apply')).status).toBe('ready');
 
         const ownersPath = join(enrollmentRoot(stand.worker.config), 'owners.json');
-        const initialOwners = JSON.parse(readFileSync(ownersPath, 'utf8')) as Record<string, LedgerEntry>;
+        const initialOwners = LedgerSchema.parse(
+          JSON.parse(readFileSync(ownersPath, 'utf8')),
+        );
 
         // Boundary case: pad owners.json right below 1 MiB so adding `second` crosses 1 MiB.
         const nearCeiling = ENROLLMENT_REQUEST_BYTES - 95;
@@ -374,7 +439,11 @@ describe('enrollment end-to-end owners ledger budget and recovery', () => {
         // Boundary detach: exact 1 MiB ledger grows by +1 byte during `set` before shrinking on `confirm`.
         writeFileSync(
           ownersPath,
-          buildOwnersAtExactBytes(initialOwners, ENROLLMENT_REQUEST_BYTES, join(stand.root, 'f')),
+          buildOwnersAtExactBytes(
+            initialOwners,
+            ENROLLMENT_REQUEST_BYTES,
+            join(stand.root, 'f'),
+          ),
           { mode: 0o600 },
         );
         expect(statSync(ownersPath).size).toBe(ENROLLMENT_REQUEST_BYTES);
@@ -396,13 +465,17 @@ describe('enrollment end-to-end owners ledger budget and recovery', () => {
       const stand = await enrollmentStand();
       const observer = createWireClient({ socketPath: stand.observer.socket });
       try {
-        expect((await executeEnrollment(stand.admission, 'apply')).status).toBe('admitted');
+        expect((await executeEnrollment(stand.admission, 'apply')).status).toBe(
+          'admitted',
+        );
         await stand.startWorker();
         await stand.awaitProofRoute();
         expect((await executeEnrollment(stand.request, 'apply')).status).toBe('ready');
 
         const ownersPath = join(enrollmentRoot(stand.worker.config), 'owners.json');
-        const initialOwners = JSON.parse(readFileSync(ownersPath, 'utf8')) as Record<string, LedgerEntry>;
+        const initialOwners = LedgerSchema.parse(
+          JSON.parse(readFileSync(ownersPath, 'utf8')),
+        );
 
         // Pre-write a valid oversized ledger (> 1 MiB, <= 4 MiB) holding real `first` + `large`.
         const largeDescriptors: EnrollmentDescriptor[] = [0, 1, 2].map((i) => ({
@@ -415,7 +488,11 @@ describe('enrollment end-to-end owners ledger budget and recovery', () => {
           buildOwnersAtExactBytes(
             {
               ...initialOwners,
-              large: { descriptors: largeDescriptors, managed: largeDescriptors, attached: true },
+              large: {
+                descriptors: largeDescriptors,
+                managed: largeDescriptors,
+                attached: true,
+              },
             },
             oversizedBytes,
             join(stand.root, 'f'),
@@ -470,7 +547,11 @@ describe('enrollment end-to-end owners ledger budget and recovery', () => {
 
         // Negative controls: > 4 MiB ledger and corrupted JSON still fail with `state-invalid`.
         const invalidContents = [
-          buildOwnersAtExactBytes(initialOwners, OWNERS_LEDGER_READ_MAX_BYTES + 128, join(stand.root, 'f')),
+          buildOwnersAtExactBytes(
+            initialOwners,
+            OWNERS_LEDGER_READ_MAX_BYTES + 128,
+            join(stand.root, 'f'),
+          ),
           '{ "first": ',
         ];
         for (const bad of invalidContents) {

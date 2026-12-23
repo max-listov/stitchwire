@@ -59,11 +59,19 @@ const emoji = 'deploy 🚀 done ✅ ';
 /** One pass of the workload: the strings a run of the schemas would count, in their proportions. */
 const strings: string[] =
   workload === 'large'
-    ? [text(4 * 1024 * 1024, ascii), text(2 * 1024 * 1024, logs), text(1024 * 1024, emoji)]
+    ? [
+        text(4 * 1024 * 1024, ascii),
+        text(2 * 1024 * 1024, logs),
+        text(1024 * 1024, emoji),
+      ]
     : [
         ...Array.from({ length: 700 }, (_, i) => text(40 + (i % 160), ascii)),
-        ...Array.from({ length: 250 }, (_, i) => text(2048 + (i % 7) * 256, i % 2 === 0 ? logs : ascii)),
-        ...Array.from({ length: 45 }, (_, i) => text(64 * 1024, i % 3 === 0 ? emoji : logs)),
+        ...Array.from({ length: 250 }, (_, i) =>
+          text(2048 + (i % 7) * 256, i % 2 === 0 ? logs : ascii),
+        ),
+        ...Array.from({ length: 45 }, (_, i) =>
+          text(64 * 1024, i % 3 === 0 ? emoji : logs),
+        ),
         ...Array.from({ length: 5 }, () => text(1024 * 1024, ascii + logs)),
       ];
 const totalUnits = strings.reduce((sum, value) => sum + value.length, 0);
@@ -71,7 +79,8 @@ const totalUnits = strings.reduce((sum, value) => sum + value.length, 0);
 const expected = strings.map(encode);
 for (const [name, count] of Object.entries(candidates))
   strings.forEach((value, index) => {
-    if (count(value) !== expected[index]) throw new Error(`${name} disagrees with encode on string ${index}`);
+    if (count(value) !== expected[index])
+      throw new Error(`${name} disagrees with encode on string ${index}`);
   });
 
 /** One candidate in this process: the median pass and how far the resident peak rose while counting. */
@@ -89,7 +98,10 @@ function measure(name: string): { ms: number; peakGrowthMiB: number } {
     if (sink === 0) throw new Error('nothing counted');
   }
   // `maxRSS` is in kilobytes and only rises, so each candidate runs in a process of its own.
-  return { ms: median(times), peakGrowthMiB: (process.resourceUsage().maxRSS - before) / 1024 };
+  return {
+    ms: median(times),
+    peakGrowthMiB: (process.resourceUsage().maxRSS - before) / 1024,
+  };
 }
 
 const ResultSchema = z.object({ ms: z.number(), peakGrowthMiB: z.number() });
@@ -98,11 +110,19 @@ if (only !== undefined) {
   console.log(JSON.stringify(measure(only)));
 } else {
   const names = Object.keys(candidates);
-  const results = new Map<string, z.infer<typeof ResultSchema>[]>(names.map((name) => [name, []]));
+  const results = new Map<string, z.infer<typeof ResultSchema>[]>(
+    names.map((name) => [name, []]),
+  );
   // Three passes in rotated order, so a busy moment of a shared machine does not land on one candidate.
   for (let pass = 0; pass < 3; pass++)
     for (const name of [...names.slice(pass), ...names.slice(0, pass)]) {
-      const child = Bun.spawnSync([process.execPath, import.meta.path, workload, String(rounds), name]);
+      const child = Bun.spawnSync([
+        process.execPath,
+        import.meta.path,
+        workload,
+        String(rounds),
+        name,
+      ]);
       if (child.exitCode !== 0) throw new Error(`${name}: ${child.stderr.toString()}`);
       results.get(name)?.push(ResultSchema.parse(JSON.parse(child.stdout.toString())));
     }

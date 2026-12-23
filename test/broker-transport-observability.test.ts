@@ -39,13 +39,19 @@ test('an old stall leaves the maximum once it is older than the window', () => {
   // check, because the maximum reached back to the process start.
   const monitor = new EventLoopDelayMonitor();
   const stallAt = 1_000_000;
-  expect(monitor.observe(stallAt, stallAt + 258, '2026-09-14T09:00:00.000Z')).toMatchObject({ maxMs: 258 });
+  expect(
+    monitor.observe(stallAt, stallAt + 258, '2026-09-14T09:00:00.000Z'),
+  ).toMatchObject({ maxMs: 258 });
   const justInside = stallAt + EVENT_LOOP_DELAY_WINDOW_MS - 20_000;
-  expect(monitor.observe(justInside, justInside + 1, '2026-09-14T09:04:40.000Z')).toMatchObject({
+  expect(
+    monitor.observe(justInside, justInside + 1, '2026-09-14T09:04:40.000Z'),
+  ).toMatchObject({
     maxMs: 258,
   });
   const pastWindow = stallAt + EVENT_LOOP_DELAY_WINDOW_MS + 20_000;
-  expect(monitor.observe(pastWindow, pastWindow + 1, '2026-09-14T09:05:20.000Z')).toMatchObject({
+  expect(
+    monitor.observe(pastWindow, pastWindow + 1, '2026-09-14T09:05:20.000Z'),
+  ).toMatchObject({
     lastMs: 1,
     maxMs: 1,
   });
@@ -68,12 +74,19 @@ test('broker health and canonical audit identify the latest disconnect and measu
     await waitConnected(agent);
     // The loop delay is reported once the broker's sampler has taken a measurement.
     expect(
-      await until(async () => (await brokerHealth(port)).transport.eventLoopDelay.state === 'measured'),
+      await until(
+        async () =>
+          (await brokerHealth(port)).transport.eventLoopDelay.state === 'measured',
+      ),
     ).toBe(true);
     await agent.stop();
     agentStopped = true;
     // The broker learns of the disconnect from its own socket, after the agent's stop returns.
-    expect(await until(async () => (await brokerHealth(port)).transport.lastDisconnect !== null)).toBe(true);
+    expect(
+      await until(
+        async () => (await brokerHealth(port)).transport.lastDisconnect !== null,
+      ),
+    ).toBe(true);
     const health = await brokerHealth(port);
     expect(health.transport).toMatchObject({
       broker: `127.0.0.1:${port}`,

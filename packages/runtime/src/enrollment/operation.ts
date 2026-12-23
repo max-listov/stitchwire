@@ -30,7 +30,10 @@ function canonical(request: EnrollmentRequest): EnrollmentRequest {
   return {
     ...request,
     config,
-    owner: { ...request.owner, descriptors: canonicalBindings(request.owner.descriptors) },
+    owner: {
+      ...request.owner,
+      descriptors: canonicalBindings(request.owner.descriptors),
+    },
   };
 }
 
@@ -45,7 +48,8 @@ function admissible(request: EnrollmentRequest, operation: EnrollmentOperation):
   // Admitting a credential needs its digest; the request alone says whether it brought one.
   else if (operation === 'apply' && request.tokenSha256 === undefined)
     throw new EnrollmentError('invalid-request');
-  if (request.expectedVersion !== RELEASE_VERSION) throw new EnrollmentError('version-mismatch');
+  if (request.expectedVersion !== RELEASE_VERSION)
+    throw new EnrollmentError('version-mismatch');
 }
 
 /** A refusal under the request lock, with the journal as that lock left it. */
@@ -76,7 +80,8 @@ async function mutate(
         return { outcome: await commit(journal), journal };
       } catch (error) {
         // A busy configuration refused before the mutation began; it is not the request's failure.
-        if (!(error instanceof ExclusiveLockError)) journal.fail(failureOf(error, steps.phase));
+        if (!(error instanceof ExclusiveLockError))
+          journal.fail(failureOf(error, steps.phase));
         throw new Refusal(error, journal);
       }
     },
@@ -92,14 +97,27 @@ async function run(
 ): Promise<{ outcome: Outcome; journal: RequestJournal | null }> {
   if (request.kind === 'admission') {
     if (operation === 'plan' || operation === 'status')
-      return { outcome: await admissionFlow.inspect(request, operation, steps), journal: null };
+      return {
+        outcome: await admissionFlow.inspect(request, operation, steps),
+        journal: null,
+      };
     // Refused in `admissible` already; here the type learns what that check established.
     if (request.tokenSha256 === undefined) throw new EnrollmentError('invalid-request');
-    return mutate(request, await admissionFlow.mutation(request, request.tokenSha256, steps), steps, journal);
+    return mutate(
+      request,
+      await admissionFlow.mutation(request, request.tokenSha256, steps),
+      steps,
+      journal,
+    );
   }
   if (operation === 'plan' || operation === 'status')
     return { outcome: await nodeFlow.inspect(request, operation, steps), journal: null };
-  return mutate(request, await nodeFlow.mutation(request, operation, steps), steps, journal);
+  return mutate(
+    request,
+    await nodeFlow.mutation(request, operation, steps),
+    steps,
+    journal,
+  );
 }
 
 /** What a result says about the question itself, known before anything is measured. */
@@ -126,11 +144,16 @@ export function resultOf(
     firstFailure,
   });
   if (result.success) return result.data;
-  process.stderr.write(`enrollment result outside its contract: ${result.error.message}\n`);
+  process.stderr.write(
+    `enrollment result outside its contract: ${result.error.message}\n`,
+  );
   return {
     ...asked,
     status: 'failed',
-    failure: failureOf(new EnrollmentError('state-invalid', { cause: result.error }), phase),
+    failure: failureOf(
+      new EnrollmentError('state-invalid', { cause: result.error }),
+      phase,
+    ),
     observedAt,
     completed,
     firstFailure,
@@ -157,7 +180,8 @@ export async function executeEnrollment(
   let recorded = false;
   let outcome: Outcome | { status: 'failed'; failure: EnrollmentFailure };
   try {
-    if (!parsed.success || operation === null) throw new EnrollmentError('invalid-request');
+    if (!parsed.success || operation === null)
+      throw new EnrollmentError('invalid-request');
     admissible(parsed.data, operation);
     const request = canonical(parsed.data);
     journal = RequestJournal.open(request);
@@ -173,7 +197,10 @@ export async function executeEnrollment(
       journal = error.journal;
       recorded = true;
     }
-    outcome = { status: 'failed', failure: failureOf(refused ? error.reason : error, steps.phase) };
+    outcome = {
+      status: 'failed',
+      failure: failureOf(refused ? error.reason : error, steps.phase),
+    };
   }
   return resultOf(
     asked,

@@ -52,7 +52,10 @@ function publication(bootId: string, seq: number): EventPublish {
 }
 
 test('events of a new producer boot reach an ordered subscriber that had overflowed in the old one', async () => {
-  const held: Array<{ delivery: EventDelivery; acknowledge: (ack: EventDeliveryAck) => void }> = [];
+  const held: Array<{
+    delivery: EventDelivery;
+    acknowledge: (ack: EventDeliveryAck) => void;
+  }> = [];
   const subscriptions = new EventSubscriptions(config, {
     deliver: (_socket, delivery, acknowledge) => held.push({ delivery, acknowledge }),
   });
@@ -80,7 +83,8 @@ test('events of a new producer boot reach an ordered subscriber that had overflo
 
   const second = crypto.randomUUID();
   const decision = state.accept(publication(second, 0), 'socket-worker');
-  if (!decision.accepted || decision.previousBoot === null) throw new Error('boot change not recognised');
+  if (!decision.accepted || decision.previousBoot === null)
+    throw new Error('boot change not recognised');
   subscriptions.onBootChange('test.boot', 'worker', decision.previousBoot, second);
   subscriptions.publish(publication(second, 0), decision.skipped);
 
@@ -97,7 +101,10 @@ test('events of a new producer boot reach an ordered subscriber that had overflo
 });
 
 test('the boundary of a boot names the old boot’s high-water, so the tail dropped with it is derivable', async () => {
-  const held: Array<{ delivery: EventDelivery; acknowledge: (ack: EventDeliveryAck) => void }> = [];
+  const held: Array<{
+    delivery: EventDelivery;
+    acknowledge: (ack: EventDeliveryAck) => void;
+  }> = [];
   const subscriptions = new EventSubscriptions(config, {
     deliver: (_socket, delivery, acknowledge) => held.push({ delivery, acknowledge }),
   });
@@ -107,7 +114,12 @@ test('the boundary of a boot names the old boot’s high-water, so the tail drop
   const state = new EventTopicState(registry);
   expect(
     subscriptions.subscribe(
-      { subscriptionId: crypto.randomUUID(), topic: 'test.boot', subscriber: 'reader', resume: null },
+      {
+        subscriptionId: crypto.randomUUID(),
+        topic: 'test.boot',
+        subscriber: 'reader',
+        resume: null,
+      },
       'socket-reader',
       topic,
     ).ok,
@@ -124,7 +136,8 @@ test('the boundary of a boot names the old boot’s high-water, so the tail drop
 
   const second = crypto.randomUUID();
   const decision = state.accept(publication(second, 0), 'socket-worker');
-  if (!decision.accepted || decision.previousBoot === null) throw new Error('boot change not recognised');
+  if (!decision.accepted || decision.previousBoot === null)
+    throw new Error('boot change not recognised');
   subscriptions.onBootChange('test.boot', 'worker', decision.previousBoot, second);
   subscriptions.publish(publication(second, 0), decision.skipped);
 
@@ -133,13 +146,23 @@ test('the boundary of a boot names the old boot’s high-water, so the tail drop
   // are not replayed, and the boundary says the old boot reached 7: the contract of a boot-change
   // marker is the producer's high-water (docs/architecture/event-sequence.md), from which the
   // subscriber reads everything it did not receive. A range that ended earlier would hide the tail.
-  const boundary = held.map(({ delivery }) => delivery).find((delivery) => delivery.kind === 'gap');
+  const boundary = held
+    .map(({ delivery }) => delivery)
+    .find((delivery) => delivery.kind === 'gap');
   expect(boundary).toMatchObject({
     kind: 'gap',
-    value: { reason: 'boot-change', bootId: first, fromSeq: 7, toSeq: 7, nextBootId: second },
+    value: {
+      reason: 'boot-change',
+      bootId: first,
+      fromSeq: 7,
+      toSeq: 7,
+      nextBootId: second,
+    },
   });
   const oldBootEvents = held.flatMap(({ delivery }) =>
-    delivery.kind === 'event' && delivery.value.bootId === first ? [delivery.value.seq] : [],
+    delivery.kind === 'event' && delivery.value.bootId === first
+      ? [delivery.value.seq]
+      : [],
   );
   expect(oldBootEvents).toEqual([0]);
   subscriptions.stop();

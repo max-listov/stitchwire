@@ -9,6 +9,7 @@ import {
   type TrustedNpmSource,
 } from 'stitchdevkit/release/npm';
 import { z } from 'zod';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { verifyReleaseSet } from './candidate-manifest.ts';
 
@@ -22,6 +23,7 @@ const packageManifest = z.object({
 });
 
 /** Extract and validate the sealed runtime and client npm package subjects from a release set. */
+// unused-export: read by release and operations tooling kept outside this repository
 export async function releasePackages(
   release: ReturnType<typeof verifyReleaseSet>,
 ): Promise<TrustedNpmPackageSubject[]> {
@@ -33,10 +35,12 @@ export async function releasePackages(
     const version = sdk ? release.manifest.client.version : release.manifest.version;
     const archivePath = resolve(release.directory, file.file);
     const contents = await Bun.file(archivePath).bytes();
-    if (sha256(contents) !== file.sha256) throw new Error(`sealed archive changed: ${file.file}`);
+    if (sha256(contents) !== file.sha256)
+      throw new Error(`sealed archive changed: ${file.file}`);
     const archive = await new Bun.Archive(contents).files();
     const packed = archive.get('package/package.json');
-    if (!packed || packed.size > 1024 * 1024) throw new Error(`missing or oversized manifest: ${file.file}`);
+    if (!packed || packed.size > 1024 * 1024)
+      throw new Error(`missing or oversized manifest: ${file.file}`);
     const declared = packageManifest.parse(await packed.json());
     if (declared.name !== name || declared.version !== version)
       throw new Error(`archive must declare ${name}@${version}: ${file.file}`);
@@ -69,16 +73,23 @@ export async function verifyPublishedPackages(
   packages: readonly TrustedNpmPackageSubject[],
   fetchImpl?: NpmRegistryFetch,
 ): Promise<void> {
-  const present = await Promise.all(packages.map((pkg) => registryHasArchive(pkg, fetchImpl)));
+  const present = await Promise.all(
+    packages.map((pkg) => registryHasArchive(pkg, fetchImpl)),
+  );
   for (const [index, pkg] of packages.entries()) {
     if (!present[index]) throw new Error(`npm lacks ${pkg.name}@${pkg.version}`);
   }
 }
 
+/** What the publication source is built from: the verdict on the manifest and the version it names. */
+type PublishedRelease = Pick<ReturnType<typeof verifyReleaseSet>, 'digest' | 'signed'> & {
+  manifest: { version: string };
+};
+
 /** Build and verify the GitHub Actions OIDC source required by `--publish`. */
 export function buildReleasePublishSource(
-  release: ReturnType<typeof verifyReleaseSet>,
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  release: PublishedRelease,
+  env: Readonly<Record<string, string | undefined>> = processEnv,
 ): TrustedNpmSource {
   if (!release.signed || release.digest !== env.EXPECTED_MANIFEST) {
     throw new Error(
@@ -98,7 +109,9 @@ export function buildReleasePublishSource(
 if (import.meta.main) {
   const [directory, mode] = process.argv.slice(2);
   if (!directory || !['--publish', '--verify-only'].includes(mode ?? ''))
-    throw new Error('usage: npm-release <sealed release directory> --publish|--verify-only');
+    throw new Error(
+      'usage: npm-release <sealed release directory> --publish|--verify-only',
+    );
   const release = verifyReleaseSet(directory);
   const packages = await releasePackages(release);
   if (mode === '--publish') {

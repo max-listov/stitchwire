@@ -1,9 +1,12 @@
-import { defineContract } from 'stitchkit';
+import { defineContract } from '../define-contract.ts';
 import { PeerObservationSchema, PeerRequestSchema } from '../peer-contract.ts';
 import type { EventError, EventFrame, EventGap } from '../protocol/event.ts';
 import type { Result } from '../protocol/rpc.ts';
 import type { StreamChunk, StreamEnd, StreamError } from '../protocol/stream.ts';
-import { LocalBrokerHealthRequestSchema, LocalBrokerHealthSchema } from './broker-health.ts';
+import {
+  LocalBrokerHealthRequestSchema,
+  LocalBrokerHealthSchema,
+} from './broker-health.ts';
 import { LOCAL_API_VERSION } from './common.ts';
 import type { EventSubscriptionState } from './event-lifecycle.ts';
 import { LOCAL_CALL_ENVELOPE_BYTES } from './request-bounds.ts';
@@ -20,7 +23,8 @@ import { LocalStatusSchema } from './status.ts';
  *  the wire's version is swapped for the door's, so no other file has to remember that these are two
  *  contracts which merely happen to carry the same fields today. */
 export type StreamConsumerFrame = StreamChunk | StreamEnd | StreamError;
-export type EventDeliveryFrame = EventFrame | EventGap | EventError | EventSubscriptionState;
+export type EventDeliveryFrame =
+  EventFrame | EventGap | EventError | EventSubscriptionState;
 
 export function toLocalResult(result: Result): LocalResult {
   return { ...result, v: LOCAL_API_VERSION };
@@ -37,7 +41,7 @@ export function toLocalEventDelivery(delivery: EventDeliveryFrame): LocalEventDe
 }
 
 export const localContract = defineContract(
-  { prefix: 'wire' },
+  { prefix: 'wire', scope: 'public' },
   {
     peerObservation: {
       method: 'POST',

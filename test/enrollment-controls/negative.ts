@@ -11,20 +11,20 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { EnrollmentResultSchema } from '../../packages/contracts/src/enrollment/result.ts';
 import {
   type EnrollmentAdmissionRequest,
   EnrollmentNodeRequestSchema,
   EnrollmentOperationSchema,
 } from '../../packages/contracts/src/enrollment/request.ts';
+import { EnrollmentResultSchema } from '../../packages/contracts/src/enrollment/result.ts';
+import { createWireClient } from '../../packages/local-client/src/client.ts';
 import { fileDigest } from '../../packages/runtime/src/enrollment/artifact.ts';
 import { command } from '../../packages/runtime/src/enrollment/native.ts';
-import { checkSupervisor, ownedUnit, systemdOf } from './systemd.ts';
 import { withFixtureConfigLock } from '../enrollment-lock.ts';
-import { createWireClient } from '../../packages/local-client/src/client.ts';
-import { until } from '../support.ts';
-import { enrollmentStand } from '../enrollment-stand.ts';
 import { refusalOf } from '../enrollment-results.ts';
+import { enrollmentStand } from '../enrollment-stand.ts';
+import { until } from '../support.ts';
+import { checkSupervisor, ownedUnit, systemdOf } from './systemd.ts';
 
 export async function externalSupervisorControl(binary: string): Promise<boolean> {
   const stand = await enrollmentStand({
@@ -44,7 +44,8 @@ export async function externalSupervisorControl(binary: string): Promise<boolean
   let child: Bun.Subprocess | undefined;
   let paused = false;
   try {
-    if ((await stand.cli(stand.admission, 'apply')).result.status !== 'admitted') return false;
+    if ((await stand.cli(stand.admission, 'apply')).result.status !== 'admitted')
+      return false;
     child = await stand.startWorker();
     const client = createWireClient({ socketPath: stand.worker.socket });
     try {
@@ -69,18 +70,25 @@ export async function externalSupervisorControl(binary: string): Promise<boolean
       child?.exitCode === null;
     // An agent enrollment did not install is refused while the operation still only reads.
     const refusal = refusalOf(result);
-    if (refusal?.code !== 'runtime-conflict' || refusal.phase !== 'preflight' || !unchanged()) return false;
+    if (
+      refusal?.code !== 'runtime-conflict' ||
+      refusal.phase !== 'preflight' ||
+      !unchanged()
+    )
+      return false;
     // Hold only our child in the real listener gap. Pause under the fixture lock so a fleet
     // poll cannot leave its own lock held, then remove only this fixture's socket pathname.
     await withFixtureConfigLock(request.config, async () => {
-      if (child === undefined || child.exitCode !== null) throw new Error('external fixture child stopped');
+      if (child === undefined || child.exitCode !== null)
+        throw new Error('external fixture child stopped');
       process.kill(child.pid, 'SIGSTOP');
       paused = true;
       unlinkSync(stand.worker.socket);
     });
     for (const operation of EnrollmentOperationSchema.options) {
       const unavailable = (await stand.cli(request, operation)).result;
-      if (refusalOf(unavailable)?.code !== 'runtime-conflict' || !unchanged()) return false;
+      if (refusalOf(unavailable)?.code !== 'runtime-conflict' || !unchanged())
+        return false;
     }
     return true;
   } finally {
@@ -156,16 +164,24 @@ export async function supervisorControl(binary: string): Promise<boolean> {
   try {
     const prepared = (await stand.cli(request, 'prepare')).result;
     if (prepared.status !== 'prepared') return false;
-    const admission = { ...stand.admission, tokenSha256: prepared.credentials[0]?.sha256 };
+    const admission = {
+      ...stand.admission,
+      tokenSha256: prepared.credentials[0]?.sha256,
+    };
     if ((await stand.cli(admission, 'apply')).result.status !== 'admitted') return false;
     const result = (await stand.cli(request, 'apply')).result;
-    if (refusalOf(result)?.code !== 'supervisor-failed' || result.firstFailure?.code !== 'supervisor-failed')
+    if (
+      refusalOf(result)?.code !== 'supervisor-failed' ||
+      result.firstFailure?.code !== 'supervisor-failed'
+    )
       return false;
     copyFileSync(realBun, fakeBun);
     chmodSync(fakeBun, 0o700);
     await command('/usr/bin/systemctl', ['reset-failed', unit.name]);
     const resumed = (await stand.cli(request, 'apply')).result;
-    return resumed.status === 'ready' && resumed.firstFailure?.code === 'supervisor-failed';
+    return (
+      resumed.status === 'ready' && resumed.firstFailure?.code === 'supervisor-failed'
+    );
   } finally {
     await unit.remove();
     await stand.stop();
@@ -215,13 +231,21 @@ export async function foreignUnitControl(binary: string): Promise<boolean> {
     mkdirSync(dropIn, { recursive: true });
     writeFileSync(join(dropIn, 'override.conf'), '[Service]\nEnvironment=FOREIGN=1\n');
     await command('/usr/bin/systemctl', ['daemon-reload']);
-    const shadowed = (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')).result;
-    if (refusalOf(shadowed)?.code !== 'runtime-conflict' || existsSync(unitPath) || !untouched())
+    const shadowed = (
+      await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')
+    ).result;
+    if (
+      refusalOf(shadowed)?.code !== 'runtime-conflict' ||
+      existsSync(unitPath) ||
+      !untouched()
+    )
       return false;
     rmSync(dropIn, { recursive: true });
     writeFileSync(vendorPath, foreign);
     await command('/usr/bin/systemctl', ['daemon-reload']);
-    const vendor = (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')).result;
+    const vendor = (
+      await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')
+    ).result;
     return (
       refusalOf(vendor)?.code === 'runtime-conflict' &&
       refusalOf(vendor)?.phase === 'preflight' &&

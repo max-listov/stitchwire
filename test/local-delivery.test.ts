@@ -16,17 +16,22 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
   LocalEventDeliverySchema,
   LocalEventPublishResultSchema,
 } from '../packages/contracts/src/door/results.ts';
 import { EventAckSchema } from '../packages/contracts/src/protocol/event.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
-import { PublishResultSchema, StatusResultSchema } from '../packages/local-client/src/contracts.ts';
+import {
+  PublishResultSchema,
+  StatusResultSchema,
+} from '../packages/local-client/src/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import { fieldsOf, seqOf } from './narrow.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const PORT = freePort();
@@ -87,13 +92,23 @@ afterAll(async () => {
 });
 
 function publish(seq: number, data = `event-${seq}`) {
-  return { topic: 'generic.events', bootId: BOOT, seq, observedAt: null, cursor: null, data };
+  return {
+    topic: 'generic.events',
+    bootId: BOOT,
+    seq,
+    observedAt: null,
+    cursor: null,
+    data,
+  };
 }
 
 test('a node with no broker at all still delivers to its own subscriber', async () => {
   // The acceptance that matters most: delivery inside one machine must not depend on reaching
   // another one. Before this, an isolated node could not notify itself.
-  const subscription = isolated.subscribeEvents({ topic: 'generic.events', resume: null });
+  const subscription = isolated.subscribeEvents({
+    topic: 'generic.events',
+    resume: null,
+  });
   const ack = await isolated.publishEvent(publish(0, 'from an isolated node'));
 
   // `ok` keeps meaning exactly what it meant — did the brokers take it — so an isolated publish is
@@ -106,9 +121,13 @@ test('a node with no broker at all still delivers to its own subscriber', async 
 
   const delivery = await subscription.next();
   expect(delivery.done).toBe(false);
-  const frame = delivery.value as { seq: number; data: string };
-  expect(frame.seq).toBe(0);
-  expect(Buffer.from(frame.data, 'base64').toString('utf8')).toBe('from an isolated node');
+  expect(seqOf(delivery.value)).toBe(0);
+  expect(
+    Buffer.from(
+      z.looseObject({ data: z.string() }).parse(delivery.value).data,
+      'base64',
+    ).toString('utf8'),
+  ).toBe('from an isolated node');
   await subscription.return?.();
 });
 
@@ -118,12 +137,12 @@ test('a connected node delivers locally and the broker copy is dropped as the du
   expect(ack.ok).toBe(true);
 
   const first = await subscription.next();
-  expect((first.value as { seq: number }).seq).toBe(1);
+  expect(seqOf(first.value)).toBe(1);
 
   // The broker's copy of sequence 1 arrives later. It must not be delivered twice — and the rule
   // that drops it is the same one that already reconciles two brokers, not a new one written here.
   const second = await Promise.race([
-    subscription.next().then((r) => r.value as { seq?: number } | undefined),
+    subscription.next().then((r) => r.value),
     Bun.sleep(600).then(() => 'nothing else arrived' as const),
   ]);
   expect(second).toBe('nothing else arrived');
@@ -137,7 +156,7 @@ test('the local copy arrives before the network could have carried it back', asy
   const delivery = await subscription.next();
   const elapsed = performance.now() - started;
 
-  expect((delivery.value as { seq: number }).seq).toBe(2);
+  expect(seqOf(delivery.value)).toBe(2);
   // Not a benchmark — a proof of path. A round trip through a broker cannot be this fast even on
   // loopback with a real handshake, and on the fleet the same trip measured 467 ms.
   expect(elapsed).toBeLessThan(50);
@@ -150,7 +169,7 @@ test('order within the producer stream survives having two sources', async () =>
   const seen: number[] = [];
   for (let index = 0; index < 4; index += 1) {
     const delivery = await subscription.next();
-    seen.push((delivery.value as { seq: number }).seq);
+    seen.push(seqOf(delivery.value));
   }
   expect(seen).toEqual([10, 11, 12, 13]);
   await subscription.return?.();
@@ -160,11 +179,16 @@ test('a terminal refusal still reaches a consumer, though the local source never
   // The defect this integration introduced and this test now prevents: the local source waits for
   // the next publish forever, and the merge only delivered a collected refusal once EVERY source
   // had finished. A denied consumer hung instead of being told it was denied.
-  const subscription = node.subscribeEvents({ topic: 'not-a-declared-topic', resume: null });
-  const denial = await Promise.race([subscription.next(), Bun.sleep(3_000).then(() => 'hung' as const)]);
-  expect(denial).not.toBe('hung');
-  const value = (denial as IteratorResult<unknown>).value as { failure?: string };
-  expect(value.failure).toBe('denied');
+  const subscription = node.subscribeEvents({
+    topic: 'not-a-declared-topic',
+    resume: null,
+  });
+  const denial = await Promise.race([
+    subscription.next(),
+    Bun.sleep(3_000).then(() => 'hung' as const),
+  ]);
+  if (denial === 'hung') throw new Error('the refused subscription never answered');
+  expect(fieldsOf(denial.value).failure).toBe('denied');
   await subscription.return?.();
 });
 
@@ -179,8 +203,8 @@ test('one real Unix subscription survives isolated publisher boots without recon
   });
   expect(res.status).toBe(200);
   if (!res.body) throw new Error('subscription body absent');
-  const reader = res.body.getReader(),
-    decoder = new TextDecoder();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
   let buffered = '';
   const read = async () => {
     for (;;) {
@@ -197,22 +221,30 @@ test('one real Unix subscription survives isolated publisher boots without recon
     }
   };
   try {
-    const old = crypto.randomUUID(),
-      fresh = crypto.randomUUID();
+    const old = crypto.randomUUID();
+    const fresh = crypto.randomUUID();
     await isolated.publishEvent({ ...publish(10), bootId: old });
     expect(await read()).toMatchObject({ bootId: old, seq: 10 });
     await isolated.publishEvent({ ...publish(0), bootId: fresh });
-    expect(await read()).toMatchObject({ reason: 'boot-change', bootId: old, nextBootId: fresh });
+    expect(await read()).toMatchObject({
+      reason: 'boot-change',
+      bootId: old,
+      nextBootId: fresh,
+    });
     expect(await read()).toMatchObject({ bootId: fresh, seq: 0 });
     await isolated.publishEvent({ ...publish(1), bootId: fresh });
     expect(await read()).toMatchObject({ bootId: fresh, seq: 1 });
   } finally {
     controller.abort();
+    // tolerates: the aborted request already ended this reader
     await reader.cancel().catch(() => {});
   }
 });
 
-async function startOfflineBoundedAgent(socket: string, maxEventBufferedPerSubscription: number) {
+async function startOfflineBoundedAgent(
+  socket: string,
+  maxEventBufferedPerSubscription: number,
+) {
   return startAgent(
     NodeConfigSchema.parse({
       brokers: [{ id: 'primary', url: `http://127.0.0.1:${DEAD_PORT}`, token: TOKEN }],
@@ -251,7 +283,9 @@ test('offline publish reports local drops instead of claiming delivery to a full
     expect((await slow.next()).done).toBe(true);
 
     const afterDetach = await client.publish(publish(2, 'no-readers'));
-    expect(afterDetach.detail).toBe('no broker lane connected before publish dispatch deadline');
+    expect(afterDetach.detail).toBe(
+      'no broker lane connected before publish dispatch deadline',
+    );
     expect(afterDetach.localDelivery).toEqual({ accepted: 0, dropped: 0 });
 
     const status = await client.status();
@@ -280,7 +314,9 @@ test('offline shared live queue counts accepted and dropped readers accurately a
     expect(await free.next()).toMatchObject({ done: false, value: { seq: 0 } });
 
     const split = await client.publish(publish(1, 'one-accept-one-drop'));
-    expect(split.detail).toContain('delivered to 1 local subscriber(s), dropped for 1 full local queue(s)');
+    expect(split.detail).toContain(
+      'delivered to 1 local subscriber(s), dropped for 1 full local queue(s)',
+    );
     expect(split.localDelivery).toEqual({ accepted: 1, dropped: 1 });
 
     expect(await free.next()).toMatchObject({ done: false, value: { seq: 1 } });
@@ -291,7 +327,10 @@ test('offline shared live queue counts accepted and dropped readers accurately a
     });
     expect((await slow.next()).done).toBe(true);
 
-    expect((await client.status()).events.localDelivery).toEqual({ accepted: 3, dropped: 1 });
+    expect((await client.status()).events.localDelivery).toEqual({
+      accepted: 3,
+      dropped: 1,
+    });
 
     const survivor = await client.publish(publish(2, 'free-still-alive'));
     expect(survivor.detail).toContain('delivered to 1 local subscriber(s)');
@@ -299,7 +338,10 @@ test('offline shared live queue counts accepted and dropped readers accurately a
     expect(survivor.localDelivery).toEqual({ accepted: 1, dropped: 0 });
     expect(await free.next()).toMatchObject({ done: false, value: { seq: 2 } });
 
-    expect((await client.status()).events.localDelivery).toEqual({ accepted: 4, dropped: 1 });
+    expect((await client.status()).events.localDelivery).toEqual({
+      accepted: 4,
+      dropped: 1,
+    });
   } finally {
     await free.return?.();
     await slow.return?.();
@@ -345,7 +387,10 @@ test('offline separate queues (live free + resumed slow) count only accepted and
     });
     expect((await resumedSlow.next()).done).toBe(true);
 
-    expect((await client.status()).events.localDelivery).toEqual({ accepted: 4, dropped: 1 });
+    expect((await client.status()).events.localDelivery).toEqual({
+      accepted: 4,
+      dropped: 1,
+    });
   } finally {
     await liveFree.return?.();
     await resumedSlow.return?.();
@@ -361,7 +406,8 @@ test('localDelivery stays additive on door/SDK schemas while wire EventAckSchema
     refusal: 'none' as const,
     retryAfterMs: null,
     transportCause: 'no-connected-lane' as const,
-    detail: 'no broker lane connected before publish dispatch deadline; dropped for 1 full local queue(s)',
+    detail:
+      'no broker lane connected before publish dispatch deadline; dropped for 1 full local queue(s)',
     localDelivery: { accepted: 0, dropped: 1 },
   };
   // Negative control: broker-to-node wire EventAckSchema rejects local-only fields.
@@ -378,9 +424,10 @@ test('localDelivery stays additive on door/SDK schemas while wire EventAckSchema
   ).toEqual(offlineAck);
 
   // Contradictory refusals remain rejected on the door publish reader.
-  expect(PublishResultSchema.safeParse({ ...offlineAck, failure: 'none', refusal: 'capacity' }).success).toBe(
-    false,
-  );
+  expect(
+    PublishResultSchema.safeParse({ ...offlineAck, failure: 'none', refusal: 'capacity' })
+      .success,
+  ).toBe(false);
 
   // Status reader strips unknown fields inside events.localDelivery.
   const client = createWireClient({ socketPath: isolated.socketPath });

@@ -1,14 +1,14 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   EnrollmentNodeRequest,
   EnrollmentOperation,
 } from '../../packages/contracts/src/enrollment/request.ts';
 import type { WireClient } from '../../packages/local-client/src/client.ts';
-import { brokerObservation } from '../../packages/runtime/src/enrollment/observe.ts';
 import { sha256 } from '../../packages/runtime/src/config/io.ts';
 import { fileDigest } from '../../packages/runtime/src/enrollment/artifact.ts';
 import { requestedInstallation } from '../../packages/runtime/src/enrollment/installation.ts';
+import { brokerObservation } from '../../packages/runtime/src/enrollment/observe.ts';
 import { unitFile } from '../../packages/runtime/src/enrollment/systemd.ts';
 import type { enrollmentStand, ProvenRequest } from '../enrollment-stand.ts';
 import { until } from '../support.ts';
@@ -16,13 +16,17 @@ import { until } from '../support.ts';
 type Stand = Awaited<ReturnType<typeof enrollmentStand>>;
 type Check = (condition: unknown, label: string) => void;
 
-export function selfProofRequest(stand: Stand, request: ProvenRequest): ProvenRequest {
+function selfProofRequest(stand: Stand, request: ProvenRequest): ProvenRequest {
   return {
     ...request,
     requestId: crypto.randomUUID(),
     proof: {
       descriptor: stand.first.descriptorPath,
-      call: { ...request.proof.call, to: request.nodeId, service: stand.first.descriptor.service },
+      call: {
+        ...request.proof.call,
+        to: request.nodeId,
+        service: stand.first.descriptor.service,
+      },
       responseSha256: sha256(
         JSON.stringify({
           caller: request.nodeId,
@@ -67,11 +71,20 @@ export async function selfProofRefusals(
   stand: Stand,
   request: ProvenRequest,
   check: Check,
-  run: (value: EnrollmentNodeRequest, operation: EnrollmentOperation) => ReturnType<Stand['cli']> = stand.cli,
+  run: (
+    value: EnrollmentNodeRequest,
+    operation: EnrollmentOperation,
+  ) => ReturnType<Stand['cli']> = stand.cli,
 ) {
   const before = mutationSnapshot(stand, request);
   const reached = stand.reached.length;
-  const operations: EnrollmentOperation[] = ['plan', 'prepare', 'apply', 'status', 'detach'];
+  const operations: EnrollmentOperation[] = [
+    'plan',
+    'prepare',
+    'apply',
+    'status',
+    'detach',
+  ];
   for (const operation of operations) {
     const response = await run(selfProofRequest(stand, request), operation);
     check(
@@ -99,7 +112,10 @@ export async function localSelfCallControl(
     const declaration = JSON.parse(original.toString());
     stand.write(stand.first.declarationPath, {
       ...declaration,
-      callers: [...declaration.callers, { caller: request.nodeId, scope: { kind: 'service-read' } }],
+      callers: [
+        ...declaration.callers,
+        { caller: request.nodeId, scope: { kind: 'service-read' } },
+      ],
     });
     check(
       await until(

@@ -1,9 +1,18 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { PolledJsonFile } from 'stitchkit/files';
 import { runNativeCommand } from 'stitchkit/process';
 import { z } from 'zod';
+import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { configIdentity } from '../packages/runtime/src/config/identity.ts';
 import { anyJson } from '../packages/runtime/src/config/io.ts';
 import { withConfigLock } from '../packages/runtime/src/config/transaction.ts';
@@ -40,11 +49,31 @@ test('init validates before publication, never overwrites, and arbitrates concur
       expect((await run(['init', ...args, path])).exitCode).not.toBe(0);
       expect(existsSync(path)).toBe(false);
       expect(
-        (await run(['init', 'node', '--id', 'worker', '--broker', 'http://127.0.0.1:9999', path])).exitCode,
+        (
+          await run([
+            'init',
+            'node',
+            '--id',
+            'worker',
+            '--broker',
+            'http://127.0.0.1:9999',
+            path,
+          ])
+        ).exitCode,
       ).toBe(0);
       const before = readFileSync(path, 'utf8');
       expect(
-        (await run(['init', 'node', '--id', 'another', '--broker', 'http://127.0.0.1:9999', path])).exitCode,
+        (
+          await run([
+            'init',
+            'node',
+            '--id',
+            'another',
+            '--broker',
+            'http://127.0.0.1:9999',
+            path,
+          ])
+        ).exitCode,
       ).not.toBe(0);
       expect(readFileSync(path, 'utf8')).toBe(before);
       expect(statSync(path).mode & 0o777).toBe(0o600);
@@ -65,8 +94,8 @@ test('init validates before publication, never overwrites, and arbitrates concur
 
 test('dangling aliases share lock identity before and after birth; stale config replacement refuses', async () => {
   const root = mkdtempSync('/tmp/wire-config-lock-');
-  const path = join(root, 'node.json'),
-    alias = join(root, 'alias.json');
+  const path = join(root, 'node.json');
+  const alias = join(root, 'alias.json');
   try {
     symlinkSync(path, alias);
     expect(configIdentity(path)).toBe(configIdentity(alias));
@@ -82,15 +111,22 @@ test('dangling aliases share lock identity before and after birth; stale config 
       await expect(updateConfig('node', alias, request)).rejects.toThrow();
       expect(readFileSync(path, 'utf8')).toBe(before);
     });
-    writeFileSync(path, JSON.stringify({ ...node, events: { descriptors: ['/tmp/owner-topic.json'] } }));
-    await expect(updateConfig('node', path, request)).rejects.toThrow('changed since preparation');
+    writeFileSync(
+      path,
+      JSON.stringify({ ...node, events: { descriptors: ['/tmp/owner-topic.json'] } }),
+    );
+    await expect(updateConfig('node', path, request)).rejects.toThrow(
+      'changed since preparation',
+    );
     const current = readFileSync(path, 'utf8');
     await updateConfig('node', alias, {
       ...request,
       expectedSha256: hash(current),
       value: { ...JSON.parse(current), serves: false },
     });
-    expect(JSON.parse(readFileSync(path, 'utf8')).events.descriptors).toEqual(['/tmp/owner-topic.json']);
+    expect(JSON.parse(readFileSync(path, 'utf8')).events.descriptors).toEqual([
+      '/tmp/owner-topic.json',
+    ]);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(configIdentity(path)).toBe(configIdentity(alias));
   } finally {
@@ -101,9 +137,9 @@ test('dangling aliases share lock identity before and after birth; stale config 
 test('every JSON reader refuses special files and byte overflow, while regular symlinks work', async () => {
   const root = mkdtempSync('/tmp/wire-json-bound-');
   try {
-    const path = join(root, 'data.json'),
-      alias = join(root, 'alias.json'),
-      fifo = join(root, 'fifo.json');
+    const path = join(root, 'data.json');
+    const alias = join(root, 'alias.json');
+    const fifo = join(root, 'fifo.json');
     writeFileSync(path, '{"ok":true}');
     symlinkSync(path, alias);
     for (const name of [path, alias]) {
@@ -151,7 +187,10 @@ test('init uses exact private mode under a restrictive umask', async () => {
       timeoutMs: 5000,
       maxOutputBytes: 65536,
     });
-    expect({ code: result.exitCode, error: new TextDecoder().decode(result.stderr) }).toEqual({
+    expect({
+      code: result.exitCode,
+      error: new TextDecoder().decode(result.stderr),
+    }).toEqual({
       code: 0,
       error: '',
     });
@@ -167,7 +206,10 @@ test('supervisor refuses a FIFO config promptly and recovers on the next regular
   try {
     const path = join(root, 'node.json');
     writeFileSync(path, JSON.stringify(node));
-    const supervisePath = join(import.meta.dir, '../packages/runtime/src/cli/supervise.ts');
+    const supervisePath = join(
+      import.meta.dir,
+      '../packages/runtime/src/cli/supervise.ts',
+    );
     const ioPath = join(import.meta.dir, '../packages/runtime/src/config/io.ts');
     const code = `
       import {unlinkSync, writeFileSync} from 'node:fs';
@@ -204,11 +246,24 @@ test('CLI transactions validate stdin, expose receipts, refuse lock/CAS conflict
     const path = join(root, 'node.json');
     writeFileSync(path, JSON.stringify(node));
     const before = readFileSync(path, 'utf8');
-    const request = { operation: 'replace', expectedSha256: hash(before), value: { ...node, serves: false } };
+    const request = {
+      operation: 'replace',
+      expectedSha256: hash(before),
+      value: { ...node, serves: false },
+    };
     const command = (value: unknown, check = false) =>
       runNativeCommand({
         executable: process.execPath,
-        args: [cli, 'config', 'update', 'node', path, '--request', '-', ...(check ? ['--check'] : [])],
+        args: [
+          cli,
+          'config',
+          'update',
+          'node',
+          path,
+          '--request',
+          '-',
+          ...(check ? ['--check'] : []),
+        ],
         stdin: Buffer.from(JSON.stringify(value)),
         envPolicy: 'ambient',
         capture: true,
@@ -241,7 +296,6 @@ test('CLI transactions validate stdin, expose receipts, refuse lock/CAS conflict
 });
 
 test('roster compare refuses a concurrent admission and preserves other owner fields on success', async () => {
-  const { BrokerConfigSchema } = await import('../packages/runtime/src/config/broker.ts');
   const root = mkdtempSync('/tmp/wire-roster-cas-');
   try {
     const path = join(root, 'broker.json');
@@ -258,7 +312,11 @@ test('roster compare refuses a concurrent admission and preserves other owner fi
     };
     writeFileSync(path, JSON.stringify(current));
     await expect(
-      updateConfig('broker', path, { operation: 'roster', expectedNodes: expected, nodes: expected }),
+      updateConfig('broker', path, {
+        operation: 'roster',
+        expectedNodes: expected,
+        nodes: expected,
+      }),
     ).rejects.toThrow('roster changed since preparation');
     expect(JSON.parse(readFileSync(path, 'utf8')).nodes).toHaveLength(2);
     const fresh = BrokerConfigSchema.parse(current).nodes;
@@ -281,16 +339,33 @@ test('revocation adds digests to the broker list once, keeps every other field, 
   try {
     const path = join(root, 'broker.json');
     const initial = {
-      nodes: [{ id: 'worker', tokenSha256s: ['a'.repeat(64)], zone: 'outer', addresses: ['203.0.113.7'] }],
+      nodes: [
+        {
+          id: 'worker',
+          tokenSha256s: ['a'.repeat(64)],
+          zone: 'outer',
+          addresses: ['203.0.113.7'],
+        },
+      ],
       revokedTokenSha256s: ['c'.repeat(64)],
       auditPath: join(root, 'audit.jsonl'),
     };
     writeFileSync(path, JSON.stringify(initial));
     expect(
-      (await updateConfig('broker', path, { operation: 'revoke', tokenSha256s: ['a'.repeat(64)] })).state,
+      (
+        await updateConfig('broker', path, {
+          operation: 'revoke',
+          tokenSha256s: ['a'.repeat(64)],
+        })
+      ).state,
     ).toBe('written');
     expect(
-      (await updateConfig('broker', path, { operation: 'revoke', tokenSha256s: ['a'.repeat(64)] })).state,
+      (
+        await updateConfig('broker', path, {
+          operation: 'revoke',
+          tokenSha256s: ['a'.repeat(64)],
+        })
+      ).state,
     ).toBe('unchanged');
     const after = JSON.parse(readFileSync(path, 'utf8'));
     expect(after.revokedTokenSha256s).toEqual(['c'.repeat(64), 'a'.repeat(64)]);
@@ -299,7 +374,10 @@ test('revocation adds digests to the broker list once, keeps every other field, 
       updateConfig('node', path, { operation: 'revoke', tokenSha256s: ['a'.repeat(64)] }),
     ).rejects.toThrow();
     await expect(
-      updateConfig('broker', path, { operation: 'revoke', tokenSha256s: ['not-a-digest'] } as never),
+      updateConfig('broker', path, {
+        operation: 'revoke',
+        tokenSha256s: ['not-a-digest'],
+      }),
     ).rejects.toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });

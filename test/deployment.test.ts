@@ -6,14 +6,25 @@
  */
 
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { loadBrokerConfig, loadNodeConfig, sha256 } from '../packages/runtime/src/config/io.ts';
+import {
+  loadBrokerConfig,
+  loadNodeConfig,
+  sha256,
+} from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { brokerConfig, freePort } from './support.ts';
 
 const CLI = join(import.meta.dir, '..', 'packages', 'runtime', 'src', 'cli', 'main.ts');
@@ -38,7 +49,15 @@ async function cli(
 test('init writes a node config the agent will actually accept, with the mode a token needs', async () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-init-'));
   const path = join(root, 'node.json');
-  const result = await cli(['init', 'node', '--id', 'worker', '--broker', 'https://wire.example.com', path]);
+  const result = await cli([
+    'init',
+    'node',
+    '--id',
+    'worker',
+    '--broker',
+    'https://wire.example.com',
+    path,
+  ]);
   expect(result.code).toBe(0);
 
   // Validated by loading it the way the agent does, not by reading the JSON back.
@@ -58,11 +77,29 @@ test('init refuses to replace an existing config instead of regenerating a token
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-init-guard-'));
   const path = join(root, 'node.json');
   expect(
-    (await cli(['init', 'node', '--id', 'worker', '--broker', 'https://wire.example.com', path])).code,
+    (
+      await cli([
+        'init',
+        'node',
+        '--id',
+        'worker',
+        '--broker',
+        'https://wire.example.com',
+        path,
+      ])
+    ).code,
   ).toBe(0);
   const before = readFileSync(path, 'utf8');
 
-  const second = await cli(['init', 'node', '--id', 'worker', '--broker', 'https://wire.example.com', path]);
+  const second = await cli([
+    'init',
+    'node',
+    '--id',
+    'worker',
+    '--broker',
+    'https://wire.example.com',
+    path,
+  ]);
   expect(second.code).toBe(1);
   expect(second.stderr).toContain('already exists');
   // A regenerated node is a node the broker no longer recognises — the file must be untouched.
@@ -73,7 +110,15 @@ test('init writes a broker config that admits the named node and grants nobody a
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-init-broker-'));
   const path = join(root, 'broker.json');
   const digest = sha256('t'.repeat(40));
-  const result = await cli(['init', 'broker', '--node', `worker=${digest}`, '--port', '18901', path]);
+  const result = await cli([
+    'init',
+    'broker',
+    '--node',
+    `worker=${digest}`,
+    '--port',
+    '18901',
+    path,
+  ]);
   expect(result.code).toBe(0);
 
   const config = loadBrokerConfig(path);
@@ -92,7 +137,13 @@ test('init rejects a broker with no registered node and a malformed digest', asy
   expect(empty.code).toBe(1);
   expect(empty.stderr).toContain('--node');
 
-  const malformed = await cli(['init', 'broker', '--node', 'worker=short', join(root, 'b.json')]);
+  const malformed = await cli([
+    'init',
+    'broker',
+    '--node',
+    'worker=short',
+    join(root, 'b.json'),
+  ]);
   expect(malformed.code).toBe(1);
   expect(malformed.stderr).toContain('<digest>');
 });
@@ -166,17 +217,26 @@ test('an agent built in-process reports no config origin instead of inventing on
 test('prune-rollbacks keeps the newest roots and never removes the freshest', async () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-prune-'));
   const rollback = join(root, 'rollback');
-  for (const stamp of ['20260101-0000', '20260102-0000', '20260103-0000', '20260104-0000']) {
+  for (const stamp of [
+    '20260101-0000',
+    '20260102-0000',
+    '20260103-0000',
+    '20260104-0000',
+  ]) {
     mkdirSync(join(rollback, stamp), { recursive: true });
     writeFileSync(join(rollback, stamp, 'stitchwire.prev'), stamp);
   }
-  const result = await cli(['prune-rollbacks', '--keep', '2'], { STITCHWIRE_STATE_DIR: root });
+  const result = await cli(['prune-rollbacks', '--keep', '2'], {
+    STITCHWIRE_STATE_DIR: root,
+  });
   expect(result.code).toBe(0);
 
   const left = readdirSync(rollback).sort();
   expect(left).toEqual(['20260103-0000', '20260104-0000']);
   // The point of a rollback root is the most recent one; a prune that can touch it is a trap.
-  expect(readFileSync(join(rollback, '20260104-0000', 'stitchwire.prev'), 'utf8')).toBe('20260104-0000');
+  expect(readFileSync(join(rollback, '20260104-0000', 'stitchwire.prev'), 'utf8')).toBe(
+    '20260104-0000',
+  );
 });
 
 test('prune-rollbacks orders version roots by number, after the timestamp roots that preceded them', async () => {
@@ -184,7 +244,9 @@ test('prune-rollbacks orders version roots by number, after the timestamp roots 
   const rollback = join(root, 'rollback');
   for (const name of ['20260827T093625Z', 'v0.43.9', 'v0.43.10', 'v0.43.8'])
     mkdirSync(join(rollback, name), { recursive: true });
-  const result = await cli(['prune-rollbacks', '--keep', '2'], { STITCHWIRE_STATE_DIR: root });
+  const result = await cli(['prune-rollbacks', '--keep', '2'], {
+    STITCHWIRE_STATE_DIR: root,
+  });
   expect(result.code).toBe(0);
   expect(readdirSync(rollback).sort()).toEqual(['v0.43.10', 'v0.43.9']);
 });
@@ -192,7 +254,9 @@ test('prune-rollbacks orders version roots by number, after the timestamp roots 
 test('prune-rollbacks refuses a keep count that would leave nothing to roll back to', async () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchwire-prune-guard-'));
   mkdirSync(join(root, 'rollback', '20260101-0000'), { recursive: true });
-  const result = await cli(['prune-rollbacks', '--keep', '0'], { STITCHWIRE_STATE_DIR: root });
+  const result = await cli(['prune-rollbacks', '--keep', '0'], {
+    STITCHWIRE_STATE_DIR: root,
+  });
   expect(result.code).toBe(1);
   expect(result.stderr).toContain('at least 1');
   expect(readdirSync(join(root, 'rollback'))).toHaveLength(1);

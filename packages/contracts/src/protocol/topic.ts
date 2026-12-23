@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { MAX_EVENT_BYTES, MAX_TOPIC_RETAIN_AGE_MS, MAX_TOPIC_RETAINED_BYTES } from './bounds.ts';
+import {
+  MAX_EVENT_BYTES,
+  MAX_TOPIC_RETAIN_AGE_MS,
+  MAX_TOPIC_RETAINED_BYTES,
+} from './bounds.ts';
 import { TopicNameSchema } from './event.ts';
 import { NodeIdSchema } from './identity.ts';
 import { schemaParse } from './schema-parse.ts';
@@ -63,11 +67,22 @@ const TopicProfileFields = {
 const SubscribersSchema = z.array(NodeIdSchema).min(1).max(256);
 
 function topicRefinement(
-  topic: { subscribers?: string[] | undefined; delivery: string; retain: { maxBytes: number } },
+  topic: {
+    subscribers?: string[] | undefined;
+    delivery: string;
+    retain: { maxBytes: number };
+  },
   ctx: z.RefinementCtx,
 ): void {
-  if (topic.subscribers !== undefined && new Set(topic.subscribers).size !== topic.subscribers.length) {
-    ctx.addIssue({ code: 'custom', path: ['subscribers'], message: 'topic subscribers must be unique' });
+  if (
+    topic.subscribers !== undefined &&
+    new Set(topic.subscribers).size !== topic.subscribers.length
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['subscribers'],
+      message: 'topic subscribers must be unique',
+    });
   }
   // `latest-wins` says only the newest value matters; retention says the ones before it do too.
   // Accepting both would silently pick one, so the contradiction is refused where it is written.
@@ -75,14 +90,19 @@ function topicRefinement(
     ctx.addIssue({
       code: 'custom',
       path: ['retain'],
-      message: 'a latest-wins topic cannot retain: coalescing and replay contradict each other',
+      message:
+        'a latest-wins topic cannot retain: coalescing and replay contradict each other',
     });
   }
 }
 
 /** A topic the broker routes: its producer, its readers and its profile. */
 export const TopicDeclarationSchema = z
-  .object({ producer: NodeIdSchema, subscribers: SubscribersSchema, ...TopicProfileFields })
+  .object({
+    producer: NodeIdSchema,
+    subscribers: SubscribersSchema,
+    ...TopicProfileFields,
+  })
   .strict()
   .superRefine(topicRefinement);
 export type TopicDeclaration = z.infer<typeof TopicDeclarationSchema>;
@@ -95,7 +115,10 @@ const TOPIC_NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,126}[.:]$/;
 
 export const TopicNamespaceSchema = z
   .string()
-  .regex(TOPIC_NAMESPACE_PATTERN, 'a namespace is a topic-name prefix ending in "." or ":"');
+  .regex(
+    TOPIC_NAMESPACE_PATTERN,
+    'a namespace is a topic-name prefix ending in "." or ":"',
+  );
 
 /**
  * Whether `topic` lies inside `namespace`: the namespace is one `TopicNamespaceSchema` accepts — the
@@ -103,7 +126,9 @@ export const TopicNamespaceSchema = z
  */
 export function isTopicInNamespace(namespace: string, topic: string): boolean {
   return (
-    TOPIC_NAMESPACE_PATTERN.test(namespace) && topic.length > namespace.length && topic.startsWith(namespace)
+    TOPIC_NAMESPACE_PATTERN.test(namespace) &&
+    topic.length > namespace.length &&
+    topic.startsWith(namespace)
   );
 }
 
@@ -182,7 +207,9 @@ export const parseTopicDescriptor = schemaParse(TopicDescriptorSchema);
  * topic missing from a later declaration is withdrawn, so the broker never holds a name its owner
  * has already removed.
  */
-export const EventDeclareSchema = z.object({ producer: NodeIdSchema, topics: DeclaredTopicsSchema }).strict();
+export const EventDeclareSchema = z
+  .object({ producer: NodeIdSchema, topics: DeclaredTopicsSchema })
+  .strict();
 export type EventDeclare = z.infer<typeof EventDeclareSchema>;
 
 export const EventDeclareRefusalSchema = z

@@ -59,9 +59,13 @@ export class ServiceRouter {
     // do not reject distinct callers on key-table capacity while staying strictly bounded.
     this.admission = createBoundedAdmission({
       policy: {
-        global: { maxConcurrent: admission?.maxServiceCallsTotal ?? DEFAULT_MAX_SERVICE_CALLS_TOTAL },
+        global: {
+          maxConcurrent:
+            admission?.maxServiceCallsTotal ?? DEFAULT_MAX_SERVICE_CALLS_TOTAL,
+        },
         perKey: {
-          maxConcurrent: admission?.maxServiceCallsPerCaller ?? DEFAULT_MAX_SERVICE_CALLS_PER_CALLER,
+          maxConcurrent:
+            admission?.maxServiceCallsPerCaller ?? DEFAULT_MAX_SERVICE_CALLS_PER_CALLER,
           maxKeys: Math.max(1, admission?.declaredNodes ?? SERVICE_MAX_INFLIGHT),
         },
       },
@@ -108,7 +112,12 @@ export class ServiceRouter {
     }
     const outer = this.callerRefusal(node);
     if (outer !== null) {
-      this.io.audit({ ...input, from: node }, 'result', 'denied', facts(null, 'not-dispatched'));
+      this.io.audit(
+        { ...input, from: node },
+        'result',
+        'denied',
+        facts(null, 'not-dispatched'),
+      );
       this.io.result(caller, {
         id: input.id,
         from: input.to,
@@ -141,16 +150,26 @@ export class ServiceRouter {
       if (!this.pending.delete(call.id)) return;
       clearTimeout(timer);
       admitted.lease.release();
-      this.io.audit(call, 'result', result.outcome.status === 'failure' ? result.outcome.code : 'received', {
-        ...facts(
-          result.outcome.status === 'failure' ? null : Buffer.byteLength(result.outcome.payload),
-          result.outcome.status === 'failure' ? result.outcome.delivery : 'delivered',
-          result.outcome.status === 'failure' ? (result.outcome.transportCause ?? null) : null,
-        ),
-        ...(result.outcome.status === 'failure' && result.outcome.cancellationOrigin !== undefined
-          ? { cancellationOrigin: result.outcome.cancellationOrigin }
-          : {}),
-      });
+      this.io.audit(
+        call,
+        'result',
+        result.outcome.status === 'failure' ? result.outcome.code : 'received',
+        {
+          ...facts(
+            result.outcome.status === 'failure'
+              ? null
+              : Buffer.byteLength(result.outcome.payload),
+            result.outcome.status === 'failure' ? result.outcome.delivery : 'delivered',
+            result.outcome.status === 'failure'
+              ? (result.outcome.transportCause ?? null)
+              : null,
+          ),
+          ...(result.outcome.status === 'failure' &&
+          result.outcome.cancellationOrigin !== undefined
+            ? { cancellationOrigin: result.outcome.cancellationOrigin }
+            : {}),
+        },
+      );
       this.io.result(caller, result);
     };
     const timer = setTimeout(() => {
@@ -158,7 +177,14 @@ export class ServiceRouter {
       settle({
         id: call.id,
         from: call.to,
-        outcome: serviceFailure('timeout', 'unknown', null, 'none', undefined, 'broker-deadline'),
+        outcome: serviceFailure(
+          'timeout',
+          'unknown',
+          null,
+          'none',
+          undefined,
+          'broker-deadline',
+        ),
       });
     }, timeoutMs);
     this.pending.set(call.id, { caller, target, call, settle });
@@ -173,7 +199,11 @@ export class ServiceRouter {
     if (!CallerServiceCancellationSchema.safeParse(origin).success) return;
     this.cancelPending(socket, id, origin);
   }
-  private cancelPending(socket: string, id: string, origin: ServiceCancellationOrigin): void {
+  private cancelPending(
+    socket: string,
+    id: string,
+    origin: ServiceCancellationOrigin,
+  ): void {
     const entry = this.pending.get(id);
     if (entry?.caller !== socket) return;
     this.io.cancel(entry.target, id, entry.call.to, origin);

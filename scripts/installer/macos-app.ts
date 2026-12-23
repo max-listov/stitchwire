@@ -1,16 +1,12 @@
-import {
-  type accessSync,
-  constants as fsConstants,
-  type lstatSync,
-  type mkdirSync,
-  type readdirSync,
-  type realpathSync,
-  type rmdirSync,
-  type rmSync,
-  type Stats,
-  type statSync,
-} from 'node:fs';
+import { constants as fsConstants } from 'node:fs';
 import { dirname, join } from 'node:path';
+import {
+  errnoCode,
+  MACOS_APP_NAME,
+  type MacosAppFsOps,
+  tryLstat,
+  tryStat,
+} from './app-files.ts';
 import {
   InstallerAbortError,
   InstallerError,
@@ -29,49 +25,9 @@ import {
 } from './process.ts';
 import type { ReleaseSource } from './source.ts';
 
-export const MACOS_APP_NAME = 'StitchWire.app';
 const REQUIRED_MACOS_TOOLS = ['tar', 'codesign', 'plutil', 'ditto'] as const;
 
-export type MacosAppFsOps = {
-  lstatSync: typeof lstatSync;
-  statSync: typeof statSync;
-  mkdirSync: typeof mkdirSync;
-  readdirSync: typeof readdirSync;
-  realpathSync: typeof realpathSync;
-  rmdirSync: typeof rmdirSync;
-  rmSync: typeof rmSync;
-  accessSync: typeof accessSync;
-};
-
 export type WhichFn = (command: string) => string | null;
-
-export function errnoCode(err: unknown): string | undefined {
-  if (typeof err === 'object' && err !== null && 'code' in err) {
-    const code = (err as { code?: unknown }).code;
-    return typeof code === 'string' ? code : undefined;
-  }
-  return undefined;
-}
-
-export function tryLstat(fsOps: Pick<MacosAppFsOps, 'lstatSync'>, path: string): Stats | null {
-  try {
-    return fsOps.lstatSync(path);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
-    throw err;
-  }
-}
-
-export function tryStat(fsOps: Pick<MacosAppFsOps, 'statSync'>, path: string): Stats | null {
-  try {
-    return fsOps.statSync(path);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
-    throw err;
-  }
-}
 
 export function checkAncestorDirs(
   targetPath: string,
@@ -133,7 +89,9 @@ export function checkAppSlot(appDir: string, fsOps: MacosAppFsOps): void {
     const existingPath = join(appDir, existingName);
     const info = tryLstat(fsOps, existingPath);
     if (info !== null && !info.isDirectory()) {
-      throw new InstallerError(`destination ${existingPath} is not a directory; refusing to overwrite`);
+      throw new InstallerError(
+        `destination ${existingPath} is not a directory; refusing to overwrite`,
+      );
     }
   }
 }
@@ -154,7 +112,7 @@ export async function verifyCodesign(
   return result.exitCode === 0 && !result.timedOut;
 }
 
-export async function bundleFingerprint(
+async function bundleFingerprint(
   appPath: string,
   runner: ProcessRunner,
   fsOps: Pick<MacosAppFsOps, 'lstatSync'>,
@@ -195,7 +153,8 @@ export async function stageMacosApp(params: {
   fsOps: MacosAppFsOps;
   signal?: AbortSignal;
 }): Promise<StagedMacosApp> {
-  const { version, arch, source, sums, tmpDir, appDir, logger, runner, fsOps, signal } = params;
+  const { version, arch, source, sums, tmpDir, appDir, logger, runner, fsOps, signal } =
+    params;
   const archiveName = `stitchwire-app-${version}.darwin-${arch}.tar.gz`;
   const wantApp = sums.get(archiveName);
   if (wantApp === undefined) {
@@ -233,14 +192,19 @@ export async function stageMacosApp(params: {
   const launcherPath = join(stagedApp, 'Contents', 'MacOS', 'stitchwire-launcher');
   const launcherInfo = tryLstat(fsOps, launcherPath);
   if (launcherInfo === null || !launcherInfo.isFile()) {
-    throw new InstallerError('extracted StitchWire.app lacks executable stitchwire-launcher');
+    throw new InstallerError(
+      'extracted StitchWire.app lacks executable stitchwire-launcher',
+    );
   }
   try {
     fsOps.accessSync(launcherPath, fsConstants.R_OK | fsConstants.X_OK);
   } catch (cause) {
-    throw new InstallerError('extracted StitchWire.app lacks executable stitchwire-launcher', {
-      cause,
-    });
+    throw new InstallerError(
+      'extracted StitchWire.app lacks executable stitchwire-launcher',
+      {
+        cause,
+      },
+    );
   }
 
   const stagedSigned = await verifyCodesign(stagedApp, runner, signal);
@@ -254,7 +218,9 @@ export async function stageMacosApp(params: {
 
   const wantFp = await bundleFingerprint(stagedApp, runner, fsOps, signal);
   const gotFp =
-    existingAppName === MACOS_APP_NAME ? await bundleFingerprint(appDest, runner, fsOps, signal) : null;
+    existingAppName === MACOS_APP_NAME
+      ? await bundleFingerprint(appDest, runner, fsOps, signal)
+      : null;
 
   if (
     existingAppName === MACOS_APP_NAME &&
@@ -269,7 +235,10 @@ export async function stageMacosApp(params: {
   return { pending: true, appDest, appOrigPath, existingAppName, stagedApp };
 }
 
-function tryRmdirEmpty(fsOps: Pick<MacosAppFsOps, 'rmdirSync'>, targetPath: string): void {
+function tryRmdirEmpty(
+  fsOps: Pick<MacosAppFsOps, 'rmdirSync'>,
+  targetPath: string,
+): void {
   try {
     fsOps.rmdirSync(targetPath);
   } catch {

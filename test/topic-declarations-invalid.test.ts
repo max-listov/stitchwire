@@ -26,11 +26,15 @@ test('an invalid descriptor keeps its last valid topics declared, a missing one 
     writeFileSync(
       marker,
       JSON.stringify({
-        topics: Object.fromEntries(topics.map((name) => [`${NAMESPACE}${name}`, { delivery: 'ordered' }])),
+        topics: Object.fromEntries(
+          topics.map((name) => [`${NAMESPACE}${name}`, { delivery: 'ordered' }]),
+        ),
       }),
     );
-  const declaredCount = async () => (await producer.status()).events.declarations.lanes[0]?.accepted;
-  const reading = async () => (await producer.status()).events.declarations.descriptors[0];
+  const declaredCount = async () =>
+    (await producer.status()).events.declarations.lanes[0]?.accepted;
+  const reading = async () =>
+    (await producer.status()).events.declarations.descriptors[0];
   const publishKept = async () => (await stand?.publish(crypto.randomUUID(), 0))?.ok;
   describeMarker(['marker']);
   expect(await until(async () => (await declaredCount()) === 2)).toBe(true);

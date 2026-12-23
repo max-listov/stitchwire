@@ -14,14 +14,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
-import { EMBEDDED_PUBLIC_KEY_ENV, type InstallDeps, runInstallerMain } from '../scripts/installer/main.ts';
+import {
+  EMBEDDED_PUBLIC_KEY_ENV,
+  type InstallDeps,
+  runInstallerMain,
+} from '../scripts/installer/main.ts';
 import { releasePublicKey, signChecksums } from '../scripts/release-signature.ts';
 import { macosAppArchive } from '../scripts/runtime-assets.ts';
 import { releaseSetFiles } from './candidate-fixture.ts';
 
 const INSTALL_SCRIPT = resolve(import.meta.dir, '..', 'contrib/install.sh');
 const signer = generateSigningKey();
-export const signerPublicKey = signer.publicKey;
+const signerPublicKey = signer.publicKey;
 export const signerPublicKeyPem = createPublicKey({
   format: 'jwk',
   key: { kty: 'OKP', crv: 'Ed25519', x: signer.publicKey },
@@ -88,26 +92,39 @@ export function leftovers(prefix: string): string[] {
 /** Staging or backup bundle directories the installer leaves inside STITCHWIRE_APP_DIR. */
 export function appLeftovers(appDir: string): string[] {
   if (!existsSync(appDir)) return [];
-  return readdirSync(appDir).filter((name) => /\.(install|prev)\.[^.]+\.noindex$/.test(name));
+  return readdirSync(appDir).filter((name) =>
+    /\.(install|prev)\.[^.]+\.noindex$/.test(name),
+  );
 }
 
 export function soleEntry(entries: string[], label: string): string {
   if (entries.length !== 1 || entries[0] === undefined) {
-    throw new Error(`expected exactly one ${label}, got ${entries.length}: ${entries.join(', ')}`);
+    throw new Error(
+      `expected exactly one ${label}, got ${entries.length}: ${entries.join(', ')}`,
+    );
   }
   return entries[0];
 }
 
 /** Builds a minimal ad-hoc signed StitchWire.app bundle and packs it into the expected release archive. */
-export function buildSignedAppArchive(work: string, label: string, version: string, fingerprint: string) {
+export function buildSignedAppArchive(
+  work: string,
+  label: string,
+  version: string,
+  fingerprint: string,
+) {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const archiveName = macosAppArchive(version, arch);
   const buildDir = join(work, `${label}.noindex`);
   const fakeApp = join(buildDir, 'StitchWire.app');
   mkdirSync(join(fakeApp, 'Contents/MacOS'), { recursive: true });
-  writeFileSync(join(fakeApp, 'Contents/MacOS/stitchwire-launcher'), '#!/bin/sh\nexec "$@"\n', {
-    mode: 0o755,
-  });
+  writeFileSync(
+    join(fakeApp, 'Contents/MacOS/stitchwire-launcher'),
+    '#!/bin/sh\nexec "$@"\n',
+    {
+      mode: 0o755,
+    },
+  );
   writeFileSync(
     join(fakeApp, 'Contents/Info.plist'),
     `<?xml version="1.0" encoding="UTF-8"?>
@@ -128,11 +145,14 @@ export function buildSignedAppArchive(work: string, label: string, version: stri
     throw new Error(`codesign failed: ${signed.stderr.toString()}`);
   }
   const tarPath = join(work, `${label}-${archiveName}`);
-  const packed = Bun.spawnSync(['tar', '-czf', tarPath, '-C', buildDir, 'StitchWire.app'], {
-    env: { ...process.env, COPYFILE_DISABLE: '1' },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const packed = Bun.spawnSync(
+    ['tar', '-czf', tarPath, '-C', buildDir, 'StitchWire.app'],
+    {
+      env: { ...process.env, COPYFILE_DISABLE: '1' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   if (packed.exitCode !== 0) {
     throw new Error(`tar failed: ${packed.stderr.toString()}`);
   }
@@ -149,12 +169,19 @@ export function briefOf(params: {
     connected: boolean | null;
   }[];
 }): string {
-  const known = params.brokers.filter((version) => version !== null).sort(Bun.semver.order);
+  const known = params.brokers
+    .filter((version) => version !== null)
+    .sort(Bun.semver.order);
   const silent = known.length < params.brokers.length;
   return JSON.stringify({
     tool: 'stitchwire',
-    update: { maxVersion: silent ? '99.0.0' : (known[0] ?? '99.0.0'), reason: 'the brokers say so' },
-    daemons: params.daemons ?? [{ role: 'node', running: false, version: null, connected: null }],
+    update: {
+      maxVersion: silent ? '99.0.0' : (known[0] ?? '99.0.0'),
+      reason: 'the brokers say so',
+    },
+    daemons: params.daemons ?? [
+      { role: 'node', running: false, version: null, connected: null },
+    ],
     brokers: params.brokers.map((version, index) => ({ lane: `lane-${index}`, version })),
   });
 }
@@ -173,7 +200,11 @@ export type Release = {
  * answers `--version` (with `reports`, when it should lie), repeats `brief.json` of its configuration
  * directory for `status --brief`, and a synthetic native module.
  */
-export function release(version: string, tamper: Tamper = null, reports = version): Release {
+export function release(
+  version: string,
+  tamper: Tamper = null,
+  reports = version,
+): Release {
   const binary = `#!/usr/bin/env bun
 if (Bun.argv.includes('--version')) console.log('${reports}');
 if (Bun.argv.includes('--brief')) {
@@ -184,7 +215,11 @@ if (Bun.argv.includes('--brief')) {
 `;
   const native = `synthetic-darwin-native-sidecar-bytes-${version}`;
   const set = releaseSetFiles(version, (role) =>
-    role === 'candidate' ? binary : role === 'candidate-native' ? native : `synthetic ${role}\n`,
+    role === 'candidate'
+      ? binary
+      : role === 'candidate-native'
+        ? native
+        : `synthetic ${role}\n`,
   );
   const files: Record<string, Buffer> = {};
   for (const [name, bytes] of set) files[`/${name}`] = bytes;
@@ -235,7 +270,10 @@ export function installStand() {
   const work = join(root, 'work.noindex');
   mkdirSync(work);
   const installer = join(work, 'install.sh');
-  const installerScript = readFileSync(INSTALL_SCRIPT, 'utf8').replace(releasePublicKey(), signer.publicKey);
+  const installerScript = readFileSync(INSTALL_SCRIPT, 'utf8').replace(
+    releasePublicKey(),
+    signer.publicKey,
+  );
   writeFileSync(installer, installerScript, { mode: 0o755 });
   const requests: string[] = [];
   let published = release('0.99.1');
@@ -246,7 +284,9 @@ export function installStand() {
       const path = new URL(req.url).pathname;
       requests.push(path);
       const body = published.files[path];
-      return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
+      return body === undefined
+        ? new Response('not found', { status: 404 })
+        : new Response(body);
     },
   });
   const baseEnv = (prefix: string, env: Record<string, string>) => ({
@@ -310,10 +350,13 @@ export function installStand() {
       return { exitCode, stdout, stderr };
     },
     installed(prefix: string) {
-      const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : null);
+      const read = (path: string) =>
+        existsSync(path) ? readFileSync(path, 'utf8') : null;
       return {
         binary: read(join(prefix, 'bin/stitchwire')),
-        sidecar: isDarwin ? read(join(prefix, `native/darwin-${process.arch}.node`)) : null,
+        sidecar: isDarwin
+          ? read(join(prefix, `native/darwin-${process.arch}.node`))
+          : null,
       };
     },
     /** A PATH holding only the named tools, so a missing one is really missing. */

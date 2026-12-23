@@ -61,7 +61,10 @@ export async function compatiblePair(
   if (binaries.candidate === binaries.rollback || brokerBinary === peerBinary) {
     throw new Error('compatible rolling-upgrade probe used one binary twice');
   }
-  const [brokerVersion, peerVersion] = await Promise.all([version(brokerBinary), version(peerBinary)]);
+  const [brokerVersion, peerVersion] = await Promise.all([
+    version(brokerBinary),
+    version(peerBinary),
+  ]);
   if (brokerVersion === peerVersion) {
     throw new Error(
       `${marker}: compatible rolling-upgrade probe received identical versions (${brokerVersion})`,
@@ -106,18 +109,28 @@ export async function compatiblePair(
     agentSocket: executorSocket,
   });
 
-  const broker = start(`${marker}-broker`, brokerBinary, ['broker', '--config', brokerPath]);
+  const broker = start(`${marker}-broker`, brokerBinary, [
+    'broker',
+    '--config',
+    brokerPath,
+  ]);
   let caller: Running | undefined;
   let executor: Running | undefined;
   try {
     await waitBroker(port);
     caller = start(`${marker}-caller`, brokerBinary, ['agent', '--config', callerPath]);
-    executor = start(`${marker}-executor`, peerBinary, ['agent', '--config', executorPath]);
+    executor = start(`${marker}-executor`, peerBinary, [
+      'agent',
+      '--config',
+      executorPath,
+    ]);
     await waitAgent(callerSocket);
     const peerConnected = await until(
       async () => {
         try {
-          const door = CompatibleDoorStatusSchema.parse(await localJson(executorSocket, '/status'));
+          const door = CompatibleDoorStatusSchema.parse(
+            await localJson(executorSocket, '/status'),
+          );
           return door.connected;
         } catch {
           return false;
@@ -127,11 +140,14 @@ export async function compatiblePair(
       50,
     );
     if (!peerConnected) {
-      throw new Error(`${marker}: mixed-release peer did not connect within ${windowMs}ms`);
+      throw new Error(
+        `${marker}: mixed-release peer did not connect within ${windowMs}ms`,
+      );
     }
 
     const response = await fetch(`http://127.0.0.1:${port}/health`);
-    if (!response.ok) throw new Error(`${marker}: broker /health returned HTTP ${response.status}`);
+    if (!response.ok)
+      throw new Error(`${marker}: broker /health returned HTTP ${response.status}`);
     const health = CompatibleBrokerHealthSchema.parse(await response.json());
     const executorRow = health.nodes.find((node) => node.nodeId === 'executor');
     const expectedBehind = behindBy(peerVersion, brokerVersion);
@@ -148,14 +164,22 @@ export async function compatiblePair(
 
     const welcomeObserved = await until(
       async () => {
-        const door = CompatibleDoorStatusSchema.parse(await localJson(executorSocket, '/status'));
-        return door.connected && door.release?.ok === true && door.release.latest === brokerVersion;
+        const door = CompatibleDoorStatusSchema.parse(
+          await localJson(executorSocket, '/status'),
+        );
+        return (
+          door.connected &&
+          door.release?.ok === true &&
+          door.release.latest === brokerVersion
+        );
       },
       windowMs,
       50,
     );
     if (!welcomeObserved) {
-      const door = CompatibleDoorStatusSchema.parse(await localJson(executorSocket, '/status'));
+      const door = CompatibleDoorStatusSchema.parse(
+        await localJson(executorSocket, '/status'),
+      );
       throw new Error(
         `${marker}: mixed-release agent did not confirm brokerVersion=${brokerVersion} via broker:welcome (${JSON.stringify(door.release)})`,
       );
@@ -163,13 +187,31 @@ export async function compatiblePair(
 
     await rpc(callerSocket, 'executor', marker);
   } finally {
-    await Promise.all([caller ? stop(caller) : undefined, executor ? stop(executor) : undefined]);
+    await Promise.all([
+      caller ? stop(caller) : undefined,
+      executor ? stop(executor) : undefined,
+    ]);
     await stop(broker);
   }
 }
 
 /** Verifies both rolling-upgrade directions when candidate and rollback share a wire protocol. */
-export async function rollingUpgradePair(binaries: BinaryPair, root: string): Promise<void> {
-  await compatiblePair(binaries, root, binaries.candidate, binaries.rollback, 'rolling-new-broker-old-agent');
-  await compatiblePair(binaries, root, binaries.rollback, binaries.candidate, 'rolling-old-broker-new-agent');
+export async function rollingUpgradePair(
+  binaries: BinaryPair,
+  root: string,
+): Promise<void> {
+  await compatiblePair(
+    binaries,
+    root,
+    binaries.candidate,
+    binaries.rollback,
+    'rolling-new-broker-old-agent',
+  );
+  await compatiblePair(
+    binaries,
+    root,
+    binaries.rollback,
+    binaries.candidate,
+    'rolling-old-broker-new-agent',
+  );
 }

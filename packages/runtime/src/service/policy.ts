@@ -1,6 +1,9 @@
 import { utf8ByteLength } from '../../../contracts/src/protocol/payload.ts';
-import type { ServiceIngress, ServiceRoute } from '../../../contracts/src/service/contracts.ts';
 import { serviceOperationTimeout } from '../../../contracts/src/service/budgets.ts';
+import type {
+  ServiceIngress,
+  ServiceRoute,
+} from '../../../contracts/src/service/contracts.ts';
 import type {
   ServiceBinding,
   ServiceDescriptor,
@@ -23,7 +26,10 @@ function grantRouteKey(caller: string, target: string, service: string): string 
  * Reuses O(1) buckets across repeated authorizations against the same grant table and lets garbage
  * collection reclaim indexes once a replaced table is no longer referenced.
  */
-const grantIndex = new WeakMap<readonly ServiceGrant[], Map<string, readonly ServiceGrant[]>>();
+const grantIndex = new WeakMap<
+  readonly ServiceGrant[],
+  Map<string, readonly ServiceGrant[]>
+>();
 
 function indexFor(grants: readonly ServiceGrant[]): Map<string, readonly ServiceGrant[]> {
   let byRoute = grantIndex.get(grants);
@@ -41,9 +47,14 @@ function indexFor(grants: readonly ServiceGrant[]): Map<string, readonly Service
 }
 
 /** The grants that name this caller, this target and this service: all that can admit the call. */
-function grantsOf(grants: readonly ServiceGrant[], call: ServiceRoute): readonly ServiceGrant[] {
+function grantsOf(
+  grants: readonly ServiceGrant[],
+  call: ServiceRoute,
+): readonly ServiceGrant[] {
   if (grants.length === 0) return EMPTY_GRANTS;
-  return indexFor(grants).get(grantRouteKey(call.from, call.to, call.service)) ?? EMPTY_GRANTS;
+  return (
+    indexFor(grants).get(grantRouteKey(call.from, call.to, call.service)) ?? EMPTY_GRANTS
+  );
 }
 
 /** The broker knows exact operation grants but does not receive local socket paths or domain DTOs. */
@@ -52,7 +63,8 @@ export function authorizeServiceRoute(
   call: ServiceRoute,
 ): ServiceRoute | null {
   for (const grant of grantsOf(grants, call)) {
-    if (grant.scope.kind === 'service-read' || grant.scope.operation === call.operation) return call;
+    if (grant.scope.kind === 'service-read' || grant.scope.operation === call.operation)
+      return call;
   }
   return null;
 }
@@ -64,7 +76,12 @@ export type ServiceResolution =
       binding: ServiceBinding;
       operation: ServiceDescriptor['operations'][number];
       effect: string;
-      limits: { requestBytes: number; responseBytes: number; timeoutMs: number; maxInflight: number };
+      limits: {
+        requestBytes: number;
+        responseBytes: number;
+        timeoutMs: number;
+        maxInflight: number;
+      };
       ingress: ServiceIngress;
     };
 
@@ -78,16 +95,22 @@ export function resolveService(
 ): ServiceResolution {
   if (call.to !== nodeId) return { accepted: false, code: 'denied' };
   const binding = policy.bindings.find((item) => item.service === call.service);
-  if (!binding || descriptor.service !== binding.service || descriptor.revision !== call.revision)
+  if (
+    !binding ||
+    descriptor.service !== binding.service ||
+    descriptor.revision !== call.revision
+  )
     return { accepted: false, code: 'unsupported' };
   const operation = descriptor.operations.find((item) => item.id === call.operation);
   if (!operation) return { accepted: false, code: 'unsupported' };
   const matching = grantsOf(policy.grants, call);
   const exact = matching.some(
-    (grant) => grant.scope.kind === 'operation' && grant.scope.operation === call.operation,
+    (grant) =>
+      grant.scope.kind === 'operation' && grant.scope.operation === call.operation,
   );
   const serviceRead = matching.some((grant) => grant.scope.kind === 'service-read');
-  if (!exact && !(serviceRead && operation.effect === 'read')) return { accepted: false, code: 'denied' };
+  if (!exact && !(serviceRead && operation.effect === 'read'))
+    return { accepted: false, code: 'denied' };
   const isStream = operation.response.kind === 'stream';
   // Streaming operations consult optional `binding.streamLimits` when configured so multi-megabyte
   // or multi-minute streams are decoupled from unary `binding.limits`; unary calls always use unary limits.
@@ -103,7 +126,10 @@ export function resolveService(
     timeoutMs: Math.min(bindingTimeoutMs, serviceOperationTimeout(operation)),
     maxInflight: Math.min(binding.maxInflight, descriptor.maxInflight),
   };
-  if (call.timeoutMs > limits.timeoutMs || utf8ByteLength(call.payload) > limits.requestBytes)
+  if (
+    call.timeoutMs > limits.timeoutMs ||
+    utf8ByteLength(call.payload) > limits.requestBytes
+  )
     return { accepted: false, code: 'invalid-request' };
   return {
     accepted: true,

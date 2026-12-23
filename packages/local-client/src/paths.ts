@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { processEnv } from './env.ts';
 
 /**
  * The one local layout StitchWire installs, on macOS and Linux alike: configuration under
@@ -19,7 +20,7 @@ export interface WireDropInPathOptions extends WirePathOptions {
 }
 
 /** The configuration file whose directory also holds the default drop-in directories. */
-export const NODE_CONFIG_FILE = 'node.json';
+const NODE_CONFIG_FILE = 'node.json';
 
 /**
  * A path named for the agent's layout, which more than one process resolves: it must be absolute
@@ -42,24 +43,32 @@ export function absolutePath(what: string, path: string): string {
  */
 export function envPath(
   name: 'STITCHWIRE_CONFIG_DIR' | 'STITCHWIRE_STATE_DIR' | 'STITCHWIRE_AGENT_SOCKET',
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: Readonly<Record<string, string | undefined>> = processEnv,
 ): string | undefined {
   const value = env[name];
   return value === undefined || value === '' ? undefined : absolutePath(name, value);
 }
 
 function home(options: WirePathOptions): string {
-  return options.homeDir === undefined || options.homeDir === '' ? homedir() : options.homeDir;
+  return options.homeDir === undefined || options.homeDir === ''
+    ? homedir()
+    : options.homeDir;
 }
 
 /** Default directory holding `node.json` and drop-in subdirectories, evaluated at call time. */
 export function defaultConfigDir(options: WirePathOptions = {}): string {
-  return envPath('STITCHWIRE_CONFIG_DIR', options.env) ?? join(home(options), '.config', 'stitchwire');
+  return (
+    envPath('STITCHWIRE_CONFIG_DIR', options.env) ??
+    join(home(options), '.config', 'stitchwire')
+  );
 }
 
 /** Default directory holding `agent.sock` and the agent's local journals, evaluated at call time. */
 export function defaultStateDir(options: WirePathOptions = {}): string {
-  return envPath('STITCHWIRE_STATE_DIR', options.env) ?? join(home(options), '.local', 'state', 'stitchwire');
+  return (
+    envPath('STITCHWIRE_STATE_DIR', options.env) ??
+    join(home(options), '.local', 'state', 'stitchwire')
+  );
 }
 
 /**
@@ -68,7 +77,10 @@ export function defaultStateDir(options: WirePathOptions = {}): string {
  * An agent whose `node.json` names another `agentSocket` is reached only at that path.
  */
 export function defaultWireSocketPath(options: WirePathOptions = {}): string {
-  return envPath('STITCHWIRE_AGENT_SOCKET', options.env) ?? join(defaultStateDir(options), 'agent.sock');
+  return (
+    envPath('STITCHWIRE_AGENT_SOCKET', options.env) ??
+    join(defaultStateDir(options), 'agent.sock')
+  );
 }
 
 /** Default `node.json` path, evaluated at call time (`STITCHWIRE_CONFIG_DIR/node.json` > default). */
@@ -82,12 +94,20 @@ export function defaultNodeConfigPath(options: WirePathOptions = {}): string {
  * directories, beside it: two configurations in one directory never share one. An agent started from
  * another file reads drop-in declarations only where its `dropInDir` names them.
  */
-export function dropInDirBeside(configPath: string, kind: 'services.d' | 'events.d'): string | undefined {
+export function dropInDirBeside(
+  configPath: string,
+  kind: 'services.d' | 'events.d',
+): string | undefined {
   const absolute = resolve(configPath);
-  return basename(absolute) === NODE_CONFIG_FILE ? join(dirname(absolute), kind) : undefined;
+  return basename(absolute) === NODE_CONFIG_FILE
+    ? join(dirname(absolute), kind)
+    : undefined;
 }
 
-function defaultDropInDir(options: WireDropInPathOptions, kind: 'services.d' | 'events.d'): string {
+function defaultDropInDir(
+  options: WireDropInPathOptions,
+  kind: 'services.d' | 'events.d',
+): string {
   const configPath =
     options.configPath === undefined || options.configPath === ''
       ? defaultNodeConfigPath(options)

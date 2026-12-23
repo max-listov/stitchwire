@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { assertClientSupport, assertRootReadmeClientSupport } from '../scripts/client-support.ts';
+import {
+  assertClientSupport,
+  assertRootReadmeClientSupport,
+} from '../scripts/client-support.ts';
 
 const CLIENT_SPEC = {
   engines: { node: '>=22.3.0', bun: '>=1.4.4' },
@@ -39,21 +42,27 @@ test('client support checks enforce exact Node/Bun floors, peer dependencies, an
     'Node 22.3',
     'https://img.shields.io/badge/client-Node%20%E2%89%A522%20%7C%20Bun%20%E2%89%A51.4.4-339933',
   ]) {
-    expect(() => assertClientSupport(`${VALID_CLIENT_README}\n${understatedNode}`, CLIENT_SPEC)).toThrow(
-      'support floor',
-    );
     expect(() =>
-      assertRootReadmeClientSupport(`${VALID_ROOT_README}\n${understatedNode}`, CLIENT_SPEC),
+      assertClientSupport(`${VALID_CLIENT_README}\n${understatedNode}`, CLIENT_SPEC),
+    ).toThrow('support floor');
+    expect(() =>
+      assertRootReadmeClientSupport(
+        `${VALID_ROOT_README}\n${understatedNode}`,
+        CLIENT_SPEC,
+      ),
     ).toThrow('support floor');
   }
 
   // Understated Bun floor fails in both READMEs.
   for (const understatedBun of ['Bun 1.4.0+', 'Bun 1.3.14+', 'Bun ≥1.4']) {
-    expect(() => assertClientSupport(`${VALID_CLIENT_README}\n${understatedBun}`, CLIENT_SPEC)).toThrow(
-      'support floor',
-    );
     expect(() =>
-      assertRootReadmeClientSupport(`${VALID_ROOT_README}\n${understatedBun}`, CLIENT_SPEC),
+      assertClientSupport(`${VALID_CLIENT_README}\n${understatedBun}`, CLIENT_SPEC),
+    ).toThrow('support floor');
+    expect(() =>
+      assertRootReadmeClientSupport(
+        `${VALID_ROOT_README}\n${understatedBun}`,
+        CLIENT_SPEC,
+      ),
     ).toThrow('support floor');
   }
 
@@ -72,7 +81,10 @@ test('client support checks enforce exact Node/Bun floors, peer dependencies, an
   ).toThrow('stitchkit');
   expect(() =>
     assertClientSupport(
-      VALID_CLIENT_README.replace('bun add @stitchwire/client stitchkit zod', 'bun add @stitchwire/client'),
+      VALID_CLIENT_README.replace(
+        'bun add @stitchwire/client stitchkit zod',
+        'bun add @stitchwire/client',
+      ),
       CLIENT_SPEC,
     ),
   ).toThrow('omits required peer dependencies: stitchkit, zod');
@@ -93,11 +105,11 @@ test('client support checks enforce exact Node/Bun floors, peer dependencies, an
     '`@stitchwire/client` does not require StitchKit.',
     'The client SDK requires no StitchKit.',
   ]) {
-    expect(() => assertClientSupport(`${VALID_CLIENT_README}\n${falseClaim}`, CLIENT_SPEC)).toThrow(
-      'stitchkit peer dependency',
-    );
-    expect(() => assertRootReadmeClientSupport(`${VALID_ROOT_README}\n${falseClaim}`, CLIENT_SPEC)).toThrow(
-      'stitchkit peer dependency',
-    );
+    expect(() =>
+      assertClientSupport(`${VALID_CLIENT_README}\n${falseClaim}`, CLIENT_SPEC),
+    ).toThrow('stitchkit peer dependency');
+    expect(() =>
+      assertRootReadmeClientSupport(`${VALID_ROOT_README}\n${falseClaim}`, CLIENT_SPEC),
+    ).toThrow('stitchkit peer dependency');
   }
 });

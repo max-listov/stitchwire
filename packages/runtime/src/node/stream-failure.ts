@@ -20,7 +20,10 @@ export class ProducerFailure extends Error {
 /** A producer limit is permanent for the same request; other stream failures may clear. */
 export function producerRefusal(reason: StreamTerminalReason, detail: string): Refused {
   if (reason === 'limit') return requestRefusal(detail, 'exec');
-  return unclassifiedFailure(reason === 'slow-consumer' || reason === 'timeout' ? 'timeout' : 'exec', detail);
+  return unclassifiedFailure(
+    reason === 'slow-consumer' || reason === 'timeout' ? 'timeout' : 'exec',
+    detail,
+  );
 }
 
 /**
@@ -28,13 +31,20 @@ export function producerRefusal(reason: StreamTerminalReason, detail: string): R
  * request, so exceeding the response byte ceiling is an execution failure rather than a rejected
  * request that never reached the owner.
  */
-export function serviceStreamFailure(reason: StreamTerminalReason, detail: string): Refused {
-  return unclassifiedFailure(reason === 'slow-consumer' || reason === 'timeout' ? 'timeout' : 'exec', detail);
+export function serviceStreamFailure(
+  reason: StreamTerminalReason,
+  detail: string,
+): Refused {
+  return unclassifiedFailure(
+    reason === 'slow-consumer' || reason === 'timeout' ? 'timeout' : 'exec',
+    detail,
+  );
 }
 
 /** Preserve the service executor's failure layer instead of flattening every refusal to policy. */
 export function serviceOutcomeRefusal(outcome: ServiceOutcome): Refused {
-  if (outcome.status !== 'failure') return unclassifiedFailure('exec', 'service stream refused');
+  if (outcome.status !== 'failure')
+    return unclassifiedFailure('exec', 'service stream refused');
   const detail = `service stream ${outcome.code}`;
   switch (outcome.code) {
     case 'denied':

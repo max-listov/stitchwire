@@ -68,7 +68,9 @@ export class UnixTransportPool {
   /** Terminal flag set by `closeAll()` so post-shutdown calls can never resurrect pooled transports. */
   private closed = false;
 
-  constructor(private readonly create: (config: UnixClientTransportConfig) => UnixClientTransport) {}
+  constructor(
+    private readonly create: (config: UnixClientTransportConfig) => UnixClientTransport,
+  ) {}
 
   private retireEntry(key: string, entry: PooledTransport, forceClose: boolean): void {
     if (this.pool.get(key) === entry) this.pool.delete(key);
@@ -161,7 +163,13 @@ export class UnixTransportPool {
         maxHeaderBytes: 8192,
         maxRedirects: 0,
       });
-      entry = { socketPath, transport, fetchByLimits: new Map(), inFlight: 0, retired: false };
+      entry = {
+        socketPath,
+        transport,
+        fetchByLimits: new Map(),
+        inFlight: 0,
+        retired: false,
+      };
       this.pool.set(key, entry);
     }
     const limitKey =

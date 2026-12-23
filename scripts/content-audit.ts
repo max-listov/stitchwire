@@ -1,6 +1,7 @@
-import { readdir, lstat } from 'node:fs/promises';
-import { relative, resolve, join } from 'node:path';
+import { lstat, readdir } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import { CompleteReportSchema } from './content-report.ts';
 import { readHistoryBlobs } from './history-blobs.ts';
 
@@ -22,7 +23,10 @@ const ContentRuleSchema = z
   })
   .strict()
   .refine(
-    (rule) => (rule.except ?? []).every((name) => name.toLowerCase().startsWith(rule.literal.toLowerCase())),
+    (rule) =>
+      (rule.except ?? []).every((name) =>
+        name.toLowerCase().startsWith(rule.literal.toLowerCase()),
+      ),
     { message: 'every exception must start with the literal it excepts' },
   );
 export const InventorySchema = z.array(ContentRuleSchema).max(1000);
@@ -37,19 +41,28 @@ export type Finding = { path: string; label: string; offset: number };
 const nameEnds = /^(?:\.git)?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])/;
 
 /** The offset of the first occurrence of the rule's literal that no exception covers, or -1. */
-export function firstUnexceptedOffset(lower: string, rule: ContentRule): number {
+function firstUnexceptedOffset(lower: string, rule: ContentRule): number {
   const literal = rule.literal.toLowerCase();
   const exceptions = (rule.except ?? []).map((name) => name.toLowerCase());
-  for (let offset = lower.indexOf(literal); offset >= 0; offset = lower.indexOf(literal, offset + 1)) {
+  for (
+    let offset = lower.indexOf(literal);
+    offset >= 0;
+    offset = lower.indexOf(literal, offset + 1)
+  ) {
     const excepted = exceptions.some(
-      (name) => lower.startsWith(name, offset) && nameEnds.test(lower.slice(offset + name.length)),
+      (name) =>
+        lower.startsWith(name, offset) &&
+        nameEnds.test(lower.slice(offset + name.length)),
     );
     if (!excepted) return offset;
   }
   return -1;
 }
 const CURRENT_IDENTITY_DOCUMENTS: ReadonlySet<string> = new Set(['.passport.json']);
-const HISTORICAL_IDENTITY_DOCUMENTS: ReadonlySet<string> = new Set(['.passport.json', '.repository.json']);
+const HISTORICAL_IDENTITY_DOCUMENTS: ReadonlySet<string> = new Set([
+  '.passport.json',
+  '.repository.json',
+]);
 
 /**
  * The one place a match of an operator literal is not a leak: the repository's OWN name.
@@ -68,7 +81,11 @@ const HISTORICAL_IDENTITY_DOCUMENTS: ReadonlySet<string> = new Set(['.passport.j
  *   - and only when removing that one occurrence leaves no other occurrence of the literal in the
  *     file. A second one anywhere in it makes the finding significant again.
  */
-export function declaredIdentityOnly(text: string, repositoryId: string, rule: ContentRule): boolean {
+function declaredIdentityOnly(
+  text: string,
+  repositoryId: string,
+  rule: ContentRule,
+): boolean {
   const declaration = `"repositoryId": "${repositoryId}"`;
   const at = text.indexOf(declaration);
   if (at < 0 || text.indexOf(declaration, at + 1) >= 0) return false;
@@ -118,8 +135,14 @@ export function inspectContent(
 const SECRET_RULES: ReadonlyArray<{ label: string; pattern: RegExp }> = [
   // A header followed by the source of a pattern (`\r?\n[`) is code that recognises a key: in a key
   // the header is followed by a line of base64.
-  { label: 'pem-private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?!\\r\?\\n\[)/ },
-  { label: 'github-token', pattern: /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/ },
+  {
+    label: 'pem-private-key',
+    pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?!\\r\?\\n\[)/,
+  },
+  {
+    label: 'github-token',
+    pattern: /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/,
+  },
   { label: 'aws-access-key-id', pattern: /AKIA[0-9A-Z]{16}/ },
   { label: 'bearer-literal', pattern: /Bearer [A-Za-z0-9._-]{20,}/ },
   {
@@ -157,7 +180,9 @@ export function inspectSecrets(path: string, text: string): Finding[] {
     for (const hit of text.matchAll(global)) {
       const captured = hit[1];
       const key =
-        /token|password|secret|apiKey|api_key|authorization/i.exec(hit[0])?.[0]?.toLowerCase() ?? '';
+        /token|password|secret|apiKey|api_key|authorization/i
+          .exec(hit[0])?.[0]
+          ?.toLowerCase() ?? '';
       if (captured !== undefined && cannotBeACredential(key, captured)) continue;
       findings.push({ path, label: rule.label, offset: hit.index });
       break;
@@ -194,14 +219,19 @@ async function walkText(
       visit(local, await file.text());
       if (!packed || !local.endsWith('.tgz')) return;
       const entries = await new Bun.Archive(await file.bytes()).files();
-      if (!entries.has('package/package.json')) throw new Error(`package manifest missing in ${local}`);
+      if (!entries.has('package/package.json'))
+        throw new Error(`package manifest missing in ${local}`);
       for (const [name, entry] of entries) visit(`${local}!/${name}`, await entry.text());
     },
     packed,
   );
 }
 
-export async function auditContent(root: string, rules: ContentRule[], packed = false): Promise<Finding[]> {
+export async function auditContent(
+  root: string,
+  rules: ContentRule[],
+  packed = false,
+): Promise<Finding[]> {
   const findings: Finding[] = [];
   const identity = await declaredRepositoryId(root);
   await walkText(root, packed, (local, body) => {
@@ -248,7 +278,7 @@ const SKIPPED = new Map<string, string>([
  * A symlink stops the walk rather than being followed: what it points at is outside the tree being
  * judged, and silently reading it would make the answer about somewhere else.
  */
-export async function walkFiles(
+async function walkFiles(
   root: string,
   visit: (local: string, absolute: string) => Promise<void>,
   includeDist = false,
@@ -259,7 +289,8 @@ export async function walkFiles(
       const absolute = join(path, name);
       const info = await lstat(absolute);
       const local = relative(root, absolute);
-      if (info.isSymbolicLink()) throw new Error(`Source symlink requires explicit review: ${local}`);
+      if (info.isSymbolicLink())
+        throw new Error(`Source symlink requires explicit review: ${local}`);
       if (info.isDirectory()) await descend(absolute);
       else if (info.isFile()) await visit(local, absolute);
     }
@@ -305,8 +336,15 @@ export async function auditHistory(
     root,
     (path, body, sha, paths) => {
       // An identity exemption holds only when every historical path is an identity document.
-      const context = paths.find((name) => !HISTORICAL_IDENTITY_DOCUMENTS.has(name)) ?? path;
-      for (const finding of inspectContent(context, body, rules, identity, HISTORICAL_IDENTITY_DOCUMENTS)) {
+      const context =
+        paths.find((name) => !HISTORICAL_IDENTITY_DOCUMENTS.has(name)) ?? path;
+      for (const finding of inspectContent(
+        context,
+        body,
+        rules,
+        identity,
+        HISTORICAL_IDENTITY_DOCUMENTS,
+      )) {
         findings.push({ ...finding, blob: sha.slice(0, 12) });
       }
     },
@@ -338,7 +376,8 @@ export async function auditSecrets(
 }> {
   const findings: Array<Finding & { where: 'tree' | 'history'; blob?: string }> = [];
   await walkText(root, packed, (local, body) => {
-    for (const finding of inspectSecrets(local, body)) findings.push({ ...finding, where: 'tree' });
+    for (const finding of inspectSecrets(local, body))
+      findings.push({ ...finding, where: 'tree' });
   });
 
   const envFiles: string[] = [];
@@ -357,7 +396,7 @@ export async function auditSecrets(
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const index = args.indexOf('--inventory');
-  const named = index < 0 ? process.env.STITCHWIRE_CONTENT_INVENTORY : args[index + 1];
+  const named = index < 0 ? processEnv.STITCHWIRE_CONTENT_INVENTORY : args[index + 1];
   const history = args.includes('--history');
   const secrets = args.includes('--secrets');
   if (index >= 0 && (named === undefined || named.startsWith('--')))
@@ -377,9 +416,11 @@ if (import.meta.main) {
   // second name for one thing.
   const chosen = args.indexOf('--root');
   const given = chosen < 0 ? undefined : args[chosen + 1];
-  if (chosen >= 0 && (given === undefined || given.startsWith('--'))) throw new Error('--root needs a path');
+  if (chosen >= 0 && (given === undefined || given.startsWith('--')))
+    throw new Error('--root needs a path');
   const root = given === undefined ? resolve(import.meta.dir, '..') : resolve(given);
-  const rules = named === undefined ? [] : InventorySchema.parse(await Bun.file(named).json());
+  const rules =
+    named === undefined ? [] : InventorySchema.parse(await Bun.file(named).json());
   const packed = args.includes('--packed');
   const findings = await auditContent(root, rules, packed);
   // `historyReviewed` stays false when the walk was not asked for. It is the difference between
@@ -401,7 +442,12 @@ if (import.meta.main) {
   };
   // A complete audit prints exactly the report its readers parse: a field renamed here and not
   // there fails this run, not a publication that trusted an exit code.
-  if (named !== undefined && rules.length > 0 && walked !== undefined && credentials !== undefined)
+  if (
+    named !== undefined &&
+    rules.length > 0 &&
+    walked !== undefined &&
+    credentials !== undefined
+  )
     CompleteReportSchema.parse(report);
   console.log(JSON.stringify(report, null, 2));
   if (

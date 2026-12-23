@@ -1,15 +1,16 @@
-import { sortedDeep } from '../json.ts';
-import { wireLogger } from '../logger.ts';
 import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { socketIdentity } from '../config/identity.ts';
-import { createBoundedAdmission, type BoundedOperationLease } from 'stitchkit/application';
+import {
+  type BoundedOperationLease,
+  createBoundedAdmission,
+} from 'stitchkit/application';
 import {
   createUnixClientTransport,
   type UnixClientTransport,
   type UnixClientTransportConfig,
   UnixClientTransportError,
 } from 'stitchkit/server';
+import { jsonEnvelopeBytes } from '../../../contracts/src/protocol/json-bounds.ts';
 import {
   SERVICE_MAX_INFLIGHT,
   type ServiceOutcome,
@@ -19,13 +20,15 @@ import {
 } from '../../../contracts/src/service/contracts.ts';
 import { SERVICE_TRACE_HEADER } from '../../../contracts/src/service/diagnostics.ts';
 import type { ServicePolicy } from '../../../contracts/src/service/policy-schema.ts';
-import { jsonEnvelopeBytes } from '../../../contracts/src/protocol/json-bounds.ts';
-import { SocketCeiling } from './socket-ceiling.ts';
+import { socketIdentity } from '../config/identity.ts';
+import { sortedDeep } from '../json.ts';
+import { wireLogger } from '../logger.ts';
+import { serviceAbortOrigin } from './cancellation.ts';
 import { ServiceDescriptorStore } from './descriptor-store.ts';
 import { ServiceDispatchBudget } from './dispatch-budget.ts';
 import { resolveService, type ServiceResolution } from './policy.ts';
+import { SocketCeiling } from './socket-ceiling.ts';
 import { TargetServiceTrace, type TraceService } from './trace.ts';
-import { serviceAbortOrigin } from './cancellation.ts';
 import { UnixTransportPool } from './transport-pool.ts';
 
 type UnixEndpointStat = {
@@ -113,7 +116,7 @@ export class ServiceExecutor {
   }
 
   /** Serve by these bindings and grants from the next call on: owners declare services while it runs. */
-  usePolicy(policy: ServicePolicy): void {
+  replacePolicy(policy: ServicePolicy): void {
     const fingerprint = policyFingerprint(policy);
     // Startup declaration refresh can reproduce the running tables while the first call loads
     // its descriptor. Only a real policy replacement invalidates that in-flight preflight.
@@ -130,7 +133,11 @@ export class ServiceExecutor {
   execute(call: ServiceRoute, signal: AbortSignal): Promise<ServiceOutcome> {
     const trace = new TargetServiceTrace(call, this.trace);
     trace.mark('target-received');
-    const pending = this.executeUnary(call, AbortSignal.any([signal, this.shutdown.signal]), trace)
+    const pending = this.executeUnary(
+      call,
+      AbortSignal.any([signal, this.shutdown.signal]),
+      trace,
+    )
       .then((outcome) => trace.finish(outcome))
       .finally(() => this.active.delete(pending));
     this.active.add(pending);
@@ -171,12 +178,20 @@ export class ServiceExecutor {
           error,
         });
       return serviceFailure(
-        dispatched.timedOut() ? 'timeout' : signal.aborted ? 'cancelled' : 'invalid-response',
+        dispatched.timedOut()
+          ? 'timeout'
+          : signal.aborted
+            ? 'cancelled'
+            : 'invalid-response',
         'unknown',
         null,
         'none',
         undefined,
-        dispatched.timedOut() ? 'executor-deadline' : signal.aborted ? serviceAbortOrigin(signal) : undefined,
+        dispatched.timedOut()
+          ? 'executor-deadline'
+          : signal.aborted
+            ? serviceAbortOrigin(signal)
+            : undefined,
       );
     } finally {
       await dispatched.close();
@@ -184,9 +199,11 @@ export class ServiceExecutor {
   }
 
   openStream(call: ServiceRoute, signal: AbortSignal): Promise<ServiceDispatch> {
-    const pending = this.dispatch(call, AbortSignal.any([signal, this.shutdown.signal]), 'stream').finally(
-      () => this.activeOpens.delete(pending),
-    );
+    const pending = this.dispatch(
+      call,
+      AbortSignal.any([signal, this.shutdown.signal]),
+      'stream',
+    ).finally(() => this.activeOpens.delete(pending));
     this.activeOpens.add(pending);
     return pending;
   }
@@ -246,19 +263,26 @@ export class ServiceExecutor {
         });
         return {
           accepted: false,
-          outcome: serviceFailure(loaded.state === 'invalid' ? 'invalid-response' : 'unavailable'),
+          outcome: serviceFailure(
+            loaded.state === 'invalid' ? 'invalid-response' : 'unavailable',
+          ),
         };
       }
-      if (edition !== this.policyEdition) return { accepted: false, outcome: serviceFailure('unavailable') };
+      if (edition !== this.policyEdition)
+        return { accepted: false, outcome: serviceFailure('unavailable') };
       const resolved = resolveService(policy, this.nodeId, call, loaded.descriptor);
-      if (!resolved.accepted) return { accepted: false, outcome: serviceFailure(resolved.code) };
+      if (!resolved.accepted)
+        return { accepted: false, outcome: serviceFailure(resolved.code) };
       if (resolved.operation.response.kind !== responseKind)
         return { accepted: false, outcome: serviceFailure('invalid-request') };
       // Stream opening/header wait stays bounded by unary `binding.limits.timeoutMs` and
       // `operation.limits.timeoutMs` (<= SERVICE_MAX_TIMEOUT_MS), even when stream lifetime is minutes.
       const openingTimeoutMs =
         responseKind === 'stream'
-          ? Math.min(resolved.binding.limits.timeoutMs, resolved.operation.limits.timeoutMs)
+          ? Math.min(
+              resolved.binding.limits.timeoutMs,
+              resolved.operation.limits.timeoutMs,
+            )
           : call.timeoutMs;
       budget.opening(openingTimeoutMs);
       controller.signal.throwIfAborted();
@@ -268,7 +292,8 @@ export class ServiceExecutor {
       const budgetKey = this.socketKeys.get(socketPath) ?? socketIdentity(socketPath);
       this.socketKeys.set(socketPath, budgetKey);
       const freeSocket = this.sockets.acquire(budgetKey, resolved.limits.maxInflight);
-      if (freeSocket === null) return { accepted: false, outcome: serviceFailure('capacity') };
+      if (freeSocket === null)
+        return { accepted: false, outcome: serviceFailure('capacity') };
       const admitted = this.admission.acquire();
       if (admitted.outcome === 'refused') {
         freeSocket();
@@ -292,7 +317,10 @@ export class ServiceExecutor {
       let directory: Awaited<ReturnType<typeof lstat>>;
       try {
         [socket, directory] = await budget.wait(
-          Promise.all([lstat(resolved.binding.socketPath), lstat(dirname(resolved.binding.socketPath))]),
+          Promise.all([
+            lstat(resolved.binding.socketPath),
+            lstat(dirname(resolved.binding.socketPath)),
+          ]),
         );
       } catch (error) {
         if (!signal.aborted && !budget.timedOut) {
@@ -302,18 +330,24 @@ export class ServiceExecutor {
       }
       budget.opening(openingTimeoutMs);
       controller.signal.throwIfAborted();
-      if (edition !== this.policyEdition) return { accepted: false, outcome: serviceFailure('unavailable') };
+      if (edition !== this.policyEdition)
+        return { accepted: false, outcome: serviceFailure('unavailable') };
       if (!isPrivateUnixEndpoint(socket, directory)) {
         this.transportPool.retireSocket(resolved.binding.socketPath, true);
         await close();
         return { accepted: false, outcome: serviceFailure('denied') };
       }
-      this.transportPool.observeInode(resolved.binding.socketPath, socket.dev, socket.ino);
+      this.transportPool.observeInode(
+        resolved.binding.socketPath,
+        socket.dev,
+        socket.ino,
+      );
       trace?.mark('endpoint-end');
       const maxRequestBytes = jsonEnvelopeBytes(resolved.limits.requestBytes);
       // Binding timeout plus grace acts as the transport-level header backstop; per-call opening
       // and stream deadlines remain enforced first by `ServiceDispatchBudget` via `AbortSignal`.
-      const headersTimeoutMs = resolved.binding.limits.timeoutMs + OWNER_HEADERS_BACKSTOP_GRACE_MS;
+      const headersTimeoutMs =
+        resolved.binding.limits.timeoutMs + OWNER_HEADERS_BACKSTOP_GRACE_MS;
       const acquired = this.transportPool.acquire(
         resolved.binding.socketPath,
         edition,
@@ -333,13 +367,19 @@ export class ServiceExecutor {
       releaseTransport = acquired.release;
       dispatched = true;
       trace?.mark('http-start');
-      const response = await acquired.fetch(`http://owner.invalid${resolved.binding.endpointPath}`, {
-        method: 'POST',
-        body: JSON.stringify(resolved.ingress),
-        headers: { 'content-type': 'application/json', [SERVICE_TRACE_HEADER]: call.traceId ?? call.id },
-        redirect: 'error',
-        signal: controller.signal,
-      });
+      const response = await acquired.fetch(
+        `http://owner.invalid${resolved.binding.endpointPath}`,
+        {
+          method: 'POST',
+          body: JSON.stringify(resolved.ingress),
+          headers: {
+            'content-type': 'application/json',
+            [SERVICE_TRACE_HEADER]: call.traceId ?? call.id,
+          },
+          redirect: 'error',
+          signal: controller.signal,
+        },
+      );
       trace?.mark('http-headers');
       budget.opening(openingTimeoutMs);
       controller.signal.throwIfAborted();
@@ -350,7 +390,13 @@ export class ServiceExecutor {
       }
       controller.signal.throwIfAborted();
       handedOff = true;
-      return { accepted: true, response, resolved, timedOut: () => budget.timedOut, close };
+      return {
+        accepted: true,
+        response,
+        resolved,
+        timedOut: () => budget.timedOut,
+        close,
+      };
     } catch (error) {
       if (error instanceof UnixClientTransportError) {
         if (error.code === 'UNIX_TARGET_REFUSED') {
@@ -360,7 +406,11 @@ export class ServiceExecutor {
         }
       }
       if (!signal.aborted && !budget.timedOut)
-        wireLogger.error('[wire:service] owner I/O failed', { service: call.service, id: call.id, error });
+        wireLogger.error('[wire:service] owner I/O failed', {
+          service: call.service,
+          id: call.id,
+          error,
+        });
       const delivery =
         error instanceof UnixClientTransportError && error.delivery === 'not-dispatched'
           ? 'not-dispatched'
@@ -368,14 +418,16 @@ export class ServiceExecutor {
             ? 'unknown'
             : 'not-dispatched';
       await close();
-      const targetRefused = error instanceof UnixClientTransportError && error.code === 'UNIX_TARGET_REFUSED';
+      const targetRefused =
+        error instanceof UnixClientTransportError && error.code === 'UNIX_TARGET_REFUSED';
       const code = budget.timedOut
         ? 'timeout'
         : signal.aborted
           ? 'cancelled'
           : targetRefused
             ? 'denied'
-            : error instanceof UnixClientTransportError && error.code === 'UNIX_RESPONSE_TOO_LARGE'
+            : error instanceof UnixClientTransportError &&
+                error.code === 'UNIX_RESPONSE_TOO_LARGE'
               ? 'invalid-response'
               : 'unavailable';
       return {
@@ -386,7 +438,11 @@ export class ServiceExecutor {
           null,
           code === 'denied' ? 'policy' : 'none',
           undefined,
-          budget.timedOut ? 'executor-deadline' : signal.aborted ? serviceAbortOrigin(signal) : undefined,
+          budget.timedOut
+            ? 'executor-deadline'
+            : signal.aborted
+              ? serviceAbortOrigin(signal)
+              : undefined,
         ),
       };
     } finally {

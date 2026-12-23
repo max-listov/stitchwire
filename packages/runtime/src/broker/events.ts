@@ -12,14 +12,20 @@ import {
   unclassifiedFailure,
 } from '../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
-import type { EventDeclare, EventDeclareAck } from '../../../contracts/src/protocol/topic.ts';
+import type {
+  EventDeclare,
+  EventDeclareAck,
+} from '../../../contracts/src/protocol/topic.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import { type EventSink, EventSubscriptions } from './event-subscriptions.ts';
-import { EventTopicState, type TopicFlow, type TopicPublishDecision } from './event-topic-state.ts';
+import {
+  EventTopicState,
+  type TopicFlow,
+  type TopicPublishDecision,
+} from './event-topic-state.ts';
 import { type TopicLookup, TopicRegistry } from './topic-registry.ts';
 
 export type { EventSink } from './event-subscriptions.ts';
-export type { TopicFlow, TopicRetentionFlow } from './event-topic-state.ts';
 
 /**
  * Policy boundary and coordinator for the state owners of the event plane.
@@ -59,13 +65,15 @@ export class EventRouter {
     const { ack, withdrawn, changed } = this.registry.declare(nodeId, request);
     this.topicsState.forget(withdrawn);
     this.subscriptions.withdraw(withdrawn);
-    for (const [name, declaration] of changed) this.subscriptions.reauthorize(name, declaration);
+    for (const [name, declaration] of changed)
+      this.subscriptions.reauthorize(name, declaration);
     return ack;
   }
 
   subscribe(request: EventSubscribe, socketId: string): EventAck {
     const topic = this.registry.resolve(request.topic);
-    if (topic === undefined) return rejectedEventAck(unclassifiedFailure('rejected', 'unknown topic'));
+    if (topic === undefined)
+      return rejectedEventAck(unclassifiedFailure('rejected', 'unknown topic'));
     if (!topic.subscribers.includes(request.subscriber))
       return rejectedEventAck(policyRefusal('subscriber is outside the topic allowlist'));
     const ack = this.subscriptions.subscribe(request, socketId, topic);
@@ -84,14 +92,21 @@ export class EventRouter {
 
   publish(nodeId: NodeId, event: EventPublish, socketId: string): EventAck {
     const topic = this.registry.resolve(event.topic);
-    if (topic === undefined) return rejectedEventAck(unclassifiedFailure('rejected', 'unknown topic'));
+    if (topic === undefined)
+      return rejectedEventAck(unclassifiedFailure('rejected', 'unknown topic'));
     if (topic.producer !== nodeId || event.producer !== nodeId)
       return rejectedEventAck(
-        unclassifiedFailure('rejected', 'authenticated node is not the declared topic producer'),
+        unclassifiedFailure(
+          'rejected',
+          'authenticated node is not the declared topic producer',
+        ),
       );
     if (event.bytes > topic.maxEventBytes)
       return this.decision(
-        this.topicsState.reject(event.topic, requestRefusal('event exceeds topic byte limit')),
+        this.topicsState.reject(
+          event.topic,
+          requestRefusal('event exceeds topic byte limit'),
+        ),
       );
 
     const decision = this.topicsState.accept(event, socketId);
@@ -99,7 +114,12 @@ export class EventRouter {
     // The boundary travels with the event that proves the new boot was accepted, so the event queued
     // right after it is what delivers the marker.
     if (decision.previousBoot !== null)
-      this.subscriptions.onBootChange(event.topic, topic.producer, decision.previousBoot, event.bootId);
+      this.subscriptions.onBootChange(
+        event.topic,
+        topic.producer,
+        decision.previousBoot,
+        event.bootId,
+      );
     this.subscriptions.publish(event, decision.skipped);
     return acceptedEventAck();
   }

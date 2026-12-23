@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
+import type { EventFrame, EventGap } from '../packages/contracts/src/protocol/event.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
 import { LocalEventLane } from '../packages/runtime/src/node/local-events.ts';
 import { MultiHomeEventConsumer } from '../packages/runtime/src/node/multi-home-events.ts';
-import type { EventFrame, EventGap } from '../packages/contracts/src/protocol/event.ts';
 
 class Source implements AsyncIterableIterator<EventDelivery> {
   queue: EventDelivery[] = [];
@@ -30,9 +30,9 @@ class Source implements AsyncIterableIterator<EventDelivery> {
   }
 }
 const id = crypto.randomUUID();
-const a = crypto.randomUUID(),
-  b = crypto.randomUUID(),
-  c = crypto.randomUUID();
+const a = crypto.randomUUID();
+const b = crypto.randomUUID();
+const c = crypto.randomUUID();
 function frame(bootId: string, seq: number): EventFrame {
   return {
     subscriptionId: id,
@@ -47,7 +47,11 @@ function frame(bootId: string, seq: number): EventFrame {
     bytes: 2,
   };
 }
-function gap(bootId: string, nextBootId: string, seq: number): EventGap & { nextBootId: string } {
+function gap(
+  bootId: string,
+  nextBootId: string,
+  seq: number,
+): EventGap & { nextBootId: string } {
   return {
     subscriptionId: id,
     topic: 'generic.boot',
@@ -64,8 +68,8 @@ const next = (merge: MultiHomeEventConsumer) =>
 
 test('boot marker behind local high-water does not wedge; successor identity excludes late retired epochs', async () => {
   for (const marker of [9, 10, 12]) {
-    const left = new Source(),
-      right = new Source();
+    const left = new Source();
+    const right = new Source();
     const merge = new MultiHomeEventConsumer(
       id,
       'generic.boot',
@@ -81,7 +85,12 @@ test('boot marker behind local high-water does not wedge; successor identity exc
       right.push(gap(a, b, marker));
       expect(await next(merge)).toMatchObject({ bootId: a, reason: 'boot-change' });
       right.push(frame(b, 3));
-      expect(await next(merge)).toMatchObject({ bootId: b, reason: 'resume', fromSeq: 0, toSeq: 2 });
+      expect(await next(merge)).toMatchObject({
+        bootId: b,
+        reason: 'resume',
+        fromSeq: 0,
+        toSeq: 2,
+      });
       expect(await next(merge)).toMatchObject({ bootId: b, seq: 3 });
       left.push(gap(a, b, 9));
       left.push(frame(a, 11));
@@ -111,7 +120,11 @@ test('local lane supplies a boot boundary even without any broker or after a dro
   expect((await local.next()).value).toMatchObject({ bootId: a, seq: 10 });
   local.push(frame(b, 0));
   local.push(frame(b, 1));
-  expect((await local.next()).value).toMatchObject({ bootId: a, nextBootId: b, reason: 'boot-change' });
+  expect((await local.next()).value).toMatchObject({
+    bootId: a,
+    nextBootId: b,
+    reason: 'boot-change',
+  });
   expect((await local.next()).value).toMatchObject({ bootId: b, seq: 0 });
   local.push(frame(b, 2));
   expect((await local.next()).value).toMatchObject({ bootId: b, seq: 2 });
@@ -119,8 +132,8 @@ test('local lane supplies a boot boundary even without any broker or after a dro
 });
 
 test('conflicting skipped-boot boundaries produce explicit resync failure, never an arbitrary rewind or silent wedge', async () => {
-  const left = new Source(),
-    right = new Source();
+  const left = new Source();
+  const right = new Source();
   const merge = new MultiHomeEventConsumer(
     id,
     'generic.boot',

@@ -16,7 +16,11 @@ export async function command(
     maxOutputBytes: 64 * 1024,
     capture: true,
     envPolicy: 'declared-only',
-    env: { PATH: '/usr/bin:/bin', HOME: homedir(), XDG_RUNTIME_DIR: `/run/user/${process.getuid?.() ?? 0}` },
+    env: {
+      PATH: '/usr/bin:/bin',
+      HOME: homedir(),
+      XDG_RUNTIME_DIR: `/run/user/${process.getuid?.() ?? 0}`,
+    },
   });
   return { code: result.exitCode, text: new TextDecoder().decode(result.stdout).trim() };
 }

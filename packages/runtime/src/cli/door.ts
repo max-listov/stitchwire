@@ -2,7 +2,10 @@
 
 import { existsSync } from 'node:fs';
 import { UnixSocketPathSchema } from '../../../contracts/src/protocol/paths.ts';
-import { createNodeDefaultWireClient, type WireClient } from '../../../local-client/src/client.ts';
+import {
+  createNodeDefaultWireClient,
+  type WireClient,
+} from '../../../local-client/src/client.ts';
 import { loadNodeConfigIfPresent } from '../config/io.ts';
 import { agentSocketOverride, paths } from '../config/paths.ts';
 
@@ -29,7 +32,9 @@ export function localClient(): WireClient {
     fail(error instanceof Error ? error.message : String(error));
   }
   if (!existsSync(socketPath)) {
-    fail(`no agent socket at ${socketPath} — is 'stitchwire agent' running on this machine?`);
+    fail(
+      `no agent socket at ${socketPath} — is 'stitchwire agent' running on this machine?`,
+    );
   }
   return createNodeDefaultWireClient({ socketPath });
 }
@@ -43,8 +48,10 @@ export function localClient(): WireClient {
  */
 export function agentSocketPath(): string {
   const override = agentSocketOverride();
-  if (override !== undefined) return validateAgentSocketPath(override, 'STITCHWIRE_AGENT_SOCKET');
+  if (override !== undefined)
+    return validateAgentSocketPath(override, 'STITCHWIRE_AGENT_SOCKET');
   const config = loadNodeConfigIfPresent();
-  if (config !== null) return validateAgentSocketPath(config.agentSocket, paths.nodeConfig);
+  if (config !== null)
+    return validateAgentSocketPath(config.agentSocket, paths.nodeConfig);
   return validateAgentSocketPath(paths.agentSocket, 'default state directory');
 }

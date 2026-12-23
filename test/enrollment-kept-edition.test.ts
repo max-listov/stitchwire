@@ -26,20 +26,27 @@ test(
         ...manifest,
         members: { ...manifest.members, bystander: { copy: 'own', zone: 'inner' } },
       }));
-      const { material: _delivered, ...rest } = stand.request;
-      const own: EnrollmentNodeRequest = rest;
-      const fresh = (request: EnrollmentNodeRequest) => ({ ...request, requestId: crypto.randomUUID() });
+      const { material: _delivered, ...own } = stand.request;
+      const fresh = (request: EnrollmentNodeRequest) => ({
+        ...request,
+        requestId: crypto.randomUUID(),
+      });
 
       // Once the broker holds the new edition the kept copy may still lag it; status follows the copy.
       expect(
         await until(
           async () =>
-            (await brokerObservation(stand.url, stand.request.expectedVersion)).bundle.serial === serial,
+            (await brokerObservation(stand.url, stand.request.expectedVersion)).bundle
+              .serial === serial,
           15_000,
         ),
       ).toBe(true);
       const status = await stand.cli(fresh(own), 'status');
-      expect([status.code, status.result.status, refusalOf(status.result)]).toEqual([0, 'ready', null]);
+      expect([status.code, status.result.status, refusalOf(status.result)]).toEqual([
+        0,
+        'ready',
+        null,
+      ]);
       expect(serialOf()).toBe(serial);
       expect(runtimeOf(status.result)).toMatchObject({ installation: null });
 
@@ -78,13 +85,22 @@ test(
       await agent.exited;
       writeFileSync(kept, '{"not":"a bundle"}\n', { mode: 0o600 });
       const damaged = await stand.cli(fresh(own), 'status');
-      expect([damaged.code, refusalOf(damaged.result)?.code]).toEqual([2, 'bundle-invalid']);
+      expect([damaged.code, refusalOf(damaged.result)?.code]).toEqual([
+        2,
+        'bundle-invalid',
+      ]);
       writeFileSync(kept, Buffer.from([0xff, 0xfe, 0x7b, 0x7d]), { mode: 0o600 });
       const undecodable = await stand.cli(fresh(own), 'status');
-      expect([undecodable.code, refusalOf(undecodable.result)?.code]).toEqual([2, 'bundle-invalid']);
+      expect([undecodable.code, refusalOf(undecodable.result)?.code]).toEqual([
+        2,
+        'bundle-invalid',
+      ]);
       rmSync(kept);
       const missing = await stand.cli(fresh(own), 'status');
-      expect([missing.code, refusalOf(missing.result)?.code]).toEqual([2, 'material-required']);
+      expect([missing.code, refusalOf(missing.result)?.code]).toEqual([
+        2,
+        'material-required',
+      ]);
       writeFileSync(kept, keptBytes, { mode: 0o600 });
       agent = await stand.startWorker();
       await stand.awaitProofRoute();
@@ -106,7 +122,10 @@ test(
       ]).toEqual([2, 'material-required', 'preflight']);
       expect(existsSync(elsewhere)).toBe(false);
       expect(
-        await until(async () => (await stand.cli(fresh(own), 'status')).result.status === 'ready', 5000),
+        await until(
+          async () => (await stand.cli(fresh(own), 'status')).result.status === 'ready',
+          5000,
+        ),
       ).toBe(true);
     } finally {
       await stand.stop();

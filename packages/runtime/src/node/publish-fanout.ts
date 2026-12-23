@@ -1,4 +1,7 @@
-import { type EventAck, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
+import {
+  type EventAck,
+  rejectedEventAck,
+} from '../../../contracts/src/protocol/event.ts';
 import { unclassifiedFailure } from '../../../contracts/src/protocol/failure.ts';
 
 /** Each lane owns a bounded PublishAdmission lifetime even after the caller settles. */
@@ -7,7 +10,9 @@ export function firstAcceptedPublish(
   signal?: AbortSignal,
 ): Promise<EventAck> {
   const unavailable = (): EventAck =>
-    rejectedEventAck(unclassifiedFailure('transport', 'broker acknowledgement unavailable'));
+    rejectedEventAck(
+      unclassifiedFailure('transport', 'broker acknowledgement unavailable'),
+    );
   if (lanes.length === 0) return Promise.resolve(unavailable());
   return new Promise((resolve) => {
     let resolved = false;

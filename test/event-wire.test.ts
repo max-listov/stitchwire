@@ -1,8 +1,20 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { EventDeliveryAck } from '../packages/contracts/src/protocol/event.ts';
-import { assertDeliveredEvent, type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
+import {
+  assertDeliveredEvent,
+  type EventStand,
+  nextFrame,
+  startEventStand,
+  TOPIC,
+} from './event-stand.ts';
 import { RAW_REQUEST_TIMEOUT_MS, type RawLane, rawLane } from './raw-lane.ts';
-import { acknowledgeEach, brokerHealth, HANG_CEILING_MS, until, waitConnected } from './support.ts';
+import {
+  acknowledgeEach,
+  brokerHealth,
+  HANG_CEILING_MS,
+  until,
+  waitConnected,
+} from './support.ts';
 
 /**
  * The event plane as its two ends meet it: a producer agent publishing and declaring, a broker
@@ -23,7 +35,9 @@ describe('a producer that stops declaring a topic', () => {
     expect(await activeStand.declared('')).toBe(true);
     await waitConnected(reader);
     const feed = reader.subscribeEvents({ topic: TOPIC, resume: null });
-    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 1)).toBe(true);
+    expect(
+      await until(async () => (await brokerHealth(port)).events.subscriptions === 1),
+    ).toBe(true);
 
     const boot = crypto.randomUUID();
     const initialSeq = 0;
@@ -42,17 +56,27 @@ describe('a producer that stops declaring a topic', () => {
 
     // The reader is told the producer is gone and asks again; asking about a topic nobody declares
     // is refused, so the broker holds no slot for it while the topic is undeclared.
-    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 0)).toBe(true);
+    expect(
+      await until(async () => (await brokerHealth(port)).events.subscriptions === 0),
+    ).toBe(true);
 
     // The producer declares the topic again: the reader's own retry finds it, receives the resume
     // gap for its remembered cursor, and then hears the next boot behind its boot-change boundary.
     const restored = await activeStand.declaredAt();
     activeStand.describe(['reader']);
     expect(await activeStand.declared(restored)).toBe(true);
-    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 1)).toBe(true);
+    expect(
+      await until(async () => (await brokerHealth(port)).events.subscriptions === 1),
+    ).toBe(true);
     expect(await nextFrame(feed, HANG_CEILING_MS)).toMatchObject({
       kind: 'gap',
-      frame: { topic: TOPIC, bootId: boot, reason: 'resume', fromSeq: initialSeq, toSeq: initialSeq },
+      frame: {
+        topic: TOPIC,
+        bootId: boot,
+        reason: 'resume',
+        fromSeq: initialSeq,
+        toSeq: initialSeq,
+      },
     });
 
     const next = crypto.randomUUID();
@@ -93,18 +117,29 @@ describe('a producer that starts a new boot', () => {
     stand.describe(['reader'], { queueDepth: 2 });
     expect(await stand.declared('')).toBe(true);
     lane = await rawLane(stand.port, 'reader', stand.token('reader'));
-    const held: Array<{ delivery: unknown; acknowledge: (ack: EventDeliveryAck) => void }> = [];
+    const held: Array<{
+      delivery: unknown;
+      acknowledge: (ack: EventDeliveryAck) => void;
+    }> = [];
     for (const event of ['event:event', 'event:gap', 'event:error'] as const)
-      lane.client.on(event, (delivery, acknowledge) => held.push({ delivery, acknowledge }));
+      lane.client.on(event, (delivery, acknowledge) =>
+        held.push({ delivery, acknowledge }),
+      );
     const subscribed = await lane.client.request(
       'event:subscribe',
-      { subscriptionId: crypto.randomUUID(), topic: TOPIC, subscriber: 'reader', resume: null },
+      {
+        subscriptionId: crypto.randomUUID(),
+        topic: TOPIC,
+        subscriber: 'reader',
+        resume: null,
+      },
       { timeoutMs: RAW_REQUEST_TIMEOUT_MS },
     );
     expect(subscribed.ok).toBe(true);
 
     const first = crypto.randomUUID();
-    for (let seq = 0; seq < 8; seq += 1) expect((await stand.publish(first, seq)).ok).toBe(true);
+    for (let seq = 0; seq < 8; seq += 1)
+      expect((await stand.publish(first, seq)).ok).toBe(true);
     expect(await until(() => held.length === 1)).toBe(true);
 
     const second = crypto.randomUUID();

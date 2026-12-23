@@ -22,8 +22,12 @@
  */
 
 import { describe, expect, test } from 'bun:test';
+import {
+  EventPublishSchema,
+  type EventSubscribe,
+} from '../packages/contracts/src/protocol/event.ts';
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
-import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
+import { seqOf } from './narrow.ts';
 import { brokerConfig, until } from './support.ts';
 
 const TOKEN_P = 'p'.repeat(40);
@@ -120,17 +124,17 @@ describe('a publish refused for rate', () => {
     await Bun.sleep(1_100);
     router.publish('publisher', publish(3), 'publisher-socket');
     const sequence = (d: (typeof deliveries)[number]) =>
-      d.kind === 'event' ? (d.value as { seq: number }).seq : -1;
+      d.kind === 'event' ? seqOf(d.value) : -1;
     expect(await until(() => deliveries.some((d) => sequence(d) === 3))).toBe(true);
 
     // The half without which the fix would mean "silently accept holes": the subscriber must learn
     // exactly what went missing. The transport promises to know about a loss, not to be free of one.
-    const gaps = deliveries
-      .filter((d) => d.kind === 'gap')
-      .map((d) => d.value as { fromSeq: number; toSeq: number; reason: string });
-    expect(gaps.some((g) => g.reason === 'overflow' && g.fromSeq === 2 && g.toSeq === 2)).toBe(true);
+    const gaps = deliveries.flatMap((d) => (d.kind === 'gap' ? [d.value] : []));
+    expect(
+      gaps.some((g) => g.reason === 'overflow' && g.fromSeq === 2 && g.toSeq === 2),
+    ).toBe(true);
 
-    const seqs = deliveries.filter((d) => d.kind === 'event').map((d) => (d.value as { seq: number }).seq);
+    const seqs = deliveries.filter((d) => d.kind === 'event').map((d) => seqOf(d.value));
     expect(seqs).toContain(3);
   });
 

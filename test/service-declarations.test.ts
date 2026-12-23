@@ -15,7 +15,14 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { ServiceGrantRegistry } from '../packages/runtime/src/service/grant-registry.ts';
-import { brokerConfig, brokerLane, CALL_POLL_MS, freePort, until, waitConnected } from './support.ts';
+import {
+  brokerConfig,
+  brokerLane,
+  CALL_POLL_MS,
+  freePort,
+  until,
+  waitConnected,
+} from './support.ts';
 
 /**
  * An owner serves a service and names who may call it by editing its own declaration, and nobody
@@ -36,8 +43,16 @@ const TOKEN_STRANGER = 'x'.repeat(40);
 const NAMESPACE = 'owner.';
 /** How often the declaration files are re-read here; a node polls every five seconds. */
 const POLL_MS = 100;
-const TOKENS = { server: TOKEN_SERVER, reader: TOKEN_READER, other: TOKEN_OTHER, stranger: TOKEN_STRANGER };
-const nodes = Object.entries(TOKENS).map(([id, token]) => ({ id, tokenSha256s: [sha256(token)] }));
+const TOKENS = {
+  server: TOKEN_SERVER,
+  reader: TOKEN_READER,
+  other: TOKEN_OTHER,
+  stranger: TOKEN_STRANGER,
+};
+const nodes = Object.entries(TOKENS).map(([id, token]) => ({
+  id,
+  tokenSha256s: [sha256(token)],
+}));
 
 // Every stand lives under one directory; it goes once, after the last of them.
 afterAll(() => rm(root, { recursive: true, force: true }));
@@ -48,7 +63,9 @@ function serviceBroker(port: number) {
 
 function refusal(overrides: Record<string, unknown>): string {
   const parsed = BrokerConfigSchema.safeParse({ nodes, ...overrides });
-  return parsed.success ? '' : parsed.error.issues.map((issue) => issue.message).join('\n');
+  return parsed.success
+    ? ''
+    : parsed.error.issues.map((issue) => issue.message).join('\n');
 }
 
 const readGrant = (target: string, service: string, caller = 'reader') => ({
@@ -60,11 +77,17 @@ const readGrant = (target: string, service: string, caller = 'reader') => ({
 
 describe('configuration names each service namespace to a registered node', () => {
   test('an unregistered node, a prefix without its dot and a repeated prefix are refused', () => {
-    expect(refusal({ serviceNamespaces: { ghost: [NAMESPACE] } })).toContain('node is not registered');
+    expect(refusal({ serviceNamespaces: { ghost: [NAMESPACE] } })).toContain(
+      'node is not registered',
+    );
     expect(refusal({ serviceNamespaces: { server: ['owner'] } })).not.toBe('');
-    expect(refusal({ serviceNamespaces: { server: [NAMESPACE, NAMESPACE] } })).toContain('unique');
+    expect(refusal({ serviceNamespaces: { server: [NAMESPACE, NAMESPACE] } })).toContain(
+      'unique',
+    );
     // One owner runs the same service on many machines: the prefix may repeat across nodes.
-    expect(refusal({ serviceNamespaces: { server: [NAMESPACE], other: [NAMESPACE] } })).toBe('');
+    expect(
+      refusal({ serviceNamespaces: { server: [NAMESPACE], other: [NAMESPACE] } }),
+    ).toBe('');
   });
 });
 
@@ -84,7 +107,9 @@ describe('a broker judges each declared grant on its own', () => {
     );
     expect(ack.accepted).toBe(1);
     const reasons = ack.refused.map((entry) => entry.detail);
-    expect(reasons.some((detail) => detail.includes('outside the service namespaces'))).toBe(true);
+    expect(
+      reasons.some((detail) => detail.includes('outside the service namespaces')),
+    ).toBe(true);
     expect(reasons.some((detail) => detail.includes('only to itself'))).toBe(true);
     expect(registry.grants()).toEqual([readGrant('server', 'owner.window')]);
   });
@@ -93,7 +118,10 @@ describe('a broker judges each declared grant on its own', () => {
     const registry = new ServiceGrantRegistry(serviceBroker(1), () => false);
     const spoof = registry.declare(
       'reader',
-      ServiceDeclareSchema.parse({ target: 'server', grants: [readGrant('server', 'owner.window')] }),
+      ServiceDeclareSchema.parse({
+        target: 'server',
+        grants: [readGrant('server', 'owner.window')],
+      }),
     );
     expect(spoof.accepted).toBe(0);
     expect(spoof.refused[0]?.detail).toContain('does not match the authenticated socket');
@@ -101,14 +129,23 @@ describe('a broker judges each declared grant on its own', () => {
 
     registry.declare(
       'server',
-      ServiceDeclareSchema.parse({ target: 'server', grants: [readGrant('server', 'owner.a')] }),
+      ServiceDeclareSchema.parse({
+        target: 'server',
+        grants: [readGrant('server', 'owner.a')],
+      }),
     );
     registry.declare(
       'server',
-      ServiceDeclareSchema.parse({ target: 'server', grants: [readGrant('server', 'owner.b')] }),
+      ServiceDeclareSchema.parse({
+        target: 'server',
+        grants: [readGrant('server', 'owner.b')],
+      }),
     );
     expect(registry.grants()).toEqual([readGrant('server', 'owner.b')]);
-    registry.declare('server', ServiceDeclareSchema.parse({ target: 'server', grants: [] }));
+    registry.declare(
+      'server',
+      ServiceDeclareSchema.parse({ target: 'server', grants: [] }),
+    );
     expect(registry.grants()).toEqual([]);
   });
 });
@@ -192,7 +229,12 @@ describe('an owner adds a service and its reader by editing its own declaration'
       NodeConfigSchema.parse({
         nodeId: 'server',
         brokers: brokerLane(port, TOKEN_SERVER),
-        services: { bindings: [], grants: [], namespaces: [NAMESPACE], descriptors: [declarationPath] },
+        services: {
+          bindings: [],
+          grants: [],
+          namespaces: [NAMESPACE],
+          descriptors: [declarationPath],
+        },
       }),
       undefined,
       undefined,
@@ -202,7 +244,10 @@ describe('an owner adds a service and its reader by editing its own declaration'
       { declarationPollMs: POLL_MS },
     );
     const client = createAgent(
-      NodeConfigSchema.parse({ nodeId: 'reader', brokers: brokerLane(port, TOKEN_READER) }),
+      NodeConfigSchema.parse({
+        nodeId: 'reader',
+        brokers: brokerLane(port, TOKEN_READER),
+      }),
     );
     agents.push(server, client);
     await waitConnected(server, client);
@@ -233,10 +278,15 @@ describe('an owner adds a service and its reader by editing its own declaration'
     // The owner writes one file: the binding and its reader. No configuration edit, no restart.
     writeDeclaration('owner.window', [reader]);
     if (!(await until(served, 12_000, CALL_POLL_MS)))
-      throw new Error(`not served: ${JSON.stringify({ last, services: (await server.status()).services })}`);
+      throw new Error(
+        `not served: ${JSON.stringify({ last, services: (await server.status()).services })}`,
+      );
     const outcome = await invoke();
     if (outcome.status !== 'response') throw new Error('expected a served response');
-    expect(JSON.parse(outcome.payload)).toEqual({ served: 'window.read', caller: 'reader' });
+    expect(JSON.parse(outcome.payload)).toEqual({
+      served: 'window.read',
+      caller: 'reader',
+    });
     const status = await server.status();
     expect(status.services.namespaces).toEqual([NAMESPACE]);
     expect(status.services.declarations.descriptors[0]).toMatchObject({
@@ -263,9 +313,9 @@ describe('an owner adds a service and its reader by editing its own declaration'
       },
       timeoutMs: 3_000,
     });
-    const first = (await streamed.next()).value as Record<string, unknown> | undefined;
+    const { value: first } = await streamed.next();
     await streamed.return?.(undefined);
-    expect(first?.refusal === 'policy').toBe(false);
+    expect(first).not.toMatchObject({ refusal: 'policy' });
     const audited = await until(() => {
       try {
         return readFileSync(config.auditPath, 'utf8')
@@ -306,7 +356,9 @@ describe('an owner adds a service and its reader by editing its own declaration'
     // node says why instead of serving what it last read.
     writeFileSync(declarationPath, '{ not json');
     expect(await until(denied, 12_000, CALL_POLL_MS)).toBe(true);
-    expect((await server.status()).services.declarations.descriptors[0]).toMatchObject({ state: 'invalid' });
+    expect((await server.status()).services.declarations.descriptors[0]).toMatchObject({
+      state: 'invalid',
+    });
     writeDeclaration('owner.window', [reader]);
     expect(await until(served, 12_000, CALL_POLL_MS)).toBe(true);
 
@@ -344,7 +396,13 @@ describe('declared callers hold exactly the scope their owner wrote', () => {
           revision: '1',
           maxInflight: 4,
           operations: [
-            { id: 'notify.read', path: '/notify', effect: 'read', limits, response: { kind: 'unary' } },
+            {
+              id: 'notify.read',
+              path: '/notify',
+              effect: 'read',
+              limits,
+              response: { kind: 'unary' },
+            },
             {
               id: 'notify.launch',
               path: '/notify/launch',
@@ -390,7 +448,12 @@ describe('declared callers hold exactly the scope their owner wrote', () => {
       NodeConfigSchema.parse({
         nodeId: 'server',
         brokers: brokerLane(port, TOKEN_SERVER),
-        services: { bindings: [], grants: [], namespaces: [NAMESPACE], descriptors: [declarationPath] },
+        services: {
+          bindings: [],
+          grants: [],
+          namespaces: [NAMESPACE],
+          descriptors: [declarationPath],
+        },
       }),
       undefined,
       undefined,
@@ -400,13 +463,19 @@ describe('declared callers hold exactly the scope their owner wrote', () => {
       { declarationPollMs: POLL_MS },
     );
     const reader = createAgent(
-      NodeConfigSchema.parse({ nodeId: 'reader', brokers: brokerLane(port, TOKEN_READER) }),
+      NodeConfigSchema.parse({
+        nodeId: 'reader',
+        brokers: brokerLane(port, TOKEN_READER),
+      }),
     );
     const operator = createAgent(
       NodeConfigSchema.parse({ nodeId: 'other', brokers: brokerLane(port, TOKEN_OTHER) }),
     );
     const stranger = createAgent(
-      NodeConfigSchema.parse({ nodeId: 'stranger', brokers: brokerLane(port, TOKEN_STRANGER) }),
+      NodeConfigSchema.parse({
+        nodeId: 'stranger',
+        brokers: brokerLane(port, TOKEN_STRANGER),
+      }),
     );
     agents.push(server, reader, operator, stranger);
     await waitConnected(server, reader, operator, stranger);
@@ -427,10 +496,14 @@ describe('declared callers hold exactly the scope their owner wrote', () => {
       return outcome.status === 'response';
     };
     if (!(await until(served, 12_000, CALL_POLL_MS)))
-      throw new Error(`not served: ${JSON.stringify({ last, services: (await server.status()).services })}`);
+      throw new Error(
+        `not served: ${JSON.stringify({ last, services: (await server.status()).services })}`,
+      );
     // The controls: each refusal is the node's answer, before the owner, not a timeout.
     const refusedWithoutDispatch = (outcome: Awaited<ReturnType<typeof invoke>>) =>
-      outcome.status === 'failure' && outcome.code === 'denied' && outcome.delivery === 'not-dispatched';
+      outcome.status === 'failure' &&
+      outcome.code === 'denied' &&
+      outcome.delivery === 'not-dispatched';
     reached.length = 0;
     expect(refusedWithoutDispatch(await invoke(reader, 'notify.launch'))).toBe(true);
     expect(refusedWithoutDispatch(await invoke(operator, 'notify.read'))).toBe(true);
@@ -444,7 +517,8 @@ describe('declared callers hold exactly the scope their owner wrote', () => {
     // A document and an answer near the 1 MiB ceilings cross the declared door both ways.
     const document = JSON.stringify({ text: 'a'.repeat(LARGE) });
     const large = await invoke(reader, 'notify.read', document);
-    if (large.status !== 'response') throw new Error(`large exchange failed: ${JSON.stringify(large)}`);
+    if (large.status !== 'response')
+      throw new Error(`large exchange failed: ${JSON.stringify(large)}`);
     expect(JSON.parse(large.payload).echo).toHaveLength(LARGE);
     expect(reached.at(-1)).toBe('reader:notify.read');
   }, 60_000);

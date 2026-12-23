@@ -23,7 +23,11 @@ import type {
 } from '../../../contracts/src/service/policy-schema.ts';
 import { DeclarationFileSet, declarationReadingDetail } from '../config/drop-in.ts';
 import { wireLogger } from '../logger.ts';
-import { DECLARATION_POLL_MS, type DeclaringLane, PolledDeclarer } from './polled-declarer.ts';
+import {
+  DECLARATION_POLL_MS,
+  type DeclaringLane,
+  PolledDeclarer,
+} from './polled-declarer.ts';
 
 type ServiceDescriptorReading = z.infer<typeof ServiceDescriptorReadingSchema>;
 /** Refused here, before any broker saw it: outside this node's namespaces, or colliding locally. */
@@ -63,7 +67,10 @@ function declarationReading(
         state: file.state === 'missing' ? 'missing' : 'invalid',
         service: null,
         callers: 0,
-        detail: file.state === 'missing' ? 'no file at this path' : declarationReadingDetail(file),
+        detail:
+          file.state === 'missing'
+            ? 'no file at this path'
+            : declarationReadingDetail(file),
       },
       declaration: null,
     };
@@ -84,7 +91,7 @@ function declarationReading(
  * outside the namespaces the fleet granted, or the service or its socket is already bound here.
  * `null` accepts. The node agent and `config validate service --node` both ask this one function.
  */
-export function localRefusalReason(
+function localRefusalReason(
   binding: ServiceBinding,
   namespaces: readonly string[],
   services: ReadonlySet<string>,
@@ -95,7 +102,8 @@ export function localRefusalReason(
       ? 'no service namespace is granted to this node'
       : `outside the service namespaces this node may serve (${namespaces.join(', ')})`;
   if (services.has(binding.service)) return 'this service is already bound on this node';
-  if (sockets.has(binding.socketPath)) return `socket ${binding.socketPath} already serves another service`;
+  if (sockets.has(binding.socketPath))
+    return `socket ${binding.socketPath} already serves another service`;
   return null;
 }
 
@@ -117,16 +125,23 @@ export function planServiceDeclarations(
   namespaces: readonly string[],
   bound: readonly ServiceBinding[],
   socketKey: (socketPath: string) => string = (socketPath) => socketPath,
-): { accepted: { path: string; declaration: ServiceDeclaration }[]; refused: ServiceLocalRefusal[] } {
+): {
+  accepted: { path: string; declaration: ServiceDeclaration }[];
+  refused: ServiceLocalRefusal[];
+} {
   const services = new Set(bound.map((binding) => binding.service));
   const sockets = new Set(bound.map((binding) => socketKey(binding.socketPath)));
   const accepted: { path: string; declaration: ServiceDeclaration }[] = [];
   const refused: ServiceLocalRefusal[] = [];
   for (const { path, declaration } of files) {
     if (declaration === null) continue;
-    const binding = { ...declaration.binding, socketPath: socketKey(declaration.binding.socketPath) };
+    const binding = {
+      ...declaration.binding,
+      socketPath: socketKey(declaration.binding.socketPath),
+    };
     const refusal = localRefusalReason(binding, namespaces, services, sockets);
-    if (refusal !== null) refused.push({ path, service: binding.service, detail: refusal });
+    if (refusal !== null)
+      refused.push({ path, service: binding.service, detail: refusal });
     else {
       services.add(binding.service);
       sockets.add(binding.socketPath);
@@ -151,7 +166,10 @@ export class ServiceDeclarer extends PolledDeclarer<
 > {
   private descriptors: ServiceDescriptorReading[] = [];
   private local: ServiceLocalRefusal[] = [];
-  private readonly files = new DeclarationFileSet(parseServiceDeclaration, SERVICE_MAX_DECLARATION_BYTES);
+  private readonly files = new DeclarationFileSet(
+    parseServiceDeclaration,
+    SERVICE_MAX_DECLARATION_BYTES,
+  );
 
   constructor(
     private readonly nodeId: string,
@@ -166,17 +184,22 @@ export class ServiceDeclarer extends PolledDeclarer<
 
   async refresh(): Promise<void> {
     const scan = this.scanSources(MAX_DECLARED_SERVICES);
-    const issueSignature = scan.issue === null ? '' : `${scan.issue.path}:${scan.issue.detail}`;
+    const issueSignature =
+      scan.issue === null ? '' : `${scan.issue.path}:${scan.issue.detail}`;
     const files = await this.files.readChanged(scan.entries, issueSignature);
     if (files === null) return;
-    const readings = files.map((file, index) => declarationReading(scan.entries[index]?.path ?? '', file));
+    const readings = files.map((file, index) =>
+      declarationReading(scan.entries[index]?.path ?? '', file),
+    );
     const plan = planServiceDeclarations(
       readings.map(({ reading, declaration }) => ({ path: reading.path, declaration })),
       this.services.namespaces,
       this.services.bindings,
     );
     const local = plan.refused;
-    const bindings: ServiceBinding[] = plan.accepted.map(({ declaration }) => declaration.binding);
+    const bindings: ServiceBinding[] = plan.accepted.map(
+      ({ declaration }) => declaration.binding,
+    );
     const grants: ServiceGrant[] = plan.accepted.flatMap(({ declaration }) =>
       declaration.callers.map(({ caller, scope }) =>
         grantFor(caller, this.nodeId, declaration.binding.service, scope),
@@ -206,10 +229,18 @@ export class ServiceDeclarer extends PolledDeclarer<
   }
 
   snapshot(): ServiceDeclarationSnapshot {
-    return { descriptors: this.descriptors, refused: this.local, lanes: this.laneResults() };
+    return {
+      descriptors: this.descriptors,
+      refused: this.local,
+      lanes: this.laneResults(),
+    };
   }
 
-  protected async ask(lane: string, connection: ServiceDeclaringLane, request: ServiceDeclare) {
+  protected async ask(
+    lane: string,
+    connection: ServiceDeclaringLane,
+    request: ServiceDeclare,
+  ) {
     const ack = await connection.declareServices(request);
     if (ack === null) return null;
     return { lane, declaredAt: nowIso(), accepted: ack.accepted, refused: ack.refused };

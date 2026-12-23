@@ -35,11 +35,17 @@ doctorTest(
       for (const shouldRedirect of [true, false]) {
         redirect = shouldRedirect;
         for (const renderer of [[], ['--json']]) {
-          const result = await cli(['--broker', origin.url.href, ...renderer], '/unused', root);
+          const result = await cli(
+            ['--broker', origin.url.href, ...renderer],
+            '/unused',
+            root,
+          );
           expect(result.code).toBe(3);
           expect(result.stdout).not.toContain('private upstream credential detail');
           if (renderer.length)
-            expect(DoctorReportSchema.parse(JSON.parse(result.stdout)).scope).toBe('broker');
+            expect(DoctorReportSchema.parse(JSON.parse(result.stdout)).scope).toBe(
+              'broker',
+            );
         }
       }
       expect(originRequests).toBe(4);
@@ -58,7 +64,9 @@ doctorTest(
         // The marker is the password itself: a refusal may name the rule (credentials), never the value.
         expect(result.stdout).not.toContain('passwordmarker');
         expect(result.stdout).not.toContain('synthetic');
-        expect(DoctorReportSchema.parse(JSON.parse(result.stdout)).verdict).toBe('unknown');
+        expect(DoctorReportSchema.parse(JSON.parse(result.stdout)).verdict).toBe(
+          'unknown',
+        );
       }
       expect(originRequests).toBe(4);
       expect(destinationRequests).toBe(0);
@@ -100,7 +108,9 @@ doctorTest(
       expect(legacy.code).toBe(0);
       const legacyReport = DoctorReportSchema.parse(JSON.parse(legacy.stdout));
       expect(legacyReport.brokerVersion).toBeUndefined();
-      expect(legacyReport.checks.some((check) => check.code === 'broker.version')).toBe(false);
+      expect(legacyReport.checks.some((check) => check.code === 'broker.version')).toBe(
+        false,
+      );
     } finally {
       server.stop(true);
       await rm(root, { recursive: true });

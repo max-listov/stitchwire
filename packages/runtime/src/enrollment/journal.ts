@@ -9,8 +9,8 @@ import {
   EnrollmentPhaseSchema,
 } from '../../../contracts/src/enrollment/result.ts';
 import { Sha256Schema } from '../../../contracts/src/protocol/paths.ts';
-import { sha256 } from '../config/io.ts';
 import { configIdentity } from '../config/identity.ts';
+import { sha256 } from '../config/io.ts';
 import { sortedDeep } from '../json.ts';
 import { EnrollmentError } from './failure.ts';
 import { ENROLLMENT_REQUEST_BYTES, readValue, writePrivate } from './files.ts';
@@ -35,7 +35,9 @@ type Journal = z.infer<typeof JournalSchema>;
  */
 function fingerprintOf(request: EnrollmentRequest): string {
   const desired = request.kind === 'node' ? { ...request, material: null } : request;
-  return sha256(JSON.stringify(sortedDeep({ ...desired, config: configIdentity(request.config) })));
+  return sha256(
+    JSON.stringify(sortedDeep({ ...desired, config: configIdentity(request.config) })),
+  );
 }
 
 /**
@@ -54,8 +56,16 @@ export class RequestJournal {
     const root = enrollmentRoot(request.config);
     const file = join(root, `${request.requestId}.json`);
     const fingerprint = fingerprintOf(request);
-    const fresh: Journal = { v: 1, fingerprint, intent: null, completed: [], firstFailure: null };
-    const record = existsSync(file) ? readValue(file, JournalSchema, ENROLLMENT_REQUEST_BYTES) : fresh;
+    const fresh: Journal = {
+      v: 1,
+      fingerprint,
+      intent: null,
+      completed: [],
+      firstFailure: null,
+    };
+    const record = existsSync(file)
+      ? readValue(file, JournalSchema, ENROLLMENT_REQUEST_BYTES)
+      : fresh;
     if (record.fingerprint !== fingerprint) throw new EnrollmentError('request-conflict');
     return new RequestJournal(root, file, record);
   }

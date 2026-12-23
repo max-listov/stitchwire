@@ -6,6 +6,7 @@ import {
 import { HandshakeSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { wireContract } from '../../../contracts/src/realtime-contract.ts';
 import type { BrokerConfig } from '../config/broker.ts';
+import { loadOnDemand } from '../load-on-demand.ts';
 import { wireLogger } from '../logger.ts';
 import { LANE_FRAME_HEADER_BYTES } from '../transport/lane-codec.ts';
 import { createLaneParser } from '../transport/lane-parser.ts';
@@ -29,8 +30,10 @@ export async function openWireSocket(
   const socket = await createSocketIOServer({
     /** The standalone artifact carries the Socket.IO peers it loads at runtime. */
     peers: {
-      server: () => import('socket.io'),
-      bunEngine: () => import('@socket.io/bun-engine'),
+      // load-on-demand: 75-146 ms to import, and only a broker opens this socket
+      server: loadOnDemand(() => import('socket.io')),
+      // load-on-demand: 10-14 ms to import, and only a broker opens this socket
+      bunEngine: loadOnDemand(() => import('@socket.io/bun-engine')),
     },
     // No browser ever opens this socket — every client is a CLI process on a machine we own — so
     // there is no origin to allow. An empty list is the honest expression of that, not a gap.

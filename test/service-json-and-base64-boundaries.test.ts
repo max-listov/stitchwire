@@ -15,8 +15,8 @@ import {
   canonicalBase64ByteLength,
   utf8ByteLength,
 } from '../packages/contracts/src/protocol/payload.ts';
-import { StreamChunkSchema } from '../packages/contracts/src/protocol/stream.ts';
 import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
+import { StreamChunkSchema } from '../packages/contracts/src/protocol/stream.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { serviceDescriptorFromContract } from '../packages/contracts/src/service/contract-descriptor.ts';
 import {
@@ -37,9 +37,16 @@ import {
   WireServiceResultSchema,
   WireServiceRouteSchema,
 } from '../packages/contracts/src/service/contracts.ts';
-import { type ServiceGrant, ServicePolicySchema } from '../packages/contracts/src/service/policy-schema.ts';
+import {
+  type ServiceGrant,
+  ServicePolicySchema,
+} from '../packages/contracts/src/service/policy-schema.ts';
 import { SERVICE_MAX_REQUEST_BYTES } from '../packages/contracts/src/service/request-bounds.ts';
-import { decodeWireData, ServiceResultReaderSchema } from '../packages/local-client/src/readers.ts';
+import {
+  decodeThroughBuffer,
+  decodeWireData,
+  ServiceResultReaderSchema,
+} from '../packages/local-client/src/readers.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
@@ -48,6 +55,7 @@ import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { prepareEventPublish } from '../packages/runtime/src/node/multi-home-publisher.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { loadLanePeer } from '../packages/runtime/src/transport/lane-peer.ts';
+import { fieldsOf, present } from './narrow.ts';
 import { brokerLane, freePort, until, waitConnected } from './support.ts';
 
 const Base64ObjectSchema = z
@@ -60,7 +68,7 @@ function readAuditRecords(path: string, kind: string): Array<Record<string, unkn
   if (raw === '') return [];
   return raw
     .split('\n')
-    .map((line) => JSON.parse(line).event as Record<string, unknown>)
+    .map((line) => fieldsOf(JSON.parse(line).event))
     .filter((event) => event.kind === kind);
 }
 
@@ -104,10 +112,18 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
       expect(isValidJson(malformed)).toBe(false);
       expect(ServiceRequestPayloadSchema.safeParse(malformed).success).toBe(false);
       expect(ServiceResponsePayloadSchema.safeParse(malformed).success).toBe(false);
-      expect(ServiceCallSchema.safeParse({ ...baseCall, payload: malformed }).success).toBe(false);
-      expect(ServiceRouteSchema.safeParse({ ...baseRoute, payload: malformed }).success).toBe(false);
-      expect(ServiceIngressSchema.safeParse({ ...baseIngress, payload: malformed }).success).toBe(false);
-      expect(ServiceOutcomeSchema.safeParse({ ...baseOutcome, payload: malformed }).success).toBe(false);
+      expect(
+        ServiceCallSchema.safeParse({ ...baseCall, payload: malformed }).success,
+      ).toBe(false);
+      expect(
+        ServiceRouteSchema.safeParse({ ...baseRoute, payload: malformed }).success,
+      ).toBe(false);
+      expect(
+        ServiceIngressSchema.safeParse({ ...baseIngress, payload: malformed }).success,
+      ).toBe(false);
+      expect(
+        ServiceOutcomeSchema.safeParse({ ...baseOutcome, payload: malformed }).success,
+      ).toBe(false);
       expect(
         ServiceResultSchema.safeParse({
           ...baseResult,
@@ -130,8 +146,13 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
       // Wire schemas intentionally skip JSON.parse on already-validated internal hops.
       expect(WireServiceRequestPayloadSchema.safeParse(malformed).success).toBe(true);
       expect(WireServiceResponsePayloadSchema.safeParse(malformed).success).toBe(true);
-      expect(WireServiceRouteSchema.safeParse({ ...baseRoute, payload: malformed }).success).toBe(true);
-      expect(WireServiceOutcomeSchema.safeParse({ ...baseOutcome, payload: malformed }).success).toBe(true);
+      expect(
+        WireServiceRouteSchema.safeParse({ ...baseRoute, payload: malformed }).success,
+      ).toBe(true);
+      expect(
+        WireServiceOutcomeSchema.safeParse({ ...baseOutcome, payload: malformed })
+          .success,
+      ).toBe(true);
       expect(
         WireServiceResultSchema.safeParse({
           ...baseResult,
@@ -147,50 +168,79 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
     }
 
     // Wire schemas still enforce exact UTF-8 byte ceilings (including multi-byte UTF-8) and strict object shape.
-    expect(WireServiceRequestPayloadSchema.safeParse('a'.repeat(SERVICE_MAX_REQUEST_BYTES)).success).toBe(
-      true,
-    );
-    expect(WireServiceRequestPayloadSchema.safeParse('a'.repeat(SERVICE_MAX_REQUEST_BYTES + 1)).success).toBe(
-      false,
-    );
-    expect(WireServiceRequestPayloadSchema.safeParse('é'.repeat(SERVICE_MAX_REQUEST_BYTES / 2)).success).toBe(
-      true,
-    );
     expect(
-      WireServiceRequestPayloadSchema.safeParse('é'.repeat(SERVICE_MAX_REQUEST_BYTES / 2 + 1)).success,
-    ).toBe(false);
-    const maxThreeByteRequest = Math.floor(SERVICE_MAX_REQUEST_BYTES / 3);
-    expect(WireServiceRequestPayloadSchema.safeParse('€'.repeat(maxThreeByteRequest)).success).toBe(true);
-    expect(WireServiceRequestPayloadSchema.safeParse(`${'€'.repeat(maxThreeByteRequest)}a`).success).toBe(
-      true,
-    );
-    expect(WireServiceRequestPayloadSchema.safeParse('€'.repeat(maxThreeByteRequest + 1)).success).toBe(
-      false,
-    );
-    expect(WireServiceResponsePayloadSchema.safeParse('a'.repeat(SERVICE_MAX_RESPONSE_BYTES)).success).toBe(
-      true,
-    );
-    expect(
-      WireServiceResponsePayloadSchema.safeParse('a'.repeat(SERVICE_MAX_RESPONSE_BYTES + 1)).success,
-    ).toBe(false);
-    expect(
-      WireServiceResponsePayloadSchema.safeParse('é'.repeat(SERVICE_MAX_RESPONSE_BYTES / 2)).success,
+      WireServiceRequestPayloadSchema.safeParse('a'.repeat(SERVICE_MAX_REQUEST_BYTES))
+        .success,
     ).toBe(true);
     expect(
-      WireServiceResponsePayloadSchema.safeParse('é'.repeat(SERVICE_MAX_RESPONSE_BYTES / 2 + 1)).success,
+      WireServiceRequestPayloadSchema.safeParse('a'.repeat(SERVICE_MAX_REQUEST_BYTES + 1))
+        .success,
+    ).toBe(false);
+    expect(
+      WireServiceRequestPayloadSchema.safeParse('é'.repeat(SERVICE_MAX_REQUEST_BYTES / 2))
+        .success,
+    ).toBe(true);
+    expect(
+      WireServiceRequestPayloadSchema.safeParse(
+        'é'.repeat(SERVICE_MAX_REQUEST_BYTES / 2 + 1),
+      ).success,
+    ).toBe(false);
+    const maxThreeByteRequest = Math.floor(SERVICE_MAX_REQUEST_BYTES / 3);
+    expect(
+      WireServiceRequestPayloadSchema.safeParse('€'.repeat(maxThreeByteRequest)).success,
+    ).toBe(true);
+    expect(
+      WireServiceRequestPayloadSchema.safeParse(`${'€'.repeat(maxThreeByteRequest)}a`)
+        .success,
+    ).toBe(true);
+    expect(
+      WireServiceRequestPayloadSchema.safeParse('€'.repeat(maxThreeByteRequest + 1))
+        .success,
+    ).toBe(false);
+    expect(
+      WireServiceResponsePayloadSchema.safeParse('a'.repeat(SERVICE_MAX_RESPONSE_BYTES))
+        .success,
+    ).toBe(true);
+    expect(
+      WireServiceResponsePayloadSchema.safeParse(
+        'a'.repeat(SERVICE_MAX_RESPONSE_BYTES + 1),
+      ).success,
+    ).toBe(false);
+    expect(
+      WireServiceResponsePayloadSchema.safeParse(
+        'é'.repeat(SERVICE_MAX_RESPONSE_BYTES / 2),
+      ).success,
+    ).toBe(true);
+    expect(
+      WireServiceResponsePayloadSchema.safeParse(
+        'é'.repeat(SERVICE_MAX_RESPONSE_BYTES / 2 + 1),
+      ).success,
     ).toBe(false);
     const maxThreeByteResponse = Math.floor(SERVICE_MAX_RESPONSE_BYTES / 3);
-    expect(WireServiceResponsePayloadSchema.safeParse('€'.repeat(maxThreeByteResponse)).success).toBe(true);
-    expect(WireServiceResponsePayloadSchema.safeParse(`${'€'.repeat(maxThreeByteResponse)}a`).success).toBe(
-      true,
-    );
-    expect(WireServiceResponsePayloadSchema.safeParse('€'.repeat(maxThreeByteResponse + 1)).success).toBe(
+    expect(
+      WireServiceResponsePayloadSchema.safeParse('€'.repeat(maxThreeByteResponse))
+        .success,
+    ).toBe(true);
+    expect(
+      WireServiceResponsePayloadSchema.safeParse(`${'€'.repeat(maxThreeByteResponse)}a`)
+        .success,
+    ).toBe(true);
+    expect(
+      WireServiceResponsePayloadSchema.safeParse('€'.repeat(maxThreeByteResponse + 1))
+        .success,
+    ).toBe(false);
+    expect(WireServiceRouteSchema.safeParse({ ...baseRoute, extra: true }).success).toBe(
       false,
     );
-    expect(WireServiceRouteSchema.safeParse({ ...baseRoute, extra: true }).success).toBe(false);
-    expect(WireServiceResultSchema.safeParse({ ...baseResult, extra: true }).success).toBe(false);
-    expect(LocalServiceWireResultSchema.safeParse({ ...baseLocalResult, extra: true }).success).toBe(false);
-    expect(WireServiceOutcomeSchema.safeParse({ ...baseOutcome, httpStatus: 302 }).success).toBe(false);
+    expect(
+      WireServiceResultSchema.safeParse({ ...baseResult, extra: true }).success,
+    ).toBe(false);
+    expect(
+      LocalServiceWireResultSchema.safeParse({ ...baseLocalResult, extra: true }).success,
+    ).toBe(false);
+    expect(
+      WireServiceOutcomeSchema.safeParse({ ...baseOutcome, httpStatus: 302 }).success,
+    ).toBe(false);
   });
 
   test('door ingress, owner response, and broker outer-node gates reject malformed JSON end to end', async () => {
@@ -235,7 +285,7 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
         fetch: async (req) => {
           const call = ServiceIngressSchema.parse(await req.json());
           ownerDispatched += 1;
-          const body = JSON.parse(call.payload) as { mode: 'ok' | 'malformed' };
+          const body = fieldsOf(JSON.parse(call.payload));
           if (body.mode === 'malformed') {
             return new Response('{broken-owner-json', {
               status: 200,
@@ -248,8 +298,18 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
     );
 
     const grants: ServiceGrant[] = [
-      { caller: 'hub', target: 'worker', service: descriptor.service, scope: { kind: 'service-read' } },
-      { caller: 'hub', target: 'edge', service: descriptor.service, scope: { kind: 'service-read' } },
+      {
+        caller: 'hub',
+        target: 'worker',
+        service: descriptor.service,
+        scope: { kind: 'service-read' },
+      },
+      {
+        caller: 'hub',
+        target: 'edge',
+        service: descriptor.service,
+        scope: { kind: 'service-read' },
+      },
     ];
     const workerPolicy = ServicePolicySchema.parse({
       bindings: [
@@ -262,7 +322,7 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
           limits: { requestBytes: 4_096, responseBytes: 4_096, timeoutMs: 10_000 },
         },
       ],
-      grants: [grants[0] as ServiceGrant],
+      grants: [present(grants[0])],
     });
 
     const broker = await startBroker(
@@ -338,7 +398,11 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
         payload: JSON.stringify({ mode: 'ok' }),
         timeoutMs: 5_000,
       });
-      expect(ok.outcome).toMatchObject({ status: 'response', httpStatus: 200, payload: '{"echoed":true}' });
+      expect(ok.outcome).toMatchObject({
+        status: 'response',
+        httpStatus: 200,
+        payload: '{"echoed":true}',
+      });
       expect(ownerDispatched).toBe(1);
 
       // 2. Owner returning malformed JSON is refused by executor as invalid-response.
@@ -374,7 +438,8 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
       expect(
         await until(() =>
           readAuditRecords(auditPath, 'protocol-rejected').some(
-            (record) => record.direction === 'server-inbound' && record.event === 'service:call',
+            (record) =>
+              record.direction === 'server-inbound' && record.event === 'service:call',
           ),
         ),
       ).toBe(true);
@@ -434,7 +499,8 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
       expect(
         await until(() =>
           readAuditRecords(auditPath, 'protocol-rejected').some(
-            (record) => record.direction === 'server-inbound' && record.event === 'service:result',
+            (record) =>
+              record.direction === 'server-inbound' && record.event === 'service:result',
           ),
         ),
       ).toBe(true);
@@ -583,7 +649,9 @@ describe('canonical base64 validation and zero-reencode wire decoding', () => {
       expect(parsed.success).toBe(false);
       if (!parsed.success) {
         expect(parsed.error.issues[0]?.path).toEqual(['bytes']);
-        expect(parsed.error.issues[0]?.message).toBe('bytes must match decoded data length');
+        expect(parsed.error.issues[0]?.message).toBe(
+          'bytes must match decoded data length',
+        );
       }
       expect(() => decodeWireData({ data, bytes: wrongBytes })).toThrow(
         expect.objectContaining({ code: 'invalid-response' }),
@@ -604,7 +672,9 @@ describe('canonical base64 validation and zero-reencode wire decoding', () => {
       bytes: 1,
     };
     expect(EventFrameSchema.safeParse(sampleEvent).success).toBe(false);
-    expect(EventFrameSchema.safeParse({ ...sampleEvent, data: 'AQ==' }).success).toBe(true);
+    expect(EventFrameSchema.safeParse({ ...sampleEvent, data: 'AQ==' }).success).toBe(
+      true,
+    );
 
     const sampleChunk = {
       streamId: crypto.randomUUID(),
@@ -617,79 +687,60 @@ describe('canonical base64 validation and zero-reencode wire decoding', () => {
       cursor: null,
     };
     expect(StreamChunkSchema.safeParse(sampleChunk).success).toBe(false);
-    expect(StreamChunkSchema.safeParse({ ...sampleChunk, data: 'AAE=' }).success).toBe(true);
+    expect(StreamChunkSchema.safeParse({ ...sampleChunk, data: 'AAE=' }).success).toBe(
+      true,
+    );
   });
 
-  test('decodeWireData fallback branch without Uint8Array.fromBase64 enforces canonical base64 and exact byte count', () => {
-    const readersPath = Bun.resolveSync('../packages/local-client/src/readers.ts', import.meta.dir);
-    const originalDescriptor = Object.getOwnPropertyDescriptor(Uint8Array, 'fromBase64');
-    let fallbackDecode: typeof decodeWireData;
+  test('the decoder for a runtime without Uint8Array.fromBase64 enforces canonical base64 and exact byte count', () => {
+    const probe = decodeThroughBuffer({ data: 'aGVsbG8=', bytes: 5 });
+    // Fallback decodes through `Buffer.from(..., 'base64')` whereas native `Uint8Array.fromBase64`
+    // returns a plain Uint8Array, proving the fallback branch actually executed.
+    expect(Buffer.isBuffer(probe)).toBe(true);
+    expect(Buffer.from(probe).toString('utf8')).toBe('hello');
 
-    try {
-      // `readers.ts` captures `Uint8Array.fromBase64` at module evaluation time, so reloading it
-      // while the descriptor is absent exercises lines 105-108 (the non-native fallback path).
-      Reflect.deleteProperty(Uint8Array, 'fromBase64');
-      Reflect.deleteProperty(require.cache, readersPath);
-      const reloaded = require(readersPath) as typeof import('../packages/local-client/src/readers.ts');
-      fallbackDecode = reloaded.decodeWireData;
-
-      expect(fallbackDecode).not.toBe(decodeWireData);
-      const probe = fallbackDecode({ data: 'aGVsbG8=', bytes: 5 });
-      // Fallback decodes through `Buffer.from(..., 'base64')` whereas native `Uint8Array.fromBase64`
-      // returns a plain Uint8Array, proving the fallback branch actually executed.
-      expect(Buffer.isBuffer(probe)).toBe(true);
-      expect(Buffer.from(probe).toString('utf8')).toBe('hello');
-
-      for (const [data, bytes] of [
-        ['', 0],
-        ['AA==', 1],
-        ['AQ==', 1],
-        ['AAE=', 2],
-        ['AAAA', 3],
-        ['aGVsbG8=', 5],
-        [Buffer.alloc(45_001, 0x5b).toString('base64'), 45_001],
-      ] as const) {
-        const decoded = fallbackDecode({ data, bytes });
-        expect(decoded.byteLength).toBe(bytes);
-        expect(Buffer.from(decoded).toString('base64')).toBe(data);
-      }
-
-      const rejectedCases: Array<[data: string, bytes: number]> = [
-        // Non-canonical trailing bits
-        ['AR==', 1],
-        ['AAB=', 2],
-        // Whitespace
-        ['AAAA ', 3],
-        [' AAAA', 3],
-        ['AA\nA', 3],
-        ['AAAA    ', 3],
-        ['AA    ==', 4],
-        // URL-safe alphabet characters
-        ['AA-_', 3],
-        ['AA-A', 3],
-        ['AA_A', 3],
-        // Byte count mismatch on valid canonical base64
-        ['aGVsbG8=', 4],
-        ['aGVsbG8=', 6],
-        ['AA==', 2],
-        ['', 1],
-      ];
-      for (const [data, bytes] of rejectedCases) {
-        expect(() => fallbackDecode({ data, bytes })).toThrow(
-          expect.objectContaining({
-            code: 'invalid-response',
-            message: 'Wire payload encoding or byte count is invalid',
-          }),
-        );
-      }
-    } finally {
-      if (originalDescriptor !== undefined) {
-        Object.defineProperty(Uint8Array, 'fromBase64', originalDescriptor);
-      }
-      Reflect.deleteProperty(require.cache, readersPath);
+    for (const [data, bytes] of [
+      ['', 0],
+      ['AA==', 1],
+      ['AQ==', 1],
+      ['AAE=', 2],
+      ['AAAA', 3],
+      ['aGVsbG8=', 5],
+      [Buffer.alloc(45_001, 0x5b).toString('base64'), 45_001],
+    ] as const) {
+      const decoded = decodeThroughBuffer({ data, bytes });
+      expect(decoded.byteLength).toBe(bytes);
+      expect(Buffer.from(decoded).toString('base64')).toBe(data);
     }
 
-    expect(Object.getOwnPropertyDescriptor(Uint8Array, 'fromBase64')).toEqual(originalDescriptor);
+    const rejectedCases: Array<[data: string, bytes: number]> = [
+      // Non-canonical trailing bits
+      ['AR==', 1],
+      ['AAB=', 2],
+      // Whitespace
+      ['AAAA ', 3],
+      [' AAAA', 3],
+      ['AA\nA', 3],
+      ['AAAA    ', 3],
+      ['AA    ==', 4],
+      // URL-safe alphabet characters
+      ['AA-_', 3],
+      ['AA-A', 3],
+      ['AA_A', 3],
+      // Byte count mismatch on valid canonical base64
+      ['aGVsbG8=', 4],
+      ['aGVsbG8=', 6],
+      ['AA==', 2],
+      ['', 1],
+    ];
+    for (const [data, bytes] of rejectedCases) {
+      expect(() => decodeThroughBuffer({ data, bytes })).toThrow(
+        expect.objectContaining({
+          code: 'invalid-response',
+          message: 'Wire payload encoding or byte count is invalid',
+        }),
+      );
+    }
   });
 });
 
@@ -713,7 +764,7 @@ describe('utf8ByteLength parity and prepareEventPublish byte bounds', () => {
       '\udc00\ud800',
       '\ud800\ud800',
       '\ud800\udc00\udc00',
-      `prefix\ud800middle\udc00suffix`,
+      'prefix\ud800middle\udc00suffix',
       'x'.repeat(sliceBoundary - 1),
       'x'.repeat(sliceBoundary),
       'x'.repeat(sliceBoundary + 1),
@@ -740,9 +791,14 @@ describe('utf8ByteLength parity and prepareEventPublish byte bounds', () => {
     expect(prepared.bytes).toBe(Buffer.byteLength('hello 🦎'));
     expect(Buffer.from(prepared.data, 'base64').toString('utf8')).toBe('hello 🦎');
 
-    expect(() => prepareEventPublish('publisher', { ...validInput, data: '' })).toThrow(RangeError);
+    expect(() => prepareEventPublish('publisher', { ...validInput, data: '' })).toThrow(
+      RangeError,
+    );
     expect(() =>
-      prepareEventPublish('publisher', { ...validInput, data: 'a'.repeat(MAX_EVENT_BYTES + 1) }),
+      prepareEventPublish('publisher', {
+        ...validInput,
+        data: 'a'.repeat(MAX_EVENT_BYTES + 1),
+      }),
     ).toThrow(RangeError);
   });
 });

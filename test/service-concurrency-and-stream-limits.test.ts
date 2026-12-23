@@ -34,7 +34,10 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { ServiceRouter, type ServiceRouterAdmission } from '../packages/runtime/src/service/broker.ts';
+import {
+  ServiceRouter,
+  type ServiceRouterAdmission,
+} from '../packages/runtime/src/service/broker.ts';
 import { resolveService } from '../packages/runtime/src/service/policy.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
@@ -94,7 +97,9 @@ test('ServiceRouter admits 16+ concurrent calls per caller and >32 distinct call
   expect(defaults.admission.maxServiceCallsTotal).toBe(256);
   expect(defaults.admission.maxServiceCallsPerCaller).toBe(64);
   expect(defaults.admission.maxStreamWindowBytes).toBe(MAX_STREAM_WINDOW_BYTES);
-  expect(ClientOptionsSchema.parse({ socketPath: '/tmp/wire.sock' }).maxConcurrentRequests).toBe(64);
+  expect(
+    ClientOptionsSchema.parse({ socketPath: '/tmp/wire.sock' }).maxConcurrentRequests,
+  ).toBe(64);
   expect(
     BrokerConfigSchema.safeParse({
       nodes: [{ id: 'reader', tokenSha256s: ['a'.repeat(64)] }],
@@ -116,10 +121,16 @@ test('ServiceRouter admits 16+ concurrent calls per caller and >32 distinct call
     expect(single.dispatched).toHaveLength(20);
     expect(single.results).toHaveLength(0);
     for (const call of calls) {
-      single.router.result('worker-socket', { id: call.id, from: 'worker', outcome: OK_RESPONSE });
+      single.router.result('worker-socket', {
+        id: call.id,
+        from: 'worker',
+        outcome: OK_RESPONSE,
+      });
     }
     expect(single.results).toHaveLength(20);
-    expect(single.results.every((entry) => entry.outcome.status === 'response')).toBe(true);
+    expect(single.results.every((entry) => entry.outcome.status === 'response')).toBe(
+      true,
+    );
   } finally {
     single.router.stop();
   }
@@ -139,7 +150,11 @@ test('ServiceRouter admits 16+ concurrent calls per caller and >32 distinct call
     expect(wide.dispatched).toHaveLength(40);
     expect(wide.results).toHaveLength(0);
     for (const call of calls) {
-      wide.router.result('worker-socket', { id: call.id, from: 'worker', outcome: OK_RESPONSE });
+      wide.router.result('worker-socket', {
+        id: call.id,
+        from: 'worker',
+        outcome: OK_RESPONSE,
+      });
     }
     expect(wide.results).toHaveLength(40);
     expect(wide.results.every((entry) => entry.outcome.status === 'response')).toBe(true);
@@ -164,7 +179,12 @@ test('ServiceRouter admits 16+ concurrent calls per caller and >32 distinct call
     expect(bounded.dispatched).toHaveLength(4);
     expect(bounded.results.at(-1)).toMatchObject({
       id: overPerCaller.id,
-      outcome: { status: 'failure', code: 'capacity', delivery: 'not-dispatched', refusal: 'capacity' },
+      outcome: {
+        status: 'failure',
+        code: 'capacity',
+        delivery: 'not-dispatched',
+        refusal: 'capacity',
+      },
     });
 
     // caller-b still gets up to the global ceiling (4 + 2 = 6).
@@ -178,13 +198,22 @@ test('ServiceRouter admits 16+ concurrent calls per caller and >32 distinct call
     expect(bounded.dispatched).toHaveLength(6);
     expect(bounded.results.at(-1)).toMatchObject({
       id: overTotal.id,
-      outcome: { status: 'failure', code: 'capacity', delivery: 'not-dispatched', refusal: 'capacity' },
+      outcome: {
+        status: 'failure',
+        code: 'capacity',
+        delivery: 'not-dispatched',
+        refusal: 'capacity',
+      },
     });
 
     // Settling one call releases both global and per-caller slots.
     const settled = callerACalls[0];
     if (settled === undefined) throw new Error('missing call fixture');
-    bounded.router.result('worker-socket', { id: settled.id, from: 'worker', outcome: OK_RESPONSE });
+    bounded.router.result('worker-socket', {
+      id: settled.id,
+      from: 'worker',
+      outcome: OK_RESPONSE,
+    });
     const replacement = routeFor('caller-a');
     bounded.router.call('sock-a', 'caller-a', replacement);
     expect(bounded.dispatched).toHaveLength(7);
@@ -229,7 +258,10 @@ test('broker, agents and client serve 16 concurrent unary calls without capacity
           activeCount += 1;
           if (activeCount >= targetInFlight) allEntered.resolve();
           await releaseBarrier.promise;
-          return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+          return new Response(body, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
         },
       }),
     }),
@@ -402,7 +434,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
         responseBytes: MAX_STREAM_TOTAL_BYTES,
         timeoutMs: SERVICE_MAX_TIMEOUT_MS,
       },
-      response: { kind: 'stream', lifetimeMs: MAX_STREAM_TIMEOUT_MS, idleTimeoutMs: MAX_STREAM_TIMEOUT_MS },
+      response: {
+        kind: 'stream',
+        lifetimeMs: MAX_STREAM_TIMEOUT_MS,
+        idleTimeoutMs: MAX_STREAM_TIMEOUT_MS,
+      },
     }).success,
   ).toBe(true);
 
@@ -439,9 +475,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
   });
   expect(oversizeUnary.success).toBe(false);
   if (!oversizeUnary.success) {
-    expect(oversizeUnary.error.issues.some((issue) => issue.path.join('.') === 'limits.responseBytes')).toBe(
-      true,
-    );
+    expect(
+      oversizeUnary.error.issues.some(
+        (issue) => issue.path.join('.') === 'limits.responseBytes',
+      ),
+    ).toBe(true);
   }
   expect(
     ServiceOperationSchema.safeParse({
@@ -474,7 +512,10 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
   expect(
     ServiceBindingSchema.safeParse({
       ...bindingWithStreamLimits,
-      streamLimits: { responseBytes: 4 * 1024 * 1024, lifetimeMs: MAX_STREAM_TIMEOUT_MS + 1 },
+      streamLimits: {
+        responseBytes: 4 * 1024 * 1024,
+        lifetimeMs: MAX_STREAM_TIMEOUT_MS + 1,
+      },
     }).success,
   ).toBe(false);
 
@@ -491,7 +532,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
   const streamResolved = resolveService(
     policyWithStreamLimits,
     'worker',
-    routeFor('reader', { service: 'example.stream', operation: 'export', timeoutMs: 120_000 }),
+    routeFor('reader', {
+      service: 'example.stream',
+      operation: 'export',
+      timeoutMs: 120_000,
+    }),
     descriptor,
   );
   expect(streamResolved).toMatchObject({
@@ -502,7 +547,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
     resolveService(
       policyWithStreamLimits,
       'worker',
-      routeFor('reader', { service: 'example.stream', operation: 'export', timeoutMs: 120_001 }),
+      routeFor('reader', {
+        service: 'example.stream',
+        operation: 'export',
+        timeoutMs: 120_001,
+      }),
       descriptor,
     ),
   ).toEqual({ accepted: false, code: 'invalid-request' });
@@ -511,7 +560,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
   const unaryResolved = resolveService(
     policyWithStreamLimits,
     'worker',
-    routeFor('reader', { service: 'example.stream', operation: 'ping', timeoutMs: 5_000 }),
+    routeFor('reader', {
+      service: 'example.stream',
+      operation: 'ping',
+      timeoutMs: 5_000,
+    }),
     descriptor,
   );
   expect(unaryResolved).toMatchObject({
@@ -522,13 +575,18 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
     resolveService(
       policyWithStreamLimits,
       'worker',
-      routeFor('reader', { service: 'example.stream', operation: 'ping', timeoutMs: 5_001 }),
+      routeFor('reader', {
+        service: 'example.stream',
+        operation: 'ping',
+        timeoutMs: 5_001,
+      }),
       descriptor,
     ),
   ).toEqual({ accepted: false, code: 'invalid-request' });
 
   // Backward compatibility: omitting streamLimits falls back to binding.limits for stream operations too.
-  const { streamLimits: _omitted, ...bindingWithoutStreamLimits } = bindingWithStreamLimits;
+  const { streamLimits: _omitted, ...bindingWithoutStreamLimits } =
+    bindingWithStreamLimits;
   const fallbackPolicy = ServicePolicySchema.parse({
     bindings: [bindingWithoutStreamLimits],
     grants: [grant],
@@ -537,7 +595,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
     resolveService(
       fallbackPolicy,
       'worker',
-      routeFor('reader', { service: 'example.stream', operation: 'export', timeoutMs: 5_000 }),
+      routeFor('reader', {
+        service: 'example.stream',
+        operation: 'export',
+        timeoutMs: 5_000,
+      }),
       descriptor,
     ),
   ).toMatchObject({
@@ -548,7 +610,11 @@ test('service-stream schemas and resolveService allow multi-megabyte/multi-minut
     resolveService(
       fallbackPolicy,
       'worker',
-      routeFor('reader', { service: 'example.stream', operation: 'export', timeoutMs: 5_001 }),
+      routeFor('reader', {
+        service: 'example.stream',
+        operation: 'export',
+        timeoutMs: 5_001,
+      }),
       descriptor,
     ),
   ).toEqual({ accepted: false, code: 'invalid-request' });

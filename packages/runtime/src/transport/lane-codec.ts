@@ -31,7 +31,8 @@ const BINARY_BODY_EVENTS = new Set(['event:publish', 'event:event', 'stream:chun
 const compressZstd: (plain: Uint8Array) => Uint8Array =
   typeof Bun !== 'undefined' && typeof Bun.zstdCompressSync === 'function'
     ? (plain) => Bun.zstdCompressSync(plain, { level: 1 })
-    : (plain) => zstdCompressSync(plain, { params: { [constants.ZSTD_c_compressionLevel]: 1 } });
+    : (plain) =>
+        zstdCompressSync(plain, { params: { [constants.ZSTD_c_compressionLevel]: 1 } });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -108,15 +109,24 @@ export function recordLaneFrameFacts(frame: object, facts: LaneFrameFacts): void
 
 /** One binary Engine.IO message per packet; MessagePack strings never re-escape owner JSON. */
 export function createLaneCodec(maxFrameBytes = MAX_FRAME_BYTES) {
-  if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 1 || maxFrameBytes > MAX_FRAME_BYTES)
+  if (
+    !Number.isSafeInteger(maxFrameBytes) ||
+    maxFrameBytes < 1 ||
+    maxFrameBytes > MAX_FRAME_BYTES
+  )
     throw new Error('invalid lane frame bound');
   class Encoder {
-    private readonly encoder = new MessageEncoder({ maxDepth: 64, ignoreUndefined: true });
+    private readonly encoder = new MessageEncoder({
+      maxDepth: 64,
+      ignoreUndefined: true,
+    });
     encode(input: unknown): Buffer[] {
       const packet = validatePacket(input);
       const plain = this.encoder.encodeSharedRef(binaryBody(packet, 'encode'));
-      if (plain.byteLength > maxFrameBytes) throw new Error('lane frame exceeds decoded byte limit');
-      const candidate = plain.byteLength >= COMPRESSION_THRESHOLD ? compressZstd(plain) : plain;
+      if (plain.byteLength > maxFrameBytes)
+        throw new Error('lane frame exceeds decoded byte limit');
+      const candidate =
+        plain.byteLength >= COMPRESSION_THRESHOLD ? compressZstd(plain) : plain;
       const compressed = candidate.byteLength < plain.byteLength;
       const body = compressed ? candidate : plain;
       const frame = Buffer.allocUnsafe(LANE_FRAME_HEADER_BYTES + body.byteLength);
@@ -167,13 +177,24 @@ export function createLaneCodec(maxFrameBytes = MAX_FRAME_BYTES) {
       const plain = compressed
         ? zstdDecompressSync(body, {
             maxOutputLength: decodedBytes,
-            params: { [constants.ZSTD_d_windowLogMax]: Math.max(10, Math.ceil(Math.log2(maxFrameBytes))) },
+            params: {
+              [constants.ZSTD_d_windowLogMax]: Math.max(
+                10,
+                Math.ceil(Math.log2(maxFrameBytes)),
+              ),
+            },
           })
         : body;
-      if (plain.byteLength !== decodedBytes) throw new Error('lane frame length mismatch');
+      if (plain.byteLength !== decodedBytes)
+        throw new Error('lane frame length mismatch');
       const packet = binaryBody(validatePacket(this.decoder.decode(plain)), 'decode');
       if (typeof input === 'object' && input !== null)
-        frameFacts.set(input, { packet, encodedBytes: frame.byteLength, decodedBytes, compressed });
+        frameFacts.set(input, {
+          packet,
+          encodedBytes: frame.byteLength,
+          decodedBytes,
+          compressed,
+        });
       this.emit('decoded', packet);
     }
     destroy(): void {

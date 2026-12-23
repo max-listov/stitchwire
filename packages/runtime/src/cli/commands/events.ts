@@ -9,14 +9,25 @@ import { refusalLine } from '../render.ts';
 export async function runEvents(argv: string[], json: boolean): Promise<number> {
   const action = argv[1];
   const topic = argv[2];
-  if ((action !== 'subscribe' && action !== 'publish') || topic === undefined || topic.startsWith('--')) {
-    fail('usage: stitchwire events <subscribe|publish> <topic> [--resume <bootId>:<seq>]');
+  if (
+    (action !== 'subscribe' && action !== 'publish') ||
+    topic === undefined ||
+    topic.startsWith('--')
+  ) {
+    fail(
+      'usage: stitchwire events <subscribe|publish> <topic> [--resume <bootId>:<seq>]',
+    );
   }
   if (action === 'publish') {
     const data = await readAllStdin(MAX_EVENT_BYTES, EVENT_TOO_LARGE);
     if (data === '') fail('nothing on stdin — an event needs a body');
     using wire = localClient();
-    const result = await wire.publish({ topic, bootId: crypto.randomUUID(), seq: 0, data });
+    const result = await wire.publish({
+      topic,
+      bootId: crypto.randomUUID(),
+      seq: 0,
+      data,
+    });
     if (json) await out(`${JSON.stringify(result)}\n`);
     else if (result.ok) console.error('[wire] event accepted');
     else console.error(`publish refused (${refusalLine(result)})`);
@@ -47,7 +58,9 @@ export async function runEvents(argv: string[], json: boolean): Promise<number> 
       // A gap is stated, never implied: the consumer must know it did not see everything. The
       // reason is printed with it because the repair differs — `overflow` means this consumer is
       // too slow, `resume`/`retention` mean it was away and should resync from a snapshot.
-      console.error(`[wire] gap ${item.frame.fromSeq}..${item.frame.toSeq} (${item.frame.reason})`);
+      console.error(
+        `[wire] gap ${item.frame.fromSeq}..${item.frame.toSeq} (${item.frame.reason})`,
+      );
       continue;
     }
     const text = new TextDecoder().decode(item.data);

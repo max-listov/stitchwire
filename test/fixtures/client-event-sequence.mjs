@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { LOCAL_API_VERSION, createWireClient } from '@stitchwire/client';
+import { createWireClient, LOCAL_API_VERSION } from '@stitchwire/client';
 import { line, openDoor, runtime } from './_door.mjs';
 
-const bootId = crypto.randomUUID(),
-  nextBootId = crypto.randomUUID();
+const bootId = crypto.randomUUID();
+const nextBootId = crypto.randomUUID();
 const base = {
   v: LOCAL_API_VERSION,
   subscriptionId: crypto.randomUUID(),
@@ -21,7 +21,12 @@ const event = (seq, boot = bootId) => ({
   data: 'e30=',
   bytes: 2,
 });
-const gap = (fromSeq, toSeq, reason = 'overflow') => ({ ...base, fromSeq, toSeq, reason });
+const gap = (fromSeq, toSeq, reason = 'overflow') => ({
+  ...base,
+  fromSeq,
+  toSeq,
+  reason,
+});
 const transition = { ...gap(500, 500, 'boot-change'), nextBootId };
 const terminal = {
   v: LOCAL_API_VERSION,
@@ -34,17 +39,21 @@ const terminal = {
   retryAfterMs: 123,
   detail: '',
 };
-let frames = [],
-  requests = 0;
+let frames = [];
+let requests = 0;
 const door = await openDoor('event-sequence', (_req, res) => {
   requests++;
   res.writeHead(200, { 'content-type': 'application/x-ndjson' });
   res.end(frames.map(line).join(''));
 });
-const client = createWireClient({ socketPath: door.socketPath, maxConcurrentRequests: 1 });
+const client = createWireClient({
+  socketPath: door.socketPath,
+  maxConcurrentRequests: 1,
+});
 const read = async (resume) => {
   const items = [];
-  for await (const item of client.subscribe({ topic: base.topic, resume })) items.push(item);
+  for await (const item of client.subscribe({ topic: base.topic, resume }))
+    items.push(item);
   return items;
 };
 try {

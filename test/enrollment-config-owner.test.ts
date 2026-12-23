@@ -37,7 +37,10 @@ import { loadNodeConfig, sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { writePrivateText } from '../packages/runtime/src/config/private-file.ts';
 import { attachOwner, checkOwner } from '../packages/runtime/src/enrollment/bindings.ts';
-import { EnrollmentError, failureOf } from '../packages/runtime/src/enrollment/failure.ts';
+import {
+  EnrollmentError,
+  failureOf,
+} from '../packages/runtime/src/enrollment/failure.ts';
 import { writePrivate } from '../packages/runtime/src/enrollment/files.ts';
 import { enrollmentRoot } from '../packages/runtime/src/enrollment/journal.ts';
 import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
@@ -46,6 +49,7 @@ import { openBundle, tablesFor } from '../packages/runtime/src/fleet/bundle.ts';
 import { privateFile, service } from './drop-in-fixture.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
 import { enrollmentStand } from './enrollment-stand.ts';
+import { instanceOf } from './narrow.ts';
 import { freePort, PROCESS_START_CEILING_MS, until } from './support.ts';
 
 const unitRoot = realpathSync(mkdtempSync('/tmp/wire-config-owner-'));
@@ -117,7 +121,9 @@ function readAsUser(path: string, uid: number, gid: number) {
 
 const isNonRoot = typeof process.getuid === 'function' && process.getuid() !== 0;
 const isLinuxRoot =
-  process.platform === 'linux' && typeof process.getuid === 'function' && process.getuid() === 0;
+  process.platform === 'linux' &&
+  typeof process.getuid === 'function' &&
+  process.getuid() === 0;
 
 describe('atomic private enrollment file ownership preservation', () => {
   test.if(isNonRoot)(
@@ -167,7 +173,9 @@ describe('atomic private enrollment file ownership preservation', () => {
     const dir = nextCaseDir();
     const configPath = join(dir, 'node.json');
     const freshPath = join(dir, 'fresh.json');
-    writeFileSync(configPath, `${JSON.stringify({ version: 1 }, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(configPath, `${JSON.stringify({ version: 1 }, null, 2)}\n`, {
+      mode: 0o600,
+    });
     chmodSync(configPath, 0o600);
 
     const savedUmask = process.umask(0o777);
@@ -189,7 +197,9 @@ describe('atomic private enrollment file ownership preservation', () => {
   test('preserves existing (uid, gid) and 0600 on rewrites, keeps symlink/dot-file safety, and preserves owners.json', () => {
     const dir = nextCaseDir();
     const configPath = join(dir, 'node.json');
-    writeFileSync(configPath, `${JSON.stringify({ revision: 1 }, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(configPath, `${JSON.stringify({ revision: 1 }, null, 2)}\n`, {
+      mode: 0o600,
+    });
     chmodSync(configPath, 0o600);
 
     const arranged = arrangeDistinctParentGid(dir, configPath);
@@ -242,7 +252,11 @@ describe('atomic private enrollment file ownership preservation', () => {
     // Dot-file staging names (`.<base>.<hex>.tmp`) are ignored by the drop-in scanner.
     const dropInDir = join(dir, 'services.d');
     mkdirSync(dropInDir, { mode: 0o700 });
-    writeFileSync(join(dropInDir, '.node.json.0123456789abcdef01234567.tmp'), '{not-json', { mode: 0o600 });
+    writeFileSync(
+      join(dropInDir, '.node.json.0123456789abcdef01234567.tmp'),
+      '{not-json',
+      { mode: 0o600 },
+    );
     writeFileSync(join(dropInDir, '.hidden.json'), '{not-json', { mode: 0o600 });
     const scan = scanDropInFiles([], dropInDir, MAX_DECLARED_SERVICES);
     expect(scan.issue).toBeNull();
@@ -254,7 +268,9 @@ describe('atomic private enrollment file ownership preservation', () => {
     async () => {
       const stand = await enrollmentStand({ defaultDropIns: true });
       try {
-        expect((await executeEnrollment(stand.admission, 'apply')).status).toBe('admitted');
+        expect((await executeEnrollment(stand.admission, 'apply')).status).toBe(
+          'admitted',
+        );
         await stand.startWorker();
         await stand.awaitProofRoute();
 
@@ -360,17 +376,32 @@ describe('atomic private enrollment file ownership preservation', () => {
         mkdirSync(dropInDir, { mode: 0o700 });
         chownSync(dropInDir, nobodyUid, nobodyGid);
 
-        const dropInPath = service(dir, join(dropInDir, 'dropin.json'), 'owner.live', 'live.sock');
+        const dropInPath = service(
+          dir,
+          join(dropInDir, 'dropin.json'),
+          'owner.live',
+          'live.sock',
+        );
         const dropInDescriptor = join(dir, 'owner.live.descriptor.json');
         chownSync(dropInPath, nobodyUid, nobodyGid);
         chownSync(dropInDescriptor, nobodyUid, nobodyGid);
 
-        const explicitPath = service(dir, join(dir, 'explicit.json'), 'owner.explicit', 'explicit.sock');
+        const explicitPath = service(
+          dir,
+          join(dir, 'explicit.json'),
+          'owner.explicit',
+          'explicit.sock',
+        );
         const explicitDescriptor = join(dir, 'owner.explicit.descriptor.json');
         chownSync(explicitPath, nobodyUid, nobodyGid);
         chownSync(explicitDescriptor, nobodyUid, nobodyGid);
 
-        const conflictingPath = service(dir, join(dir, 'conflict.json'), 'owner.live', 'conflict.sock');
+        const conflictingPath = service(
+          dir,
+          join(dir, 'conflict.json'),
+          'owner.live',
+          'conflict.sock',
+        );
 
         const token = 'a'.repeat(40);
         const port = freePort();
@@ -406,7 +437,10 @@ describe('atomic private enrollment file ownership preservation', () => {
 
         // Ensure the non-root child can execute Bun even when root's Bun lives inside 0700 /root.
         let bunBin = process.execPath;
-        if (spawnSync(bunBin, ['--version'], { uid: nobodyUid, gid: nobodyGid }).status !== 0) {
+        if (
+          spawnSync(bunBin, ['--version'], { uid: nobodyUid, gid: nobodyGid }).status !==
+          0
+        ) {
           bunBin = join(outerDir, 'bun');
           copyFileSync(process.execPath, bunBin);
           chmodSync(bunBin, 0o755);
@@ -449,7 +483,10 @@ describe('atomic private enrollment file ownership preservation', () => {
           }
           return LocalStatusSchema.parse(JSON.parse(out.stdout));
         };
-        const hasLoaded = (status: ReturnType<typeof readNobodyStatus>, targetPath: string): boolean =>
+        const hasLoaded = (
+          status: ReturnType<typeof readNobodyStatus>,
+          targetPath: string,
+        ): boolean =>
           status.services.declarations.descriptors.some(
             (entry) => entry.path === targetPath && entry.state === 'loaded',
           );
@@ -481,12 +518,16 @@ describe('atomic private enrollment file ownership preservation', () => {
 
         const tables: FleetNodeTables = {
           services: { grants: [], namespaces: ['owner.'] },
-          events: { publish: [], subscribe: [], namespaces: { publish: ['owner.'], subscribe: [] } },
+          events: {
+            publish: [],
+            subscribe: [],
+            namespaces: { publish: ['owner.'], subscribe: [] },
+          },
         };
-        const request = {
+        const request: Pick<EnrollmentNodeRequest, 'config' | 'owner'> = {
           config: nodePath,
           owner: { id: 'first', descriptors: [{ kind: 'service', path: explicitPath }] },
-        } as EnrollmentNodeRequest;
+        };
 
         expect(dropInOwner(nodePath)).toBe(nobodyUid);
         const confirmed = attachOwner(
@@ -523,7 +564,9 @@ describe('atomic private enrollment file ownership preservation', () => {
                 connected: s.connected,
                 descriptors: s.services.declarations.descriptors,
               };
-              return s.connected && hasLoaded(s, explicitPath) && hasLoaded(s, dropInPath);
+              return (
+                s.connected && hasLoaded(s, explicitPath) && hasLoaded(s, dropInPath)
+              );
             } catch (error) {
               lastError = String(error);
               return false;
@@ -552,10 +595,13 @@ describe('atomic private enrollment file ownership preservation', () => {
         expect(loadedDropIns.files).toHaveLength(1);
         expect(loadedDropIns.files[0]?.reading.state).toBe('read');
 
-        const conflictRequest = {
+        const conflictRequest: Pick<EnrollmentNodeRequest, 'config' | 'owner'> = {
           config: nodePath,
-          owner: { id: 'taker', descriptors: [{ kind: 'service', path: conflictingPath }] },
-        } as EnrollmentNodeRequest;
+          owner: {
+            id: 'taker',
+            descriptors: [{ kind: 'service', path: conflictingPath }],
+          },
+        };
         const conflictErr = captureError(() =>
           checkOwner(
             conflictRequest,
@@ -567,7 +613,7 @@ describe('atomic private enrollment file ownership preservation', () => {
           ),
         );
         expect(conflictErr).toBeInstanceOf(EnrollmentError);
-        expect((conflictErr as EnrollmentError).code).toBe('declaration-invalid');
+        expect(instanceOf(EnrollmentError, conflictErr).code).toBe('declaration-invalid');
 
         // Direct `writePrivate` on a `nobody`-owned file also preserves ownership.
         const extraPath = join(dir, 'extra.json');
@@ -582,7 +628,9 @@ describe('atomic private enrollment file ownership preservation', () => {
         // Non-root `nobody` can still read the rewritten `node.json` and `owners.json`.
         const nobodyNodeRead = readAsUser(nodePath, nobodyUid, nobodyGid);
         expect(nobodyNodeRead.status).toBe(0);
-        expect(JSON.parse(nobodyNodeRead.stdout).services.descriptors).toEqual([explicitPath]);
+        expect(JSON.parse(nobodyNodeRead.stdout).services.descriptors).toEqual([
+          explicitPath,
+        ]);
 
         const nobodyOwnersRead = readAsUser(ownersPath, nobodyUid, nobodyGid);
         expect(nobodyOwnersRead.status).toBe(0);

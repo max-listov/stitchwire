@@ -1,16 +1,15 @@
 import { z } from 'zod';
-
-import { NodeIdSchema } from './identity.ts';
+import { MAX_EVENT_BYTES, MAX_TOPIC_NAME_BYTES } from './bounds.ts';
 import {
   FailureSchema,
   NOT_REFUSED,
-  RefusalSchema,
   RefusalFields,
+  RefusalSchema,
   type Refused,
   refusalRefinement,
 } from './failure.ts';
+import { NodeIdSchema } from './identity.ts';
 import { base64PayloadRefinement } from './payload.ts';
-import { MAX_EVENT_BYTES, MAX_TOPIC_NAME_BYTES } from './bounds.ts';
 // ASCII-only regex ensures 1 UTF-8 byte per char, so `.max(MAX_TOPIC_NAME_BYTES)` enforces the
 // exact byte bound without a `.superRefine` check (keeping diagnostic journal schemas idempotent).
 export const TopicNameSchema = z
@@ -24,7 +23,9 @@ export const TopicNameSchema = z
  * with whatever it still holds and names the rest as a gap. A resume for a boot the broker no longer
  * knows is not an error either; it is simply a gap that starts at the beginning of the new epoch.
  */
-export const EventResumeSchema = z.object({ bootId: z.uuid(), afterSeq: z.number().int().min(0) }).strict();
+export const EventResumeSchema = z
+  .object({ bootId: z.uuid(), afterSeq: z.number().int().min(0) })
+  .strict();
 export type EventResume = z.infer<typeof EventResumeSchema>;
 
 export const EventSubscribeSchema = z
@@ -87,7 +88,13 @@ export type EventFrame = z.infer<typeof EventFrameSchema>;
  *  - `resume`      — the subscriber came back and the topic retains nothing. Expected, not a fault.
  *  - `retention`   — the subscriber came back past the retention window; the head is gone.
  */
-export const EventGapReasonSchema = z.enum(['latest-wins', 'overflow', 'boot-change', 'resume', 'retention']);
+export const EventGapReasonSchema = z.enum([
+  'latest-wins',
+  'overflow',
+  'boot-change',
+  'resume',
+  'retention',
+]);
 /** The field list of a gap, shared so the door's view cannot drift from the wire's. */
 export const EventGapFields = {
   subscriptionId: z.uuid(),
@@ -108,8 +115,10 @@ export const EventGapFields = {
  * range runs forwards. They are exported because the door declares its own gap shape, and a copy
  * of the fields WITHOUT these two once meant a locally built gap reached a consumer unchecked.
  */
-export const eventGapRangeIsOrdered = (gap: { fromSeq: number; toSeq: number }): boolean =>
-  gap.toSeq >= gap.fromSeq;
+export const eventGapRangeIsOrdered = (gap: {
+  fromSeq: number;
+  toSeq: number;
+}): boolean => gap.toSeq >= gap.fromSeq;
 export const EVENT_GAP_RANGE_MESSAGE = 'gap sequence range is inverted';
 export const eventGapBootTransitionIsExact = (gap: {
   reason: string;
@@ -169,7 +178,10 @@ export type EventAck = z.infer<typeof EventAckSchema>;
 /** An accepted event operation. */
 export const acceptedEventAck = (): EventAck => ({ ok: true, ...NOT_REFUSED });
 /** A refused one, carrying the refusal as it was classified. */
-export const rejectedEventAck = (refused: Refused): EventAck => ({ ok: false, ...refused });
+export const rejectedEventAck = (refused: Refused): EventAck => ({
+  ok: false,
+  ...refused,
+});
 
 export const EventDeliveryAckSchema = z
   .object({

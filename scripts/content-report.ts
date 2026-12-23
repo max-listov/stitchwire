@@ -19,7 +19,10 @@ export const CompleteReportSchema = z.object({
   secretAudit: z.literal(true),
   secrets: z.object({
     findings: z.array(
-      FindingSchema.extend({ where: z.enum(['tree', 'history']), blob: z.string().optional() }),
+      FindingSchema.extend({
+        where: z.enum(['tree', 'history']),
+        blob: z.string().optional(),
+      }),
     ),
     envFiles: z.array(z.string()),
     blobs: z.number().int().nonnegative(),
@@ -27,6 +30,7 @@ export const CompleteReportSchema = z.object({
 });
 
 /** A crashed/partial audit cannot become zero findings. Exit1 is valid only for a complete red report. */
+// unused-export: read by release and operations tooling kept outside this repository
 export function completedContentAudit(value: unknown, exitCode: number | null) {
   const report = CompleteReportSchema.parse(value);
   const bad =
@@ -34,6 +38,7 @@ export function completedContentAudit(value: unknown, exitCode: number | null) {
     report.history.findings.length +
     report.secrets.findings.length +
     report.secrets.envFiles.length;
-  if (exitCode !== (bad > 0 ? 1 : 0)) throw new Error('content audit exit and complete report disagree');
+  if (exitCode !== (bad > 0 ? 1 : 0))
+    throw new Error('content audit exit and complete report disagree');
   return report;
 }

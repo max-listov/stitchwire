@@ -21,7 +21,10 @@ let run = 0;
 const socketPath = () => join(root, `${run++}.sock`);
 
 /** Runs `bind` once the observer is watching `socket`, and returns the socket mode it first saw. */
-async function birth(socket: string, bind: () => Promise<unknown> | unknown): Promise<string> {
+async function birth(
+  socket: string,
+  bind: () => Promise<unknown> | unknown,
+): Promise<string> {
   const observer = Bun.spawn([process.execPath, OBSERVER, root, socket], {
     stdout: 'pipe',
     stderr: 'inherit',
@@ -59,7 +62,10 @@ describe('a Unix socket Wire binds is 0600 from the moment it exists', () => {
       const socket = socketPath();
       let server: ReturnType<typeof Bun.serve> | undefined;
       expect(
-        await birth(socket, () => (server = Bun.serve({ unix: socket, fetch: () => new Response() }))),
+        await birth(
+          socket,
+          () => (server = Bun.serve({ unix: socket, fetch: () => new Response() })),
+        ),
       ).toBe('755');
       server?.stop(true);
     }));
@@ -72,7 +78,13 @@ describe('a Unix socket Wire binds is 0600 from the moment it exists', () => {
         // Nothing listens on the broker port: the door starts whether or not a lane connects.
         const config = NodeConfigSchema.parse({
           nodeId: 'worker',
-          brokers: [{ id: 'primary', url: `http://127.0.0.1:${freePort()}`, token: 'b'.repeat(40) }],
+          brokers: [
+            {
+              id: 'primary',
+              url: `http://127.0.0.1:${freePort()}`,
+              token: 'b'.repeat(40),
+            },
+          ],
           agentSocket,
         });
         let agent: Awaited<ReturnType<typeof startAgent>> | undefined;

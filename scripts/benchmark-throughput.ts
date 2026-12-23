@@ -29,7 +29,10 @@ const OwnerRequestSchema = z.object({ operation: z.string() });
 
 function percentile(sorted: readonly number[], p: number): number {
   if (sorted.length === 0) return Number.NaN;
-  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1))] ?? Number.NaN;
+  return (
+    sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1))] ??
+    Number.NaN
+  );
 }
 
 async function runPool(
@@ -69,8 +72,18 @@ try {
   const streamChunk6k = new Uint8Array(6_553).fill(0x58); // ~6.4 KiB HTTP chunks, 160 chunks ~= 1 MiB
   const limits = { requestBytes: 65_536, responseBytes: 1_048_576, timeoutMs: 30_000 };
   const grants: ServiceGrant[] = [
-    { caller: 'reader', target: 'worker', service: 'example.bench', scope: { kind: 'service-read' } },
-    { caller: 'worker', target: 'worker', service: 'example.bench', scope: { kind: 'service-read' } },
+    {
+      caller: 'reader',
+      target: 'worker',
+      service: 'example.bench',
+      scope: { kind: 'service-read' },
+    },
+    {
+      caller: 'worker',
+      target: 'worker',
+      service: 'example.bench',
+      scope: { kind: 'service-read' },
+    },
   ];
   await writeFile(
     descriptorPath,
@@ -79,9 +92,27 @@ try {
       revision: '1',
       maxInflight: 32,
       operations: [
-        { id: 'read-1k', path: '/read-1k', effect: 'read', limits, response: { kind: 'unary' } },
-        { id: 'read-64k', path: '/read-64k', effect: 'read', limits, response: { kind: 'unary' } },
-        { id: 'read-512k', path: '/read-512k', effect: 'read', limits, response: { kind: 'unary' } },
+        {
+          id: 'read-1k',
+          path: '/read-1k',
+          effect: 'read',
+          limits,
+          response: { kind: 'unary' },
+        },
+        {
+          id: 'read-64k',
+          path: '/read-64k',
+          effect: 'read',
+          limits,
+          response: { kind: 'unary' },
+        },
+        {
+          id: 'read-512k',
+          path: '/read-512k',
+          effect: 'read',
+          limits,
+          response: { kind: 'unary' },
+        },
         {
           id: 'stream-1m',
           path: '/stream-1m',
@@ -108,25 +139,36 @@ try {
         if (!parsed.success) return Response.json({ error: 'invalid' }, { status: 400 });
         const body = parsed.data;
         if (body.operation === 'read-1k')
-          return new Response(bodies['1k'], { headers: { 'content-type': 'application/json' } });
+          return new Response(bodies['1k'], {
+            headers: { 'content-type': 'application/json' },
+          });
         if (body.operation === 'read-64k')
-          return new Response(bodies['64k'], { headers: { 'content-type': 'application/json' } });
+          return new Response(bodies['64k'], {
+            headers: { 'content-type': 'application/json' },
+          });
         if (body.operation === 'read-512k')
-          return new Response(bodies['512k'], { headers: { 'content-type': 'application/json' } });
+          return new Response(bodies['512k'], {
+            headers: { 'content-type': 'application/json' },
+          });
         if (body.operation === 'stream-1m' || body.operation === 'stream-256k') {
           const target = body.operation === 'stream-1m' ? 1_024 * 1_024 : 256 * 1_024;
           const stream = new ReadableStream<Uint8Array>({
             start(controller) {
               let sent = 0;
               while (sent < target) {
-                const slice = streamChunk6k.subarray(0, Math.min(streamChunk6k.byteLength, target - sent));
+                const slice = streamChunk6k.subarray(
+                  0,
+                  Math.min(streamChunk6k.byteLength, target - sent),
+                );
                 controller.enqueue(slice);
                 sent += slice.byteLength;
               }
               controller.close();
             },
           });
-          return new Response(stream, { headers: { 'content-type': 'application/octet-stream' } });
+          return new Response(stream, {
+            headers: { 'content-type': 'application/octet-stream' },
+          });
         }
         return Response.json({ error: 'unknown' }, { status: 404 });
       },
@@ -217,8 +259,14 @@ try {
 
   try {
     await waitConnected(worker, reader);
-    using readerClient = createWireClient({ socketPath: readerPath, maxConcurrentRequests: 64 });
-    using workerClient = createWireClient({ socketPath: workerPath, maxConcurrentRequests: 64 });
+    using readerClient = createWireClient({
+      socketPath: readerPath,
+      maxConcurrentRequests: 64,
+    });
+    using workerClient = createWireClient({
+      socketPath: workerPath,
+      maxConcurrentRequests: 64,
+    });
 
     const measureUnary = async (
       name: string,
@@ -255,7 +303,10 @@ try {
       const elapsedMs = performance.now() - started;
       const spent = process.cpuUsage(cpuStart);
       times.sort((a, b) => a - b);
-      const [rStatus, wStatus] = await Promise.all([readerClient.status(), workerClient.status()]);
+      const [rStatus, wStatus] = await Promise.all([
+        readerClient.status(),
+        workerClient.status(),
+      ]);
       emit({
         benchmark: name,
         operation,
@@ -356,8 +407,13 @@ try {
       while (true) {
         const next = await sub.next();
         if (next.done) throw new Error('subscription closed before ready');
-        if (next.value.kind === 'error') throw new Error(`subscription error: ${next.value.frame.detail}`);
-        if (next.value.kind === 'subscription' && next.value.frame.subscriptionState === 'ready') break;
+        if (next.value.kind === 'error')
+          throw new Error(`subscription error: ${next.value.frame.detail}`);
+        if (
+          next.value.kind === 'subscription' &&
+          next.value.frame.subscriptionState === 'ready'
+        )
+          break;
       }
       const bootId = crypto.randomUUID();
       const payload = 'e'.repeat(1024);
@@ -368,7 +424,8 @@ try {
         while (delivered < target) {
           const next = await sub.next();
           if (next.done) break;
-          if (next.value.kind === 'error') throw new Error(`subscription error: ${next.value.frame.detail}`);
+          if (next.value.kind === 'error')
+            throw new Error(`subscription error: ${next.value.frame.detail}`);
           if (next.value.kind === 'event') delivered += 1;
         }
       })();
@@ -504,7 +561,12 @@ try {
         },
         1,
       );
-      await measureEvents('events-ordered-1k-wan65ms', wanLocalPubClient, wanReaderClient, 40);
+      await measureEvents(
+        'events-ordered-1k-wan65ms',
+        wanLocalPubClient,
+        wanReaderClient,
+        40,
+      );
     } finally {
       await wanReader.stop();
       await wanLocalPub.stop();
@@ -519,13 +581,21 @@ try {
     const fastBroker = await startBroker(
       brokerConfig(
         { reader: token, worker: token },
-        { port: fastBrokerPort, serviceGrants: grants, auditPath: join(root, 'fast-broker.jsonl') },
+        {
+          port: fastBrokerPort,
+          serviceGrants: grants,
+          auditPath: join(root, 'fast-broker.jsonl'),
+        },
       ),
     );
     const slowBroker = await startBroker(
       brokerConfig(
         { reader: token, worker: token },
-        { port: slowBrokerPort, serviceGrants: grants, auditPath: join(root, 'slow-broker.jsonl') },
+        {
+          port: slowBrokerPort,
+          serviceGrants: grants,
+          auditPath: join(root, 'slow-broker.jsonl'),
+        },
       ),
     );
     const fastLink = await delayedRelay(fastBrokerPort, 5);
@@ -568,7 +638,11 @@ try {
     try {
       const bothLanesUp = async (agent: typeof dualReader): Promise<boolean> =>
         (await agent.status()).lanes.every((lane) => lane.connected);
-      if (!(await until(async () => (await bothLanesUp(dualWorker)) && (await bothLanesUp(dualReader)))))
+      if (
+        !(await until(
+          async () => (await bothLanesUp(dualWorker)) && (await bothLanesUp(dualReader)),
+        ))
+      )
         throw new Error('dual-broker lanes did not both connect');
       using dualClient = createWireClient({ socketPath: dualReaderPath });
       const latencies: number[] = [];
@@ -640,7 +714,8 @@ try {
       admission: { maxEventSubscriptionsTotal: 256, maxEventSubscribesPerMinute: 1000 },
     });
     const subs = new EventSubscriptions(subBrokerCfg, {
-      deliver: (_socketId, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socketId, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     });
     for (let i = 0; i < 128; i++) {
       subs.subscribe(
@@ -678,7 +753,8 @@ try {
     const subSamples: number[] = [];
     for (let r = 0; r < 5; r++) {
       const t0 = performance.now();
-      for (let i = 0; i < 10_000; i++) subs.publish({ ...pubEvent, seq: r * 10_000 + i + 1 }, null);
+      for (let i = 0; i < 10_000; i++)
+        subs.publish({ ...pubEvent, seq: r * 10_000 + i + 1 }, null);
       subSamples.push(((performance.now() - t0) * 1000) / 10_000);
     }
     subs.stop();

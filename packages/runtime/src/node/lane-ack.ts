@@ -1,4 +1,7 @@
-import { StreamAckSchema, type StreamAck } from '../../../contracts/src/protocol/stream.ts';
+import {
+  type StreamAck,
+  StreamAckSchema,
+} from '../../../contracts/src/protocol/stream.ts';
 import { LANE_ACK_TIMEOUT_MS } from './lane-contract.ts';
 
 /** One bounded stream acknowledgement. Offline dispatch and timeout settle once, late acks are ignored. */
@@ -15,9 +18,16 @@ export function laneStreamAck(
       resolve(ack);
     };
     const timer = setTimeout(
-      () => settle(StreamAckSchema.parse({ ok: false, detail: 'broker stream acknowledgement timed out' })),
+      () =>
+        settle(
+          StreamAckSchema.parse({
+            ok: false,
+            detail: 'broker stream acknowledgement timed out',
+          }),
+        ),
       timeoutMs,
     );
-    if (!emit(settle)) settle(StreamAckSchema.parse({ ok: false, detail: 'not connected to the broker' }));
+    if (!emit(settle))
+      settle(StreamAckSchema.parse({ ok: false, detail: 'not connected to the broker' }));
   });
 }

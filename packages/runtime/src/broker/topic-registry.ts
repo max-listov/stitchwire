@@ -1,4 +1,3 @@
-import { ownEntry } from '../json.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
   type EventDeclare,
@@ -10,6 +9,7 @@ import {
   type TopicProfile,
 } from '../../../contracts/src/protocol/topic.ts';
 import type { BrokerConfig, TopicNamespaceGrant } from '../config/broker.ts';
+import { ownEntry } from '../json.ts';
 
 /** Where a topic came from: the fleet's configuration, or its owner's declaration. */
 export type TopicSource = 'fleet' | 'owner';
@@ -38,11 +38,14 @@ interface RegisteredTopic {
 export class TopicRegistry {
   private readonly declared = new Map<NodeId, Map<string, TopicDeclaration>>();
 
-  constructor(private readonly config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>) {}
+  constructor(
+    private readonly config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>,
+  ) {}
 
   lookup(name: string): TopicLookup {
     const fleet = ownEntry(this.config.topics, name);
-    if (fleet !== undefined) return { state: 'declared', declaration: fleet, source: 'fleet' };
+    if (fleet !== undefined)
+      return { state: 'declared', declaration: fleet, source: 'fleet' };
     const namespace = this.namespaceOf(name);
     if (namespace === undefined) return { state: 'unknown' };
     const [prefix, grant] = namespace;
@@ -62,9 +65,17 @@ export class TopicRegistry {
       ([name, declaration]): RegisteredTopic => ({ name, declaration, source: 'fleet' }),
     );
     const owned = [...this.declared.values()].flatMap((topics) =>
-      [...topics].map(([name, declaration]): RegisteredTopic => ({ name, declaration, source: 'owner' })),
+      [...topics].map(
+        ([name, declaration]): RegisteredTopic => ({
+          name,
+          declaration,
+          source: 'owner',
+        }),
+      ),
     );
-    return [...fleet, ...owned].sort((left, right) => left.name.localeCompare(right.name));
+    return [...fleet, ...owned].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
   }
 
   /**
@@ -76,7 +87,11 @@ export class TopicRegistry {
   declare(
     nodeId: NodeId,
     request: EventDeclare,
-  ): { ack: EventDeclareAck; withdrawn: string[]; changed: Map<string, TopicDeclaration> } {
+  ): {
+    ack: EventDeclareAck;
+    withdrawn: string[];
+    changed: Map<string, TopicDeclaration>;
+  } {
     const names = Object.keys(request.topics).sort();
     if (request.producer !== nodeId)
       return {
@@ -129,11 +144,14 @@ export class TopicRegistry {
     if (ownEntry(this.config.topics, name) !== undefined)
       return 'the fleet configuration already declares this topic';
     const namespace = this.namespaceOf(name);
-    if (namespace === undefined) return `no namespace on this broker holds this name`;
+    if (namespace === undefined) return 'no namespace on this broker holds this name';
     const [prefix, grant] = namespace;
-    if (grant.producer !== nodeId) return `namespace '${prefix}' is granted to ${grant.producer}`;
+    if (grant.producer !== nodeId)
+      return `namespace '${prefix}' is granted to ${grant.producer}`;
     const subscribers = topic.subscribers ?? grant.subscribers;
-    const outside = subscribers.filter((subscriber) => !grant.subscribers.includes(subscriber));
+    const outside = subscribers.filter(
+      (subscriber) => !grant.subscribers.includes(subscriber),
+    );
     if (outside.length > 0)
       return `namespace '${prefix}' does not admit ${outside[0]} (${outside.length} outside subscriber(s))`;
     const used = usage.get(prefix) ?? { topics: 0, retainedBytes: 0 };
@@ -141,12 +159,17 @@ export class TopicRegistry {
       return `namespace '${prefix}' holds at most ${grant.maxTopics} topics`;
     if (used.retainedBytes + topic.retain.maxBytes > grant.maxRetainedBytes)
       return `namespace '${prefix}' may retain at most ${grant.maxRetainedBytes} bytes in total`;
-    usage.set(prefix, { topics: used.topics + 1, retainedBytes: used.retainedBytes + topic.retain.maxBytes });
+    usage.set(prefix, {
+      topics: used.topics + 1,
+      retainedBytes: used.retainedBytes + topic.retain.maxBytes,
+    });
     return TopicDeclarationSchema.parse({ ...topic, producer: nodeId, subscribers });
   }
 
   /** Configuration refuses overlapping namespaces, so a name has at most one. */
   private namespaceOf(name: string): [string, TopicNamespaceGrant] | undefined {
-    return Object.entries(this.config.topicNamespaces).find(([prefix]) => isTopicInNamespace(prefix, name));
+    return Object.entries(this.config.topicNamespaces).find(([prefix]) =>
+      isTopicInNamespace(prefix, name),
+    );
   }
 }

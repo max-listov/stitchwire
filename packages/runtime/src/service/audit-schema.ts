@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { TransportCauseSchema } from '../../../contracts/src/protocol/failure.ts';
-import { ServiceCancellationOriginSchema } from '../../../contracts/src/service/diagnostics.ts';
 import {
   ServiceFailureCodeSchema,
   ServiceFailureOutcomeSchema,
 } from '../../../contracts/src/service/contracts.ts';
+import { ServiceCancellationOriginSchema } from '../../../contracts/src/service/diagnostics.ts';
 
 export const ServiceAuditSchema = z.object({
   kind: z.literal('service'),
@@ -22,7 +22,9 @@ export const ServiceAuditSchema = z.object({
   ms: z.number().min(0),
   requestBytes: z.number().int().min(0),
   responseBytes: z.number().int().min(0).nullable(),
-  delivery: ServiceFailureOutcomeSchema.shape.delivery.or(z.literal('delivered')).nullable(),
+  delivery: ServiceFailureOutcomeSchema.shape.delivery
+    .or(z.literal('delivered'))
+    .nullable(),
   transportCause: TransportCauseSchema.nullable(),
 });
 export type ServiceAudit = z.infer<typeof ServiceAuditSchema>;
@@ -37,7 +39,11 @@ const shared: Record<'from' | 'to' | 'service' | 'operation', true> = {
   service: true,
   operation: true,
 };
-const callSchema = ServiceAuditRecordSchema.pick({ id: true, traceId: true, requestBytes: true });
+const callSchema = ServiceAuditRecordSchema.pick({
+  id: true,
+  traceId: true,
+  requestBytes: true,
+});
 const rowSchema = ServiceAuditRecordSchema.omit({
   kind: true,
   id: true,
@@ -56,7 +62,11 @@ export const ServiceAuditBatchSchema = ServiceAuditSchema.pick(shared)
   .superRefine((batch, ctx) => {
     for (const [index, row] of batch.rows.entries())
       if (row.call >= batch.calls.length)
-        ctx.addIssue({ code: 'custom', path: ['rows', index, 'call'], message: 'unknown call identity' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rows', index, 'call'],
+          message: 'unknown call identity',
+        });
     if (new Set(batch.rows.map((row) => row.call)).size !== batch.calls.length)
       ctx.addIssue({ code: 'custom', path: ['calls'], message: 'unused call identity' });
   });

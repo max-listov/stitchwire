@@ -10,7 +10,11 @@ import { ownEntry } from '../json.ts';
 import { timingSafeEqual } from 'node:crypto';
 import type { NodeId, NodeZone } from '../../../contracts/src/protocol/identity.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
-import type { Departure, DepartureKind, Presence } from '../../../contracts/src/protocol/presence.ts';
+import type {
+  Departure,
+  DepartureKind,
+  Presence,
+} from '../../../contracts/src/protocol/presence.ts';
 import type { BrokerConfig, CapabilityOperation } from '../config/broker.ts';
 import { sha256 } from '../config/io.ts';
 
@@ -43,9 +47,13 @@ function digestsMatch(a: string, b: string): boolean {
  * is the failure this whole field exists to remove.
  */
 export function classifyDeparture(reason: string): DepartureKind {
-  if (reason === 'client namespace disconnect' || reason === 'server namespace disconnect')
+  if (
+    reason === 'client namespace disconnect' ||
+    reason === 'server namespace disconnect'
+  )
     return 'announced';
-  if (reason === 'server shutting down' || reason === 'forced server close') return 'broker-restart';
+  if (reason === 'server shutting down' || reason === 'forced server close')
+    return 'broker-restart';
   return 'lost';
 }
 
@@ -55,7 +63,9 @@ export function classifyDeparture(reason: string): DepartureKind {
  */
 export function canonicalAddress(address: string): string {
   const trimmed = address.trim().toLowerCase();
-  return trimmed.startsWith('::ffff:') && trimmed.includes('.') ? trimmed.slice('::ffff:'.length) : trimmed;
+  return trimmed.startsWith('::ffff:') && trimmed.includes('.')
+    ? trimmed.slice('::ffff:'.length)
+    : trimmed;
 }
 
 /** Presence fields owned directly by the connection registry, before release standing is folded in. */
@@ -99,7 +109,8 @@ export class Registry {
         {
           digests: n.tokenSha256s,
           zone: n.zone ?? null,
-          addresses: n.addresses === undefined ? null : new Set(n.addresses.map(canonicalAddress)),
+          addresses:
+            n.addresses === undefined ? null : new Set(n.addresses.map(canonicalAddress)),
         },
       ]),
     );
@@ -124,7 +135,10 @@ export class Registry {
       return { ok: false, detail: 'revoked token' };
     if (!node.digests.some((digest) => digestsMatch(actual, digest)))
       return { ok: false, detail: 'bad token' };
-    if (node.addresses !== null && (address === null || !node.addresses.has(canonicalAddress(address))))
+    if (
+      node.addresses !== null &&
+      (address === null || !node.addresses.has(canonicalAddress(address)))
+    )
       return {
         ok: false,
         detail: `token presented from ${address ?? 'an unknown address'}, outside the addresses bound to this node`,
@@ -158,11 +172,17 @@ export class Registry {
    * publishes and reads only as its own producer.
    */
   mayPerform(operation: CapabilityOperation, from: NodeId, to: NodeId): boolean {
-    if (this.isOuter(from) && (operation === 'peer' || operation === 'stream' || to !== from)) return false;
+    if (
+      this.isOuter(from) &&
+      (operation === 'peer' || operation === 'stream' || to !== from)
+    )
+      return false;
     const grants = ownEntry(this.capabilities, from);
     if (grants === undefined) return false;
     return grants.some(
-      (grant) => grant.operation === operation && (grant.targets.includes('*') || grant.targets.includes(to)),
+      (grant) =>
+        grant.operation === operation &&
+        (grant.targets.includes('*') || grant.targets.includes(to)),
     );
   }
 
@@ -256,8 +276,10 @@ export class Registry {
     if (nodeSockets !== undefined) {
       for (const conn of nodeSockets.values()) {
         if (firstInserted === undefined) firstInserted = conn;
-        if (earliestSince === null || conn.since < earliestSince) earliestSince = conn.since;
-        if (conn.serves && (server === undefined || conn.since >= server.since)) server = conn;
+        if (earliestSince === null || conn.since < earliestSince)
+          earliestSince = conn.since;
+        if (conn.serves && (server === undefined || conn.since >= server.since))
+          server = conn;
       }
     }
 

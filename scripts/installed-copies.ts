@@ -22,10 +22,14 @@ export async function installedCopies(root: string, name: string): Promise<strin
     for (const entry of await listing(modules)) {
       if (entry.name.startsWith('.')) continue;
       const packages = entry.name.startsWith('@')
-        ? (await listing(join(modules, entry.name))).map((child) => join(modules, entry.name, child.name))
+        ? (await listing(join(modules, entry.name))).map((child) =>
+            join(modules, entry.name, child.name),
+          )
         : [join(modules, entry.name)];
       for (const directory of packages) {
-        const manifest = await stat(join(directory, 'package.json')).catch(() => undefined);
+        const manifest = await stat(join(directory, 'package.json')).catch(
+          () => undefined,
+        );
         if (manifest === undefined) continue;
         if (directory.endsWith(`node_modules/${name}`)) found.push(directory);
         await visit(join(directory, 'node_modules'));

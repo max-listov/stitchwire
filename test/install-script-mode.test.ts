@@ -13,7 +13,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { type InstallStand, installStand, isDarwin, leftovers, modeOf, release } from './install-stand.ts';
+import {
+  type InstallStand,
+  installStand,
+  isDarwin,
+  leftovers,
+  modeOf,
+  release,
+} from './install-stand.ts';
 
 function runBinaryVersion(binPath: string) {
   return Bun.spawnSync([binPath, '--version'], {
@@ -42,7 +49,8 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
         const dest = join(prefix, slot.rel);
         mkdirSync(dirname(dest), { recursive: true });
 
-        const realDir = kind === 'dir' ? dest : join(s.work, `real-dir-${slot.label}-${kind}`);
+        const realDir =
+          kind === 'dir' ? dest : join(s.work, `real-dir-${slot.label}-${kind}`);
         mkdirSync(realDir, { recursive: true });
         writeFileSync(join(realDir, 'sentinel.txt'), 'sentinel-keep');
         if (kind === 'symlink-to-dir') {
@@ -105,7 +113,10 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
       const fifoPrefix = join(s.work, 'slot-fifo');
       const fifoDest = join(fifoPrefix, 'bin/stitchwire');
       mkdirSync(dirname(fifoDest), { recursive: true });
-      const created = Bun.spawnSync([mkfifoPath, fifoDest], { stdout: 'pipe', stderr: 'pipe' });
+      const created = Bun.spawnSync([mkfifoPath, fifoDest], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
       expect(created.exitCode).toBe(0);
       const fifoRefused = await s.run(fifoPrefix);
       expect(fifoRefused.exitCode).toBe(1);
@@ -133,7 +144,9 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
     expect(modeOf(binPath)).toBe(0o644);
 
     const repairedBin = await s.run(prefix, {}, ['--json']);
-    expect({ exitCode: repairedBin.exitCode, stderr: repairedBin.stderr }).toMatchObject({ exitCode: 0 });
+    expect({ exitCode: repairedBin.exitCode, stderr: repairedBin.stderr }).toMatchObject({
+      exitCode: 0,
+    });
     expect(JSON.parse(repairedBin.stdout.trim())).toMatchObject({
       action: 'noop',
       changed: true,
@@ -184,7 +197,11 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
             action: 'noop',
             toVersion: '0.99.1',
           });
-          expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
+          expect(s.requests).toEqual([
+            '/manifest.json',
+            '/SHA256SUMS',
+            '/SHA256SUMS.sig',
+          ]);
         } finally {
           if (existsSync(sidecarPath) && modeOf(sidecarPath) === 0) {
             chmodSync(sidecarPath, 0o644);
@@ -208,7 +225,9 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
     expect(statSync(binPath).isFile()).toBe(true);
 
     const replaced = await s.run(prefix, {}, ['--json']);
-    expect({ exitCode: replaced.exitCode, stderr: replaced.stderr }).toMatchObject({ exitCode: 0 });
+    expect({ exitCode: replaced.exitCode, stderr: replaced.stderr }).toMatchObject({
+      exitCode: 0,
+    });
     expect(JSON.parse(replaced.stdout.trim())).toMatchObject({
       action: 'installed',
       toVersion: '0.99.1',

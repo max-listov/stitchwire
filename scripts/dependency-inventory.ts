@@ -1,4 +1,4 @@
-import { readdir, mkdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { installedDependencyGraph } from './dependency-graph.ts';
 
@@ -17,8 +17,15 @@ for (const { directory, manifest } of await installedDependencyGraph(root)) {
   const license =
     typeof manifest.license === 'string'
       ? manifest.license
-      : (manifest.license?.type ?? manifest.licenses?.map((item) => item.type).join(' OR ') ?? 'UNDECLARED');
-  dependencies.set(key, { name: manifest.name, version: manifest.version, license, noticeFiles: files });
+      : (manifest.license?.type ??
+        manifest.licenses?.map((item) => item.type).join(' OR ') ??
+        'UNDECLARED');
+  dependencies.set(key, {
+    name: manifest.name,
+    version: manifest.version,
+    license,
+    noticeFiles: files,
+  });
   for (const file of files) {
     const content = Bun.file(join(directory, file));
     if (content.size > 524288) throw new Error('Dependency notice exceeds review bound');

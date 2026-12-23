@@ -19,8 +19,8 @@ import { updateConfig } from '../packages/runtime/src/config/update.ts';
 const args = process.argv.slice(2);
 const flags = new Map<string, string[]>();
 for (let i = 0; i < args.length; i += 2) {
-  const key = args[i],
-    value = args[i + 1];
+  const key = args[i];
+  const value = args[i + 1];
   if (
     !key ||
     !value ||
@@ -53,12 +53,17 @@ if (output && apply === 'yes')
 const caller = one('--caller');
 const readFlags = flags.get('--read') ?? [];
 const grantFlags = flags.get('--grant') ?? [];
-if (!readFlags.length && !grantFlags.length) throw Error('At least one --read or --grant is required');
+if (!readFlags.length && !grantFlags.length)
+  throw Error('At least one --read or --grant is required');
 const requested = [
   ...readFlags.map((target) => ({ target, scope: { kind: 'service-read' as const } })),
   ...grantFlags.map((grant) => {
     const separator = grant.indexOf(':');
-    if (separator <= 0 || separator !== grant.lastIndexOf(':') || separator === grant.length - 1)
+    if (
+      separator <= 0 ||
+      separator !== grant.lastIndexOf(':') ||
+      separator === grant.length - 1
+    )
       throw Error(`Invalid grant pair: ${grant}`);
     return {
       target: grant.slice(0, separator),
@@ -68,7 +73,11 @@ const requested = [
 ];
 const targets = [...new Set(requested.map((grant) => grant.target))];
 const operations = [
-  ...new Set(requested.flatMap((grant) => (grant.scope.kind === 'operation' ? [grant.scope.operation] : []))),
+  ...new Set(
+    requested.flatMap((grant) =>
+      grant.scope.kind === 'operation' ? [grant.scope.operation] : [],
+    ),
+  ),
 ];
 const before = readRegularFileSync(path, { limit: MAX_CONFIG_FILE_BYTES });
 const raw = z.record(z.string(), z.unknown()).parse(parseJsonBytes(before));
@@ -76,7 +85,10 @@ const descriptor = readJsonFileSync(one('--descriptor'), ServiceDescriptorSchema
   limit: SERVICE_MAX_DESCRIPTOR_BYTES,
 });
 const grants = requested.map(({ target, scope }) => {
-  if (scope.kind === 'operation' && !descriptor.operations.some((entry) => entry.id === scope.operation))
+  if (
+    scope.kind === 'operation' &&
+    !descriptor.operations.some((entry) => entry.id === scope.operation)
+  )
     throw Error(`Operation not declared: ${scope.operation}`);
   return ServiceGrantSchema.parse({
     caller,
@@ -94,13 +106,17 @@ if (one('--kind') === 'node') {
   const unaryOps = descriptor.operations.filter((op) => op.response.kind === 'unary');
   const streamOps = descriptor.operations.filter((op) => op.response.kind === 'stream');
   const streamResponseBytes =
-    streamOps.length > 0 ? Math.max(...streamOps.map((op) => op.limits.responseBytes)) : 0;
-  const streamLifetimeMs = streamOps.length > 0 ? Math.max(...streamOps.map(serviceOperationTimeout)) : 0;
+    streamOps.length > 0
+      ? Math.max(...streamOps.map((op) => op.limits.responseBytes))
+      : 0;
+  const streamLifetimeMs =
+    streamOps.length > 0 ? Math.max(...streamOps.map(serviceOperationTimeout)) : 0;
   // Emit dedicated `streamLimits` only when a streaming operation exceeds unary `ServiceLimitsSchema`
   // bounds, keeping unary-bounded descriptors in their minimal binding shape while allowing
   // multi-megabyte and multi-minute streams to validate against `NodeConfigSchema`.
   const needsStreamLimits =
-    streamResponseBytes > SERVICE_MAX_RESPONSE_BYTES || streamLifetimeMs > SERVICE_MAX_TIMEOUT_MS;
+    streamResponseBytes > SERVICE_MAX_RESPONSE_BYTES ||
+    streamLifetimeMs > SERVICE_MAX_TIMEOUT_MS;
   const bindingLimits = {
     requestBytes: Math.max(...limits.map((x) => x.requestBytes)),
     responseBytes: needsStreamLimits
@@ -109,7 +125,10 @@ if (one('--kind') === 'node') {
         : Math.min(SERVICE_MAX_RESPONSE_BYTES, streamResponseBytes)
       : Math.max(...limits.map((x) => x.responseBytes)),
     timeoutMs: needsStreamLimits
-      ? Math.min(SERVICE_MAX_TIMEOUT_MS, Math.max(...limits.map((limit) => limit.timeoutMs)))
+      ? Math.min(
+          SERVICE_MAX_TIMEOUT_MS,
+          Math.max(...limits.map((limit) => limit.timeoutMs)),
+        )
       : Math.max(
           ...limits.map((limit) => limit.timeoutMs),
           ...descriptor.operations.map(serviceOperationTimeout),
@@ -123,16 +142,26 @@ if (one('--kind') === 'node') {
     maxInflight: descriptor.maxInflight,
     limits: bindingLimits,
     ...(needsStreamLimits
-      ? { streamLimits: { responseBytes: streamResponseBytes, lifetimeMs: streamLifetimeMs } }
+      ? {
+          streamLimits: {
+            responseBytes: streamResponseBytes,
+            lifetimeMs: streamLifetimeMs,
+          },
+        }
       : {}),
   };
   next = {
     ...raw,
     services: {
       ...config.services,
-      bindings: [...config.services.bindings.filter((x) => x.service !== descriptor.service), binding],
+      bindings: [
+        ...config.services.bindings.filter((x) => x.service !== descriptor.service),
+        binding,
+      ],
       grants: [
-        ...config.services.grants.filter((x) => x.service !== descriptor.service || x.caller !== caller),
+        ...config.services.grants.filter(
+          (x) => x.service !== descriptor.service || x.caller !== caller,
+        ),
         ...grants,
       ],
     },
@@ -148,7 +177,9 @@ if (one('--kind') === 'node') {
   next = {
     ...raw,
     serviceGrants: [
-      ...config.serviceGrants.filter((x) => x.service !== descriptor.service || x.caller !== caller),
+      ...config.serviceGrants.filter(
+        (x) => x.service !== descriptor.service || x.caller !== caller,
+      ),
       ...grants,
     ],
   };

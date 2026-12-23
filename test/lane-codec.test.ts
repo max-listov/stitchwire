@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { zstdCompressSync } from 'node:zlib';
-import { createLaneCodec, laneFrameFacts, laneCodec } from '../packages/runtime/src/transport/lane-codec.ts';
+import {
+  createLaneCodec,
+  laneCodec,
+  laneFrameFacts,
+} from '../packages/runtime/src/transport/lane-codec.ts';
 import {
   LaneVolumeMeter,
-  laneVolumeRows,
   type LaneVolumeRow,
+  laneVolumeRows,
 } from '../packages/runtime/src/transport/lane-volume.ts';
 
 function frameFor(packet: unknown, parser = laneCodec): Buffer {
@@ -24,12 +28,20 @@ function unpack(frame: unknown, parser = laneCodec): unknown {
 }
 
 test('binary body preserves quotes, backslashes, Unicode and empty JSON without re-escaping', () => {
-  const payload = JSON.stringify({ quote: '"\\'.repeat(100), unicode: '猫🙂', empty: {} });
+  const payload = JSON.stringify({
+    quote: '"\\'.repeat(100),
+    unicode: '猫🙂',
+    empty: {},
+  });
   const packet = { type: 2, nsp: '/', data: ['service:result', { id: 'id', payload }] };
   const frame = frameFor(packet);
   expect(unpack(frame)).toEqual(packet);
-  expect(laneFrameFacts(frame)?.decodedBytes).toBeLessThan(Buffer.byteLength(payload) + 80);
-  expect(unpack(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength))).toEqual(packet);
+  expect(laneFrameFacts(frame)?.decodedBytes).toBeLessThan(
+    Buffer.byteLength(payload) + 80,
+  );
+  expect(
+    unpack(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength)),
+  ).toEqual(packet);
 });
 
 test('incompressible bytes and small control packets use identity, with one fixed header', () => {
@@ -53,7 +65,9 @@ test('decoded ceiling admits exact size and rejects one extra byte even after co
   const length = frame.readUInt32BE(4);
   expect(unpack(frame, createLaneCodec(length))).toEqual(packet);
   expect(() => unpack(frame, createLaneCodec(length - 1))).toThrow('decoded byte limit');
-  expect(() => frameFor(packet, createLaneCodec(length - 1))).toThrow('decoded byte limit');
+  expect(() => frameFor(packet, createLaneCodec(length - 1))).toThrow(
+    'decoded byte limit',
+  );
 });
 
 test('event and stream binary bodies avoid base64 inflation and restore byte-exact contract values', () => {
@@ -62,7 +76,10 @@ test('event and stream binary bodies avoid base64 inflation and restore byte-exa
     const packet = {
       type: 2,
       nsp: '/',
-      data: [event, { encoding: 'base64', data: bytes.toString('base64'), bytes: bytes.length }],
+      data: [
+        event,
+        { encoding: 'base64', data: bytes.toString('base64'), bytes: bytes.length },
+      ],
     };
     const frame = frameFor(packet);
     expect(unpack(frame)).toEqual(packet);
@@ -80,11 +97,18 @@ test('codec rejects skew, malformed packets, truncated data, false lengths and c
   const mismatch = frameFor({ type: 1, nsp: '/' });
   mismatch.writeUInt32BE(mismatch.readUInt32BE(4) + 1, 4);
   expect(() => unpack(mismatch)).toThrow('length mismatch');
-  const bomb = Buffer.concat([valid.subarray(0, 8), zstdCompressSync(Buffer.alloc(1024 * 1024))]);
+  const bomb = Buffer.concat([
+    valid.subarray(0, 8),
+    zstdCompressSync(Buffer.alloc(1024 * 1024)),
+  ]);
   bomb.writeUInt32BE(64, 4);
   expect(() => unpack(bomb)).toThrow();
-  expect(() => frameFor({ type: 2, nsp: '/', data: ['disconnect'] })).toThrow('invalid lane packet');
-  expect(() => frameFor({ type: 3, nsp: '/', data: 'not an ack' })).toThrow('invalid lane packet');
+  expect(() => frameFor({ type: 2, nsp: '/', data: ['disconnect'] })).toThrow(
+    'invalid lane packet',
+  );
+  expect(() => frameFor({ type: 3, nsp: '/', data: 'not an ack' })).toThrow(
+    'invalid lane packet',
+  );
 });
 
 test('independent frames survive decoder recreation and preserve packet order', () => {

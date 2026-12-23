@@ -9,13 +9,19 @@ const device = () => ({ dev: 16777232, ino: 4242 });
 test('stderr lines carry time only where nothing else records it', () => {
   expect(stampsLines({ isTTY: true, journalStream: undefined, device })).toBe(false);
   expect(stampsLines({ isTTY: false, journalStream: undefined, device })).toBe(true);
-  expect(stampsLines({ isTTY: false, journalStream: '16777232:4242', device })).toBe(false);
+  expect(stampsLines({ isTTY: false, journalStream: '16777232:4242', device })).toBe(
+    false,
+  );
   // Inherited from a parent under systemd while this stderr goes to a file.
-  expect(stampsLines({ isTTY: false, journalStream: '16777232:9999', device })).toBe(true);
+  expect(stampsLines({ isTTY: false, journalStream: '16777232:9999', device })).toBe(
+    true,
+  );
   const unreadable = () => {
     throw new Error('EBADF');
   };
-  expect(stampsLines({ isTTY: false, journalStream: '16777232:4242', device: unreadable })).toBe(true);
+  expect(
+    stampsLines({ isTTY: false, journalStream: '16777232:4242', device: unreadable }),
+  ).toBe(true);
 });
 
 const LOGGER = resolve(import.meta.dir, '../packages/runtime/src/logger.ts');
@@ -32,7 +38,10 @@ function logToFile(journalStream: (path: string) => string | undefined): string 
       script,
       `import { wireLogger } from ${JSON.stringify(LOGGER)};\nwireLogger.error('[wire] owner I/O failed', { service: 'a.b' });\n`,
     );
-    const env: Record<string, string | undefined> = { ...process.env, JOURNAL_STREAM: journalStream(path) };
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      JOURNAL_STREAM: journalStream(path),
+    };
     const child = Bun.spawnSync([process.execPath, script], {
       env,
       stderr: Bun.file(path),

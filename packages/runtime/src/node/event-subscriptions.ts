@@ -1,17 +1,26 @@
 import { createBoundedAdmission } from 'stitchkit/application';
 import type { LocalEventSubscribe } from '../../../contracts/src/door/requests.ts';
-import { capacityRefusal, type Refused } from '../../../contracts/src/protocol/failure.ts';
+import {
+  capacityRefusal,
+  type Refused,
+} from '../../../contracts/src/protocol/failure.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { NodeConfig } from '../config/node.ts';
 import type { LaneAgent } from './agent-contract.ts';
 import type { EventDelivery } from './event-consumer.ts';
 import { eventTopicRefusal, topicAllowance } from './event-policy.ts';
-import { type LaneRetryPolicy, ResilientLaneEventIterator } from './lane-event-iterator.ts';
+import {
+  type LaneRetryPolicy,
+  ResilientLaneEventIterator,
+} from './lane-event-iterator.ts';
 import { type LocalEventBus, LocalEventDeliveryTracker } from './local-events.ts';
 import { MultiHomeEventConsumer } from './multi-home-events.ts';
 import { type SharedEventReader, SharedEventSource } from './shared-event-source.ts';
 
-async function* refusedSubscription(topic: string, refused: Refused): AsyncIterableIterator<EventDelivery> {
+async function* refusedSubscription(
+  topic: string,
+  refused: Refused,
+): AsyncIterableIterator<EventDelivery> {
   yield { subscriptionId: null, topic, from: 'broker', ...refused };
 }
 
@@ -47,7 +56,9 @@ export class EventSubscriptions {
     if (admitted.outcome === 'refused')
       return refusedSubscription(
         request.topic,
-        capacityRefusal('node logical event subscription limit reached or admission stopped'),
+        capacityRefusal(
+          'node logical event subscription limit reached or admission stopped',
+        ),
       );
     const maxBuffered = this.config.admission.maxEventBufferedPerSubscription;
     // Historical resumes need their own broker answer, even when cursors happen to match.
@@ -56,7 +67,9 @@ export class EventSubscriptions {
       let created: SharedEventSource | undefined;
       const tracker = new LocalEventDeliveryTracker(() => {
         if (created === undefined) {
-          throw new Error('local event delivery tracker read before shared source initialization');
+          throw new Error(
+            'local event delivery tracker read before shared source initialization',
+          );
         }
         return created.readerCount;
       });
@@ -126,10 +139,16 @@ export class EventSubscriptions {
 }
 
 /** Counts and enumeration come from one synchronous observation of the live handles. */
-export function subscriptionSnapshot(readers: Iterable<{ subscriptionId: string; topic: string }>) {
-  const subscriptions = [...readers].map(({ subscriptionId, topic }) => ({ subscriptionId, topic }));
+export function subscriptionSnapshot(
+  readers: Iterable<{ subscriptionId: string; topic: string }>,
+) {
+  const subscriptions = [...readers].map(({ subscriptionId, topic }) => ({
+    subscriptionId,
+    topic,
+  }));
   const byTopic = new Map<string, number>();
-  for (const { topic } of subscriptions) byTopic.set(topic, (byTopic.get(topic) ?? 0) + 1);
+  for (const { topic } of subscriptions)
+    byTopic.set(topic, (byTopic.get(topic) ?? 0) + 1);
   return {
     observedAt: nowIso(),
     activeSubscriptions: subscriptions.length,

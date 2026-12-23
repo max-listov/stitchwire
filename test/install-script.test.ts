@@ -1,6 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createPublicKey } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
 import {
@@ -60,14 +67,22 @@ describe('contrib/install.sh standalone installer', () => {
     // Truncated stream cut mid-heredoc fails syntax check and never makes a request or touches disk.
     const truncatedPrefix = join(s.work, 'truncated-prefix');
     const cutPoint = Math.floor(s.installerScript.length * 0.5);
-    const truncated = await s.runPiped(truncatedPrefix, {}, [], s.installerScript.slice(0, cutPoint));
+    const truncated = await s.runPiped(
+      truncatedPrefix,
+      {},
+      [],
+      s.installerScript.slice(0, cutPoint),
+    );
     expect(truncated.exitCode).not.toBe(0);
     expect(s.requests).toEqual([]);
     expect(existsSync(truncatedPrefix)).toBe(false);
   });
 
   test('without Bun the only line on stderr is the reason', async () => {
-    const refused = await s.run(join(s.work, 'no-bun-prefix'), { PATH: '', STITCHWIRE_BUN: '' });
+    const refused = await s.run(join(s.work, 'no-bun-prefix'), {
+      PATH: '',
+      STITCHWIRE_BUN: '',
+    });
     expect(refused).toEqual({
       exitCode: 1,
       stdout: '',
@@ -91,17 +106,20 @@ describe('contrib/install.sh standalone installer', () => {
 
     // Restrictive umask 0077 must not strip 0755 / 0644 permissions on staged or installed files.
     const umaskPrefix = join(s.work, 'umask-0077-prefix');
-    const child = Bun.spawn(['/bin/bash', '-c', 'umask 0077 && exec /bin/bash "$1"', '_', s.installerPath], {
-      env: {
-        PATH: '',
-        HOME: s.work,
-        STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${s.server.port}`,
-        STITCHWIRE_PREFIX: umaskPrefix,
-        STITCHWIRE_BUN: process.execPath,
+    const child = Bun.spawn(
+      ['/bin/bash', '-c', 'umask 0077 && exec /bin/bash "$1"', '_', s.installerPath],
+      {
+        env: {
+          PATH: '',
+          HOME: s.work,
+          STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${s.server.port}`,
+          STITCHWIRE_PREFIX: umaskPrefix,
+          STITCHWIRE_BUN: process.execPath,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
       },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    );
     const [exitCode, , stderr] = await Promise.all([
       child.exited,
       new Response(child.stdout).text(),
@@ -110,7 +128,9 @@ describe('contrib/install.sh standalone installer', () => {
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
     expect(lstatSync(join(umaskPrefix, 'bin/stitchwire')).mode & 0o7777).toBe(0o755);
     if (isDarwin) {
-      expect(lstatSync(join(umaskPrefix, `native/darwin-${process.arch}.node`)).mode & 0o7777).toBe(0o644);
+      expect(
+        lstatSync(join(umaskPrefix, `native/darwin-${process.arch}.node`)).mode & 0o7777,
+      ).toBe(0o644);
     }
   });
 
@@ -119,7 +139,10 @@ describe('contrib/install.sh standalone installer', () => {
     s.published = resealed(release('0.99.4'), (text) => JSON.stringify(JSON.parse(text)));
     expect(String(s.published.files['/manifest.json'])).not.toContain('\n');
     const result = await s.run(prefix);
-    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: '' });
+    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({
+      exitCode: 0,
+      stderr: '',
+    });
     expect(s.installed(prefix).binary).toBe(s.published.binary);
     expect(s.requests).not.toContain('/stitchwire-client-0.99.4.tgz');
   });
@@ -128,7 +151,11 @@ describe('contrib/install.sh standalone installer', () => {
     const prefix = join(s.work, 'names-prefix');
     const scratch = join(s.work, 'tmp');
     mkdirSync(scratch);
-    for (const file of ['../escaped-file', 'sub/escaped-file', 'stitchwire-client-0.99.5.tgz']) {
+    for (const file of [
+      '../escaped-file',
+      'sub/escaped-file',
+      'stitchwire-client-0.99.5.tgz',
+    ]) {
       s.published = resealed(
         release('0.99.5'),
         (text) => text.replace('"name": "stitchwire-0.99.5"', `"name": "${file}"`),
@@ -138,7 +165,9 @@ describe('contrib/install.sh standalone installer', () => {
       );
       const refused = await s.run(prefix, { TMPDIR: scratch });
       expect({ file, exitCode: refused.exitCode }).toEqual({ file, exitCode: 3 });
-      expect(refused.stderr).toContain('manifest.json does not list the runtime stitchwire-0.99.5');
+      expect(refused.stderr).toContain(
+        'manifest.json does not list the runtime stitchwire-0.99.5',
+      );
       expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
       expect(readdirSync(scratch)).toEqual([]);
       expect(existsSync(prefix)).toBe(false);
@@ -172,7 +201,9 @@ describe('contrib/install.sh standalone installer', () => {
     expect((await s.run(prefix)).exitCode).toBe(0);
     const before = s.installed(prefix);
 
-    for (const tamper of isDarwin ? (['binary', 'sidecar'] as const) : (['binary'] as const)) {
+    for (const tamper of isDarwin
+      ? (['binary', 'sidecar'] as const)
+      : (['binary'] as const)) {
       s.published = release('0.99.2', tamper);
       const failed = await s.run(prefix);
       expect({ tamper, exitCode: failed.exitCode }).toEqual({ tamper, exitCode: 3 });
@@ -194,7 +225,9 @@ describe('contrib/install.sh standalone installer', () => {
     s.published = release('0.99.6', null, '0.99.7');
     const refused = await s.run(prefix);
     expect(refused.exitCode).toBe(1);
-    expect(refused.stderr).toContain("the downloaded binary reported '0.99.7', expected '0.99.6'");
+    expect(refused.stderr).toContain(
+      "the downloaded binary reported '0.99.7', expected '0.99.6'",
+    );
     expect(s.installed(prefix)).toEqual(before);
     expect(leftovers(prefix)).toEqual([]);
 
@@ -246,7 +279,9 @@ describe('contrib/install.sh standalone installer', () => {
     mkdirSync(dirBun);
     const refusedDir = await s.run(prefix, { PATH: '', STITCHWIRE_BUN: dirBun });
     expect(refusedDir.exitCode).toBe(1);
-    expect(refusedDir.stderr).toContain(`bun executable not found or not executable: ${dirBun}`);
+    expect(refusedDir.stderr).toContain(
+      `bun executable not found or not executable: ${dirBun}`,
+    );
     expect(s.requests).toEqual([]);
   });
 
@@ -265,7 +300,9 @@ describe('contrib/install.sh standalone installer', () => {
       path: join(prefix, 'bin/stitchwire'),
       configured: false,
       restarted: [],
-      warnings: [`add ${join(prefix, 'bin')} to your PATH to invoke \`stitchwire\` directly`],
+      warnings: [
+        `add ${join(prefix, 'bin')} to your PATH to invoke \`stitchwire\` directly`,
+      ],
     });
     expect(first.stderr).toContain('ready: stitchwire 0.99.1');
 
@@ -322,7 +359,10 @@ describe('contrib/install.sh standalone installer', () => {
     const other = generateSigningKey();
     writeFileSync(
       wrongPem,
-      createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: other.publicKey } })
+      createPublicKey({
+        format: 'jwk',
+        key: { kty: 'OKP', crv: 'Ed25519', x: other.publicKey },
+      })
         .export({ type: 'spki', format: 'pem' })
         .toString(),
     );
@@ -347,6 +387,9 @@ describe('contrib/install.sh standalone installer', () => {
 
     const ok = await s.run(prefix, {}, ['--pubkey', goodPem, '--json']);
     expect(ok.exitCode).toBe(0);
-    expect(JSON.parse(ok.stdout.trim())).toMatchObject({ action: 'installed', toVersion: '0.99.1' });
+    expect(JSON.parse(ok.stdout.trim())).toMatchObject({
+      action: 'installed',
+      toVersion: '0.99.1',
+    });
   });
 });

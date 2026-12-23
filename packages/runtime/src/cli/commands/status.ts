@@ -60,8 +60,9 @@ export async function runStatus(cmd: 'nodes' | 'status', json: boolean): Promise
   console.log(`link        ${status.connected ? 'available' : 'DOWN'}`);
   console.log(`role        ${status.serves ? 'serving inbound calls' : 'caller only'}`);
   const allowLine =
-    status.allow.map((a) => (a.present ? a.name : `${a.name} (NO ENDPOINT)`)).join(', ') ||
-    '(nothing — this node executes nothing)';
+    status.allow
+      .map((a) => (a.present ? a.name : `${a.name} (NO ENDPOINT)`))
+      .join(', ') || '(nothing — this node executes nothing)';
   console.log(`allowed     ${allowLine}`);
   const streamLine =
     status.streams
@@ -70,8 +71,10 @@ export async function runStatus(cmd: 'nodes' | 'status', json: boolean): Promise
   console.log(`streams     ${streamLine}`);
   console.log(`publishes   ${status.events.publish.join(', ') || '(none)'}`);
   console.log(`subscribes  ${status.events.subscribe.join(', ') || '(none)'}`);
-  for (const check of subscriptionChecks(status)) console.log(`${check.code} ${check.detail}`);
-  for (const check of declarationChecks(status)) console.log(`${check.code} ${check.detail}`);
+  for (const check of subscriptionChecks(status))
+    console.log(`${check.code} ${check.detail}`);
+  for (const check of declarationChecks(status))
+    console.log(`${check.code} ${check.detail}`);
   console.log(`event pubs  ${status.events.pendingPublishes} pending`);
   // Two numbers, deliberately separate: the agent's release and the door's own version. A node on
   // a compatible wire protocol version stays connected during a rolling upgrade, while its release

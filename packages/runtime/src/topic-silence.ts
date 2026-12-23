@@ -3,14 +3,22 @@ import type { BrokerHealth } from '../../local-client/src/contracts.ts';
 type TopicHealth = BrokerHealth['topics'][number];
 
 /** What a silence verdict reads of a topic; the policy and the cadence may be unobserved. */
-export type TopicSilenceObservation = Pick<TopicHealth, 'publisherLive' | 'sinceLastPublishMs'> &
+export type TopicSilenceObservation = Pick<
+  TopicHealth,
+  'publisherLive' | 'sinceLastPublishMs'
+> &
   Partial<Pick<TopicHealth, 'publicationMode' | 'cadence'>>;
 
 /** Five observed intervals, with a one-minute noise floor and the conservative thirty-minute
  * ceiling. Fewer than three observations carry no usable cadence evidence. */
-export function topicSilenceThreshold(cadence: { count: number; windowMs: number } | undefined): number {
+export function topicSilenceThreshold(
+  cadence: { count: number; windowMs: number } | undefined,
+): number {
   if (!cadence || cadence.count < 3 || cadence.windowMs < 1_000) return 1_800_000;
-  return Math.min(1_800_000, Math.max(60_000, (5 * cadence.windowMs) / (cadence.count - 1)));
+  return Math.min(
+    1_800_000,
+    Math.max(60_000, (5 * cadence.windowMs) / (cadence.count - 1)),
+  );
 }
 
 /** A burst cannot establish a heartbeat obligation. Unknown policy is not healthy or silent, and a

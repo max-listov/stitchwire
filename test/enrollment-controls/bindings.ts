@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { EnrollmentNodeRequest } from '../../packages/contracts/src/enrollment/request.ts';
-import { withFixtureConfigLock } from '../enrollment-lock.ts';
 import { openBundle, tablesFor } from '../../packages/runtime/src/fleet/bundle.ts';
 import { nodeTablesOf, sameTables } from '../../packages/runtime/src/fleet/projection.ts';
-import type { enrollmentStand } from '../enrollment-stand.ts';
+import { withFixtureConfigLock } from '../enrollment-lock.ts';
 import { refusalOf } from '../enrollment-results.ts';
+import type { enrollmentStand } from '../enrollment-stand.ts';
 
 type Stand = Awaited<ReturnType<typeof enrollmentStand>>;
 type Check = (condition: unknown, label: string) => void;
 
 /** Real artifact processes contend for the same resource as the live fleet reconciler. */
-export async function parallelBindingControls(stand: Stand, request: EnrollmentNodeRequest, check: Check) {
-  const reset = (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'detach')).result;
+export async function parallelBindingControls(
+  stand: Stand,
+  request: EnrollmentNodeRequest,
+  check: Check,
+) {
+  const reset = (
+    await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'detach')
+  ).result;
   check(
     reset.status === 'detached',
     `reset the first owner before concurrent new bindings (${reset.status}/${refusalOf(reset)?.code ?? 'ok'}@${refusalOf(reset)?.phase ?? 'done'})`,
@@ -30,7 +36,12 @@ export async function parallelBindingControls(stand: Stand, request: EnrollmentN
     stand.write(request.config, {
       ...config,
       services: { ...config.services, namespaces: [], grants: [] },
-      events: { ...config.events, publish: [], subscribe: [], namespaces: { publish: [], subscribe: [] } },
+      events: {
+        ...config.events,
+        publish: [],
+        subscribe: [],
+        namespaces: { publish: [], subscribe: [] },
+      },
     });
     const drifted = readFileSync(request.config);
     const [left, right, fleet] = await Promise.all([
@@ -42,7 +53,10 @@ export async function parallelBindingControls(stand: Stand, request: EnrollmentN
       refusalOf(left.result)?.code === 'busy' && refusalOf(right.result)?.code === 'busy',
       'both owners name a live config lock',
     );
-    check(fleet.code !== 0 && fleet.text.includes('LOCK_TIMEOUT'), 'fleet CLI shares the enrollment lock');
+    check(
+      fleet.code !== 0 && fleet.text.includes('LOCK_TIMEOUT'),
+      'fleet CLI shares the enrollment lock',
+    );
     check(
       drifted.equals(readFileSync(request.config)) &&
         owners.equals(readFileSync(`${request.config}.enrollment/owners.json`)),
@@ -65,15 +79,25 @@ export async function parallelBindingControls(stand: Stand, request: EnrollmentN
       await Bun.sleep(25);
     }
   }
-  const [left, right, fleet] = await Promise.all([attach(first), attach(second), reconcile()]);
+  const [left, right, fleet] = await Promise.all([
+    attach(first),
+    attach(second),
+    reconcile(),
+  ]);
   check(
     left.status === 'ready' && right.status === 'ready' && fleet.code === 0,
     `concurrent CLI owners and fleet converge (first=${left.status}/${refusalOf(left)?.code ?? 'ok'}@${refusalOf(left)?.phase ?? 'done'}, second=${right.status}/${refusalOf(right)?.code ?? 'ok'}@${refusalOf(right)?.phase ?? 'done'}, fleet=${fleet.code})`,
   );
   const config = stand.config();
   check(
-    sameTables(config.services.descriptors, [stand.first.declarationPath, stand.second.declarationPath]) &&
-      sameTables(config.events.descriptors, [stand.first.topicPath, stand.second.topicPath]),
+    sameTables(config.services.descriptors, [
+      stand.first.declarationPath,
+      stand.second.declarationPath,
+    ]) &&
+      sameTables(config.events.descriptors, [
+        stand.first.topicPath,
+        stand.second.topicPath,
+      ]),
     'both kinds of both owners survive concurrent writes',
   );
   const opened = openBundle(stand.bundle, stand.trust, { requireFull: true });

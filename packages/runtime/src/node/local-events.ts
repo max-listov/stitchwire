@@ -36,7 +36,10 @@ export interface LocalDeliveryTracker {
   /** Register one frame accepted by `LocalEventLane` and return its settlement promise. */
   track(frame: Pick<EventFrame, 'bootId' | 'seq'>): Promise<LocalEventDeliveryCounts>;
   /** Resolve the oldest pending entry for this frame with its reader fan-out counts. */
-  settle(frame: Pick<EventFrame, 'bootId' | 'seq'>, counts: LocalEventDeliveryCounts): void;
+  settle(
+    frame: Pick<EventFrame, 'bootId' | 'seq'>,
+    counts: LocalEventDeliveryCounts,
+  ): void;
   /** Resolve the oldest pending entry for a frame dropped as duplicate or stale before fan-out. */
   discard(frame: Pick<EventFrame, 'bootId' | 'seq'>): void;
   /** Resolve every remaining pending entry as zero counts when the downstream closes. */
@@ -51,7 +54,10 @@ function frameKey(frame: Pick<EventFrame, 'bootId' | 'seq'>): string {
 
 /** Bounded per-lane settlement tracker bridging `LocalEventLane` and `SharedEventSource`. */
 export class LocalEventDeliveryTracker implements LocalDeliveryTracker {
-  private readonly pending = new Map<string, Array<(counts: LocalEventDeliveryCounts) => void>>();
+  private readonly pending = new Map<
+    string,
+    Array<(counts: LocalEventDeliveryCounts) => void>
+  >();
   private closed = false;
 
   constructor(private readonly getReaderCount: () => number) {}
@@ -70,7 +76,10 @@ export class LocalEventDeliveryTracker implements LocalDeliveryTracker {
     });
   }
 
-  settle(frame: Pick<EventFrame, 'bootId' | 'seq'>, counts: LocalEventDeliveryCounts): void {
+  settle(
+    frame: Pick<EventFrame, 'bootId' | 'seq'>,
+    counts: LocalEventDeliveryCounts,
+  ): void {
     const key = frameKey(frame);
     const entries = this.pending.get(key);
     if (entries === undefined) return;
@@ -191,12 +200,18 @@ export class LocalEventLane implements AsyncIterableIterator<EventDelivery> {
     if (outcome === 'closed') return { counts: { ...ZERO_COUNTS }, settled: null };
     if (this.tracker === undefined) {
       return {
-        counts: outcome === 'accepted' ? { accepted: 1, dropped: 0 } : { accepted: 0, dropped: 1 },
+        counts:
+          outcome === 'accepted'
+            ? { accepted: 1, dropped: 0 }
+            : { accepted: 0, dropped: 1 },
         settled: null,
       };
     }
     if (outcome === 'dropped') {
-      return { counts: { accepted: 0, dropped: this.tracker.readerCount() }, settled: null };
+      return {
+        counts: { accepted: 0, dropped: this.tracker.readerCount() },
+        settled: null,
+      };
     }
     return { counts: null, settled: this.tracker.track(frame) };
   }
@@ -211,7 +226,9 @@ export class LocalEventLane implements AsyncIterableIterator<EventDelivery> {
     return this.channel
       .next()
       .then((next) =>
-        next.done ? { done: true, value: undefined } : { done: false, value: this.deliver(next.value) },
+        next.done
+          ? { done: true, value: undefined }
+          : { done: false, value: this.deliver(next.value) },
       );
   }
 
@@ -315,7 +332,10 @@ export class LocalEventBus {
     let dropped = 0;
     const pending: Promise<LocalEventDeliveryCounts>[] = [];
     for (const lane of lanes) {
-      const delivery = lane.deliverFrame({ ...frame, subscriptionId: lane.subscriptionId });
+      const delivery = lane.deliverFrame({
+        ...frame,
+        subscriptionId: lane.subscriptionId,
+      });
       if (delivery.settled === null) {
         accepted += delivery.counts.accepted;
         dropped += delivery.counts.dropped;

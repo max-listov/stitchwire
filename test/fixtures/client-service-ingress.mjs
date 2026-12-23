@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServiceIngress, serviceCaller } from '@stitchwire/client';
-import { createHandler, implement } from 'stitchkit/server';
 import { defineContract } from 'stitchkit';
+import { createHandler, implement } from 'stitchkit/server';
 import { z } from 'zod';
 
 const contract = defineContract(
@@ -74,7 +74,12 @@ const direct = await handler(
 );
 assert.deepEqual(await direct.json(), { key: 'example', caller: null });
 
-for (const overrides of [{ service: 'other.catalog' }, { revision: '2' }, { operation: 'erase' }, { v: 2 }]) {
+for (const overrides of [
+  { service: 'other.catalog' },
+  { revision: '2' },
+  { operation: 'erase' },
+  { v: 2 },
+]) {
   const refused = await ingress(envelope(overrides));
   assert.equal(refused.status, 400);
   assert.equal((await refused.json()).error, 'invalid-request');

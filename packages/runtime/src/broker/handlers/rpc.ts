@@ -9,7 +9,11 @@ import {
   unclassifiedFailure,
 } from '../../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../../contracts/src/protocol/identity.ts';
-import { type Admission, AdmissionSchema, type Invocation } from '../../../../contracts/src/protocol/rpc.ts';
+import {
+  type Admission,
+  AdmissionSchema,
+  type Invocation,
+} from '../../../../contracts/src/protocol/rpc.ts';
 import type { Audit } from '../audit.ts';
 import type { CommandRouter } from '../commands.ts';
 import type { Registry } from '../registry.ts';
@@ -35,7 +39,7 @@ export interface RpcPlaneDeps {
   ) => void;
 }
 
-export function call(
+export function handleCall(
   deps: RpcPlaneDeps,
   nodeId: NodeId,
   callerSocketId: string,
@@ -73,14 +77,20 @@ export function call(
     return;
   }
   if (deps.commands.has(invocation.id)) {
-    refuse(requestRefusal(`invocation '${invocation.id}' is already in flight`, 'rejected'));
+    refuse(
+      requestRefusal(`invocation '${invocation.id}' is already in flight`, 'rejected'),
+    );
     return;
   }
   // The command is the first element of argv — the declared profile's name. Authorising by name
   // is what makes the broker's table readable as a list of operations rather than as a blanket.
   const [command = ''] = invocation.argv;
   if (!deps.registry.mayInvokeCommand(nodeId, invocation.to, command)) {
-    refuse(policyRefusal(`policy does not allow ${nodeId} → ${invocation.to} to run '${command}'`));
+    refuse(
+      policyRefusal(
+        `policy does not allow ${nodeId} → ${invocation.to} to run '${command}'`,
+      ),
+    );
     return;
   }
   const admitted = deps.calls.acquire(nodeId);
@@ -98,7 +108,12 @@ export function call(
   const target = deps.registry.serverFor(invocation.to);
   if (target === undefined) {
     admitted.lease.release();
-    refuse(transportFailure('target-offline', `${invocation.to} holds no serving connection right now`));
+    refuse(
+      transportFailure(
+        'target-offline',
+        `${invocation.to} holds no serving connection right now`,
+      ),
+    );
     return;
   }
 

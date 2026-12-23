@@ -17,7 +17,12 @@ import {
   ServiceDeclarationSchema,
 } from '../../../contracts/src/service/declaration.ts';
 import { ServiceDescriptorSchema } from '../../../contracts/src/service/policy-schema.ts';
-import { declarationIdentity, dropInDirs, dropInOwner, readDeclarationSetSync } from '../config/drop-in.ts';
+import {
+  declarationIdentity,
+  dropInDirs,
+  dropInOwner,
+  readDeclarationSetSync,
+} from '../config/drop-in.ts';
 import { configIdentity, socketIdentity } from '../config/identity.ts';
 import { loadNodeConfig } from '../config/io.ts';
 import { type NodeConfig, NodeConfigSchema } from '../config/node.ts';
@@ -37,8 +42,13 @@ export const configuredBindings = {
   topic: (config: BindingTables) => config.events.descriptors,
 } satisfies Record<Kind, (config: BindingTables) => string[]>;
 
-export function canonicalBindings(bindings: readonly EnrollmentDescriptor[]): EnrollmentDescriptor[] {
-  const canonical = bindings.map((binding) => ({ ...binding, path: configIdentity(binding.path) }));
+export function canonicalBindings(
+  bindings: readonly EnrollmentDescriptor[],
+): EnrollmentDescriptor[] {
+  const canonical = bindings.map((binding) => ({
+    ...binding,
+    path: configIdentity(binding.path),
+  }));
   if (new Set(canonical.map(({ path }) => path)).size !== canonical.length)
     throw new EnrollmentError('owner-conflict');
   return canonical;
@@ -46,7 +56,7 @@ export function canonicalBindings(bindings: readonly EnrollmentDescriptor[]): En
 
 /** A fresh snapshot, projected without writes. Ownership covers a path across both parser kinds. */
 function projectedBindings(
-  request: EnrollmentNodeRequest,
+  request: Pick<EnrollmentNodeRequest, 'owner'>,
   config: BindingTables,
   ledger: OwnersLedger,
   detached: boolean,
@@ -55,7 +65,9 @@ function projectedBindings(
   if (detached && !ledger.knows(owner)) throw new EnrollmentError('owner-conflict');
   const requested = detached ? ledger.bindings(owner) : request.owner.descriptors;
   const configured = new Set(
-    [...configuredBindings.service(config), ...configuredBindings.topic(config)].map(configIdentity),
+    [...configuredBindings.service(config), ...configuredBindings.topic(config)].map(
+      configIdentity,
+    ),
   );
   /**
    * A binding written with no recorded owner, which this request explicitly takes over as it is. It
@@ -63,27 +75,39 @@ function projectedBindings(
    * the other kind leaves it there too and is refused below as one path under two kinds.
    */
   const adopted = (entry: EnrollmentDescriptor) =>
-    !detached && request.owner.adopt === true && configured.has(entry.path) && !ledger.claimed(entry.path);
+    !detached &&
+    request.owner.adopt === true &&
+    configured.has(entry.path) &&
+    !ledger.claimed(entry.path);
   for (const entry of requested)
     if (
       ledger.managedByAnother(owner, entry.path) ||
-      (!detached && configured.has(entry.path) && !ledger.manages(owner, entry.path) && !adopted(entry))
+      (!detached &&
+        configured.has(entry.path) &&
+        !ledger.manages(owner, entry.path) &&
+        !adopted(entry))
     )
       throw new EnrollmentError('owner-conflict');
-  const taken = new Set(requested.filter(adopted).map(({ kind, path }) => `${kind}:${path}`));
+  const taken = new Set(
+    requested.filter(adopted).map(({ kind, path }) => `${kind}:${path}`),
+  );
   const descriptors = (kind: Kind) => [
     ...configuredBindings[kind](config).filter((path) => {
       const identity = configIdentity(path);
       return !ledger.manages(owner, identity, kind) && !taken.has(`${kind}:${identity}`);
     }),
-    ...(detached ? [] : requested.filter((entry) => entry.kind === kind).map(({ path }) => path)),
+    ...(detached
+      ? []
+      : requested.filter((entry) => entry.kind === kind).map(({ path }) => path)),
   ];
   const projected = {
     services: { ...config.services, descriptors: descriptors('service') },
     events: { ...config.events, descriptors: descriptors('topic') },
   };
   // Aliased or differently typed bindings must not make a second owner for one filesystem object.
-  const paths = [...projected.services.descriptors, ...projected.events.descriptors].map(configIdentity);
+  const paths = [...projected.services.descriptors, ...projected.events.descriptors].map(
+    configIdentity,
+  );
   if (new Set(paths).size !== paths.length) throw new EnrollmentError('owner-conflict');
   return projected;
 }
@@ -120,7 +144,9 @@ function readSet(config: BindingTables, agentConfig: string) {
       path: file.path,
       topics: file.reading.state === 'read' ? file.reading.value.topics : {},
     })),
-    dropIns: new Set([...services, ...topics].flatMap((file) => (file.dropIn ? [file.path] : []))),
+    dropIns: new Set(
+      [...services, ...topics].flatMap((file) => (file.dropIn ? [file.path] : [])),
+    ),
   };
 }
 
@@ -151,7 +177,9 @@ export function ownedDeclarations(
   const plan = planTopicDeclarations(topics, events.namespaces.publish, events.publish);
   return {
     paths,
-    topics: new Set(topics.flatMap((file) => (mine(file.path) ? Object.keys(file.topics) : []))),
+    topics: new Set(
+      topics.flatMap((file) => (mine(file.path) ? Object.keys(file.topics) : [])),
+    ),
     held: new Set([...plan.owner].flatMap(([name, path]) => (mine(path) ? [name] : []))),
   };
 }
@@ -163,11 +191,21 @@ function inForce(
   bound: BindingTables['services']['bindings'],
 ): Map<string, string> {
   const held = new Map<string, string>();
-  const services = planServiceDeclarations(set.services, tables.services.namespaces, bound, socketIdentity);
+  const services = planServiceDeclarations(
+    set.services,
+    tables.services.namespaces,
+    bound,
+    socketIdentity,
+  );
   for (const { path, declaration } of services.accepted)
     held.set(JSON.stringify(['service', path, declaration.binding.service]), path);
-  const topics = planTopicDeclarations(set.topics, tables.events.namespaces.publish, tables.events.publish);
-  for (const [name, path] of topics.owner) held.set(JSON.stringify(['topic', path, name]), path);
+  const topics = planTopicDeclarations(
+    set.topics,
+    tables.events.namespaces.publish,
+    tables.events.publish,
+  );
+  for (const [name, path] of topics.owner)
+    held.set(JSON.stringify(['topic', path, name]), path);
   return held;
 }
 
@@ -187,26 +225,32 @@ function checkDeclarations(
   agentConfig: string,
 ): void {
   const services = config.services.descriptors.map((path) => {
-    const declaration = readValue(path, ServiceDeclarationSchema, SERVICE_MAX_DECLARATION_BYTES);
+    const declaration = readValue(
+      path,
+      ServiceDeclarationSchema,
+      SERVICE_MAX_DECLARATION_BYTES,
+    );
     const descriptor = readValue(
       declaration.binding.descriptorPath,
       ServiceDescriptorSchema,
       SERVICE_MAX_DESCRIPTOR_BYTES,
     );
-    if (descriptor.service !== declaration.binding.service) throw new EnrollmentError('declaration-invalid');
+    if (descriptor.service !== declaration.binding.service)
+      throw new EnrollmentError('declaration-invalid');
     return JSON.stringify(['service', path, declaration.binding.service]);
   });
   const topics = config.events.descriptors.flatMap((path) =>
-    Object.keys(readValue(path, TopicDescriptorSchema, TOPIC_MAX_DESCRIPTOR_BYTES).topics).map((name) =>
-      JSON.stringify(['topic', path, name]),
-    ),
+    Object.keys(
+      readValue(path, TopicDescriptorSchema, TOPIC_MAX_DESCRIPTOR_BYTES).topics,
+    ).map((name) => JSON.stringify(['topic', path, name])),
   );
   const after = inForce(readSet(config, agentConfig), tables, config.services.bindings);
   if ([...services, ...topics].some((key) => !after.has(key)))
     throw new EnrollmentError('declaration-invalid');
   const now = readSet(current, agentConfig);
   for (const [key, path] of inForce(now, tables, current.services.bindings))
-    if (now.dropIns.has(path) && !after.has(key)) throw new EnrollmentError('declaration-invalid');
+    if (now.dropIns.has(path) && !after.has(key))
+      throw new EnrollmentError('declaration-invalid');
 }
 
 /**
@@ -218,7 +262,7 @@ function checkDeclarations(
  * installation starts its agent with.
  */
 export function checkOwner(
-  request: EnrollmentNodeRequest,
+  request: Pick<EnrollmentNodeRequest, 'owner'>,
   config: BindingTables,
   tables: FleetNodeTables,
   ledger: OwnersLedger,
@@ -248,7 +292,7 @@ export function checkOwner(
 
 /** One atomic configuration write for both kinds, under the reconciler's configuration lock. */
 export function attachOwner(
-  request: EnrollmentNodeRequest,
+  request: Pick<EnrollmentNodeRequest, 'config' | 'owner'>,
   config: NodeConfig,
   tables: FleetNodeTables,
   ledger: OwnersLedger,
@@ -257,9 +301,14 @@ export function attachOwner(
 ): NodeConfig {
   const bindings = checkOwner(request, config, tables, ledger, detached, agentConfig);
   const parsed = NodeConfigSchema.safeParse({ ...config, ...bindings });
-  if (!parsed.success) throw new EnrollmentError('declaration-invalid', { cause: parsed.error });
+  if (!parsed.success)
+    throw new EnrollmentError('declaration-invalid', { cause: parsed.error });
   const owner = request.owner.id;
-  ledger.set(owner, detached ? ledger.bindings(owner) : request.owner.descriptors, !detached);
+  ledger.set(
+    owner,
+    detached ? ledger.bindings(owner) : request.owner.descriptors,
+    !detached,
+  );
   if (!sameTables(config, parsed.data)) writePrivate(request.config, parsed.data);
   const confirmed = loadNodeConfig(request.config);
   if (

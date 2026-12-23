@@ -2,10 +2,10 @@ import { existsSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { EnrollmentNodeRequestSchema } from '../../packages/contracts/src/enrollment/request.ts';
 import { fileDigest } from '../../packages/runtime/src/enrollment/artifact.ts';
-import { checkSupervisor, ownedUnit, systemdOf } from './systemd.ts';
 import { runEnrollmentCrash } from '../enrollment-crash-runner.ts';
-import { enrollmentStand } from '../enrollment-stand.ts';
 import { credentialsOf, refusalOf } from '../enrollment-results.ts';
+import { enrollmentStand } from '../enrollment-stand.ts';
+import { checkSupervisor, ownedUnit, systemdOf } from './systemd.ts';
 
 export async function crashControls(
   binary: string,
@@ -38,26 +38,48 @@ export async function crashControls(
     check(!existsSync(request.config), 'fresh credential control starts without config');
     await crash('prepare', 'credential');
     const token = stand.config().brokers[0]?.token;
-    check(token !== undefined && token !== 'worker-secret-token', 'fresh token exists before receipt');
+    check(
+      token !== undefined && token !== 'worker-secret-token',
+      'fresh token exists before receipt',
+    );
     const prepared = (await stand.cli(request, 'prepare')).result;
     check(
       prepared.status === 'prepared' && stand.config().brokers[0]?.token === token,
       'fresh credential resumes without rotation',
     );
-    const admission = { ...stand.admission, tokenSha256: credentialsOf(prepared)[0]?.sha256 };
-    check((await stand.cli(admission, 'apply')).result.status === 'admitted', 'fresh crash node admitted');
+    const admission = {
+      ...stand.admission,
+      tokenSha256: credentialsOf(prepared)[0]?.sha256,
+    };
+    check(
+      (await stand.cli(admission, 'apply')).result.status === 'admitted',
+      'fresh crash node admitted',
+    );
     await crash('apply', 'artifact');
-    check(existsSync(artifact.destination) && !existsSync(unit.file), 'real artifact installed before unit');
+    check(
+      existsSync(artifact.destination) && !existsSync(unit.file),
+      'real artifact installed before unit',
+    );
     await crash('apply', 'supervisor-unit');
-    check(existsSync(unit.file) && !existsSync(request.agentSocket), 'unit published before agent starts');
+    check(
+      existsSync(unit.file) && !existsSync(request.agentSocket),
+      'unit published before agent starts',
+    );
     const result = (await stand.cli(request, 'apply')).result;
     check(
-      result.status === 'ready' && result.runtime.installation?.sha256 === artifact.sha256,
+      result.status === 'ready' &&
+        result.runtime.installation?.sha256 === artifact.sha256,
       `standalone artifact resumes real installation: ${refusalOf(result)?.code ?? 'ok'}`,
     );
-    check(stand.config().brokers[0]?.token === token, 'installation resume preserves fresh credential');
     check(
-      !readFileSync(`${request.config}.enrollment/${request.requestId}.json`, 'utf8').includes(token ?? ''),
+      stand.config().brokers[0]?.token === token,
+      'installation resume preserves fresh credential',
+    );
+    check(
+      !readFileSync(
+        `${request.config}.enrollment/${request.requestId}.json`,
+        'utf8',
+      ).includes(token ?? ''),
       'crash recovery journal contains no token',
     );
   } finally {

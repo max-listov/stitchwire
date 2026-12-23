@@ -4,7 +4,11 @@ import manifest from '../../packages/client/package.json' with { type: 'json' };
 import { root } from './run.ts';
 
 /** Re-export only the installed contracts. The SDK stays external until StitchKit's browser build. */
-export async function proveBrowserContracts(scratch: string, stitchkit: string, zod: string) {
+export async function proveBrowserContracts(
+  scratch: string,
+  stitchkit: string,
+  zod: string,
+) {
   const entry = join(scratch, 'contracts.ts');
   const tsconfig = join(scratch, 'tsconfig.json');
   await Bun.write(entry, "export * from '@stitchwire/client/contracts';\n");
@@ -37,7 +41,8 @@ export async function proveBrowserContracts(scratch: string, stitchkit: string, 
       },
     },
   });
-  if (result.proof.browser?.entries[0] !== '.') throw new Error('Missing browser proof for contracts');
+  if (result.proof.browser?.entries[0] !== '.')
+    throw new Error('Missing browser proof for contracts');
   console.log(
     JSON.stringify({
       entry: '@stitchwire/client/contracts',

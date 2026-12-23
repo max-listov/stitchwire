@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { PeerObservationSchema } from '../packages/contracts/src/peer-contract.ts';
 import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
+import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { freePort, until } from '../test/support.ts';
 import {
   bootTransitionDoor,
@@ -24,7 +25,6 @@ import {
   stream,
   waitRpc,
 } from './smoke/door-probes.ts';
-import { sha256 } from '../packages/runtime/src/config/io.ts';
 import {
   type BinaryPair,
   ECHO_ENV,
@@ -48,12 +48,13 @@ import { rollingUpgradePair } from './smoke/rolling-pair.ts';
  * `'refused'` proves incompatible or unversioned handshakes are rejected; `'compatible'` proves
  * both `N` / `N-1` rolling-upgrade directions interoperate while reporting accurate release lag.
  */
-const MIXED_PROTOCOL_MODE = 'compatible' as 'refused' | 'compatible';
+const MIXED_PROTOCOL_MODE = z.enum(['refused', 'compatible']).parse('compatible');
 
 function argument(name: string): string {
   const index = process.argv.indexOf(name);
   const value = index < 0 ? undefined : process.argv[index + 1];
-  if (value === undefined || value.startsWith('--')) throw new Error(`missing ${name} path`);
+  if (value === undefined || value.startsWith('--'))
+    throw new Error(`missing ${name} path`);
   return value;
 }
 
@@ -68,19 +69,25 @@ async function malformedFails(binary: string, root: string): Promise<void> {
       invalid: { producer: 'producer', subscribers: ['missing'], delivery: 'ordered' },
     },
   });
-  const child = Bun.spawn([binary, 'broker', '--config', path], { stdout: 'ignore', stderr: 'ignore' });
+  const child = Bun.spawn([binary, 'broker', '--config', path], {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
   const code = await Promise.race([child.exited, Bun.sleep(3_000).then(() => -999)]);
   if (code === -999) {
     child.kill('SIGKILL');
     await child.exited;
-    throw new Error('malformed broker config bound or hung instead of failing before service');
+    throw new Error(
+      'malformed broker config bound or hung instead of failing before service',
+    );
   }
   if (code === 0) throw new Error('malformed broker config was accepted');
   try {
     await fetch(`http://127.0.0.1:${port}/health`);
     throw new Error('malformed broker config bound a health service');
   } catch (error) {
-    if (error instanceof Error && error.message.includes('bound a health service')) throw error;
+    if (error instanceof Error && error.message.includes('bound a health service'))
+      throw error;
   }
 }
 
@@ -168,12 +175,27 @@ async function allNew(binaries: BinaryPair, root: string): Promise<void> {
         stdin: { mode: 'none' },
       },
     },
-    events: { publish: ['generic.release', 'volatile.release', 'boot.release'], subscribe: ['boot.release'] },
+    events: {
+      publish: ['generic.release', 'volatile.release', 'boot.release'],
+      subscribe: ['boot.release'],
+    },
     agentSocket: executorSocket,
   });
-  let broker = start('all-new-broker', binaries.candidate, ['broker', '--config', brokerPath]);
-  const caller = start('all-new-caller', binaries.candidate, ['agent', '--config', callerPath]);
-  const executor = start('all-new-executor', binaries.candidate, ['agent', '--config', executorPath]);
+  let broker = start('all-new-broker', binaries.candidate, [
+    'broker',
+    '--config',
+    brokerPath,
+  ]);
+  const caller = start('all-new-caller', binaries.candidate, [
+    'agent',
+    '--config',
+    callerPath,
+  ]);
+  const executor = start('all-new-executor', binaries.candidate, [
+    'agent',
+    '--config',
+    executorPath,
+  ]);
   try {
     await waitBroker(port);
     await Promise.all([waitAgent(callerSocket), waitAgent(executorSocket)]);
@@ -188,8 +210,10 @@ async function allNew(binaries: BinaryPair, root: string): Promise<void> {
       })
       .parse(await (await fetch(`http://127.0.0.1:${port}/health`)).json());
     if (
-      flow.topics.find((topic) => topic.topic === 'generic.release')?.publicationMode !== 'on-change' ||
-      flow.topics.find((topic) => topic.topic === 'volatile.release')?.publicationMode !== 'periodic'
+      flow.topics.find((topic) => topic.topic === 'generic.release')?.publicationMode !==
+        'on-change' ||
+      flow.topics.find((topic) => topic.topic === 'volatile.release')?.publicationMode !==
+        'periodic'
     )
       throw new Error('declared publication mode lost at health boundary');
     await classifiedRpc(callerSocket, 'executor', 'new-rpc');
@@ -203,7 +227,11 @@ async function allNew(binaries: BinaryPair, root: string): Promise<void> {
     await event(executorSocket, callerSocket);
     await resumeAfterAbsence(executorSocket, callerSocket);
     await stop(broker);
-    broker = start('all-new-broker-restarted', binaries.candidate, ['broker', '--config', brokerPath]);
+    broker = start('all-new-broker-restarted', binaries.candidate, [
+      'broker',
+      '--config',
+      brokerPath,
+    ]);
     await waitBroker(port);
     await waitRpc(callerSocket, 'executor', 'after-reconnect');
   } finally {
@@ -250,7 +278,11 @@ async function singleHomedTarget(binary: string, root: string): Promise<void> {
     }
     const callerPath = join(root, 'target-caller.json');
     const targetPath = join(root, 'target-executor.json');
-    await writeConfig(callerPath, { nodeId: 'caller', brokers: lanes, agentSocket: callerSocket });
+    await writeConfig(callerPath, {
+      nodeId: 'caller',
+      brokers: lanes,
+      agentSocket: callerSocket,
+    });
     await writeConfig(targetPath, {
       nodeId: 'executor',
       brokers: [{ ...targetLane, token: executorToken }],
@@ -274,16 +306,21 @@ async function singleHomedTarget(binary: string, root: string): Promise<void> {
     const status = z.object({ lanes: z.array(z.object({ connected: z.boolean() })) });
     const bothUp = await until(
       async () =>
-        status.parse(await localJson(callerSocket, '/status')).lanes.every((lane) => lane.connected),
+        status
+          .parse(await localJson(callerSocket, '/status'))
+          .lanes.every((lane) => lane.connected),
       undefined,
       40,
     );
     if (!bothUp) throw new Error('both caller lanes must be healthy');
-    for (let i = 0; i < 8; i += 1) await classifiedRpc(callerSocket, 'executor', `target-${i}`);
+    for (let i = 0; i < 8; i += 1)
+      await classifiedRpc(callerSocket, 'executor', `target-${i}`);
     for (let i = 0; i < 4; i += 1) await stream(callerSocket, 'executor');
     for (const path of ['/call', '/stream']) {
       const body =
-        path === '/call' ? { to: 'executor', argv: ['echo'] } : { to: 'executor', profile: 'fixed' };
+        path === '/call'
+          ? { to: 'executor', argv: ['echo'] }
+          : { to: 'executor', profile: 'fixed' };
       const response = await fetch(`http://localhost/wire${path}`, {
         unix: callerSocket,
         method: 'POST',
@@ -302,7 +339,11 @@ async function singleHomedTarget(binary: string, root: string): Promise<void> {
 const root = mkdtempSync('/tmp/wire-mixed-');
 try {
   const binaries: BinaryPair = {
-    candidate: isolatedBinary(argument('--candidate-binary'), root, 'stitchwire-candidate'),
+    candidate: isolatedBinary(
+      argument('--candidate-binary'),
+      root,
+      'stitchwire-candidate',
+    ),
     rollback: isolatedBinary(argument('--rollback-binary'), root, 'stitchwire-rollback'),
   };
   const candidateVersion = await version(binaries.candidate);

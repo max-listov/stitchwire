@@ -15,7 +15,10 @@ import { systemctl, unitFile } from '../../packages/runtime/src/enrollment/syste
  * `stitchwire-agent.service`. Every installation a check makes therefore has its own unit name, and
  * cleanup removes a unit only when this run created it.
  */
-export function checkSupervisor(bun: string, artifact: EnrollmentArtifact): EnrollmentSystemdSupervisor {
+export function checkSupervisor(
+  bun: string,
+  artifact: EnrollmentArtifact,
+): EnrollmentSystemdSupervisor {
   return {
     kind: 'systemd',
     scope: 'system',
@@ -26,11 +29,12 @@ export function checkSupervisor(bun: string, artifact: EnrollmentArtifact): Enro
 }
 
 export function systemdOf(request: EnrollmentNodeRequest): EnrollmentSystemdSupervisor {
-  if (request.supervisor.kind !== 'systemd') throw new Error('a systemd check needs a systemd request');
+  if (request.supervisor.kind !== 'systemd')
+    throw new Error('a systemd check needs a systemd request');
   return request.supervisor;
 }
 
-export function supervisionOf(request: EnrollmentNodeRequest): Supervision {
+function supervisionOf(request: EnrollmentNodeRequest): Supervision {
   const installation = requestedInstallation(request);
   if (installation === null) throw new Error('a systemd check needs a systemd request');
   return installation.supervision;

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+
 /**
  * Builds the standalone Bash + Bun installer (`contrib/install.sh`) from `scripts/installer/`.
  *
@@ -8,12 +9,12 @@
  * `STITCHWIRE_RELEASE_PUBLIC_KEY`, then scrubbed by the JS entry before any subprocess runs.
  */
 
-import type { BunPlugin } from 'bun';
 import { createPublicKey } from 'node:crypto';
 import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { BunPlugin } from 'bun';
 import { product } from '../packages/client/src/product.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 
@@ -22,7 +23,9 @@ function embeddedReleaseKey(): string {
   const [pem, ...others] = Object.values(product.publicKeys);
   // The installer holds one key; while two sign, the release that replaces the key decides which.
   if (pem === undefined || others.length > 0)
-    throw new Error('the product description must name exactly one release key for the installer');
+    throw new Error(
+      'the product description must name exactly one release key for the installer',
+    );
   const { x } = createPublicKey(pem).export({ format: 'jwk' });
   if (x === undefined) throw new Error('the release key is not an Ed25519 public key');
   return x;
@@ -49,21 +52,28 @@ export function createZeroThirdPartyPlugin(root: string, entrypoint?: string): B
     setup(build) {
       build.onResolve({ filter: /.*/ }, (args) => {
         if (args.importer === '') {
-          const entryResolved = canonicalPath(resolve(args.resolveDir || root, args.path));
+          const entryResolved = canonicalPath(
+            resolve(args.resolveDir || root, args.path),
+          );
           if (
             (expectedEntry !== null && entryResolved === expectedEntry) ||
             entryResolved.startsWith(`${installerRoot}/`)
           ) {
             return undefined;
           }
-          throw new Error(`Installer entry must live inside scripts/installer/ (got: ${args.path})`);
+          throw new Error(
+            `Installer entry must live inside scripts/installer/ (got: ${args.path})`,
+          );
         }
         if (args.path.startsWith('node:')) {
           return { path: args.path, external: true };
         }
         if (args.path.startsWith('./') || args.path.startsWith('../')) {
           const resolvedPath = canonicalPath(resolve(args.resolveDir, args.path));
-          if (resolvedPath !== installerRoot && !resolvedPath.startsWith(`${installerRoot}/`)) {
+          if (
+            resolvedPath !== installerRoot &&
+            !resolvedPath.startsWith(`${installerRoot}/`)
+          ) {
             throw new Error(
               `Installer source may only import modules inside scripts/installer/ or node:* built-ins (blocked: ${args.path} from ${args.importer})`,
             );
@@ -161,7 +171,9 @@ function assertBashSyntax(filePath: string): void {
   });
   if (checked.exitCode !== 0) {
     const detail = checked.stderr.toString().trim();
-    throw new Error(`bash syntax check failed for ${filePath}: ${detail || 'non-zero exit'}`);
+    throw new Error(
+      `bash syntax check failed for ${filePath}: ${detail || 'non-zero exit'}`,
+    );
   }
 }
 
@@ -170,7 +182,9 @@ export async function buildInstallerScript(
   entrypoint = join(root, 'scripts', 'installer', 'entry.ts'),
 ): Promise<string> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(RELEASE_PUBLIC_KEY)) {
-    throw new Error('RELEASE_PUBLIC_KEY must be a 43-character base64url Ed25519 JWK x coordinate');
+    throw new Error(
+      'RELEASE_PUBLIC_KEY must be a 43-character base64url Ed25519 JWK x coordinate',
+    );
   }
 
   const canonicalRoot = canonicalPath(root);
@@ -199,10 +213,14 @@ export async function buildInstallerScript(
     .replaceAll(canonicalRoot, '<stitchwire-source>')
     .replaceAll(root, '<stitchwire-source>');
   if (new RegExp(`^${HEREDOC_DELIMITER}$`, 'm').test(bundleText)) {
-    throw new Error(`Installer JS bundle must not contain heredoc delimiter ${HEREDOC_DELIMITER}`);
+    throw new Error(
+      `Installer JS bundle must not contain heredoc delimiter ${HEREDOC_DELIMITER}`,
+    );
   }
   if (bundleText.includes(RELEASE_PUBLIC_KEY)) {
-    throw new Error('RELEASE_PUBLIC_KEY must not be duplicated inside the installer JS bundle');
+    throw new Error(
+      'RELEASE_PUBLIC_KEY must not be duplicated inside the installer JS bundle',
+    );
   }
 
   const script = renderShim(bundleText);
@@ -241,9 +259,12 @@ export async function checkInstallerScript(
   try {
     info = lstatSync(targetPath);
   } catch (cause) {
-    throw new Error(`Missing generated installer at ${targetPath}; run \`bun run build:installer\``, {
-      cause,
-    });
+    throw new Error(
+      `Missing generated installer at ${targetPath}; run \`bun run build:installer\``,
+      {
+        cause,
+      },
+    );
   }
   if (!info.isFile()) {
     throw new Error(`${targetPath} must be a regular file`);
@@ -256,7 +277,9 @@ export async function checkInstallerScript(
   }
   const actual = await Bun.file(targetPath).text();
   if (actual !== expected) {
-    throw new Error(`${targetPath} is out of date with scripts/installer/; run \`bun run build:installer\``);
+    throw new Error(
+      `${targetPath} is out of date with scripts/installer/; run \`bun run build:installer\``,
+    );
   }
   assertBashSyntax(targetPath);
 }
@@ -266,7 +289,9 @@ if (import.meta.main) {
   const checkOnly = args.includes('--check');
   const unknown = args.filter((arg) => arg !== '--check');
   if (unknown.length > 0) {
-    throw new Error(`Usage: bun scripts/build-installer.ts [--check] (unknown: ${unknown.join(', ')})`);
+    throw new Error(
+      `Usage: bun scripts/build-installer.ts [--check] (unknown: ${unknown.join(', ')})`,
+    );
   }
 
   const root = resolve(import.meta.dir, '..');
@@ -274,12 +299,16 @@ if (import.meta.main) {
 
   if (checkOnly) {
     await checkInstallerScript(root, targetPath);
-    console.log('✓ contrib/install.sh matches scripts/installer/ (mode 0755, bash -n ok)');
+    console.log(
+      '✓ contrib/install.sh matches scripts/installer/ (mode 0755, bash -n ok)',
+    );
   } else {
     const script = await buildInstallerScript(root);
     await Bun.write(targetPath, script);
     await chmod(targetPath, 0o755);
     assertBashSyntax(targetPath);
-    console.log(`✓ contrib/install.sh (${(Buffer.byteLength(script, 'utf8') / 1024).toFixed(1)} KB)`);
+    console.log(
+      `✓ contrib/install.sh (${(Buffer.byteLength(script, 'utf8') / 1024).toFixed(1)} KB)`,
+    );
   }
 }

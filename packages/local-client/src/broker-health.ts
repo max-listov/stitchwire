@@ -14,7 +14,12 @@ export const DEFAULT_BROKER_HEALTH_MAX_BYTES = 8 * 1024 * 1024;
 
 const ReadBrokerHealthOptionsSchema = z
   .object({
-    timeoutMs: z.number().int().min(500).max(60_000).default(DEFAULT_BROKER_HEALTH_TIMEOUT_MS),
+    timeoutMs: z
+      .number()
+      .int()
+      .min(500)
+      .max(60_000)
+      .default(DEFAULT_BROKER_HEALTH_TIMEOUT_MS),
     maxResponseBytes: z
       .number()
       .int()
@@ -24,7 +29,10 @@ const ReadBrokerHealthOptionsSchema = z
   })
   .strict();
 
-export type BrokerHealthFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+export type BrokerHealthFetch = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
 
 export interface ReadBrokerHealthOptions {
   /** Total deadline for headers and body; defaults to 8 000 ms for cross-region TLS hops. */
@@ -36,7 +44,13 @@ export interface ReadBrokerHealthOptions {
   fetch?: BrokerHealthFetch;
 }
 
-const UNAVAILABLE_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+const UNAVAILABLE_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
 
 /** Detect connection-refused/DNS errors across both Bun (direct `.code`) and Node/undici (`.cause` / `AggregateError.errors`). */
 function isUnavailableNetworkError(error: unknown): boolean {
@@ -63,7 +77,9 @@ function isUnavailableNetworkError(error: unknown): boolean {
 
 /** Whether a `/health` payload is the withheld answer a broker gives a reader off its machine. */
 const isWithheld = (payload: unknown): boolean =>
-  typeof payload === 'object' && payload !== null && Reflect.get(payload, 'withheld') === true;
+  typeof payload === 'object' &&
+  payload !== null &&
+  Reflect.get(payload, 'withheld') === true;
 
 function validated<T extends z.ZodType>(schema: T, payload: unknown): z.output<T> {
   const parsed = schema.safeParse(payload);
@@ -143,7 +159,9 @@ export function readBrokerLiveness(
       withheld: false,
       brokerVersion: health.brokerVersion ?? null,
       fleet: { latest: health.fleet.latest },
-      ...(health.bundle === undefined ? {} : { bundle: { serial: health.bundle.serial } }),
+      ...(health.bundle === undefined
+        ? {}
+        : { bundle: { serial: health.bundle.serial } }),
     };
   });
 }
@@ -155,28 +173,44 @@ async function readBrokerAnswer<T>(
 ): Promise<T> {
   const parsedOptions = ReadBrokerHealthOptionsSchema.safeParse({
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-    ...(options.maxResponseBytes === undefined ? {} : { maxResponseBytes: options.maxResponseBytes }),
+    ...(options.maxResponseBytes === undefined
+      ? {}
+      : { maxResponseBytes: options.maxResponseBytes }),
   });
   if (!parsedOptions.success) {
-    throw new WireClientError('invalid-request', 'Invalid readBrokerHealth options', 'not-sent', {
-      cause: parsedOptions.error,
-    });
+    throw new WireClientError(
+      'invalid-request',
+      'Invalid readBrokerHealth options',
+      'not-sent',
+      {
+        cause: parsedOptions.error,
+      },
+    );
   }
   let url: string;
   try {
     url = brokerHealthUrl(laneUrl);
   } catch (cause) {
-    throw new WireClientError('invalid-request', 'Invalid broker lane URL', 'not-sent', { cause });
+    throw new WireClientError('invalid-request', 'Invalid broker lane URL', 'not-sent', {
+      cause,
+    });
   }
   const { timeoutMs, maxResponseBytes } = parsedOptions.data;
   if (options.signal?.aborted) {
-    throw new WireClientError('cancelled', 'Broker health request cancelled', 'not-sent', {
-      cause: options.signal.reason,
-    });
+    throw new WireClientError(
+      'cancelled',
+      'Broker health request cancelled',
+      'not-sent',
+      {
+        cause: options.signal.reason,
+      },
+    );
   }
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal =
-    options.signal === undefined ? timeoutSignal : AbortSignal.any([options.signal, timeoutSignal]);
+    options.signal === undefined
+      ? timeoutSignal
+      : AbortSignal.any([options.signal, timeoutSignal]);
   const fetchFn = options.fetch ?? globalThis.fetch;
   let response: Response | undefined;
   try {
@@ -187,21 +221,35 @@ async function readBrokerAnswer<T>(
       signal,
     });
     if (!response.ok) {
-      throw new WireClientError('http', `Broker health returned HTTP ${response.status}`, 'unknown', {
-        status: response.status,
-      });
+      throw new WireClientError(
+        'http',
+        `Broker health returned HTTP ${response.status}`,
+        'unknown',
+        {
+          status: response.status,
+        },
+      );
     }
     if (response.body === null) {
-      throw new WireClientError('invalid-response', 'Broker health response has no body', 'unknown');
+      throw new WireClientError(
+        'invalid-response',
+        'Broker health response has no body',
+        'unknown',
+      );
     }
     const payload = await readJson(response, maxResponseBytes, {
       label: 'Broker health response',
       signal,
       abortError: () =>
         options.signal?.aborted
-          ? new WireClientError('cancelled', 'Broker health request cancelled', 'unknown', {
-              cause: options.signal.reason,
-            })
+          ? new WireClientError(
+              'cancelled',
+              'Broker health request cancelled',
+              'unknown',
+              {
+                cause: options.signal.reason,
+              },
+            )
           : new WireClientError('timeout', 'Broker health request timed out', 'unknown', {
               cause: timeoutSignal.reason,
             }),
@@ -210,21 +258,36 @@ async function readBrokerAnswer<T>(
   } catch (error) {
     if (error instanceof WireClientError) throw error;
     if (options.signal?.aborted) {
-      throw new WireClientError('cancelled', 'Broker health request cancelled', 'unknown', {
-        cause: error,
-      });
+      throw new WireClientError(
+        'cancelled',
+        'Broker health request cancelled',
+        'unknown',
+        {
+          cause: error,
+        },
+      );
     }
-    if (timeoutSignal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
+    if (
+      timeoutSignal.aborted ||
+      (error instanceof Error && error.name === 'TimeoutError')
+    ) {
       throw new WireClientError('timeout', 'Broker health request timed out', 'unknown', {
         cause: error,
       });
     }
     if (isUnavailableNetworkError(error)) {
-      throw new WireClientError('unavailable', 'Broker health endpoint is unavailable', 'not-sent', {
-        cause: error,
-      });
+      throw new WireClientError(
+        'unavailable',
+        'Broker health endpoint is unavailable',
+        'not-sent',
+        {
+          cause: error,
+        },
+      );
     }
-    throw new WireClientError('transport', 'Broker health request failed', 'unknown', { cause: error });
+    throw new WireClientError('transport', 'Broker health request failed', 'unknown', {
+      cause: error,
+    });
   } finally {
     if (response?.body && !response.body.locked) {
       await response.body.cancel().catch(() => undefined);

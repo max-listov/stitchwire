@@ -3,6 +3,7 @@ import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defineContract } from 'stitchkit';
 import { z } from 'zod';
+import { serviceDescriptorFromContract } from '../packages/contracts/src/service/contract-descriptor.ts';
 import {
   SERVICE_MAX_RESPONSE_BYTES,
   ServiceCallSchema,
@@ -11,7 +12,6 @@ import {
   ServiceResponsePayloadSchema,
   ServiceRouteSchema,
 } from '../packages/contracts/src/service/contracts.ts';
-import { serviceDescriptorFromContract } from '../packages/contracts/src/service/contract-descriptor.ts';
 import {
   ServiceBindingSchema,
   ServiceDescriptorSchema,
@@ -20,7 +20,10 @@ import {
   ServicePolicySchema,
 } from '../packages/contracts/src/service/policy-schema.ts';
 import { ServiceDescriptorStore } from '../packages/runtime/src/service/descriptor-store.ts';
-import { authorizeServiceRoute, resolveService } from '../packages/runtime/src/service/policy.ts';
+import {
+  authorizeServiceRoute,
+  resolveService,
+} from '../packages/runtime/src/service/policy.ts';
 
 const limits = { requestBytes: 1024, responseBytes: 262144, timeoutMs: 2000 };
 const descriptor = () =>
@@ -29,7 +32,13 @@ const descriptor = () =>
     revision: '1',
     maxInflight: 8,
     operations: [
-      { id: 'query', path: '/catalog/query', effect: 'read', limits, response: { kind: 'unary' } },
+      {
+        id: 'query',
+        path: '/catalog/query',
+        effect: 'read',
+        limits,
+        response: { kind: 'unary' },
+      },
       {
         id: 'request-work',
         path: '/catalog/request-work',
@@ -62,7 +71,8 @@ const actGrant = () =>
     service: 'example.catalog',
     scope: { kind: 'operation', operation: 'request-work' },
   });
-const policy = () => ServicePolicySchema.parse({ bindings: [binding()], grants: [readGrant(), actGrant()] });
+const policy = () =>
+  ServicePolicySchema.parse({ bindings: [binding()], grants: [readGrant(), actGrant()] });
 const request = () =>
   ServiceCallSchema.parse({
     to: 'worker',
@@ -72,7 +82,8 @@ const request = () =>
     payload: '{"key":"hello"}',
     timeoutMs: 1000,
   });
-const route = () => ServiceRouteSchema.parse({ ...request(), id: crypto.randomUUID(), from: 'reader' });
+const route = () =>
+  ServiceRouteSchema.parse({ ...request(), id: crypto.randomUUID(), from: 'reader' });
 
 test('opaque unary replies enforce JSON and UTF-8 byte limits', () => {
   const maximum = JSON.stringify('x'.repeat(SERVICE_MAX_RESPONSE_BYTES - 2));
@@ -123,7 +134,10 @@ test('StitchKit contract is the single operation catalogue for a Wire descriptor
       follow: 65536,
     },
   });
-  expect(projected.operations.map((operation) => operation.id)).toEqual(['query', 'follow']);
+  expect(projected.operations.map((operation) => operation.id)).toEqual([
+    'query',
+    'follow',
+  ]);
   expect(projected.operations[0]).toMatchObject({
     path: '/catalog/query',
     limits: { requestBytes: 2048, timeoutMs: 1500 },
@@ -135,25 +149,34 @@ test('StitchKit contract is the single operation catalogue for a Wire descriptor
     idleTimeoutMs: 2000,
   });
   const settings = { service: 'example.catalog', revision: '2', maxInflight: 3 };
-  const partial = serviceDescriptorFromContract(contract, { ...settings, responseBytes: { query: 8192 } });
+  const partial = serviceDescriptorFromContract(contract, {
+    ...settings,
+    responseBytes: { query: 8192 },
+  });
   expect(JSON.stringify(partial)).toBe(
     JSON.stringify({
       ...projected,
       operations: projected.operations.map((op) =>
-        op.id === 'query' ? op : { ...op, limits: { ...op.limits, responseBytes: 262144 } },
+        op.id === 'query'
+          ? op
+          : { ...op, limits: { ...op.limits, responseBytes: 262144 } },
       ),
     }),
   );
   const { effect: _effect, ...unclassified } = contract.endpoints.query;
   expect(() =>
-    serviceDescriptorFromContract(defineContract({ prefix: '/catalog' }, { query: unclassified }), settings),
+    serviceDescriptorFromContract(
+      defineContract({ prefix: '/catalog' }, { query: unclassified }),
+      settings,
+    ),
   ).toThrow(/effect/i);
   expect(() =>
     serviceDescriptorFromContract(contract, {
       service: 'example.catalog',
       revision: '2',
       maxInflight: 3,
-      responseBytes: { unknown: 8192 } as never,
+      // @ts-expect-error a limit for an endpoint the contract does not have
+      responseBytes: { unknown: 8192 },
     }),
   ).toThrow('Unknown responseBytes endpoint');
 
@@ -196,7 +219,12 @@ test('broker admission is coarse and target effect admission is authoritative', 
   const exactAct = { ...readToAct, from: 'actor' };
   expect(resolveService(policy(), 'worker', exactAct, descriptor()).accepted).toBe(true);
   expect(
-    resolveService({ ...policy(), grants: [actGrant()] }, 'worker', exactAct, descriptor()).accepted,
+    resolveService(
+      { ...policy(), grants: [actGrant()] },
+      'worker',
+      exactAct,
+      descriptor(),
+    ).accepted,
   ).toBe(true);
 });
 
@@ -213,7 +241,9 @@ test('target resolution uses current descriptor revision and minimum budgets', (
     caller: 'reader',
     operation: 'query',
   });
-  expect(resolveService(policy(), 'worker', { ...route(), revision: '2' }, descriptor())).toEqual({
+  expect(
+    resolveService(policy(), 'worker', { ...route(), revision: '2' }, descriptor()),
+  ).toEqual({
     accepted: false,
     code: 'unsupported',
   });
@@ -245,7 +275,10 @@ test('descriptor store observes atomic replacement and fails closed without stal
     expect(replaced).toMatchObject({ state: 'loaded', descriptor: { revision: '2' } });
     await writeFile(descriptorPath, '{');
     expect(await store.load(bound)).toMatchObject({ state: 'invalid' });
-    await writeFile(descriptorPath, JSON.stringify({ ...descriptor(), service: 'other' }));
+    await writeFile(
+      descriptorPath,
+      JSON.stringify({ ...descriptor(), service: 'other' }),
+    );
     expect(await store.load(bound)).toMatchObject({ state: 'invalid' });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -254,9 +287,18 @@ test('descriptor store observes atomic replacement and fails closed without stal
 
 test('configuration rejects duplicate grants, inline descriptors and ambiguous paths', () => {
   expect(ServiceGrantsSchema.safeParse([readGrant(), readGrant()]).success).toBe(false);
-  expect(ServiceBindingSchema.safeParse({ ...binding(), descriptor: descriptor() }).success).toBe(false);
-  for (const descriptorPath of ['relative.json', '/tmp/../service.json', '/tmp/', '/tmp//service.json'])
-    expect(ServiceBindingSchema.safeParse({ ...binding(), descriptorPath }).success).toBe(false);
+  expect(
+    ServiceBindingSchema.safeParse({ ...binding(), descriptor: descriptor() }).success,
+  ).toBe(false);
+  for (const descriptorPath of [
+    'relative.json',
+    '/tmp/../service.json',
+    '/tmp/',
+    '/tmp//service.json',
+  ])
+    expect(ServiceBindingSchema.safeParse({ ...binding(), descriptorPath }).success).toBe(
+      false,
+    );
   expect(
     ServiceGrantSchema.safeParse({
       caller: 'reader',
@@ -269,7 +311,10 @@ test('configuration rejects duplicate grants, inline descriptors and ambiguous p
 
 test('the request limit counts the payload in UTF-8 bytes, not in string units', () => {
   // The binding's 512 bytes are the tighter limit; each é is two bytes and one string unit.
-  const call = (letters: number) => ({ ...route(), payload: JSON.stringify('é'.repeat(letters)) });
+  const call = (letters: number) => ({
+    ...route(),
+    payload: JSON.stringify('é'.repeat(letters)),
+  });
   expect(resolveService(policy(), 'worker', call(255), descriptor()).accepted).toBe(true);
   expect(resolveService(policy(), 'worker', call(256), descriptor())).toEqual({
     accepted: false,
@@ -297,12 +342,21 @@ test('stream lifetime is independent of opening timeout and never silently clamp
     code: 'invalid-request',
   });
   bound.limits.timeoutMs = 40000;
-  expect(resolveService(streamPolicy, 'worker', { ...call, timeoutMs: 30001 }, streamDescriptor)).toEqual({
+  expect(
+    resolveService(
+      streamPolicy,
+      'worker',
+      { ...call, timeoutMs: 30001 },
+      streamDescriptor,
+    ),
+  ).toEqual({
     accepted: false,
     code: 'invalid-request',
   });
   operation.response = { kind: 'unary' };
-  expect(resolveService(streamPolicy, 'worker', call, streamDescriptor).accepted).toBe(false);
+  expect(resolveService(streamPolicy, 'worker', call, streamDescriptor).accepted).toBe(
+    false,
+  );
 });
 
 test('the effect vocabulary is closed, because service-read delegates classification to the owner', () => {
@@ -312,7 +366,15 @@ test('the effect vocabulary is closed, because service-read delegates classifica
   // silently treated as "not a read".
   const withEffect = (effect: string) => ({
     ...descriptor(),
-    operations: [{ id: 'probe', path: '/catalog/probe', effect, limits, response: { kind: 'unary' } }],
+    operations: [
+      {
+        id: 'probe',
+        path: '/catalog/probe',
+        effect,
+        limits,
+        response: { kind: 'unary' },
+      },
+    ],
   });
   expect(ServiceDescriptorSchema.safeParse(withEffect('read')).success).toBe(true);
   expect(ServiceDescriptorSchema.safeParse(withEffect('write')).success).toBe(true);
@@ -320,7 +382,9 @@ test('the effect vocabulary is closed, because service-read delegates classifica
     const refused = ServiceDescriptorSchema.safeParse(withEffect(invented));
     expect(refused.success).toBe(false);
     if (refused.success) throw new Error('unreachable');
-    expect(refused.error.issues.some((issue) => issue.path.join('.').endsWith('effect'))).toBe(true);
+    expect(
+      refused.error.issues.some((issue) => issue.path.join('.').endsWith('effect')),
+    ).toBe(true);
   }
 });
 
@@ -343,6 +407,11 @@ test('a service-read grant covers reads and never a write, at both the broker an
   // not judge effect. The target holds the descriptor and is where a write is stopped.
   expect(authorizeServiceRoute(readOnly.grants, read)).not.toBeNull();
   expect(authorizeServiceRoute(readOnly.grants, write)).not.toBeNull();
-  expect(resolveService(readOnly, 'worker', read, loaded)).toMatchObject({ accepted: true });
-  expect(resolveService(readOnly, 'worker', write, loaded)).toEqual({ accepted: false, code: 'denied' });
+  expect(resolveService(readOnly, 'worker', read, loaded)).toMatchObject({
+    accepted: true,
+  });
+  expect(resolveService(readOnly, 'worker', write, loaded)).toEqual({
+    accepted: false,
+    code: 'denied',
+  });
 });

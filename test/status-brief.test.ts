@@ -6,8 +6,8 @@ import { ProductBriefStatusSchema } from 'stitchkit/products';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { BriefStatusSchema } from '../packages/runtime/src/cli/commands/status-brief.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
@@ -25,16 +25,24 @@ let agent: AgentHandle;
 let configDir = '';
 let index = 0;
 
-const lane = (id: string, port: number) => ({ id, url: `http://127.0.0.1:${port}`, token: TOKEN });
+const lane = (id: string, port: number) => ({
+  id,
+  url: `http://127.0.0.1:${port}`,
+  token: TOKEN,
+});
 const nodeConfig = (lanes: ReturnType<typeof lane>[], agentSocket = socket) => ({
   nodeId: 'worker',
   brokers: lanes,
   agentSocket,
 });
 const configure = (file: 'node.json' | 'broker.json', value: unknown) =>
-  writeFileSync(join(configDir, file), typeof value === 'string' ? value : JSON.stringify(value), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    join(configDir, file),
+    typeof value === 'string' ? value : JSON.stringify(value),
+    {
+      mode: 0o600,
+    },
+  );
 
 async function brief() {
   const child = Bun.spawn(['bun', CLI, 'status', '--brief', '--json'], {
@@ -47,7 +55,11 @@ async function brief() {
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  expect({ code, stderr, lines: stdout.split('\n').length }).toEqual({ code: 0, stderr: '', lines: 2 });
+  expect({ code, stderr, lines: stdout.split('\n').length }).toEqual({
+    code: 0,
+    stderr: '',
+    lines: 2,
+  });
   expect(stdout).not.toContain(TOKEN);
   // Every state this file provokes is also an answer the reader of any Stitch product understands.
   ProductBriefStatusSchema.parse(JSON.parse(stdout));
@@ -57,9 +69,13 @@ async function brief() {
 beforeAll(async () => {
   brokers.push(await startBroker(brokerConfig({ worker: TOKEN }, { port: ports.level })));
   brokers.push(
-    await startBroker(brokerConfig({ worker: TOKEN }, { port: ports.older }), { brokerVersion: OLDER }),
+    await startBroker(brokerConfig({ worker: TOKEN }, { port: ports.older }), {
+      brokerVersion: OLDER,
+    }),
   );
-  agent = await startAgent(NodeConfigSchema.parse(nodeConfig([lane('level', ports.level)])));
+  agent = await startAgent(
+    NodeConfigSchema.parse(nodeConfig([lane('level', ports.level)])),
+  );
   await waitConnected(agent);
 });
 beforeEach(() => {
@@ -87,12 +103,18 @@ test('a machine without a configuration is unconfigured and may take any release
 });
 
 test('a node on the wire is running and is bounded by the oldest of its brokers', async () => {
-  configure('node.json', nodeConfig([lane('level', ports.level), lane('older', ports.older)]));
+  configure(
+    'node.json',
+    nodeConfig([lane('level', ports.level), lane('older', ports.older)]),
+  );
   expect(await brief()).toMatchObject({
     daemonVersion: RELEASE_VERSION,
     configured: true,
     daemonState: 'running',
-    update: { maxVersion: OLDER, reason: expect.stringContaining('broker older runs 0.1.2') },
+    update: {
+      maxVersion: OLDER,
+      reason: expect.stringContaining('broker older runs 0.1.2'),
+    },
     daemons: [{ role: 'node', running: true, version: RELEASE_VERSION, connected: true }],
     brokers: [
       { lane: 'level', version: RELEASE_VERSION },
@@ -102,17 +124,24 @@ test('a node on the wire is running and is bounded by the oldest of its brokers'
 });
 
 test('a broker that does not answer holds the version and says so', async () => {
-  configure('node.json', nodeConfig([lane('level', ports.level), lane('silent', freePort())]));
+  configure(
+    'node.json',
+    nodeConfig([lane('level', ports.level), lane('silent', freePort())]),
+  );
   const answer = await brief();
   expect(answer.update).toEqual({
     maxVersion: RELEASE_VERSION,
-    reason: 'broker silent did not answer (unavailable), and a node never runs ahead of its brokers',
+    reason:
+      'broker silent did not answer (unavailable), and a node never runs ahead of its brokers',
   });
   expect(answer.brokers[1]?.version).toBeNull();
 });
 
 test('a stopped agent and an unreadable configuration are answers too', async () => {
-  configure('node.json', nodeConfig([lane('level', ports.level)], join(root, 'absent.sock')));
+  configure(
+    'node.json',
+    nodeConfig([lane('level', ports.level)], join(root, 'absent.sock')),
+  );
   expect(await brief()).toMatchObject({
     daemonVersion: null,
     daemonState: 'stopped',
@@ -123,7 +152,10 @@ test('a stopped agent and an unreadable configuration are answers too', async ()
   expect(await brief()).toMatchObject({
     configured: true,
     daemonState: 'stopped',
-    update: { maxVersion: RELEASE_VERSION, reason: 'the brokers of this node are unknown' },
+    update: {
+      maxVersion: RELEASE_VERSION,
+      reason: 'the brokers of this node are unknown',
+    },
     brokers: [],
   });
 });
@@ -134,9 +166,15 @@ test('the machine of a broker holds its version and reports the broker it runs',
     // The process still runs the older release than the files beside it.
     daemonVersion: OLDER,
     daemonState: 'running',
-    update: { maxVersion: RELEASE_VERSION, reason: expect.stringContaining('runs a broker') },
+    update: {
+      maxVersion: RELEASE_VERSION,
+      reason: expect.stringContaining('runs a broker'),
+    },
     daemons: [{ role: 'broker', running: true, version: OLDER, connected: null }],
   });
   configure('broker.json', brokerConfig({ worker: TOKEN }, { port: freePort() }));
-  expect(await brief()).toMatchObject({ daemonState: 'stopped', daemons: [{ running: false }] });
+  expect(await brief()).toMatchObject({
+    daemonState: 'stopped',
+    daemons: [{ running: false }],
+  });
 });

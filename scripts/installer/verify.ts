@@ -10,7 +10,8 @@ import {
 import type { ReleaseSource } from './source.ts';
 
 const EMBEDDED_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-const SPKI_PEM_PATTERN = /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/;
+const SPKI_PEM_PATTERN =
+  /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/;
 const SIGNATURE_BYTES = 64;
 /** The edition of `manifest.json` this installer reads; another one is refused, never guessed. */
 const MANIFEST_SCHEMA = 'stitch-release/1';
@@ -55,7 +56,7 @@ export function loadExternalPublicKey(pubkeyFile: string): KeyObject {
   return parseSpkiEd25519Pem(pem);
 }
 
-export function parseSpkiEd25519Pem(pem: string): KeyObject {
+function parseSpkiEd25519Pem(pem: string): KeyObject {
   const trimmed = pem.trim();
   if (!SPKI_PEM_PATTERN.test(trimmed)) {
     throw new InstallerError('invalid release checksum signature');
@@ -93,7 +94,11 @@ export function parseEmbeddedEd25519Key(jwkX: string): KeyObject {
  * `SHA256SUMS.sig` is one raw 64-byte signature, or two in a row while the signing key is replaced.
  * The file names no key and the order means nothing: the pinned key has to verify one of them.
  */
-export function verifySumsSignature(sumsBytes: Uint8Array, sigBytes: Uint8Array, publicKey: KeyObject): void {
+export function verifySumsSignature(
+  sumsBytes: Uint8Array,
+  sigBytes: Uint8Array,
+  publicKey: KeyObject,
+): void {
   const { byteLength } = sigBytes;
   const signatures =
     byteLength === SIGNATURE_BYTES
@@ -187,29 +192,43 @@ export function verifyAndParseManifest(
   }
   const { version, assets, requires } = parsed;
   if (typeof version !== 'string' || !SEMVER_PATTERN.test(version)) {
-    throw new ReleaseSetError('manifest.json does not declare a version of the form X.Y.Z');
+    throw new ReleaseSetError(
+      'manifest.json does not declare a version of the form X.Y.Z',
+    );
   }
   // A signature also fits another release of this product; the version is what binds the set to the ask.
   if (pinnedVersion !== null && version !== pinnedVersion) {
-    throw new ReleaseSetError(`the release names version ${version}, not the requested ${pinnedVersion}`);
+    throw new ReleaseSetError(
+      `the release names version ${version}, not the requested ${pinnedVersion}`,
+    );
   }
 
   const candidateFile = `stitchwire-${version}`;
   if (
     !Array.isArray(assets) ||
     !assets.some(
-      (asset) => isPlainObject(asset) && asset.kind === 'candidate' && asset.name === candidateFile,
+      (asset) =>
+        isPlainObject(asset) &&
+        asset.kind === 'candidate' &&
+        asset.name === candidateFile,
     )
   ) {
     throw new ReleaseSetError(`manifest.json does not list the runtime ${candidateFile}`);
   }
-  if (!Array.isArray(requires)) throw new ReleaseSetError('manifest.json does not state what it requires');
+  if (!Array.isArray(requires))
+    throw new ReleaseSetError('manifest.json does not state what it requires');
   let minBunVersion: string | null = null;
   for (const entry of requires) {
-    if (!isPlainObject(entry) || typeof entry.version !== 'string' || !SEMVER_PATTERN.test(entry.version))
+    if (
+      !isPlainObject(entry) ||
+      typeof entry.version !== 'string' ||
+      !SEMVER_PATTERN.test(entry.version)
+    )
       throw new ReleaseSetError('manifest.json has a malformed requirement');
     if (entry.tool !== 'bun')
-      throw new ReleaseSetError(`manifest.json requires ${String(entry.tool)}, unknown to this installer`);
+      throw new ReleaseSetError(
+        `manifest.json requires ${String(entry.tool)}, unknown to this installer`,
+      );
     minBunVersion = entry.version;
   }
 

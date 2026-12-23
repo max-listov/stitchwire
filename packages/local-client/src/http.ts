@@ -1,9 +1,9 @@
 import { readBoundedBody } from 'stitchkit/http';
-import type { ClientSession, Operation } from './operation.ts';
-import { WireClientError } from './errors.ts';
-import { STREAMING_DOOR_PATHS, type DoorPath } from './door-paths.ts';
 import { DOOR_MAX_REQUEST_BYTES } from '../../contracts/src/protocol/bounds.ts';
 import { SERVICE_TRACE_HEADER } from '../../contracts/src/service/diagnostics.ts';
+import { type DoorPath, STREAMING_DOOR_PATHS } from './door-paths.ts';
+import { WireClientError } from './errors.ts';
+import type { ClientSession, Operation } from './operation.ts';
 
 export type { DoorPath };
 
@@ -23,7 +23,11 @@ export function openDoor(
 ): Promise<Response> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   if (payload !== undefined && Buffer.byteLength(payload) > DOOR_MAX_REQUEST_BYTES)
-    throw new WireClientError('limit', 'Encoded Wire request exceeds byte limit', 'not-sent');
+    throw new WireClientError(
+      'limit',
+      'Encoded Wire request exceeds byte limit',
+      'not-sent',
+    );
   if (operation.controller.signal.aborted) throw operation.error(undefined);
   operation.sent = true;
   return session.fetch(
@@ -56,7 +60,11 @@ export function checkResponse(response: Response, expected: 'json' | 'ndjson'): 
     response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !==
     (expected === 'json' ? 'application/json' : 'application/x-ndjson')
   )
-    throw new WireClientError('invalid-response', 'Unexpected Wire response content type', 'unknown');
+    throw new WireClientError(
+      'invalid-response',
+      'Unexpected Wire response content type',
+      'unknown',
+    );
 }
 
 export interface ReadJsonOptions {
@@ -80,7 +88,8 @@ export async function readJson(
   options: ReadJsonOptions = {},
 ): Promise<unknown> {
   const label = options.label ?? 'Wire response';
-  const limitError = () => new WireClientError('limit', `${label} exceeds byte limit`, 'unknown');
+  const limitError = () =>
+    new WireClientError('limit', `${label} exceeds byte limit`, 'unknown');
   if (declaredLengthExceeds(response.headers, limit)) throw limitError();
   const bytes = await readBoundedBody(response.body, {
     maxBytes: limit,
@@ -91,6 +100,11 @@ export async function readJson(
   try {
     return JSON.parse(strictUtf8.decode(bytes));
   } catch (cause) {
-    throw new WireClientError('invalid-response', `${label} is not valid UTF-8 JSON`, 'unknown', { cause });
+    throw new WireClientError(
+      'invalid-response',
+      `${label} is not valid UTF-8 JSON`,
+      'unknown',
+      { cause },
+    );
   }
 }

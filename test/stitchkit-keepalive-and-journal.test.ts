@@ -30,8 +30,12 @@ import {
   publicationTrace,
 } from '../packages/runtime/src/node/publication-trace.ts';
 import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
-import { ServiceTraceJournalEventSchema, serviceTrace } from '../packages/runtime/src/service/trace.ts';
+import {
+  ServiceTraceJournalEventSchema,
+  serviceTrace,
+} from '../packages/runtime/src/service/trace.ts';
 import { UnixTransportPool } from '../packages/runtime/src/service/transport-pool.ts';
+import { fieldsOf } from './narrow.ts';
 
 type RawSocketState = {
   buffer: Buffer;
@@ -96,7 +100,9 @@ async function startKeepAliveUnixServer(
           }
           const bodyStart = headerEnd + 4;
           if (socket.data.buffer.byteLength < bodyStart + contentLength) return;
-          const body = socket.data.buffer.subarray(bodyStart, bodyStart + contentLength).toString('utf8');
+          const body = socket.data.buffer
+            .subarray(bodyStart, bodyStart + contentLength)
+            .toString('utf8');
           socket.data.buffer = socket.data.buffer.subarray(bodyStart + contentLength);
           requestCount += 1;
           const reply = handle({ method, path, body });
@@ -159,7 +165,9 @@ class CountingExecutor extends ServiceExecutor {
   readonly transports: UnixClientTransport[] = [];
   readonly configs: UnixClientTransportConfig[] = [];
 
-  protected override createTransport(config: UnixClientTransportConfig): UnixClientTransport {
+  protected override createTransport(
+    config: UnixClientTransportConfig,
+  ): UnixClientTransport {
     this.configs.push(config);
     const transport = super.createTransport(config);
     this.transports.push(transport);
@@ -233,7 +241,7 @@ test('ServiceExecutor shares one keep-alive Unix pool across unary/stream operat
 
     server = await startKeepAliveUnixServer(socketPath, (request) => {
       const ingress = ServiceIngressSchema.parse(JSON.parse(request.body));
-      const parsed = JSON.parse(ingress.payload) as { oversized?: boolean };
+      const parsed = fieldsOf(JSON.parse(ingress.payload));
       if (ingress.operation === 'stream') {
         return {
           status: 200,
@@ -277,7 +285,10 @@ test('ServiceExecutor shares one keep-alive Unix pool across unary/stream operat
       ],
     });
     executor = new CountingExecutor(policy, 'worker');
-    const route = (operation: 'small' | 'large' | 'stream', payload = '{}'): ServiceRoute => ({
+    const route = (
+      operation: 'small' | 'large' | 'stream',
+      payload = '{}',
+    ): ServiceRoute => ({
       id: crypto.randomUUID(),
       from: 'reader',
       to: 'worker',
@@ -290,15 +301,28 @@ test('ServiceExecutor shares one keep-alive Unix pool across unary/stream operat
 
     // 10 small unary + 10 large unary + 5 chunked streams share ONE transport and ONE Unix socket.
     for (let i = 0; i < 10; i += 1) {
-      const outcome = await executor.execute(route('small'), new AbortController().signal);
-      expect(outcome).toMatchObject({ status: 'response', httpStatus: 200, payload: '{"data":"ok"}' });
+      const outcome = await executor.execute(
+        route('small'),
+        new AbortController().signal,
+      );
+      expect(outcome).toMatchObject({
+        status: 'response',
+        httpStatus: 200,
+        payload: '{"data":"ok"}',
+      });
     }
     for (let i = 0; i < 10; i += 1) {
-      const outcome = await executor.execute(route('large'), new AbortController().signal);
+      const outcome = await executor.execute(
+        route('large'),
+        new AbortController().signal,
+      );
       expect(outcome.status).toBe('response');
     }
     for (let i = 0; i < 5; i += 1) {
-      const opened = await executor.openStream(route('stream'), new AbortController().signal);
+      const opened = await executor.openStream(
+        route('stream'),
+        new AbortController().signal,
+      );
       if (!opened.accepted) throw new Error('expected stream accepted');
       expect(await opened.response.text()).toBe('{"seq":1}\n{"seq":2}\n');
       await opened.close();
@@ -316,7 +340,10 @@ test('ServiceExecutor shares one keep-alive Unix pool across unary/stream operat
       new AbortController().signal,
     );
     expect(oversized).toMatchObject({ status: 'failure', code: 'invalid-response' });
-    const afterOversized = await executor.execute(route('large'), new AbortController().signal);
+    const afterOversized = await executor.execute(
+      route('large'),
+      new AbortController().signal,
+    );
     expect(afterOversized.status).toBe('response');
     expect(executor.transports).toHaveLength(1);
     // Only the aborted oversized connection was replaced; no extra connections were opened.
@@ -365,7 +392,11 @@ test('ClientSession reuses one Bun HTTP/1.1 keep-alive Unix connection across se
         payload: '{}',
         timeoutMs: 2_000,
       });
-      expect(result.outcome).toMatchObject({ status: 'response', httpStatus: 200, payload: '{"ok":true}' });
+      expect(result.outcome).toMatchObject({
+        status: 'response',
+        httpStatus: 200,
+        payload: '{"ok":true}',
+      });
     }
     expect(server.requestCount).toBe(25);
     expect(server.openCount).toBe(1);
@@ -389,7 +420,7 @@ test('ServiceExecutor maps UNIX_TARGET_REFUSED to denied/policy with force-close
     //    Executor must map it to `code: 'denied'`, `delivery: 'not-dispatched'`, `refusal: 'policy'`
     //    and force-close the pooled transport.
     const groupWritableDir = join(root, 'gw');
-    await mkdir(groupWritableDir, { mode: 0o770 });
+    await mkdir(groupWritableDir);
     await chmod(groupWritableDir, 0o770);
     const socketPath = join(groupWritableDir, 'o.sock');
     const descriptorPath = join(root, 'descriptor.json');
@@ -453,7 +484,10 @@ test('ServiceExecutor maps UNIX_TARGET_REFUSED to denied/policy with force-close
     });
 
     targetExecutor = new CountingExecutor(policy, 'worker');
-    const refused = await targetExecutor.execute(route('read'), new AbortController().signal);
+    const refused = await targetExecutor.execute(
+      route('read'),
+      new AbortController().signal,
+    );
     expect(refused).toMatchObject({
       status: 'failure',
       code: 'denied',
@@ -473,7 +507,9 @@ test('ServiceExecutor maps UNIX_TARGET_REFUSED to denied/policy with force-close
     let injectedCalls = 0;
     let fakeClosed = false;
     class ConnectFailureExecutor extends ServiceExecutor {
-      protected override createTransport(config: UnixClientTransportConfig): UnixClientTransport {
+      protected override createTransport(
+        config: UnixClientTransportConfig,
+      ): UnixClientTransport {
         const transport: UnixClientTransport = {
           fetch: async () => new Response('{"unused":true}', { status: 200 }),
           withOptions: () => async () => {
@@ -506,7 +542,10 @@ test('ServiceExecutor maps UNIX_TARGET_REFUSED to denied/policy with force-close
     connectExecutor = new ConnectFailureExecutor(policy, 'worker');
     const first = connectExecutor.execute(route('read'), new AbortController().signal);
     await heldStarted.promise;
-    const failed = await connectExecutor.execute(route('read'), new AbortController().signal);
+    const failed = await connectExecutor.execute(
+      route('read'),
+      new AbortController().signal,
+    );
     expect(failed).toMatchObject({
       status: 'failure',
       code: 'unavailable',
@@ -527,7 +566,10 @@ test('ServiceExecutor maps UNIX_TARGET_REFUSED to denied/policy with force-close
     //    without resurrecting or leaking a pooled transport.
     drainExecutor = new CountingExecutor(policy, 'worker');
     await drainExecutor.drain();
-    const afterDrain = await drainExecutor.openStream(route('stream'), new AbortController().signal);
+    const afterDrain = await drainExecutor.openStream(
+      route('stream'),
+      new AbortController().signal,
+    );
     expect(afterDrain).toMatchObject({
       accepted: false,
       outcome: { status: 'failure', code: 'cancelled', delivery: 'not-dispatched' },
@@ -611,7 +653,7 @@ test('UnixTransportPool severs retired draining entries on force-close, recovers
       headersTimeoutMs: 5_000,
     });
     const reply = await slot.fetch('http://owner.invalid/check');
-    const seen = (await reply.json()) as UnixClientRequestOptions;
+    const seen = fieldsOf(await reply.json());
     expect(seen.maxRequestBytes).toBe(1024 + i);
     slot.release();
   }
@@ -638,7 +680,9 @@ test('UnixTransportPool severs retired draining entries on force-close, recovers
   // 4. `closeAll()` closes every transport and refuses any post-shutdown `acquire()`.
   await pool.closeAll();
   expect(active.closed).toBe(true);
-  expect(() => pool.acquire('/tmp/a.sock', 1, baseLimits)).toThrow('UnixTransportPool is closed');
+  expect(() => pool.acquire('/tmp/a.sock', 1, baseLimits)).toThrow(
+    'UnixTransportPool is closed',
+  );
 });
 
 test('agent trace journals hit StitchKit single-pass safeParse fast-path for batched and single records and fail closed', async () => {
@@ -653,7 +697,9 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
 
     const serviceCounter = countSafeParses(ServiceTraceJournalEventSchema);
     const pubCounter = countSafeParses(PublicationTraceJournalEventSchema);
-    const nonIdempotentCounter = countSafeParses(ServiceTraceJournalEventSchema.superRefine(() => {}));
+    const nonIdempotentCounter = countSafeParses(
+      ServiceTraceJournalEventSchema.superRefine(() => {}),
+    );
 
     serviceAudit = await createAudit(
       servicePath,
@@ -661,7 +707,12 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
       { maxBytes: 8 * 1024 * 1024, keep: 2 },
       serviceCounter.schema,
     );
-    pubAudit = await createAudit(pubPath, 2048, { maxBytes: 8 * 1024 * 1024, keep: 2 }, pubCounter.schema);
+    pubAudit = await createAudit(
+      pubPath,
+      2048,
+      { maxBytes: 8 * 1024 * 1024, keep: 2 },
+      pubCounter.schema,
+    );
     nonIdempotentAudit = await createAudit(
       nonIdempotentPath,
       2048,
@@ -681,7 +732,11 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
     for (let i = 0; i < 5; i += 1) {
       const traceId = crypto.randomUUID();
       sTrace({ traceId }, 'door-entry', 0);
-      sTrace({ traceId, to: 'worker', service: 'example.pooled', operation: 'small' }, 'door-parsed', 1);
+      sTrace(
+        { traceId, to: 'worker', service: 'example.pooled', operation: 'small' },
+        'door-parsed',
+        1,
+      );
       sTrace({ traceId }, 'door-terminal', 2, okOutcome);
       serviceAudit.write({
         kind: 'service-phase',
@@ -700,7 +755,11 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
       const tuple = { topic: 'generic.burst', bootId, seq: i };
       pTrace(tuple, 'door-received', { elapsedMs: 0 });
       pTrace(tuple, 'engine-handoff', { lane: 'primary', elapsedMs: 1 });
-      pTrace(tuple, 'door-response-ready', { elapsedMs: 2, outcome: 'accepted', callerAborted: false });
+      pTrace(tuple, 'door-response-ready', {
+        elapsedMs: 2,
+        outcome: 'accepted',
+        callerAborted: false,
+      });
       pubAudit.write({
         kind: 'publication-phase',
         producer: 'worker',
@@ -739,8 +798,18 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
     expect(nonIdempotentCounter.calls).toBe(10);
 
     // Negative control: off-schema event kinds are still refused fail-closed on narrowed agent journals.
-    serviceAudit.write({ kind: 'disconnect', nodeId: 'reader', broker: 'primary', reason: 'test' });
-    pubAudit.write({ kind: 'disconnect', nodeId: 'worker', broker: 'primary', reason: 'test' });
+    serviceAudit.write({
+      kind: 'disconnect',
+      nodeId: 'reader',
+      broker: 'primary',
+      reason: 'test',
+    });
+    pubAudit.write({
+      kind: 'disconnect',
+      nodeId: 'worker',
+      broker: 'primary',
+      reason: 'test',
+    });
     await serviceAudit.flush();
     await pubAudit.flush();
     expect(serviceAudit.status().dropped).toBe(1);
@@ -749,8 +818,12 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
     // TopicNameSchema keeps exact MAX_TOPIC_NAME_BYTES enforcement without a `.superRefine`.
     expect(TopicNameSchema.safeParse('').success).toBe(false);
     expect(TopicNameSchema.safeParse('a\n').success).toBe(false);
-    expect(TopicNameSchema.safeParse('a'.repeat(MAX_TOPIC_NAME_BYTES)).success).toBe(true);
-    expect(TopicNameSchema.safeParse('a'.repeat(MAX_TOPIC_NAME_BYTES + 1)).success).toBe(false);
+    expect(TopicNameSchema.safeParse('a'.repeat(MAX_TOPIC_NAME_BYTES)).success).toBe(
+      true,
+    );
+    expect(TopicNameSchema.safeParse('a'.repeat(MAX_TOPIC_NAME_BYTES + 1)).success).toBe(
+      false,
+    );
     expect(TopicNameSchema.safeParse('topic.é').success).toBe(false);
   } finally {
     await serviceAudit?.close();

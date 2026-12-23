@@ -19,7 +19,12 @@ if (mode === 'transaction') {
 } else if (mode === 'lingering-child') {
   // Holds no pipe of the command, so nothing about the command's output waits for it.
   await Bun.sleep(60_000);
-} else if (mode === 'owner' || mode === 'ignore' || mode === 'orphan' || mode === 'linger') {
+} else if (
+  mode === 'owner' ||
+  mode === 'ignore' ||
+  mode === 'orphan' ||
+  mode === 'linger'
+) {
   const child =
     mode === 'linger'
       ? Bun.spawn([process.execPath, import.meta.path, 'lingering-child', marker], {

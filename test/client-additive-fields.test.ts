@@ -5,7 +5,10 @@ import { createWireClient } from '../packages/client/src/index.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { LocalEventSubscriptionStateSchema } from '../packages/contracts/src/door/event-lifecycle.ts';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
-import { PEER_FRESH_MS, PEER_WINDOW_MS } from '../packages/contracts/src/peer-contract.ts';
+import {
+  PEER_FRESH_MS,
+  PEER_WINDOW_MS,
+} from '../packages/contracts/src/peer-contract.ts';
 import type { ServiceDiagnosticsSchema } from '../packages/contracts/src/service/diagnostics.ts';
 import {
   PeerResultSchema,
@@ -15,7 +18,7 @@ import {
   StatusResultSchema,
 } from '../packages/local-client/src/readers.ts';
 import { withDoor } from './client-fixture.ts';
-import { status as fixture } from './doctor-fixture.ts';
+import { status } from './doctor-fixture.ts';
 
 /**
  * The SDK reads the door it was built for and ignores fields a later runtime adds to any object:
@@ -69,7 +72,7 @@ const audit = {
 
 /** A status that exercises every nested object the door reports. */
 function populatedStatus() {
-  const base = fixture();
+  const base = status();
   return LocalStatusSchema.parse({
     ...base,
     lanes: [
@@ -111,7 +114,14 @@ function populatedStatus() {
       declarations: {
         descriptors: [{ path: '/d.json', state: 'loaded', topics: 1, detail: null }],
         refused: [{ topic: 'a.b', detail: 'outside' }],
-        lanes: [{ lane: 'primary', declaredAt: now, accepted: 1, refused: [{ topic: 'a.c', detail: 'no' }] }],
+        lanes: [
+          {
+            lane: 'primary',
+            declaredAt: now,
+            accepted: 1,
+            refused: [{ topic: 'a.c', detail: 'no' }],
+          },
+        ],
       },
       subscriptions: [{ subscriptionId: crypto.randomUUID(), topic: 'a.b' }],
       topics: [{ topic: 'a.b', activeSubscriptions: 1 }],
@@ -120,7 +130,15 @@ function populatedStatus() {
     services: {
       namespaces: ['owner.'],
       declarations: {
-        descriptors: [{ path: '/s.json', state: 'loaded', service: 'owner.x', callers: 1, detail: null }],
+        descriptors: [
+          {
+            path: '/s.json',
+            state: 'loaded',
+            service: 'owner.x',
+            callers: 1,
+            detail: null,
+          },
+        ],
         refused: [{ path: '/t.json', service: 'other.x', detail: 'outside' }],
         lanes: [
           {
@@ -181,7 +199,13 @@ test('a subscription state and the diagnostics of a service outcome may carry fi
   const result: z.output<typeof ServiceResultReaderSchema> = {
     v: LOCAL_API_VERSION,
     traceId: diagnostics.traceId,
-    outcome: { status: 'response', delivery: 'received', httpStatus: 200, payload: '{}', diagnostics },
+    outcome: {
+      status: 'response',
+      delivery: 'received',
+      httpStatus: 200,
+      payload: '{}',
+      diagnostics,
+    },
   };
   const read = ServiceResultReaderSchema.parse(withExtraFields(result));
   expect(read).toEqual(result);
@@ -224,10 +248,11 @@ test('the failure of a service outcome and a peer observation may carry fields t
  * would. A runtime cannot send a field it does not have yet, so the door is the one stand-in: the
  * client's request, its parsing of the response and its return value are the real ones.
  */
-const respondWith = (value: unknown) => (_request: IncomingMessage, response: ServerResponse) => {
-  response.writeHead(200, { 'content-type': 'application/json' });
-  response.end(JSON.stringify(value));
-};
+const respondWith =
+  (value: unknown) => (_request: IncomingMessage, response: ServerResponse) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(value));
+  };
 
 test('the client reads the status of a door that adds fields to every object', async () => {
   const populated = populatedStatus();
@@ -279,7 +304,13 @@ test('the client returns the response and the failure of a service call whose do
   const answered: z.output<typeof ServiceResultReaderSchema> = {
     v: LOCAL_API_VERSION,
     traceId,
-    outcome: { status: 'response', delivery: 'received', httpStatus: 200, payload: '{}', diagnostics },
+    outcome: {
+      status: 'response',
+      delivery: 'received',
+      httpStatus: 200,
+      payload: '{}',
+      diagnostics,
+    },
   };
   const failed: z.output<typeof ServiceResultReaderSchema> = {
     v: LOCAL_API_VERSION,
@@ -313,8 +344,13 @@ test('the client reads an offline event publish result whose door adds fields', 
   };
   await withDoor(respondWith(withExtraFields(ack)), async (socketPath) => {
     using client = createWireClient({ socketPath });
-    expect(await client.publish({ topic: 'a.b', bootId: crypto.randomUUID(), seq: 1, data: '{}' })).toEqual(
-      ack,
-    );
+    expect(
+      await client.publish({
+        topic: 'a.b',
+        bootId: crypto.randomUUID(),
+        seq: 1,
+        data: '{}',
+      }),
+    ).toEqual(ack);
   });
 });

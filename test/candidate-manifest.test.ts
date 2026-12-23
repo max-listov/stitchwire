@@ -15,11 +15,17 @@ import {
 } from '../scripts/candidate-manifest.ts';
 import { candidateFixture } from './candidate-fixture.ts';
 
-function withCandidate(run: (root: string, release: string, rollback: string) => void): void {
+function withCandidate(
+  run: (root: string, release: string, rollback: string) => void,
+): void {
   const root = mkdtempSync(join(tmpdir(), 'candidate-packet-'));
   try {
     candidateFixture(root);
-    run(root, join(root, CANDIDATE_LAYOUT.release), join(root, CANDIDATE_LAYOUT.rollback));
+    run(
+      root,
+      join(root, CANDIDATE_LAYOUT.release),
+      join(root, CANDIDATE_LAYOUT.rollback),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -34,8 +40,8 @@ test('the certified packet includes immutable client, runtime assets and all lic
       expect.objectContaining({ role: 'runtime-package', file: 'stitchwire-1.2.3.tgz' }),
     );
     for (const notice of CANDIDATE_NOTICES) {
-      const path = join(release, notice.file),
-        bytes = readFileSync(path);
+      const path = join(release, notice.file);
+      const bytes = readFileSync(path);
       rmSync(path);
       expect(() => verifyCandidate(root)).toThrow();
       writeFileSync(path, 'changed notice');
@@ -56,7 +62,9 @@ test('a set without the installer is refused: every reader of a product release 
   withCandidate((_root, release) => {
     const manifestPath = join(release, 'manifest.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    manifest.assets = manifest.assets.filter((asset: { name: string }) => asset.name !== INSTALLER_ASSET);
+    manifest.assets = manifest.assets.filter(
+      (asset: { name: string }) => asset.name !== INSTALLER_ASSET,
+    );
     const text = `${JSON.stringify(manifest, null, 2)}\n`;
     writeFileSync(manifestPath, text);
     rmSync(join(release, INSTALLER_ASSET));
@@ -64,8 +72,13 @@ test('a set without the installer is refused: every reader of a product release 
       file: asset.name,
       sha256: asset.sha256,
     }));
-    writeFileSync(join(release, 'SHA256SUMS'), checksumList(files, sha256(Buffer.from(text))));
-    expect(() => verifyReleaseSet(release)).toThrow('candidate lacks unique installer: install.sh');
+    writeFileSync(
+      join(release, 'SHA256SUMS'),
+      checksumList(files, sha256(Buffer.from(text))),
+    );
+    expect(() => verifyReleaseSet(release)).toThrow(
+      'candidate lacks unique installer: install.sh',
+    );
     expect(ProductReleaseManifestSchema.safeParse(manifest).success).toBe(false);
   });
 });
@@ -79,7 +92,9 @@ test('a release publishes its release set only: no rollback file is an asset or 
     const assets = publishedAssets(packet).map((path) => basename(path));
     expect(assets).toEqual([...packet.release.listed.keys(), 'SHA256SUMS']);
     expect(assets.filter((name) => name.includes('rollback'))).toEqual([]);
-    expect(publishedAssets(packet).every((path) => path.startsWith(`${release}/`))).toBe(true);
+    expect(publishedAssets(packet).every((path) => path.startsWith(`${release}/`))).toBe(
+      true,
+    );
 
     // Smoke and the conveyor read the rollback binary out of the same verified packet.
     expect(packet.rollback.binary).toBe(join(rollback, 'stitchwire-1.2.2.rollback'));
@@ -101,7 +116,10 @@ test('a release publishes its release set only: no rollback file is an asset or 
     const text = `${JSON.stringify({ ...manifest, assets: [...manifest.assets, extra] }, null, 2)}\n`;
     const files = [...packet.release.files, { file: extra.name, sha256: extra.sha256 }];
     writeFileSync(join(release, 'manifest.json'), text);
-    writeFileSync(join(release, 'SHA256SUMS'), checksumList(files, sha256(Buffer.from(text))));
+    writeFileSync(
+      join(release, 'SHA256SUMS'),
+      checksumList(files, sha256(Buffer.from(text))),
+    );
     expect(() => verifyCandidate(root)).toThrow(
       'unexpected or duplicate candidate file: stitchwire-1.2.2.rollback',
     );
@@ -126,7 +144,9 @@ test('the manifest is a stitch-release/1: the machine each asset is for and the 
     expect(machine('stitchwire-1.2.3')).toBe('any/any');
     expect(machine('stitchwire-1.2.3.darwin-arm64.node')).toBe('darwin/arm64');
     expect(machine('stitchwire-1.2.3.darwin-x64.node')).toBe('darwin/x64');
-    expect(manifest.assets.map((asset) => asset.name)).toEqual(files.map((file) => file.file));
+    expect(manifest.assets.map((asset) => asset.name)).toEqual(
+      files.map((file) => file.file),
+    );
     // The fixture is not signed, and says so: publication refuses such a set.
     expect(signed).toBe(false);
   });
@@ -138,10 +158,15 @@ test('a rollback packet sealed for another release set, or a candidate without o
     const original = readFileSync(manifestPath);
     // Re-seal the release set with one changed byte in its manifest: the release set is valid on its own,
     // but the rollback packet names the digest of the manifest it was packed with.
-    const changed = Buffer.from(original.toString().replace('"localDoor": 7', '"localDoor": 8'));
+    const changed = Buffer.from(
+      original.toString().replace('"localDoor": 7', '"localDoor": 8'),
+    );
     writeFileSync(manifestPath, changed);
     const sums = readFileSync(join(release, 'SHA256SUMS'), 'utf8');
-    writeFileSync(join(release, 'SHA256SUMS'), sums.replace(sha256(original), sha256(changed)));
+    writeFileSync(
+      join(release, 'SHA256SUMS'),
+      sums.replace(sha256(original), sha256(changed)),
+    );
     expect(() => verifyCandidate(root)).toThrow('sealed for another release set');
 
     writeFileSync(manifestPath, original);

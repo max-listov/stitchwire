@@ -13,7 +13,9 @@ function decoratePresence(
   brokerVersion: string = RELEASE_VERSION,
 ): Presence {
   const strandedEntry = stranded.get(entry.nodeId);
-  const version = entry.online ? entry.version : (strandedEntry?.version ?? entry.version);
+  const version = entry.online
+    ? entry.version
+    : (strandedEntry?.version ?? entry.version);
   return {
     ...entry,
     version,
@@ -31,21 +33,24 @@ function decoratePresence(
  * They read `registry` and `stranded` and return a shape, so they stand apart from the socket
  * wiring and `/health`'s answer reads on its own.
  */
-export const presence = (
+export const fleetPresence = (
   registry: Registry,
   stranded: StrandedVersions,
   brokerVersion: string = RELEASE_VERSION,
-): Presence[] => registry.presence().map((entry) => decoratePresence(entry, stranded, brokerVersion));
+): Presence[] =>
+  registry.presence().map((entry) => decoratePresence(entry, stranded, brokerVersion));
 
 /** One registered node's decorated presence, or `undefined` when the id is not in the roster. */
-export const presenceOf = (
+export const nodePresence = (
   registry: Registry,
   stranded: StrandedVersions,
   nodeId: NodeId,
   brokerVersion: string = RELEASE_VERSION,
 ): Presence | undefined => {
   const entry = registry.presenceOf(nodeId);
-  return entry === undefined ? undefined : decoratePresence(entry, stranded, brokerVersion);
+  return entry === undefined
+    ? undefined
+    : decoratePresence(entry, stranded, brokerVersion);
 };
 
 /**

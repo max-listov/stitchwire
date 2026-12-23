@@ -1,4 +1,7 @@
-import { type BoundedOperationLease, createBoundedAdmission } from 'stitchkit/application';
+import {
+  type BoundedOperationLease,
+  createBoundedAdmission,
+} from 'stitchkit/application';
 import {
   capacityRefusal,
   type Refused,
@@ -40,10 +43,15 @@ export interface StreamSink {
   cancel(socketId: string, cancel: StreamCancel): void;
   end(socketId: string, end: StreamEnd): void;
   error(socketId: string, error: StreamError): void;
-  terminal?(event: { streamId: string; from: NodeId | 'broker'; reason: StreamTerminalReason }): void;
+  terminal?(event: {
+    streamId: string;
+    from: NodeId | 'broker';
+    reason: StreamTerminalReason;
+  }): void;
 }
 
-type StreamOpenDecision = { accepted: false; refused: Refused } | { accepted: true; limits: StreamLimits };
+type StreamOpenDecision =
+  { accepted: false; refused: Refused } | { accepted: true; limits: StreamLimits };
 
 interface StreamRouterStatus {
   active: number;
@@ -106,18 +114,28 @@ export class StreamRouter {
     return { active: this.streams.size };
   }
 
-  open(open: StreamOpen, callerSocketId: string, producerSocketId: string): StreamOpenDecision {
+  open(
+    open: StreamOpen,
+    callerSocketId: string,
+    producerSocketId: string,
+  ): StreamOpenDecision {
     if (this.streams.has(open.streamId)) {
       // `denied` stays the failure a client keys on; the refusal class says why.
       return { accepted: false, refused: requestRefusal('stream id is already active') };
     }
     const global = this.global.acquire();
     if (global.outcome === 'refused')
-      return { accepted: false, refused: capacityRefusal('broker stream registry limit reached') };
+      return {
+        accepted: false,
+        refused: capacityRefusal('broker stream registry limit reached'),
+      };
     const producer = this.producers.acquire(open.to);
     if (producer.outcome === 'refused') {
       global.lease.release();
-      return { accepted: false, refused: capacityRefusal(`stream producer limit reached for ${open.to}`) };
+      return {
+        accepted: false,
+        refused: capacityRefusal(`stream producer limit reached for ${open.to}`),
+      };
     }
     const caller = this.callers.acquire(open.from);
     if (caller.outcome === 'refused') {
@@ -135,7 +153,10 @@ export class StreamRouter {
     }
     const limits: StreamLimits = {
       maxChunkBytes: this.admission.maxStreamChunkBytes,
-      maxWindowBytes: Math.min(open.requestedWindowBytes, this.admission.maxStreamWindowBytes),
+      maxWindowBytes: Math.min(
+        open.requestedWindowBytes,
+        this.admission.maxStreamWindowBytes,
+      ),
       maxStreamBytes: this.admission.maxStreamBytes,
       slowConsumerTimeoutMs: this.admission.streamSlowConsumerTimeoutMs,
     };
@@ -159,7 +180,11 @@ export class StreamRouter {
   window(socketId: string, nodeId: NodeId, window: StreamWindow): StreamAck {
     const state = this.streams.get(window.streamId);
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
-    if (socketId !== state.callerSocketId || nodeId !== state.open.from || window.from !== nodeId) {
+    if (
+      socketId !== state.callerSocketId ||
+      nodeId !== state.open.from ||
+      window.from !== nodeId
+    ) {
       return { ok: false, detail: 'only the authenticated consumer may grant credit' };
     }
     if (state.creditBytes + window.creditBytes > state.limits.maxWindowBytes) {
@@ -180,17 +205,27 @@ export class StreamRouter {
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
     if (!participates(state, socketId, nodeId))
       return { ok: false, detail: 'only a stream participant may send chunks' };
-    if (socketId !== state.producerSocketId || nodeId !== state.open.to || chunk.from !== nodeId) {
+    if (
+      socketId !== state.producerSocketId ||
+      nodeId !== state.open.to ||
+      chunk.from !== nodeId
+    ) {
       return this.fail(
         state,
-        unclassifiedFailure('rejected', 'only the authenticated producer may send chunks'),
+        unclassifiedFailure(
+          'rejected',
+          'only the authenticated producer may send chunks',
+        ),
         'error',
       );
     }
     if (chunk.seq !== state.nextSeq) {
       return this.fail(
         state,
-        unclassifiedFailure('rejected', `expected sequence ${state.nextSeq}, received ${chunk.seq}`),
+        unclassifiedFailure(
+          'rejected',
+          `expected sequence ${state.nextSeq}, received ${chunk.seq}`,
+        ),
         'error',
       );
     }
@@ -202,10 +237,18 @@ export class StreamRouter {
       );
     }
     if (chunk.bytes > state.creditBytes) {
-      return this.fail(state, requestRefusal('chunk exceeds granted consumer credit', 'rejected'), 'limit');
+      return this.fail(
+        state,
+        requestRefusal('chunk exceeds granted consumer credit', 'rejected'),
+        'limit',
+      );
     }
     if (state.transferredBytes + chunk.bytes > state.limits.maxStreamBytes) {
-      return this.fail(state, requestRefusal('stream exceeds the total byte ceiling', 'rejected'), 'limit');
+      return this.fail(
+        state,
+        requestRefusal('stream exceeds the total byte ceiling', 'rejected'),
+        'limit',
+      );
     }
     state.nextSeq += 1;
     state.creditBytes -= chunk.bytes;
@@ -221,10 +264,15 @@ export class StreamRouter {
     if (cancel.from !== nodeId || !participates(state, socketId, nodeId)) {
       return { ok: false, detail: 'only a stream participant may cancel it' };
     }
-    if (socketId === state.callerSocketId) this.sink.cancel(state.producerSocketId, cancel);
+    if (socketId === state.callerSocketId)
+      this.sink.cancel(state.producerSocketId, cancel);
     else this.sink.cancel(state.callerSocketId, cancel);
     this.emitEndToCaller(state, 'cancelled', 1, null);
-    this.sink.terminal?.({ streamId: state.open.streamId, from: nodeId, reason: 'cancelled' });
+    this.sink.terminal?.({
+      streamId: state.open.streamId,
+      from: nodeId,
+      reason: 'cancelled',
+    });
     this.delete(state.open.streamId);
     return { ok: true, detail: '' };
   }
@@ -234,22 +282,36 @@ export class StreamRouter {
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
     if (!participates(state, socketId, nodeId))
       return { ok: false, detail: 'only a stream participant may end it' };
-    if (socketId !== state.producerSocketId || nodeId !== state.open.to || end.from !== nodeId) {
+    if (
+      socketId !== state.producerSocketId ||
+      nodeId !== state.open.to ||
+      end.from !== nodeId
+    ) {
       return this.fail(
         state,
-        unclassifiedFailure('rejected', 'only the authenticated producer may end a stream'),
+        unclassifiedFailure(
+          'rejected',
+          'only the authenticated producer may end a stream',
+        ),
         'error',
       );
     }
     if (end.lastSeq !== state.nextSeq - 1) {
       return this.fail(
         state,
-        unclassifiedFailure('rejected', 'terminal sequence does not match delivered chunks'),
+        unclassifiedFailure(
+          'rejected',
+          'terminal sequence does not match delivered chunks',
+        ),
         'error',
       );
     }
     this.sink.end(state.callerSocketId, end);
-    this.sink.terminal?.({ streamId: state.open.streamId, from: nodeId, reason: end.reason });
+    this.sink.terminal?.({
+      streamId: state.open.streamId,
+      from: nodeId,
+      reason: end.reason,
+    });
     this.delete(end.streamId);
     return { ok: true, detail: '' };
   }
@@ -259,15 +321,26 @@ export class StreamRouter {
     if (state === undefined) return { ok: false, detail: 'unknown stream' };
     if (!participates(state, socketId, nodeId))
       return { ok: false, detail: 'only a stream participant may fail it' };
-    if (socketId !== state.producerSocketId || nodeId !== state.open.to || error.from !== nodeId) {
+    if (
+      socketId !== state.producerSocketId ||
+      nodeId !== state.open.to ||
+      error.from !== nodeId
+    ) {
       return this.fail(
         state,
-        unclassifiedFailure('rejected', 'only the authenticated producer may fail a stream'),
+        unclassifiedFailure(
+          'rejected',
+          'only the authenticated producer may fail a stream',
+        ),
         'error',
       );
     }
     this.sink.error(state.callerSocketId, error);
-    this.sink.terminal?.({ streamId: state.open.streamId, from: nodeId, reason: error.reason });
+    this.sink.terminal?.({
+      streamId: state.open.streamId,
+      from: nodeId,
+      reason: error.reason,
+    });
     this.delete(error.streamId);
     return { ok: true, detail: '' };
   }
@@ -290,10 +363,17 @@ export class StreamRouter {
         this.sink.error(state.callerSocketId, {
           streamId: state.open.streamId,
           from: 'broker',
-          ...transportFailure('lane-lost-after-dispatch', 'producer disconnected before a terminal event'),
+          ...transportFailure(
+            'lane-lost-after-dispatch',
+            'producer disconnected before a terminal event',
+          ),
           reason: 'disconnect',
         });
-        this.sink.terminal?.({ streamId: state.open.streamId, from: 'broker', reason: 'disconnect' });
+        this.sink.terminal?.({
+          streamId: state.open.streamId,
+          from: 'broker',
+          reason: 'disconnect',
+        });
         this.delete(state.open.streamId);
       }
     }
@@ -307,7 +387,11 @@ export class StreamRouter {
         from: state.open.from,
         reason: 'broker shutdown',
       });
-      this.sink.terminal?.({ streamId: state.open.streamId, from: 'broker', reason: 'cancelled' });
+      this.sink.terminal?.({
+        streamId: state.open.streamId,
+        from: 'broker',
+        reason: 'cancelled',
+      });
       this.delete(state.open.streamId);
     }
   }
@@ -328,7 +412,11 @@ export class StreamRouter {
     state.slowTimer = null;
   }
 
-  private fail(state: StreamState, refused: Refused, reason: StreamTerminalReason): StreamAck {
+  private fail(
+    state: StreamState,
+    refused: Refused,
+    reason: StreamTerminalReason,
+  ): StreamAck {
     this.sink.error(state.callerSocketId, {
       streamId: state.open.streamId,
       from: 'broker',

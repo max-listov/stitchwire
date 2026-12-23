@@ -8,7 +8,14 @@ import { fileDigest } from '../../packages/runtime/src/enrollment/artifact.ts';
 import { command } from '../../packages/runtime/src/enrollment/native.ts';
 import { checkSupervisor, ownedUnit } from '../enrollment-controls/systemd.ts';
 import { refusalOf, runtimeOf } from '../enrollment-results.ts';
-import { enrollmentEntry, enrollmentStand, type ProvenRequest } from '../enrollment-stand.ts';
+import {
+  enrollmentEntry,
+  enrollmentStand,
+  type ProvenRequest,
+} from '../enrollment-stand.ts';
+
+/** A variable reference as systemd reads it in a unit: a path that holds one must stay literal. */
+const unitVariable = (name: string): string => `\${${name}}`;
 
 /** One named observation of a scenario; a false one ends the scenario with its name. */
 export type Check = (condition: unknown, label: string) => asserts condition;
@@ -27,7 +34,10 @@ export type ScenarioEnv = {
  * A fresh fleet with one node that is not enrolled yet, and the request that will enroll it.
  * `defaultDropIns` gives the node a `node.json`, so its agent reads `services.d/` and `events.d/`.
  */
-export async function enrolled(env: ScenarioEnv, options: { defaultDropIns?: boolean } = {}) {
+export async function enrolled(
+  env: ScenarioEnv,
+  options: { defaultDropIns?: boolean } = {},
+) {
   const workerId = `enroll-${crypto.randomUUID().slice(0, 8)}`;
   const binary = env.entry ?? enrollmentEntry;
   const stand = await enrollmentStand({ entry: binary, workerId, ...options });
@@ -40,7 +50,10 @@ export async function enrolled(env: ScenarioEnv, options: { defaultDropIns?: boo
         ? {
             supervisor: checkSupervisor(realpathSync(process.execPath), {
               source: binary,
-              destination: join(stand.root, `installed-\${WIRE_ENROLL_UNSET}/bin/stitchwire`),
+              destination: join(
+                stand.root,
+                `installed-${unitVariable('WIRE_ENROLL_UNSET')}/bin/stitchwire`,
+              ),
               sha256: fileDigest(binary),
             }),
           }
@@ -66,7 +79,14 @@ export async function enrolled(env: ScenarioEnv, options: { defaultDropIns?: boo
     feeds,
     /** A call from the observer to a service of the enrolled node, or of another target. */
     invoke: (service: string, operation = 'read', to = workerId) =>
-      reader.invokeService({ to, service, revision: '1', operation, payload: '{}', timeoutMs: 1000 }),
+      reader.invokeService({
+        to,
+        service,
+        revision: '1',
+        operation,
+        payload: '{}',
+        timeoutMs: 1000,
+      }),
     async close() {
       for (const feed of feeds) feed.close();
       reader.close();
@@ -107,8 +127,15 @@ export function serviceUnitOf(ready: EnrollmentResult): string {
 }
 
 export async function mainPidOf(serviceUnit: string): Promise<string> {
-  return (await command('/usr/bin/systemctl', ['show', serviceUnit, '--property', 'MainPID', '--value']))
-    .text;
+  return (
+    await command('/usr/bin/systemctl', [
+      'show',
+      serviceUnit,
+      '--property',
+      'MainPID',
+      '--value',
+    ])
+  ).text;
 }
 
 /** Nothing enrollment leaves behind holds the node's token: journals, request files, unit, logs. */
@@ -120,7 +147,9 @@ export async function credentialStaysPrivate(
 ): Promise<void> {
   const { stand, request, unit } = context;
   const token = credential ?? 'missing-credential';
-  for (const file of readdirSync(`${request.config}.enrollment`).filter((name) => name.endsWith('.json')))
+  for (const file of readdirSync(`${request.config}.enrollment`).filter((name) =>
+    name.endsWith('.json'),
+  ))
     env.check(
       !readFileSync(join(`${request.config}.enrollment`, file), 'utf8').includes(token),
       'journal contains no plaintext credential',
@@ -132,8 +161,17 @@ export async function credentialStaysPrivate(
     'request files contain no plaintext credential',
   );
   if (!env.systemd) return;
-  env.check(!readFileSync(unit?.file ?? '', 'utf8').includes(token), 'unit contains no plaintext credential');
-  const journal = await command('/usr/bin/journalctl', ['-u', serviceUnit, '--no-pager', '-o', 'cat']);
+  env.check(
+    !readFileSync(unit?.file ?? '', 'utf8').includes(token),
+    'unit contains no plaintext credential',
+  );
+  const journal = await command('/usr/bin/journalctl', [
+    '-u',
+    serviceUnit,
+    '--no-pager',
+    '-o',
+    'cat',
+  ]);
   env.check(
     journal.code === 0 && !journal.text.includes(token),
     'supervisor logs contain no plaintext credential',

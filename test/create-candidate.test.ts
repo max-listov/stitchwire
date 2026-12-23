@@ -1,4 +1,3 @@
-import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
 import { expect, test } from 'bun:test';
 import {
   chmodSync,
@@ -12,9 +11,18 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { CANDIDATE_LAYOUT, publishedAssets, verifyCandidate } from '../scripts/candidate-manifest.ts';
+import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
+import {
+  CANDIDATE_LAYOUT,
+  publishedAssets,
+  verifyCandidate,
+} from '../scripts/candidate-manifest.ts';
 import { createCandidate } from '../scripts/create-candidate.ts';
-import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from '../scripts/runtime-assets.ts';
+import {
+  DARWIN_ARCHITECTURES,
+  macosAppArchive,
+  nativeSidecar,
+} from '../scripts/runtime-assets.ts';
 
 /** An executable that answers `--version` the way a runtime does, with native sidecars beside it. */
 function runtime(path: string, version: string, natives: boolean): void {
@@ -59,7 +67,10 @@ function stand() {
     );
   const cleanup = () => {
     // The packet is sealed read-only; a test owns it and opens it again to remove it.
-    for (const directory of [target, ...Object.values(CANDIDATE_LAYOUT).map((set) => join(target, set))])
+    for (const directory of [
+      target,
+      ...Object.values(CANDIDATE_LAYOUT).map((set) => join(target, set)),
+    ])
       if (existsSync(directory)) chmodSync(directory, 0o755);
     rmSync(work, { recursive: true, force: true });
   };
@@ -81,7 +92,9 @@ test('a candidate seals the release set and the rollback packet apart, and publi
 
     // Nothing of the rollback is in the release manifest, its SHA256SUMS or the upload list.
     const release = join(s.target, CANDIDATE_LAYOUT.release);
-    expect(readFileSync(join(release, 'manifest.json'), 'utf8')).not.toContain('rollback');
+    expect(readFileSync(join(release, 'manifest.json'), 'utf8')).not.toContain(
+      'rollback',
+    );
     expect(readFileSync(join(release, 'SHA256SUMS'), 'utf8')).not.toContain('rollback');
     expect(readdirSync(release).filter((name) => name.includes('rollback'))).toEqual([]);
     expect(
@@ -106,8 +119,12 @@ test('a candidate seals the release set and the rollback packet apart, and publi
     );
 
     // The rollback packet holds the baseline byte for byte, with its native modules, for smoke.
-    expect(packet.rollback.binary).toBe(join(s.target, 'rollback', 'stitchwire-1.2.2.rollback'));
-    expect(readFileSync(packet.rollback.binary)).toEqual(readFileSync(join(s.inputs, 'stitchwire-1.2.2')));
+    expect(packet.rollback.binary).toBe(
+      join(s.target, 'rollback', 'stitchwire-1.2.2.rollback'),
+    );
+    expect(readFileSync(packet.rollback.binary)).toEqual(
+      readFileSync(join(s.inputs, 'stitchwire-1.2.2')),
+    );
     expect(readdirSync(join(s.target, 'rollback')).sort()).toEqual([
       'SHA256SUMS',
       'manifest.json',
@@ -120,14 +137,18 @@ test('a candidate seals the release set and the rollback packet apart, and publi
       manifestSha256: packet.release.digest,
     });
     expect(packet.release.manifest.flagDay).toBe(true);
-    expect(packet.release.manifest.runtimeContract).toBe('exact release; operator acceptance is separate');
+    expect(packet.release.manifest.runtimeContract).toBe(
+      'exact release; operator acceptance is separate',
+    );
     expect(packet.release.files).toContainEqual(
       expect.objectContaining({ role: 'installer', file: 'install.sh' }),
     );
 
     // Immutable output: a second run refuses and leaves the sealed packet as it was.
     await expect(s.create()).rejects.toThrow('immutable output is never overwritten');
-    expect(verifyCandidate(s.target, s.signer.publicKey).release.digest).toBe(packet.release.digest);
+    expect(verifyCandidate(s.target, s.signer.publicKey).release.digest).toBe(
+      packet.release.digest,
+    );
     expect(readdirSync(join(s.target, '..'))).toEqual(['v1.2.3']);
   } finally {
     s.cleanup();
@@ -137,7 +158,8 @@ test('a candidate seals the release set and the rollback packet apart, and publi
 test('a baseline without native modules is packed as it was released; a refused run leaves nothing', async () => {
   const s = stand();
   try {
-    for (const arch of DARWIN_ARCHITECTURES) rmSync(nativeSidecar(join(s.inputs, 'stitchwire-1.2.2'), arch));
+    for (const arch of DARWIN_ARCHITECTURES)
+      rmSync(nativeSidecar(join(s.inputs, 'stitchwire-1.2.2'), arch));
     await s.create();
     expect(readdirSync(join(s.target, 'rollback')).sort()).toEqual([
       'SHA256SUMS',
@@ -149,7 +171,9 @@ test('a baseline without native modules is packed as it was released; a refused 
     const t = stand();
     try {
       rmSync(nativeSidecar(join(t.inputs, 'stitchwire'), 'x64'));
-      await expect(t.create()).rejects.toThrow('Missing native runtime asset: stitchwire.darwin-x64.node');
+      await expect(t.create()).rejects.toThrow(
+        'Missing native runtime asset: stitchwire.darwin-x64.node',
+      );
       // The staging directory is removed even though its sets were being sealed read-only.
       expect(readdirSync(join(t.target, '..'))).toEqual([]);
     } finally {
@@ -165,18 +189,26 @@ test('macosAppDir seals both darwin app archives into SHA256SUMS and refuses a p
   try {
     const appDir = join(s.inputs, 'macos-app');
     mkdirSync(appDir);
-    writeFileSync(join(appDir, macosAppArchive('1.2.3', 'arm64')), 'synthetic arm64 app tar.gz');
+    writeFileSync(
+      join(appDir, macosAppArchive('1.2.3', 'arm64')),
+      'synthetic arm64 app tar.gz',
+    );
     await expect(s.create({ macosAppDir: appDir })).rejects.toThrow(
       'Missing macOS app archive: stitchwire-app-1.2.3.darwin-x64.tar.gz',
     );
-    writeFileSync(join(appDir, macosAppArchive('1.2.3', 'x64')), 'synthetic x64 app tar.gz');
+    writeFileSync(
+      join(appDir, macosAppArchive('1.2.3', 'x64')),
+      'synthetic x64 app tar.gz',
+    );
     await s.create({ macosAppDir: appDir });
     const packet = verifyCandidate(s.target, s.signer.publicKey);
     const names = publishedAssets(packet).map((path) => basename(path));
     expect(names).toContain('install.sh');
     expect(names).toContain('stitchwire-app-1.2.3.darwin-arm64.tar.gz');
     expect(names).toContain('stitchwire-app-1.2.3.darwin-x64.tar.gz');
-    expect(packet.release.files.filter((file) => file.role === 'macos-app')).toHaveLength(2);
+    expect(packet.release.files.filter((file) => file.role === 'macos-app')).toHaveLength(
+      2,
+    );
   } finally {
     s.cleanup();
   }

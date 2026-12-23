@@ -1,14 +1,28 @@
 import { PolledJsonFile } from 'stitchkit/files';
-import type { FleetBundle, FleetPublishAck, FleetSyncAck } from '../../../contracts/src/fleet/bundle.ts';
+import type {
+  FleetBundle,
+  FleetPublishAck,
+  FleetSyncAck,
+} from '../../../contracts/src/fleet/bundle.ts';
 import type { FleetNodeStatus } from '../../../contracts/src/fleet/status.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { schemaParse } from '../../../contracts/src/protocol/schema-parse.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
 import { type NodeConfig, NodeConfigSchema, type NodeFleet } from '../config/node.ts';
-import { type OpenedBundle, openBundle, reduceBundle, sameEdition, tablesFor } from '../fleet/bundle.ts';
+import {
+  type OpenedBundle,
+  openBundle,
+  reduceBundle,
+  sameEdition,
+  tablesFor,
+} from '../fleet/bundle.ts';
 import { writeFileAtomic } from '../fleet/copy.ts';
 import { applyNodeTables, nodeTablesOf } from '../fleet/projection.ts';
-import { type EditionSource, FleetConfigReconciler, type SelfReload } from '../fleet/reconcile.ts';
+import {
+  type EditionSource,
+  FleetConfigReconciler,
+  type SelfReload,
+} from '../fleet/reconcile.ts';
 import { backgroundInterval } from '../interval.ts';
 import { wireLogger } from '../logger.ts';
 import { UnansweredQuestions } from './unanswered.ts';
@@ -55,9 +69,15 @@ export class FleetFollower {
     private readonly configPath: string | undefined,
     reload: SelfReload | undefined,
   ) {
-    this.reconciler = new FleetConfigReconciler(configPath, { configured: settings !== undefined, reload });
+    this.reconciler = new FleetConfigReconciler(configPath, {
+      configured: settings !== undefined,
+      reload,
+    });
     for (const path of settings === undefined ? [] : [settings.copy, ...settings.sources])
-      this.files.set(path, new PolledJsonFile(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES }));
+      this.files.set(
+        path,
+        new PolledJsonFile(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES }),
+      );
   }
 
   attach(id: string, lane: FleetLane): void {
@@ -79,23 +99,28 @@ export class FleetFollower {
 
   /** A broker that just connected may keep an older edition, or a newer one: ask it. */
   laneChanged(id: string): void {
-    if (this.settings !== undefined && this.lanes.get(id)?.connected) void this.syncLane(id);
+    if (this.settings !== undefined && this.lanes.get(id)?.connected)
+      void this.syncLane(id);
   }
 
   offered(id: string, serial: number): void {
-    if (this.settings !== undefined && serial > (this.opened?.serial ?? 0)) void this.syncLane(id);
+    if (this.settings !== undefined && serial > (this.opened?.serial ?? 0))
+      void this.syncLane(id);
   }
 
   snapshot(): FleetNodeStatus {
     return {
-      copy: this.opened === null ? 'none' : this.opened.manifest === null ? 'own' : 'full',
+      copy:
+        this.opened === null ? 'none' : this.opened.manifest === null ? 'own' : 'full',
       serial: this.opened?.serial ?? null,
       issuedAt: this.opened?.issuedAt ?? null,
       signer: this.opened?.signer ?? null,
       config: this.reconciler.config,
       detail: this.reconciler.detail,
       checkedAt: this.reconciler.checkedAt,
-      lanes: [...this.answers.values()].sort((left, right) => left.lane.localeCompare(right.lane)),
+      lanes: [...this.answers.values()].sort((left, right) =>
+        left.lane.localeCompare(right.lane),
+      ),
     };
   }
 
@@ -106,7 +131,8 @@ export class FleetFollower {
    */
   async poll(): Promise<void> {
     const settings = this.settings;
-    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped) return;
+    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped)
+      return;
     this.readSource(settings.copy, true);
     for (const source of settings.sources) this.readSource(source, false);
     const reconciled = this.checkConfig();
@@ -128,12 +154,19 @@ export class FleetFollower {
     const reading = this.files.get(path)?.read();
     if (reading === undefined) return;
     if (reading.state !== 'read') {
-      if (isCopy) this.restoreCopy(reading.state === 'missing' ? 'missing' : `unreadable: ${reading.detail}`);
+      if (isCopy)
+        this.restoreCopy(
+          reading.state === 'missing' ? 'missing' : `unreadable: ${reading.detail}`,
+        );
       return;
     }
     if (this.seen.get(path) === reading.text) return;
     this.seen.set(path, reading.text);
-    const adopted = this.adopt(reading.value, isCopy ? `the kept copy ${path}` : `source ${path}`, isCopy);
+    const adopted = this.adopt(
+      reading.value,
+      isCopy ? `the kept copy ${path}` : `source ${path}`,
+      isCopy,
+    );
     if (isCopy && !adopted) this.restoreCopy('not the edition this node keeps');
   }
 
@@ -147,7 +180,8 @@ export class FleetFollower {
     const opened = this.opened;
     if (settings === undefined) return;
     if (opened === null) {
-      if (reason !== 'missing') this.reconciler.explain(`the kept copy at ${settings.copy} is ${reason}`);
+      if (reason !== 'missing')
+        this.reconciler.explain(`the kept copy at ${settings.copy} is ${reason}`);
       return;
     }
     // Called only when the disk no longer holds this edition, so the bytes last seen are no guide:
@@ -168,16 +202,22 @@ export class FleetFollower {
     const opening = openBundle(value, settings.trust, { requireFull: false });
     if (!opening.ok) {
       wireLogger.error('[wire] fleet bundle refused', { source, detail: opening.detail });
-      if (this.opened === null) this.reconciler.explain(`${source} refused: ${opening.detail}`);
+      if (this.opened === null)
+        this.reconciler.explain(`${source} refused: ${opening.detail}`);
       return false;
     }
     const offered = opening.opened;
     if (this.opened !== null && offered.serial < this.opened.serial) return false;
     const reduced = reduceBundle(offered, this.nodeId);
     if (reduced === null) {
-      wireLogger.error('[wire] fleet bundle names no part for this node', { source, serial: offered.serial });
+      wireLogger.error('[wire] fleet bundle names no part for this node', {
+        source,
+        serial: offered.serial,
+      });
       if (this.opened === null)
-        this.reconciler.explain(`edition ${offered.serial} from ${source} has no part for ${this.nodeId}`);
+        this.reconciler.explain(
+          `edition ${offered.serial} from ${source} has no part for ${this.nodeId}`,
+        );
       return false;
     }
     if (this.opened !== null && offered.serial === this.opened.serial) {
@@ -213,7 +253,8 @@ export class FleetFollower {
     kept: () => this.opened,
     projection: (opened) => {
       const tables = tablesFor(opened, this.nodeId);
-      if (tables === null) return { unknown: `edition ${opened.serial} says nothing about ${this.nodeId}` };
+      if (tables === null)
+        return { unknown: `edition ${opened.serial} says nothing about ${this.nodeId}` };
       return {
         running: this.running,
         project: (config) => applyNodeTables(config, tables),
@@ -237,7 +278,9 @@ export class FleetFollower {
       this.questions.defer(id);
       return;
     }
-    const { answer: ack } = await this.questions.track(id, () => lane.syncFleet(this.opened?.serial ?? null));
+    const { answer: ack } = await this.questions.track(id, () =>
+      lane.syncFleet(this.opened?.serial ?? null),
+    );
     this.askAgainIfChanged(id);
     if (ack === null) {
       this.answers.set(id, {
@@ -248,9 +291,15 @@ export class FleetFollower {
       });
       return;
     }
-    this.answers.set(id, { lane: id, serial: ack.serial, syncedAt: nowIso(), detail: null });
+    this.answers.set(id, {
+      lane: id,
+      serial: ack.serial,
+      syncedAt: nowIso(),
+      detail: null,
+    });
     if (ack.bundle !== null) this.adopt(ack.bundle, `broker lane ${id}`, false);
-    else if (this.holdsFull() && (ack.serial ?? 0) < (this.opened?.serial ?? 0)) await this.publishTo(id);
+    else if (this.holdsFull() && (ack.serial ?? 0) < (this.opened?.serial ?? 0))
+      await this.publishTo(id);
   }
 
   /** A broker's offer or a lane change that came while a question was open is not lost: ask again. */
@@ -281,7 +330,9 @@ export class FleetFollower {
       this.questions.defer(id);
       return;
     }
-    const { answer: ack } = await this.questions.track(id, () => lane.publishFleet(opened.bundle));
+    const { answer: ack } = await this.questions.track(id, () =>
+      lane.publishFleet(opened.bundle),
+    );
     this.askAgainIfChanged(id);
     const previous = this.answers.get(id)?.serial ?? null;
     this.answers.set(id, {

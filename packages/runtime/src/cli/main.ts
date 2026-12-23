@@ -20,11 +20,11 @@ import { runStatus } from './commands/status.ts';
 import { runBriefStatus } from './commands/status-brief.ts';
 import { runStream } from './commands/stream.ts';
 import { runDoctor } from './doctor.ts';
-import { runFleet } from './fleet.ts';
 import { runEnroll } from './enroll.ts';
+import { runFleet } from './fleet.ts';
 import { HELP } from './help.ts';
 
-export async function main(): Promise<number> {
+async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const cmd = argv[0] ?? 'help';
   const separator = argv.indexOf('--');

@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { budgetBroker, budgetToken, budgetTopic } from './subscription-budget-fixture.ts';
-import { freePort, until } from './support.ts';
-import { MultiHomeEventConsumer } from '../packages/runtime/src/node/multi-home-events.ts';
-import { LocalEventBus } from '../packages/runtime/src/node/local-events.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
 import { EventSubscriptions } from '../packages/runtime/src/node/event-subscriptions.ts';
+import { LocalEventBus } from '../packages/runtime/src/node/local-events.ts';
+import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
+import { MultiHomeEventConsumer } from '../packages/runtime/src/node/multi-home-events.ts';
+import { budgetBroker, budgetToken, budgetTopic } from './subscription-budget-fixture.ts';
+import { freePort, until } from './support.ts';
 
 test('logical N+1 is refused while both broker lanes are offline', async () => {
   const agent = createAgent(
@@ -33,10 +33,15 @@ test('logical N+1 is refused while both broker lanes are offline', async () => {
         timeout = setTimeout(() => resolve('no capacity frame'), 1000);
       }),
     ]).finally(() => clearTimeout(timeout));
-    expect(refused).toMatchObject({ done: false, value: { failure: 'denied', refusal: 'capacity' } });
+    expect(refused).toMatchObject({
+      done: false,
+      value: { failure: 'denied', refusal: 'capacity' },
+    });
     expect((await agent.status()).events.activeSubscriptions).toBe(2);
     for (let i = 0; i < 32; i++) {
-      expect(await agent.subscribeEvents({ topic: 'test.budget', resume: null }).next()).toMatchObject({
+      expect(
+        await agent.subscribeEvents({ topic: 'test.budget', resume: null }).next(),
+      ).toMatchObject({
         value: { refusal: 'capacity' },
       });
     }
@@ -46,7 +51,9 @@ test('logical N+1 is refused while both broker lanes are offline', async () => {
     await second.return?.();
     expect((await agent.status()).events.activeSubscriptions).toBe(0);
     await agent.drainLocal();
-    expect(await agent.subscribeEvents({ topic: 'test.budget', resume: null }).next()).toMatchObject({
+    expect(
+      await agent.subscribeEvents({ topic: 'test.budget', resume: null }).next(),
+    ).toMatchObject({
       value: { refusal: 'capacity' },
     });
   } finally {
@@ -83,7 +90,9 @@ test('terminal lanes release logical admission and every passive allocation', as
   expect(await reader.next()).toMatchObject({
     value: { failure: 'transport', detail: 'broker lane is terminal' },
   });
-  expect(await until(() => subscriptions.snapshot().activeSubscriptions === 0)).toBe(true);
+  expect(await until(() => subscriptions.snapshot().activeSubscriptions === 0)).toBe(
+    true,
+  );
   expect(bus.subscribers(budgetTopic)).toBe(0);
   await subscriptions.drain();
 });
@@ -105,20 +114,32 @@ test('one logical budget spans two live lanes, partition and rejoin', async () =
   );
   try {
     expect((await agent.status()).lanes.every((lane) => lane.connected)).toBe(false);
-    expect(await until(async () => (await agent.status()).lanes.every((lane) => lane.connected))).toBe(true);
+    expect(
+      await until(async () =>
+        (await agent.status()).lanes.every((lane) => lane.connected),
+      ),
+    ).toBe(true);
     const first = agent.subscribeEvents({ topic: budgetTopic, resume: null });
     const second = agent.subscribeEvents({ topic: budgetTopic, resume: null });
     expect(
       await until(async () =>
-        (await agent.status()).lanes.every((lane) => lane.eventSubscriptions.activeSubscriptions === 1),
+        (await agent.status()).lanes.every(
+          (lane) => lane.eventSubscriptions.activeSubscriptions === 1,
+        ),
       ),
     ).toBe(true);
     const before = await agent.status();
     expect(before.events.activeSubscriptions).toBe(2);
     expect(before.events.subscriptions).toHaveLength(2);
-    expect(before.events.topics).toEqual([{ topic: budgetTopic, activeSubscriptions: 2 }]);
-    expect(new Set(before.events.subscriptions.map((reader) => reader.subscriptionId)).size).toBe(2);
-    expect(await agent.subscribeEvents({ topic: budgetTopic, resume: null }).next()).toMatchObject({
+    expect(before.events.topics).toEqual([
+      { topic: budgetTopic, activeSubscriptions: 2 },
+    ]);
+    expect(
+      new Set(before.events.subscriptions.map((reader) => reader.subscriptionId)).size,
+    ).toBe(2);
+    expect(
+      await agent.subscribeEvents({ topic: budgetTopic, resume: null }).next(),
+    ).toMatchObject({
       value: { refusal: 'capacity' },
     });
     const [left] = brokers;
@@ -126,10 +147,15 @@ test('one logical budget spans two live lanes, partition and rejoin', async () =
     if (!left || !port) throw new Error('missing test broker');
     await left.stop();
     expect(
-      await until(async () => (await agent.status()).lanes.filter((lane) => lane.connected).length === 1),
+      await until(
+        async () =>
+          (await agent.status()).lanes.filter((lane) => lane.connected).length === 1,
+      ),
     ).toBe(true);
     expect((await agent.status()).events.activeSubscriptions).toBe(2);
-    expect(await agent.subscribeEvents({ topic: budgetTopic, resume: null }).next()).toMatchObject({
+    expect(
+      await agent.subscribeEvents({ topic: budgetTopic, resume: null }).next(),
+    ).toMatchObject({
       value: { refusal: 'capacity' },
     });
     const ack = await agent.publishEvent({
@@ -194,7 +220,9 @@ test('terminal broker refusal closes passive local queue and releases exactly on
     },
   );
   expect(bus.subscribers(budgetTopic)).toBe(1);
-  expect(await consumer.next()).toMatchObject({ value: { failure: 'denied', refusal: 'policy' } });
+  expect(await consumer.next()).toMatchObject({
+    value: { failure: 'denied', refusal: 'policy' },
+  });
   expect(await until(() => released === 1)).toBe(true);
   expect(bus.subscribers(budgetTopic)).toBe(0);
   await Promise.all([consumer.return(), consumer.return()]);

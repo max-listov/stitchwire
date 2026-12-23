@@ -26,6 +26,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
+import { fieldsOf, instanceOf } from './narrow.ts';
 import { until } from './support.ts';
 
 let dir: string;
@@ -41,13 +42,16 @@ afterEach(() => {
 });
 
 function plantLock(owner: unknown): void {
-  writeFileSync(`${path}.lock`, typeof owner === 'string' ? owner : `${JSON.stringify(owner)}\n`);
+  writeFileSync(
+    `${path}.lock`,
+    typeof owner === 'string' ? owner : `${JSON.stringify(owner)}\n`,
+  );
 }
 
 async function refusal(): Promise<string> {
   const audit = await createAudit(path).then(
     (opened) => opened,
-    (error: unknown) => error as Error,
+    (error: unknown) => instanceOf(Error, error),
   );
   if (audit instanceof Error) return audit.message;
   await audit.close();
@@ -63,7 +67,11 @@ async function deadPid(): Promise<number> {
 
 test('a lock recorded under another host name is named as unattributable, not as a live holder', async () => {
   const pid = await deadPid();
-  plantLock({ pid, host: 'some-other-name.local', acquiredAt: '2026-09-02T03:03:26.754Z' });
+  plantLock({
+    pid,
+    host: 'some-other-name.local',
+    acquiredAt: '2026-09-02T03:03:26.754Z',
+  });
   const message = await refusal();
   // The mismatch itself, in both directions, because that is what the operator has to see.
   expect(message).toContain('some-other-name.local');
@@ -77,9 +85,15 @@ test('a lock recorded under another host name is named as unattributable, not as
 });
 
 test('a live pid under another host name is reported as present, not as gone', async () => {
-  plantLock({ pid: process.pid, host: 'some-other-name.local', acquiredAt: '2026-09-02T03:03:26.754Z' });
+  plantLock({
+    pid: process.pid,
+    host: 'some-other-name.local',
+    acquiredAt: '2026-09-02T03:03:26.754Z',
+  });
   const message = await refusal();
-  expect(message).toContain(`A process with pid ${process.pid} does exist on this machine`);
+  expect(message).toContain(
+    `A process with pid ${process.pid} does exist on this machine`,
+  );
   expect(message).not.toContain('No process with pid');
 });
 
@@ -107,7 +121,11 @@ test('a matching process instance is reported as the confirmed live owner', asyn
 });
 
 test('an old record naming a present PID does not prove continuous ownership', async () => {
-  const record = { pid: process.pid, host: hostname(), acquiredAt: '2001-01-01T00:00:00.000Z' };
+  const record = {
+    pid: process.pid,
+    host: hostname(),
+    acquiredAt: '2001-01-01T00:00:00.000Z',
+  };
   plantLock(record);
   const message = await refusal();
   expect(message).toContain('alone does not confirm the recorded owner');
@@ -122,7 +140,7 @@ test('a lock owned by a genuinely different machine is never probed against this
   // machine happens to match a live pid here, and a local probe reports presence. That would be an
   // invented fact about a process nothing here owns, in the message written to remove such facts.
   const held = await createAudit(path);
-  const owner = JSON.parse(readFileSync(`${path}.lock`, 'utf8')) as Record<string, unknown>;
+  const owner = fieldsOf(JSON.parse(readFileSync(`${path}.lock`, 'utf8')));
   await held.close();
   // Our own live pid under a foreign machine identity: a local probe WOULD find it.
   writeFileSync(
@@ -143,7 +161,7 @@ test('a renamed machine reclaims its own abandoned lock instead of refusing it',
   // identity, so a host name that changed between the crash and the restart no longer makes the
   // machine foreign to itself. Measured against the installed framework, not assumed from it.
   const held = await createAudit(path);
-  const owner = JSON.parse(readFileSync(`${path}.lock`, 'utf8')) as Record<string, unknown>;
+  const owner = fieldsOf(JSON.parse(readFileSync(`${path}.lock`, 'utf8')));
   await held.close();
   const child = Bun.spawn(['true']);
   await child.exited;
@@ -199,7 +217,11 @@ test('a zombie owner is named as one, not reported as a live process to hunt for
     // the test would pass while asserting nothing.
     expect(() => process.kill(pid, 0)).not.toThrow();
 
-    plantLock({ pid, host: 'some-other-name.local', acquiredAt: '2026-09-02T03:03:26.754Z' });
+    plantLock({
+      pid,
+      host: 'some-other-name.local',
+      acquiredAt: '2026-09-02T03:03:26.754Z',
+    });
     const message = await refusal();
     expect(message).toContain('is a zombie its parent never reaped');
     expect(message).toContain('there is nothing to kill');
@@ -213,9 +235,15 @@ test('a zombie owner is named as one, not reported as a live process to hunt for
 test('a genuinely running owner is still reported as present', async () => {
   // The negative control for the branch above: same code path, live pid, and the zombie wording
   // must not appear. Without this, a reader that called everything a zombie would pass.
-  plantLock({ pid: process.pid, host: 'some-other-name.local', acquiredAt: '2026-09-02T03:03:26.754Z' });
+  plantLock({
+    pid: process.pid,
+    host: 'some-other-name.local',
+    acquiredAt: '2026-09-02T03:03:26.754Z',
+  });
   const message = await refusal();
-  expect(message).toContain(`A process with pid ${process.pid} does exist on this machine`);
+  expect(message).toContain(
+    `A process with pid ${process.pid} does exist on this machine`,
+  );
   expect(message).not.toContain('zombie');
 });
 
@@ -228,7 +256,7 @@ test('a lock this machine owns whose holder is a zombie is reclaimed, not refuse
   const { pid, release } = await zombiePid();
   try {
     const held = await createAudit(path);
-    const owner = JSON.parse(readFileSync(`${path}.lock`, 'utf8')) as Record<string, unknown>;
+    const owner = fieldsOf(JSON.parse(readFileSync(`${path}.lock`, 'utf8')));
     await held.close();
     writeFileSync(`${path}.lock`, `${JSON.stringify({ ...owner, pid })}\n`);
     const reopened = await createAudit(path);

@@ -16,7 +16,10 @@ import { brokerConfig, freePort, until, waitConnected } from './support.ts';
  */
 
 const fixture = join(import.meta.dir, 'fixtures/cooperative-command.ts');
-const markerSchema = z.strictObject({ pid: z.number().int(), childPid: z.number().int() });
+const markerSchema = z.strictObject({
+  pid: z.number().int(),
+  childPid: z.number().int(),
+});
 
 async function fleet(mode: 'owner' | 'ignore', graceMs: number) {
   const port = freePort();
@@ -30,7 +33,9 @@ async function fleet(mode: 'owner' | 'ignore', graceMs: number) {
       {
         port,
         capabilities: { caller: [{ operation: 'peer', targets: ['worker'] }] },
-        commandGrants: [{ caller: 'caller', targets: ['worker'], command: 'transaction' }],
+        commandGrants: [
+          { caller: 'caller', targets: ['worker'], command: 'transaction' },
+        ],
       },
     ),
   );
@@ -95,7 +100,9 @@ test('a withdrawn caller is answered at once while the target keeps the slot unt
     // held on the target, so the broker admits and the target refuses.
     expect(stillRunning(owner.childPid)).toBe(true);
     expect(await caller.call(call)).toMatchObject({ refusal: 'capacity' });
-    expect(await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid))).toBe(true);
+    expect(
+      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
+    ).toBe(true);
   } finally {
     await stop();
   }
@@ -109,7 +116,9 @@ test('a stopping agent ends a long cooperative grace instead of outliving it', a
     const owner = await ready();
     // A ten-minute grace waited out would trip the suite's hang bound; drain must force it.
     await worker.stop();
-    expect(await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid))).toBe(true);
+    expect(
+      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
+    ).toBe(true);
     expect(await running).toMatchObject({ failure: 'cancelled' });
   } finally {
     await stop();
@@ -124,7 +133,9 @@ test('a caller that leaves mid-command makes the broker cancel it on the target'
     // The caller's connection ends with the command running; nothing else asks for a cancel, so only
     // the broker's disconnect handling can reach the target before the profile's 60 s timeout.
     await caller.stop();
-    expect(await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid))).toBe(true);
+    expect(
+      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
+    ).toBe(true);
   } finally {
     await stop();
   }

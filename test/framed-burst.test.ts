@@ -19,8 +19,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const PORT = freePort();
@@ -90,16 +91,18 @@ test('a burst of complete framed lines is delivered, not refused as one oversize
     args: [],
     stdin: null,
     cursor: null,
-  } as never)) {
-    frames.push(frame as Record<string, unknown>);
+  })) {
+    frames.push(fieldsOf(frame));
   }
 
   const failed = frames.filter((f) => 'failure' in f && f.failure !== 'none');
   expect(failed.map((f) => f.detail ?? f.failure)).toEqual([]);
 
   // Every line of the batch must arrive: the batch consisted of ready lines, there was nothing to lose.
-  const chunks = frames.filter((f) => typeof f.data === 'string');
-  const payload = chunks.map((f) => Buffer.from(f.data as string, 'base64').toString('utf8')).join('');
+  const chunks = frames.flatMap(({ data }) => (typeof data === 'string' ? [data] : []));
+  const payload = chunks
+    .map((data) => Buffer.from(data, 'base64').toString('utf8'))
+    .join('');
   expect(payload.split('\n').filter((line) => line !== '').length).toBe(400);
   expect(payload).toContain('"seq":0');
   expect(payload).toContain('"seq":399');
@@ -113,13 +116,15 @@ test('a line that never ends still hits the bound — the guard was not removed'
     args: [],
     stdin: null,
     cursor: null,
-  } as never)) {
-    frames.push(frame as Record<string, unknown>);
+  })) {
+    frames.push(fieldsOf(frame));
   }
 
   // Exactly the check without which the fix above would mean "I removed the bound": a single endless
   // line must kill the stream, and the text must speak specifically about the line — now it does.
   const refused = frames.filter((f) => 'failure' in f && f.failure !== 'none');
   expect(refused.length).toBeGreaterThan(0);
-  expect(String(refused[0]?.detail ?? '')).toContain('line exceeds the bounded parser buffer');
+  expect(String(refused[0]?.detail ?? '')).toContain(
+    'line exceeds the bounded parser buffer',
+  );
 });

@@ -13,7 +13,8 @@ export class ServiceStreamSource {
 
   async open(): Promise<ServiceDispatch> {
     const source = this.invoke.open.source;
-    if (source.kind !== 'service') throw new TypeError('service source requires a service invocation');
+    if (source.kind !== 'service')
+      throw new TypeError('service source requires a service invocation');
     const result = await this.services.openStream(
       {
         id: this.invoke.open.streamId,

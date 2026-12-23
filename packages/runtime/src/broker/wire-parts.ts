@@ -18,7 +18,10 @@ type EventDelivery = Parameters<EventSink['deliver']>[1];
 type EventAcknowledge = Parameters<EventSink['deliver']>[2];
 
 /** The socket a node's event deliveries leave through, registered while that node is connected. */
-type EventDeliveryTarget = (delivery: EventDelivery, acknowledge: EventAcknowledge) => void;
+type EventDeliveryTarget = (
+  delivery: EventDelivery,
+  acknowledge: EventAcknowledge,
+) => void;
 
 /**
  * Every router and keeper the wire is made of, each given the sink that owns its socket. The
@@ -59,21 +62,31 @@ export function createWireParts(input: {
     else realtime.to(socketId).emit('peer:result', reply);
   });
 
-  const streams = new StreamRouter(config.admission, streamSink(realtime, audit), declaredNodes);
+  const streams = new StreamRouter(
+    config.admission,
+    streamSink(realtime, audit),
+    declaredNodes,
+  );
 
   const eventTargets = new Map<string, EventDeliveryTarget>();
   const eventsRouter = new EventRouter(config, {
     deliver: (socketId, delivery, acknowledge) => {
       const target = eventTargets.get(socketId);
       if (target === undefined) {
-        acknowledge({ accepted: false, refusal: 'none', detail: 'subscriber socket is gone' });
+        acknowledge({
+          accepted: false,
+          refusal: 'none',
+          detail: 'subscriber socket is gone',
+        });
       } else target(delivery, acknowledge);
     },
   });
 
   const commands = new CommandRouter(audit, {
-    cancel: (socketId, cancel) => realtime.to(socketId).emit('rpc:cancel', CancelSchema.parse(cancel)),
-    result: (socketId, result) => realtime.to(socketId).emit('rpc:result', ResultSchema.parse(result)),
+    cancel: (socketId, cancel) =>
+      realtime.to(socketId).emit('rpc:cancel', CancelSchema.parse(cancel)),
+    result: (socketId, result) =>
+      realtime.to(socketId).emit('rpc:result', ResultSchema.parse(result)),
   });
 
   const fleet = new FleetKeeper(
@@ -86,7 +99,9 @@ export function createWireParts(input: {
   );
   fleet.start();
 
-  const serviceGrants = new ServiceGrantRegistry(config, (node) => registry.isOuter(node));
+  const serviceGrants = new ServiceGrantRegistry(config, (node) =>
+    registry.isOuter(node),
+  );
   const serviceRouter = new ServiceRouter(
     () => serviceGrants.grants(),
     serviceSink(realtime, audit, registry),

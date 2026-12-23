@@ -51,5 +51,7 @@ test('the actual spawned executable receives the profile-selected headless PATH'
     new ExecutionAdmission({ maxInflight: 1 }),
   );
   expect(result.failure).toBe('none');
-  expect(result.stdout.split('\n')).toContain(`PATH=${dirname(process.execPath)}:/usr/bin:/usr/sbin:/bin`);
+  expect(result.stdout.split('\n')).toContain(
+    `PATH=${dirname(process.execPath)}:/usr/bin:/usr/sbin:/bin`,
+  );
 });

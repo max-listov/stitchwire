@@ -71,12 +71,17 @@ export function renderNodes(nodes: StatusResult['nodes']): void {
   }
   const width = Math.max(...nodes.map((n) => n.nodeId.length));
   for (const n of nodes) {
-    const state = !n.online ? 'offline' : n.serves ? 'serving' : 'connected (caller only)';
+    const state = !n.online
+      ? 'offline'
+      : n.serves
+        ? 'serving'
+        : 'connected (caller only)';
     const extra = n.version === null ? '' : `  v${n.version}`;
     // A node left on an older artifact must not read like a node whose network died: one word for
     // two opposite repairs. Four different things, four different words — `behind: null` is not "we
     // know nothing", it also means "level" and "unrankable".
-    const seen = n.versionSeenAt === null ? '' : ` as of ${n.versionSeenAt.slice(0, 19)}Z`;
+    const seen =
+      n.versionSeenAt === null ? '' : ` as of ${n.versionSeenAt.slice(0, 19)}Z`;
     const lag =
       n.behind === 'unrecognized'
         ? `  BEHIND the fleet by a step this release does not recognize${seen}`

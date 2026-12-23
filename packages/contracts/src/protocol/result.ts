@@ -29,6 +29,10 @@ export function resultRefinement(
   refusalRefinement(result, ctx);
   for (const field of ['stdout', 'stderr'] as const) {
     if (utf8ByteLength(result[field]) > MAX_STREAM_BYTES)
-      ctx.addIssue({ code: 'custom', path: [field], message: `${field} exceeds ${MAX_STREAM_BYTES} bytes` });
+      ctx.addIssue({
+        code: 'custom',
+        path: [field],
+        message: `${field} exceeds ${MAX_STREAM_BYTES} bytes`,
+      });
   }
 }

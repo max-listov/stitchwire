@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FLEET_BUNDLE_FORMAT } from '../packages/contracts/src/fleet/bundle.ts';
-import { FleetKeptManifestSchema, FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
+import {
+  FleetKeptManifestSchema,
+  FleetManifestSchema,
+} from '../packages/contracts/src/fleet/manifest.ts';
 import { BrokerHealthSchema } from '../packages/local-client/src/status-readers.ts';
 import { isLoopbackHost, peerAddress } from '../packages/runtime/src/broker/handshake.ts';
 import { Registry } from '../packages/runtime/src/broker/registry.ts';
@@ -17,7 +20,11 @@ import {
   nodeTables,
   sameTables,
 } from '../packages/runtime/src/fleet/projection.ts';
-import { generateSigningKey, publicKeyOf, signDocument } from '../packages/runtime/src/fleet/signature.ts';
+import {
+  generateSigningKey,
+  publicKeyOf,
+  signDocument,
+} from '../packages/runtime/src/fleet/signature.ts';
 import { ServiceGrantRegistry } from '../packages/runtime/src/service/grant-registry.ts';
 
 /*
@@ -43,26 +50,34 @@ describe('a manifest states each member zone and holds outer members to it', () 
         version: 1,
         members,
         access: [{ from: 'hub', to: 'edge', commands: ['follow'], stream: true }],
-        topicNamespaces: { 'owner.edge.': { producer: 'edge', subscribers: ['hub'], maxTopics: 4 } },
+        topicNamespaces: {
+          'owner.edge.': { producer: 'edge', subscribers: ['hub'], maxTopics: 4 },
+        },
       }),
     ).toEqual([]);
   });
 
   test('a member without a zone is refused rather than read as inner', () => {
-    expect(issues({ version: 1, members: { hub: { copy: 'full' } }, access: [] }).length).toBeGreaterThan(0);
+    expect(
+      issues({ version: 1, members: { hub: { copy: 'full' } }, access: [] }).length,
+    ).toBeGreaterThan(0);
   });
 
   test('an outer member that keeps the whole manifest is refused', () => {
-    expect(issues({ version: 1, members: { edge: { copy: 'full', zone: 'outer' } }, access: [] })).toEqual([
-      "an outer member keeps only its own part ('copy: own')",
-    ]);
+    expect(
+      issues({
+        version: 1,
+        members: { edge: { copy: 'full', zone: 'outer' } },
+        access: [],
+      }),
+    ).toEqual(["an outer member keeps only its own part ('copy: own')"]);
   });
 
   test('a grant from an outer node is refused, whatever it grants', () => {
     for (const grant of [{ commands: ['status'] }, { peer: true }, { stream: true }])
-      expect(issues({ version: 1, members, access: [{ from: 'edge', to: 'hub', ...grant }] })).toEqual([
-        "'edge' is an outer node: it answers calls and is granted none",
-      ]);
+      expect(
+        issues({ version: 1, members, access: [{ from: 'edge', to: 'hub', ...grant }] }),
+      ).toEqual(["'edge' is an outer node: it answers calls and is granted none"]);
   });
 
   test("an outer node reading another node's topic or namespace is refused", () => {
@@ -71,8 +86,12 @@ describe('a manifest states each member zone and holds outer members to it', () 
         version: 1,
         members,
         access: [],
-        topics: { 'hub.status': { producer: 'hub', subscribers: ['edge'], delivery: 'ordered' } },
-        topicNamespaces: { 'owner.hub.': { producer: 'hub', subscribers: ['edge'], maxTopics: 4 } },
+        topics: {
+          'hub.status': { producer: 'hub', subscribers: ['edge'], delivery: 'ordered' },
+        },
+        topicNamespaces: {
+          'owner.hub.': { producer: 'hub', subscribers: ['edge'], maxTopics: 4 },
+        },
       }),
     ).toEqual([
       "'edge' is an outer node: it reads only what it produces",
@@ -98,30 +117,39 @@ describe('a broker configuration holds its outer nodes to their zone', () => {
         commandGrants: [{ caller: 'hub', targets: ['edge'], command: 'follow' }],
       }),
     ).toEqual([]);
-    expect(refusal({ commandGrants: [{ caller: 'edge', targets: ['hub'], command: 'status' }] })).toEqual([
-      "'edge' is an outer node: it is granted no calls",
-    ]);
+    expect(
+      refusal({
+        commandGrants: [{ caller: 'edge', targets: ['hub'], command: 'status' }],
+      }),
+    ).toEqual(["'edge' is an outer node: it is granted no calls"]);
     expect(
       refusal({
         serviceGrants: [
-          { caller: 'edge', target: 'hub', service: 'owner.window', scope: { kind: 'service-read' } },
+          {
+            caller: 'edge',
+            target: 'hub',
+            service: 'owner.window',
+            scope: { kind: 'service-read' },
+          },
         ],
       }),
     ).toEqual(["'edge' is an outer node: it is granted no calls"]);
-    expect(refusal({ capabilities: { edge: [{ operation: 'peer', targets: ['*'] }] } })).toEqual([
-      "'edge' is an outer node: it is granted no calls",
-    ]);
-    expect(refusal({ capabilities: { edge: [{ operation: 'subscribe', targets: ['hub'] }] } })).toEqual([
-      "'edge' is an outer node: it reads only what it produces",
-    ]);
-    expect(refusal({ capabilities: { edge: [{ operation: 'publish', targets: ['hub'] }] } })).toEqual([
-      "'edge' is an outer node: it publishes only its own topics",
-    ]);
+    expect(
+      refusal({ capabilities: { edge: [{ operation: 'peer', targets: ['*'] }] } }),
+    ).toEqual(["'edge' is an outer node: it is granted no calls"]);
+    expect(
+      refusal({ capabilities: { edge: [{ operation: 'subscribe', targets: ['hub'] }] } }),
+    ).toEqual(["'edge' is an outer node: it reads only what it produces"]);
+    expect(
+      refusal({ capabilities: { edge: [{ operation: 'publish', targets: ['hub'] }] } }),
+    ).toEqual(["'edge' is an outer node: it publishes only its own topics"]);
   });
 
   test('a roster that states no zone serves the node as inner and says it states none', () => {
     const registry = new Registry(
-      BrokerConfigSchema.parse({ nodes: [{ id: 'old', tokenSha256s: ['a'.repeat(64)] }] }),
+      BrokerConfigSchema.parse({
+        nodes: [{ id: 'old', tokenSha256s: ['a'.repeat(64)] }],
+      }),
     );
     expect(registry.zoneOf('old')).toBeNull();
     expect(registry.outerRefusal('old', 'call another node')).toBeNull();
@@ -156,7 +184,9 @@ describe('the edition writes each member zone onto the broker roster', () => {
 
   test('members take the manifest zone; a node the manifest does not name keeps its own', () => {
     const projected = BrokerConfigSchema.parse(applyBrokerTables(config, manifest));
-    expect(Object.fromEntries(projected.nodes.map((node) => [node.id, node.zone]))).toEqual({
+    expect(
+      Object.fromEntries(projected.nodes.map((node) => [node.id, node.zone])),
+    ).toEqual({
       hub: 'inner',
       edge: 'outer',
       local: 'outer',
@@ -167,7 +197,10 @@ describe('the edition writes each member zone onto the broker roster', () => {
     const projected = applyBrokerTables(config, manifest);
     expect(sameTables(brokerTablesOf(config), brokerTablesOf(projected))).toBe(false);
     expect(
-      sameTables(brokerTablesOf(projected), brokerTablesOf(applyBrokerTables(projected, manifest))),
+      sameTables(
+        brokerTablesOf(projected),
+        brokerTablesOf(applyBrokerTables(projected, manifest)),
+      ),
     ).toBe(true);
   });
 });
@@ -183,10 +216,17 @@ test('a serving node may not grant its services to an outer caller', () => {
     service: 'owner.window',
     scope: { kind: 'service-read' as const },
   });
-  const ack = registry.declare('hub', { target: 'hub', grants: [grant('edge'), grant('peer')] });
+  const ack = registry.declare('hub', {
+    target: 'hub',
+    grants: [grant('edge'), grant('peer')],
+  });
   expect(ack.accepted).toBe(1);
   expect(ack.refused).toEqual([
-    { service: 'owner.window', caller: 'edge', detail: 'edge is an outer node: it is granted no calls' },
+    {
+      service: 'owner.window',
+      caller: 'edge',
+      detail: 'edge is an outer node: it is granted no calls',
+    },
   ]);
   expect(registry.grants()).toEqual([grant('peer')]);
 });
@@ -256,7 +296,13 @@ describe('one-release cutover for already-signed pre-zone bundles', () => {
       ),
       slices: {
         edge: signDocument(
-          { kind: 'slice', serial: 100, issuedAt, node: 'edge', tables: nodeTables(preZone, 'edge') },
+          {
+            kind: 'slice',
+            serial: 100,
+            issuedAt,
+            node: 'edge',
+            tables: nodeTables(preZone, 'edge'),
+          },
           'release-cutover',
           key.privateKeyPem,
         ),
@@ -264,7 +310,8 @@ describe('one-release cutover for already-signed pre-zone bundles', () => {
     };
     const opened = openBundle(preZoneBundle, trust, { requireFull: true });
     expect(opened.ok).toBe(true);
-    if (!opened.ok || opened.opened.manifest === null) throw new Error('expected pre-zone bundle to open');
+    if (!opened.ok || opened.opened.manifest === null)
+      throw new Error('expected pre-zone bundle to open');
 
     const root = mkdtempSync(join(tmpdir(), 'wire-prezone-cutover-'));
     try {
@@ -299,7 +346,11 @@ describe('one-release cutover for already-signed pre-zone bundles', () => {
           kind: 'full',
           serial: 101,
           issuedAt,
-          manifest: { version: 1, members: { edge: { copy: 'full', zone: 'outer' } }, access: [] },
+          manifest: {
+            version: 1,
+            members: { edge: { copy: 'full', zone: 'outer' } },
+            access: [],
+          },
         },
         'release-cutover',
         key.privateKeyPem,

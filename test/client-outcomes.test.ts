@@ -1,20 +1,23 @@
 import { expect, test } from 'bun:test';
-import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { UnixClientTransportError } from 'stitchkit/server';
+import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { ServiceOutcomeSchema } from '../packages/contracts/src/service/contracts.ts';
+import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { localError, WireClientError } from '../packages/local-client/src/errors.ts';
 import type { WireFeed } from '../packages/local-client/src/feed.ts';
 import type { StreamItem } from '../packages/local-client/src/readers.ts';
 import {
   CallResultSchema,
   PublishResultSchema,
-  StatusResultSchema,
-  readResponse,
   readEventItem,
+  readResponse,
   readStreamItem,
+  StatusResultSchema,
 } from '../packages/local-client/src/readers.ts';
-import { createServiceFetch, WireServiceError } from '../packages/local-client/src/service.ts';
-import { ServiceOutcomeSchema } from '../packages/contracts/src/service/contracts.ts';
-import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
+import {
+  createServiceFetch,
+  WireServiceError,
+} from '../packages/local-client/src/service.ts';
 import { status as statusFixture } from './doctor-fixture.ts';
 
 const fields = {
@@ -52,7 +55,10 @@ const stream = {
 
 test('call, publish and feed outcomes retain refusal hints and terminal reason', () => {
   expect<unknown>(CallResultSchema.parse({ ...call, additive: true })).toEqual(call);
-  expect<unknown>(PublishResultSchema.parse({ ok: false, ...fields })).toEqual({ ok: false, ...fields });
+  expect<unknown>(PublishResultSchema.parse({ ok: false, ...fields })).toEqual({
+    ok: false,
+    ...fields,
+  });
   expect<unknown>(readEventItem(event)).toEqual({ kind: 'error', frame: event });
   expect<unknown>(readStreamItem(stream)).toEqual({ kind: 'error', frame: stream });
   const deadline = {
@@ -98,7 +104,13 @@ test('status rejects the previous local door version before parsing its shape', 
 
 test('status rejects every required runtime observation when absent', () => {
   const status = statusFixture();
-  for (const field of ['publicationAudit', 'admission', 'config', 'release', 'application'] as const) {
+  for (const field of [
+    'publicationAudit',
+    'admission',
+    'config',
+    'release',
+    'application',
+  ] as const) {
     const incomplete = { ...status };
     delete incomplete[field];
     expect(StatusResultSchema.safeParse(incomplete).success).toBe(false);
@@ -107,7 +119,9 @@ test('status rejects every required runtime observation when absent', () => {
   delete lane.lastFailure;
   expect(StatusResultSchema.safeParse({ ...status, lanes: [lane] }).success).toBe(false);
   for (const field of ['subscriptions', 'topics', 'observedAt']) {
-    const events = Object.fromEntries(Object.entries(status.events).filter(([key]) => key !== field));
+    const events = Object.fromEntries(
+      Object.entries(status.events).filter(([key]) => key !== field),
+    );
     expect(StatusResultSchema.safeParse({ ...status, events }).success).toBe(false);
   }
 });
@@ -120,7 +134,11 @@ test('transport delivery and original cause survive SDK mapping', () => {
       delivery !== 'response-received'
     )
       throw new Error();
-    const cause = new UnixClientTransportError('UNIX_RESPONSE_ABORTED', 'internal', delivery);
+    const cause = new UnixClientTransportError(
+      'UNIX_RESPONSE_ABORTED',
+      'internal',
+      delivery,
+    );
     const error = localError(cause, 'unknown');
     expect(error).toBeInstanceOf(WireClientError);
     expect(error.delivery).toBe(delivery === 'not-dispatched' ? 'not-sent' : 'unknown');
@@ -140,11 +158,17 @@ test('one typed transport cause survives call, publish, feed and service SDK bou
   const transportEvent = { ...event, ...transport };
   const transportStream = { ...stream, ...transport };
   expect(CallResultSchema.parse(transportCall).transportCause).toBe('target-offline');
-  expect(PublishResultSchema.parse({ ok: false, ...transport }).transportCause).toBe('target-offline');
+  expect(PublishResultSchema.parse({ ok: false, ...transport }).transportCause).toBe(
+    'target-offline',
+  );
   const eventItem = readEventItem(transportEvent);
-  expect(eventItem.kind === 'error' ? eventItem.frame.transportCause : null).toBe('target-offline');
+  expect(eventItem.kind === 'error' ? eventItem.frame.transportCause : null).toBe(
+    'target-offline',
+  );
   const streamItem = readStreamItem(transportStream);
-  expect(streamItem.kind === 'error' ? streamItem.frame.transportCause : null).toBe('target-offline');
+  expect(streamItem.kind === 'error' ? streamItem.frame.transportCause : null).toBe(
+    'target-offline',
+  );
   const serviceError = new WireServiceError({
     status: 'failure',
     code: 'offline',
@@ -165,7 +189,9 @@ test('transport causes reject failure and delivery combinations that cannot occu
     transportCause: 'target-offline',
   };
   expect(CallResultSchema.safeParse(rpcBase).success).toBe(true);
-  expect(CallResultSchema.safeParse({ ...rpcBase, failure: 'timeout' }).success).toBe(false);
+  expect(CallResultSchema.safeParse({ ...rpcBase, failure: 'timeout' }).success).toBe(
+    false,
+  );
 
   const serviceBase = {
     status: 'failure',
@@ -176,7 +202,9 @@ test('transport causes reject failure and delivery combinations that cannot occu
     transportCause: 'no-connected-lane',
   };
   expect(ServiceOutcomeSchema.safeParse(serviceBase).success).toBe(true);
-  expect(ServiceOutcomeSchema.safeParse({ ...serviceBase, delivery: 'unknown' }).success).toBe(false);
+  expect(
+    ServiceOutcomeSchema.safeParse({ ...serviceBase, delivery: 'unknown' }).success,
+  ).toBe(false);
   expect(
     ServiceOutcomeSchema.safeParse({
       ...serviceBase,
@@ -210,8 +238,10 @@ const serviceDescriptor = ServiceDescriptorSchema.parse({
 });
 
 test('service adapter rejects an incomplete client at creation', () => {
+  const incomplete = { invokeService: async () => Promise.reject(new Error('unused')) };
   expect(() =>
-    createServiceFetch({ invokeService: async () => ({}) } as never, {
+    // @ts-expect-error a client without `stream` is refused at run time too
+    createServiceFetch(incomplete, {
       to: 'worker',
       baseUrl: 'https://owner.invalid',
       descriptor: serviceDescriptor,
@@ -242,7 +272,9 @@ test('service adapter refuses a request body that is not UTF-8 instead of replac
     (failure: unknown) => failure,
   );
   expect(error).toBeInstanceOf(WireServiceError);
-  expect(error).toMatchObject({ outcome: { code: 'invalid-request', delivery: 'not-dispatched' } });
+  expect(error).toMatchObject({
+    outcome: { code: 'invalid-request', delivery: 'not-dispatched' },
+  });
   expect(called).toBe(false);
 });
 
@@ -259,12 +291,17 @@ test('service adapter answers a body that is not a JSON document with the same e
     { to: 'worker', baseUrl: 'https://owner.invalid', descriptor: serviceDescriptor },
   );
   for (const body of ['', 'not json']) {
-    const error = await fetch('https://owner.invalid/service/1/follow', { method: 'POST', body }).then(
+    const error = await fetch('https://owner.invalid/service/1/follow', {
+      method: 'POST',
+      body,
+    }).then(
       () => undefined,
       (failure: unknown) => failure,
     );
     expect(error).toBeInstanceOf(WireServiceError);
-    expect(error).toMatchObject({ outcome: { code: 'invalid-request', delivery: 'not-dispatched' } });
+    expect(error).toMatchObject({
+      outcome: { code: 'invalid-request', delivery: 'not-dispatched' },
+    });
   }
 });
 
@@ -514,7 +551,11 @@ test('service fetch aborts body consumption before dispatch', async () => {
   );
   controller.abort();
   await expect(pending).rejects.toMatchObject({
-    outcome: { code: 'cancelled', delivery: 'not-dispatched', cancellationOrigin: 'caller-abort' },
+    outcome: {
+      code: 'cancelled',
+      delivery: 'not-dispatched',
+      cancellationOrigin: 'caller-abort',
+    },
   });
   expect(dispatched).toBe(false);
 });

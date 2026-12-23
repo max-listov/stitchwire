@@ -1,37 +1,42 @@
 import { expect, spyOn, test } from 'bun:test';
 import { StreamInvokeSchema } from '../packages/contracts/src/protocol/stream.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { streamExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
 import { StreamProducerManager } from '../packages/runtime/src/node/stream-producer.ts';
 import { ProducerSession } from '../packages/runtime/src/node/stream-producer-session.ts';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 
-const limits = { maxWindowBytes: 64, maxChunkBytes: 32, maxStreamBytes: 1024, slowConsumerTimeoutMs: 1000 };
+const limits = {
+  maxWindowBytes: 64,
+  maxChunkBytes: 32,
+  maxStreamBytes: 1024,
+  slowConsumerTimeoutMs: 1000,
+};
 
 test('an old reconnect stop cannot erase a new producer; final stop closes admission', async () => {
-  const entered = Promise.withResolvers<void>(),
-    release = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const sessions: ProducerSession[] = [];
-  const cancelled: ProducerSession[] = [],
-    credited: ProducerSession[] = [];
+  const cancelled: ProducerSession[] = [];
+  const credited: ProducerSession[] = [];
   const run = spyOn(ProducerSession.prototype, 'run').mockImplementation(async function (
     this: ProducerSession,
   ) {
     sessions.push(this);
   });
-  const cancel = spyOn(ProducerSession.prototype, 'cancel').mockImplementation(async function (
-    this: ProducerSession,
-  ) {
-    cancelled.push(this);
-    if (this === sessions[0]) {
-      entered.resolve();
-      await release.promise;
-    }
-  });
-  const credit = spyOn(ProducerSession.prototype, 'addCredit').mockImplementation(function (
-    this: ProducerSession,
-  ) {
-    credited.push(this);
-  });
+  const cancel = spyOn(ProducerSession.prototype, 'cancel').mockImplementation(
+    async function (this: ProducerSession) {
+      cancelled.push(this);
+      if (this === sessions[0]) {
+        entered.resolve();
+        await release.promise;
+      }
+    },
+  );
+  const credit = spyOn(ProducerSession.prototype, 'addCredit').mockImplementation(
+    function (this: ProducerSession) {
+      credited.push(this);
+    },
+  );
   const config = NodeConfigSchema.parse({
     nodeId: 'worker',
     brokers: [{ id: 'primary', url: 'http://127.0.0.1:9999', token: 'x'.repeat(40) }],
@@ -50,15 +55,21 @@ test('an old reconnect stop cannot erase a new producer; final stop closes admis
         ts: new Date().toISOString(),
         from: 'reader',
         to: 'worker',
-        source: { kind: 'profile', profile: 'quiet', args: [], stdin: null, cursor: null },
+        source: {
+          kind: 'profile',
+          profile: 'quiet',
+          args: [],
+          stdin: null,
+          cursor: null,
+        },
         timeoutMs: 1000,
         requestedWindowBytes: 64,
       },
       limits,
     });
   try {
-    const old = invoke(),
-      fresh = invoke();
+    const old = invoke();
+    const fresh = invoke();
     manager.start(old);
     const stopping = manager.stop();
     await entered.promise;

@@ -53,7 +53,11 @@ function delayCheck(
   const code = 'broker.event-loop-delay';
   switch (delay.state) {
     case 'unknown':
-      return { code, level: 'unknown', detail: `${broker}: event-loop delay has not been sampled` };
+      return {
+        code,
+        level: 'unknown',
+        detail: `${broker}: event-loop delay has not been sampled`,
+      };
     case 'unrecognized':
       return {
         code,
@@ -105,7 +109,8 @@ function topicChecks(topic: BrokerHealth['topics'][number]): DiagnosticCheck[] {
   return [
     {
       code: 'topic.publication',
-      level: silence === 'unknown-policy' ? 'unknown' : silence === 'silent' ? 'warn' : 'ok',
+      level:
+        silence === 'unknown-policy' ? 'unknown' : silence === 'silent' ? 'warn' : 'ok',
       detail: `${topic.topic}: ${silence}`,
     },
     {
@@ -113,7 +118,8 @@ function topicChecks(topic: BrokerHealth['topics'][number]): DiagnosticCheck[] {
       level:
         topic.rejectedPublishes > 0 && topic.sinceLastRejectionMs === null
           ? 'unknown'
-          : topic.sinceLastRejectionMs !== null && topic.sinceLastRejectionMs < RECENT_REJECTION_MS
+          : topic.sinceLastRejectionMs !== null &&
+              topic.sinceLastRejectionMs < RECENT_REJECTION_MS
             ? 'warn'
             : 'ok',
       detail: `${topic.topic}: lifetimeRejected=${topic.rejectedPublishes}, sinceLastRejectionMs=${topic.sinceLastRejectionMs ?? 'none'}`,
@@ -128,10 +134,20 @@ function topicChecks(topic: BrokerHealth['topics'][number]): DiagnosticCheck[] {
 
 export function brokerChecks(health: BrokerHealth): DiagnosticCheck[] {
   return [
-    { code: 'broker.audit-health', level: health.ok ? 'ok' : 'fail', detail: `ok=${health.ok}` },
+    {
+      code: 'broker.audit-health',
+      level: health.ok ? 'ok' : 'fail',
+      detail: `ok=${health.ok}`,
+    },
     ...(health.brokerVersion === undefined
       ? []
-      : [{ code: 'broker.version', level: 'ok' as const, detail: `version=${health.brokerVersion}` }]),
+      : [
+          {
+            code: 'broker.version',
+            level: 'ok' as const,
+            detail: `version=${health.brokerVersion}`,
+          },
+        ]),
     applicationCheck(health.application),
     ...auditChecks(health.audit),
     ...transportChecks(health.transport),

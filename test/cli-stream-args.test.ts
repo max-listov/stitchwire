@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { MAX_STREAM_TIMEOUT_MS } from '../packages/contracts/src/protocol/bounds.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -16,6 +17,7 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { chunk, end, withDoor } from './client-fixture.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const CLI = join(import.meta.dir, '..', 'packages', 'runtime', 'src', 'cli', 'main.ts');
@@ -35,20 +37,12 @@ interface CliOutput {
   stderr: string;
 }
 
-interface InspectPayload {
-  args: string[];
-  cursor: string | null;
-  stdin: string;
-}
-
-interface DoorFrame {
-  v: number;
-  channel?: string;
-  data?: string;
-  cursor?: string | null;
-  reason?: string;
-  code?: number;
-}
+const DoorFrameSchema = z.looseObject({
+  v: z.number(),
+  channel: z.string().optional(),
+  data: z.string().optional(),
+});
+type DoorFrame = z.infer<typeof DoorFrameSchema>;
 
 async function runCli(
   socketPath: string,
@@ -80,7 +74,7 @@ function parseJsonFrames(stdout: string): DoorFrame[] {
     .trim()
     .split('\n')
     .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as DoorFrame);
+    .map((line) => DoorFrameSchema.parse(JSON.parse(line)));
 }
 
 function decodeFirstChunk(frames: DoorFrame[]): string {
@@ -168,12 +162,26 @@ describe('stitchwire stream flag positioning through a live broker and agent', (
     expect(timedGreet.stdout).toContain('live-frame');
     expect(timedGreet.stderr).toContain('stream ended: completed');
 
-    const resumed = await stream(['--cursor', 'cur-1', '--timeout', '7000', 'worker', 'inspect']);
+    const resumed = await stream([
+      '--cursor',
+      'cur-1',
+      '--timeout',
+      '7000',
+      'worker',
+      'inspect',
+    ]);
     expect(resumed.code).toBe(0);
-    expect(JSON.parse(resumed.stdout) as InspectPayload).toEqual({ args: [], cursor: 'cur-1', stdin: '' });
+    expect(JSON.parse(resumed.stdout)).toEqual({
+      args: [],
+      cursor: 'cur-1',
+      stdin: '',
+    });
     expect(resumed.stderr).toContain('cursor cur-1');
 
-    const pipedJson = await stream(['--stdin', '--json', 'worker', 'parrot'], 'stdin-before-target\n');
+    const pipedJson = await stream(
+      ['--stdin', '--json', 'worker', 'parrot'],
+      'stdin-before-target\n',
+    );
     expect(pipedJson.code).toBe(0);
     const frames = parseJsonFrames(pipedJson.stdout);
     expect(frames.every((frame) => frame.v === LOCAL_API_VERSION)).toBe(true);
@@ -194,7 +202,7 @@ describe('stitchwire stream flag positioning through a live broker and agent', (
       'arg2',
     ]);
     expect(result.code).toBe(0);
-    expect(JSON.parse(result.stdout) as InspectPayload).toEqual({
+    expect(JSON.parse(result.stdout)).toEqual({
       args: ['arg1', 'arg2'],
       cursor: 'cur-2',
       stdin: '',
@@ -203,11 +211,19 @@ describe('stitchwire stream flag positioning through a live broker and agent', (
   });
 
   test('flags after <node> <profile> work alongside --json and producer args', async () => {
-    const result = await stream(['worker', 'inspect', '--timeout', '7000', '--json', '--', 'arg1']);
+    const result = await stream([
+      'worker',
+      'inspect',
+      '--timeout',
+      '7000',
+      '--json',
+      '--',
+      'arg1',
+    ]);
     expect(result.code).toBe(0);
     const frames = parseJsonFrames(result.stdout);
     expect(frames.every((frame) => frame.v === LOCAL_API_VERSION)).toBe(true);
-    expect(JSON.parse(decodeFirstChunk(frames)) as InspectPayload).toEqual({
+    expect(JSON.parse(decodeFirstChunk(frames))).toEqual({
       args: ['arg1'],
       cursor: null,
       stdin: '',
@@ -228,7 +244,7 @@ describe('stitchwire stream flag positioning through a live broker and agent', (
       '--json',
     ]);
     expect(result.code).toBe(0);
-    expect(JSON.parse(result.stdout) as InspectPayload).toEqual({
+    expect(JSON.parse(result.stdout)).toEqual({
       args: ['--bogus', '-t', '--timeout=999', '--json'],
       cursor: null,
       stdin: '',
@@ -237,9 +253,16 @@ describe('stitchwire stream flag positioning through a live broker and agent', (
   });
 
   test('an opaque cursor beginning with a single dash is forwarded to the producer', async () => {
-    const result = await stream(['--cursor', '-offset-42', '--timeout', '7000', 'worker', 'inspect']);
+    const result = await stream([
+      '--cursor',
+      '-offset-42',
+      '--timeout',
+      '7000',
+      'worker',
+      'inspect',
+    ]);
     expect(result.code).toBe(0);
-    expect(JSON.parse(result.stdout) as InspectPayload).toEqual({
+    expect(JSON.parse(result.stdout)).toEqual({
       args: [],
       cursor: '-offset-42',
       stdin: '',
@@ -259,10 +282,15 @@ describe('stitchwire stream wire-body fields on the Unix door', () => {
             raw += part;
           });
           request.on('end', () => {
-            seen.push({ url: request.url ?? '', body: JSON.parse(raw) as Record<string, unknown> });
+            seen.push({
+              url: request.url ?? '',
+              body: fieldsOf(JSON.parse(raw)),
+            });
             const frame = chunk();
             response.writeHead(200, { 'content-type': 'application/x-ndjson' });
-            response.end(`${JSON.stringify(frame)}\n${JSON.stringify(end(frame.streamId))}\n`);
+            response.end(
+              `${JSON.stringify(frame)}\n${JSON.stringify(end(frame.streamId))}\n`,
+            );
           });
         },
         async (socketPath) => {
@@ -289,9 +317,22 @@ describe('stitchwire stream wire-body fields on the Unix door', () => {
             ).code,
           ).toBe(0);
           expect(
-            (await invoke(['worker', '--cursor', 'cur-2', '--timeout', '8000', 'inspect', '--', 'c'])).code,
+            (
+              await invoke([
+                'worker',
+                '--cursor',
+                'cur-2',
+                '--timeout',
+                '8000',
+                'inspect',
+                '--',
+                'c',
+              ])
+            ).code,
           ).toBe(0);
-          expect((await invoke(['--stdin', '--json', 'worker', 'parrot'], 'hello-stdin')).code).toBe(0);
+          expect(
+            (await invoke(['--stdin', '--json', 'worker', 'parrot'], 'hello-stdin')).code,
+          ).toBe(0);
         },
       );
     } finally {
@@ -323,13 +364,21 @@ describe('stitchwire stream wire-body fields on the Unix door', () => {
       },
       {
         url: '/wire/stream',
-        body: { to: 'worker', profile: 'parrot', args: [], stdin: 'hello-stdin', cursor: null },
+        body: {
+          to: 'worker',
+          profile: 'parrot',
+          args: [],
+          stdin: 'hello-stdin',
+          cursor: null,
+        },
       },
     ]);
   });
 });
 
-async function withRefusingDoor(run: (socketPath: string, emptyDir: string) => Promise<void>): Promise<void> {
+async function withRefusingDoor(
+  run: (socketPath: string, emptyDir: string) => Promise<void>,
+): Promise<void> {
   let doorRequests = 0;
   const emptyDir = mkdtempSync('/tmp/wire-stream-neg-');
   try {
@@ -348,15 +397,29 @@ async function withRefusingDoor(run: (socketPath: string, emptyDir: string) => P
 }
 
 describe('stitchwire stream negative controls fail closed without touching the door or stdin', () => {
-  const NEGATIVE_CASES: ReadonlyArray<readonly [label: string, args: string[], fragment: string]> = [
+  const NEGATIVE_CASES: ReadonlyArray<
+    readonly [label: string, args: string[], fragment: string]
+  > = [
     ['missing --timeout at end', ['worker', 'greet', '--timeout'], '--timeout'],
-    ['missing --timeout before --', ['worker', 'greet', '--timeout', '--', 'arg1'], '--timeout'],
-    ['missing --timeout before flag', ['--timeout', '--stdin', 'worker', 'greet'], '--timeout'],
+    [
+      'missing --timeout before --',
+      ['worker', 'greet', '--timeout', '--', 'arg1'],
+      '--timeout',
+    ],
+    [
+      'missing --timeout before flag',
+      ['--timeout', '--stdin', 'worker', 'greet'],
+      '--timeout',
+    ],
     ['invalid --timeout 0', ['--timeout', '0', 'worker', 'greet'], '--timeout'],
     ['invalid --timeout 999', ['--timeout', '999', 'worker', 'greet'], '--timeout'],
     ['invalid --timeout abc', ['--timeout', 'abc', 'worker', 'greet'], '--timeout'],
     ['invalid --timeout float 1.5', ['--timeout', '1.5', 'worker', 'greet'], '--timeout'],
-    ['invalid --timeout negative -5', ['--timeout', '-5', 'worker', 'greet'], '--timeout'],
+    [
+      'invalid --timeout negative -5',
+      ['--timeout', '-5', 'worker', 'greet'],
+      '--timeout',
+    ],
     ['invalid --timeout sci 1e4', ['--timeout', '1e4', 'worker', 'greet'], '--timeout'],
     [
       'invalid --timeout > max',
@@ -366,13 +429,33 @@ describe('stitchwire stream negative controls fail closed without touching the d
     ['invalid --timeout empty', ['--timeout', '', 'worker', 'greet'], '--timeout'],
     ['inline --timeout=7000', ['--timeout=7000', 'worker', 'greet'], '--timeout=7000'],
     ['missing --cursor at end', ['worker', 'greet', '--cursor'], '--cursor'],
-    ['missing --cursor before --', ['worker', 'greet', '--cursor', '--', 'arg1'], '--cursor'],
-    ['--cursor followed by --json', ['--cursor', '--json', 'worker', 'greet'], '--cursor'],
+    [
+      'missing --cursor before --',
+      ['worker', 'greet', '--cursor', '--', 'arg1'],
+      '--cursor',
+    ],
+    [
+      '--cursor followed by --json',
+      ['--cursor', '--json', 'worker', 'greet'],
+      '--cursor',
+    ],
     ['--cursor empty string', ['--cursor', '', 'worker', 'greet'], '--cursor'],
-    ['--cursor over 512 chars', ['--cursor', 'c'.repeat(513), 'worker', 'greet'], '--cursor'],
+    [
+      '--cursor over 512 chars',
+      ['--cursor', 'c'.repeat(513), 'worker', 'greet'],
+      '--cursor',
+    ],
     ['inline --cursor=cur-1', ['--cursor=cur-1', 'worker', 'greet'], '--cursor=cur-1'],
-    ['duplicate --timeout', ['--timeout', '7000', '--timeout', '8000', 'worker', 'greet'], 'duplicate'],
-    ['duplicate --cursor', ['--cursor', 'c1', '--cursor', 'c2', 'worker', 'greet'], 'duplicate'],
+    [
+      'duplicate --timeout',
+      ['--timeout', '7000', '--timeout', '8000', 'worker', 'greet'],
+      'duplicate',
+    ],
+    [
+      'duplicate --cursor',
+      ['--cursor', 'c1', '--cursor', 'c2', 'worker', 'greet'],
+      'duplicate',
+    ],
     ['duplicate --stdin', ['--stdin', '--stdin', 'worker', 'greet'], 'duplicate'],
     ['duplicate --json', ['--json', '--json', 'worker', 'greet'], 'duplicate'],
     ['unknown flag --bogus', ['--bogus', 'worker', 'greet'], '--bogus'],
@@ -381,7 +464,11 @@ describe('stitchwire stream negative controls fail closed without touching the d
     ['missing both positionals', [], 'usage:'],
     ['missing profile positional', ['worker'], 'usage:'],
     ['extra positional', ['worker', 'greet', 'extra'], 'extra'],
-    ['extra positional with flags', ['--timeout', '7000', 'worker', 'greet', 'extra'], 'extra'],
+    [
+      'extra positional with flags',
+      ['--timeout', '7000', 'worker', 'greet', 'extra'],
+      'extra',
+    ],
   ];
 
   test('every invalid invocation exits 1 with a clear refusal and zero Unix door requests', async () => {
@@ -435,7 +522,17 @@ describe('stitchwire stream negative controls fail closed without touching the d
 
 describe('parseStreamArgs pure parser boundaries', () => {
   test('accepts exact timeout/cursor schema bounds and splits at the first -- only', () => {
-    expect(parseStreamArgs(['stream', '--timeout', '1000', '--cursor', 'a', 'worker', 'greet'])).toEqual({
+    expect(
+      parseStreamArgs([
+        'stream',
+        '--timeout',
+        '1000',
+        '--cursor',
+        'a',
+        'worker',
+        'greet',
+      ]),
+    ).toEqual({
       ok: true,
       value: {
         target: 'worker',

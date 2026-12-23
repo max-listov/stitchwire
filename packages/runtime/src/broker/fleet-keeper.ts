@@ -7,12 +7,25 @@ import type {
 } from '../../../contracts/src/fleet/bundle.ts';
 import type { FleetEditionStatus } from '../../../contracts/src/fleet/status.ts';
 import { schemaParse } from '../../../contracts/src/protocol/schema-parse.ts';
-import { type BrokerConfig, BrokerConfigSchema, type BrokerFleet } from '../config/broker.ts';
+import {
+  type BrokerConfig,
+  BrokerConfigSchema,
+  type BrokerFleet,
+} from '../config/broker.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
-import { type OpenedBundle, openBundle, reduceBundle, sameEdition } from '../fleet/bundle.ts';
+import {
+  type OpenedBundle,
+  openBundle,
+  reduceBundle,
+  sameEdition,
+} from '../fleet/bundle.ts';
 import { writeFileAtomic } from '../fleet/copy.ts';
 import { applyBrokerTables, brokerTablesOf } from '../fleet/projection.ts';
-import { type EditionSource, FleetConfigReconciler, type SelfReload } from '../fleet/reconcile.ts';
+import {
+  type EditionSource,
+  FleetConfigReconciler,
+  type SelfReload,
+} from '../fleet/reconcile.ts';
 import { backgroundInterval } from '../interval.ts';
 import { wireLogger } from '../logger.ts';
 import type { AuditEvent } from './audit-schema.ts';
@@ -45,7 +58,10 @@ export class FleetKeeper {
       settings === undefined
         ? undefined
         : new PolledJsonFile(settings.copy, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
-    this.reconciler = new FleetConfigReconciler(configPath, { configured: settings !== undefined, reload });
+    this.reconciler = new FleetConfigReconciler(configPath, {
+      configured: settings !== undefined,
+      reload,
+    });
   }
 
   start(): void {
@@ -65,7 +81,10 @@ export class FleetKeeper {
     const opened = this.opened;
     if (opened === null) return { serial: null, bundle: null };
     const behind = request.serial === null || request.serial < opened.serial;
-    return { serial: opened.serial, bundle: behind ? reduceBundle(opened, nodeId) : null };
+    return {
+      serial: opened.serial,
+      bundle: behind ? reduceBundle(opened, nodeId) : null,
+    };
   }
 
   /** A publication refused for who sent it, journalled like any other refused edition. */
@@ -93,10 +112,16 @@ export class FleetKeeper {
 
   publish(nodeId: string, request: FleetPublish): FleetPublishAck {
     const settings = this.settings;
-    const answer = (accepted: boolean, detail: string, signer: string | null = null): FleetPublishAck =>
-      this.answer(nodeId, request, accepted, detail, signer);
+    const answer = (
+      accepted: boolean,
+      detail: string,
+      signer: string | null = null,
+    ): FleetPublishAck => this.answer(nodeId, request, accepted, detail, signer);
     if (settings === undefined)
-      return answer(false, 'this broker keeps no fleet bundle: no fleet trust is configured');
+      return answer(
+        false,
+        'this broker keeps no fleet bundle: no fleet trust is configured',
+      );
     const opening = openBundle(request.bundle, settings.trust, { requireFull: true });
     if (!opening.ok) return answer(false, opening.detail);
     const offered = opening.opened;
@@ -109,7 +134,11 @@ export class FleetKeeper {
       );
     if (kept === offered.serial) {
       if (this.opened === null || !sameEdition(offered.bundle, this.opened.bundle))
-        return answer(false, `edition ${kept} conflicts with the kept signed edition`, offered.signer);
+        return answer(
+          false,
+          `edition ${kept} conflicts with the kept signed edition`,
+          offered.signer,
+        );
       return answer(true, 'already kept', offered.signer);
     }
     const text = `${JSON.stringify(offered.bundle, null, 2)}\n`;
@@ -140,16 +169,22 @@ export class FleetKeeper {
    */
   async poll(): Promise<void> {
     const settings = this.settings;
-    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped) return;
+    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped)
+      return;
     const reading = this.file?.read();
     if (reading === undefined) return;
     if (reading.state === 'read' && reading.text !== this.seen) {
       this.seen = reading.text;
       const opening = openBundle(reading.value, settings.trust, { requireFull: true });
       if (!opening.ok) {
-        wireLogger.error('[wire] kept fleet bundle refused', { path: settings.copy, detail: opening.detail });
+        wireLogger.error('[wire] kept fleet bundle refused', {
+          path: settings.copy,
+          detail: opening.detail,
+        });
         if (this.opened === null)
-          this.reconciler.explain(`the kept copy ${settings.copy} is refused: ${opening.detail}`);
+          this.reconciler.explain(
+            `the kept copy ${settings.copy} is refused: ${opening.detail}`,
+          );
       } else if (
         this.opened !== null &&
         opening.opened.serial === this.opened.serial &&
@@ -163,8 +198,14 @@ export class FleetKeeper {
         this.opened = opening.opened;
         this.offer(opening.opened.serial);
       }
-    } else if (reading.state !== 'read' && reading.state !== 'missing' && this.opened === null) {
-      this.reconciler.explain(`the kept copy ${settings.copy} is unreadable: ${reading.detail}`);
+    } else if (
+      reading.state !== 'read' &&
+      reading.state !== 'missing' &&
+      this.opened === null
+    ) {
+      this.reconciler.explain(
+        `the kept copy ${settings.copy} is unreadable: ${reading.detail}`,
+      );
     }
     await this.checkConfig();
   }

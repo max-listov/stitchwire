@@ -1,12 +1,26 @@
-import { afterAll, afterEach, beforeEach, expect, type Mock, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  expect,
+  type Mock,
+  spyOn,
+  test,
+} from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { FleetPublishAck, FleetSyncAck } from '../packages/contracts/src/fleet/bundle.ts';
+import type {
+  FleetPublishAck,
+  FleetSyncAck,
+} from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
-import { FleetFollower, type FleetLane } from '../packages/runtime/src/node/fleet-follower.ts';
+import {
+  FleetFollower,
+  type FleetLane,
+} from '../packages/runtime/src/node/fleet-follower.ts';
 import { UnansweredQuestions } from '../packages/runtime/src/node/unanswered.ts';
 import { fleetSigner } from './signed-fleet.ts';
 import { until } from './support.ts';
@@ -69,7 +83,10 @@ interface Script {
   gate?: Promise<void>;
 }
 
-function follow(script: Script, held?: { edition: Parameters<typeof buildBundle>[0]['manifest'] }) {
+function follow(
+  script: Script,
+  held?: { edition: Parameters<typeof buildBundle>[0]['manifest'] },
+) {
   const syncs: number[] = [];
   const publications: number[] = [];
   let inflight = 0;
@@ -85,7 +102,9 @@ function follow(script: Script, held?: { edition: Parameters<typeof buildBundle>
     syncFleet: () => {
       syncs.push(clock);
       return open(() =>
-        script.sync === undefined ? { serial: null, bundle: null } : script.sync(syncs.length),
+        script.sync === undefined
+          ? { serial: null, bundle: null }
+          : script.sync(syncs.length),
       );
     },
     publishFleet: () => {
@@ -95,14 +114,18 @@ function follow(script: Script, held?: { edition: Parameters<typeof buildBundle>
   };
   const copy = join(root, `copy-${followers.length}.json`);
   if (held !== undefined)
-    writeFileSync(copy, JSON.stringify(key.edition(held.edition, 5, '2026-10-20T00:00:00.000Z')));
+    writeFileSync(
+      copy,
+      JSON.stringify(key.edition(held.edition, 5, '2026-10-20T00:00:00.000Z')),
+    );
   const running = NodeConfigSchema.parse({
     nodeId: 'reader',
     brokers: [{ id: 'primary', url: 'http://127.0.0.1:1', token: 't'.repeat(40) }],
     fleet: { trust: key.trust, copy },
   });
   // A node's poll is at least 200 ms; the follower only counts polls, so a short one is read the same.
-  const fleet = running.fleet === undefined ? undefined : { ...running.fleet, pollMs: POLL_MS };
+  const fleet =
+    running.fleet === undefined ? undefined : { ...running.fleet, pollMs: POLL_MS };
   const follower = new FleetFollower('reader', fleet, running, undefined, undefined);
   followers.push(follower);
   follower.attach('primary', lane);
@@ -120,7 +143,9 @@ const detail = (follower: FleetFollower) => follower.snapshot().lanes[0]?.detail
 
 test('a question left unanswered is due again after six polls, and never beside an open one', async () => {
   const questions = new UnansweredQuestions();
-  expect(await questions.track('primary', async () => null)).toMatchObject({ answer: null });
+  expect(await questions.track('primary', async () => null)).toMatchObject({
+    answer: null,
+  });
   expect(questions.due(POLL_MS)).toEqual([]);
   advance(RETRY_POLLS - 1);
   expect(questions.due(POLL_MS)).toEqual([]);
@@ -139,13 +164,17 @@ test('a question left unanswered is due again after six polls, and never beside 
   advance(RETRY_POLLS);
   expect(questions.due(POLL_MS)).toEqual(['primary']);
 
-  expect(await questions.track('primary', async () => ({ serial: 1 }))).toMatchObject({ current: true });
+  expect(await questions.track('primary', async () => ({ serial: 1 }))).toMatchObject({
+    current: true,
+  });
   advance(10 * RETRY_POLLS);
   expect(questions.due(POLL_MS)).toEqual([]);
 });
 
 test('an unanswered sync is asked again on a later poll and the answer clears the status', async () => {
-  const { follower, syncs } = follow({ sync: (call) => (call < 3 ? null : { serial: null, bundle: null }) });
+  const { follower, syncs } = follow({
+    sync: (call) => (call < 3 ? null : { serial: null, bundle: null }),
+  });
   expect(await until(() => detail(follower) === 'not answered')).toBe(true);
   // The clock has not moved, so however many polls pass the broker is not asked again.
   await polled(follower, 2 * RETRY_POLLS);
@@ -164,7 +193,10 @@ test('an unanswered sync is asked again on a later poll and the answer clears th
 
 test('a question in flight is never joined by a second one, from a reconnect or a retry', async () => {
   const gate = Promise.withResolvers<void>();
-  const { follower, syncs, overlapped } = follow({ sync: () => null, gate: gate.promise });
+  const { follower, syncs, overlapped } = follow({
+    sync: () => null,
+    gate: gate.promise,
+  });
   expect(await until(() => syncs.length === 1)).toBe(true);
   // Every reconnect and every poll below lands while the first question is open.
   for (let reconnect = 0; reconnect < 3; reconnect++) follower.laneChanged('primary');
@@ -216,7 +248,10 @@ test('a refused publication is an answer: it is reported once and not handed ove
     serial: null,
     detail: 'signed by a key this broker does not trust',
   };
-  const { follower, syncs, publications } = follow({ publish: () => refusal }, { edition: fullManifest });
+  const { follower, syncs, publications } = follow(
+    { publish: () => refusal },
+    { edition: fullManifest },
+  );
   expect(await until(() => detail(follower) === refusal.detail)).toBe(true);
   advance(20 * RETRY_POLLS);
   await polled(follower, 2 * RETRY_POLLS);

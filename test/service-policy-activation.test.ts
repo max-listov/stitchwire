@@ -13,7 +13,13 @@ const descriptor = {
   revision: '1',
   maxInflight: 4,
   operations: [
-    { id: 'summary.read', path: '/observation/summary', effect: 'read', limits, response: { kind: 'unary' } },
+    {
+      id: 'summary.read',
+      path: '/observation/summary',
+      effect: 'read',
+      limits,
+      response: { kind: 'unary' },
+    },
     {
       id: 'incident.act',
       path: '/observation/incident',
@@ -83,7 +89,9 @@ test('operator activation writes service-read and exact-operation scopes idempot
   const first = await run(args);
   expect(first).toMatchObject({ code: 0, stderr: '' });
   expect(await readFile(configPath, 'utf8')).toBe(candidate);
-  const updated = BrokerConfigSchema.parse(JSON.parse(await readFile(configPath, 'utf8')));
+  const updated = BrokerConfigSchema.parse(
+    JSON.parse(await readFile(configPath, 'utf8')),
+  );
   expect(updated.serviceGrants).toContainEqual({
     caller: 'caller',
     target: 'alpha',

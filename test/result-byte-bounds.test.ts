@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { ResultSchema } from '../packages/contracts/src/protocol/rpc.ts';
 import { LocalResultSchema } from '../packages/contracts/src/door/results.ts';
-import { CallResultSchema } from '../packages/local-client/src/readers.ts';
 import { MAX_STREAM_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
+import { ResultSchema } from '../packages/contracts/src/protocol/rpc.ts';
+import { CallResultSchema } from '../packages/local-client/src/readers.ts';
 import { result } from './client-fixture.ts';
 
 test('wire, door and forward-compatible SDK readers enforce the same UTF-8 result byte bounds', () => {

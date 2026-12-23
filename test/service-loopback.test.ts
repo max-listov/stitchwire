@@ -1,16 +1,16 @@
-import { afterAll, beforeAll, expect, test, spyOn } from 'bun:test';
-import { EventSubscriptions } from '../packages/runtime/src/node/event-subscriptions.ts';
-import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bindUnixSocket } from 'stitchkit/files';
 import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
+import { EventSubscriptions } from '../packages/runtime/src/node/event-subscriptions.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { bindUnixSocket } from 'stitchkit/files';
+import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
 
 /**
  * A node calling a service on ITSELF must not depend on a broker.
@@ -119,10 +119,12 @@ test('shutdown cancels lanes before waiting for subscriptions and drains loopbac
   const held = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   const disconnect = spyOn(ServiceLane.prototype, 'disconnect');
-  const subscriptions = spyOn(EventSubscriptions.prototype, 'drain').mockImplementation(async () => {
-    entered.resolve();
-    await held.promise;
-  });
+  const subscriptions = spyOn(EventSubscriptions.prototype, 'drain').mockImplementation(
+    async () => {
+      entered.resolve();
+      await held.promise;
+    },
+  );
   try {
     const pending = agent.invokeService({
       to: 'shutdown',
@@ -136,7 +138,10 @@ test('shutdown cancels lanes before waiting for subscriptions and drains loopbac
     const drained = agent.drainLocal();
     await entered.promise;
     expect(disconnect).toHaveBeenCalledWith('agent-shutdown');
-    expect(await pending).toMatchObject({ cancellationOrigin: 'agent-shutdown', delivery: 'unknown' });
+    expect(await pending).toMatchObject({
+      cancellationOrigin: 'agent-shutdown',
+      delivery: 'unknown',
+    });
     held.resolve();
     await drained;
   } finally {
@@ -212,7 +217,11 @@ test('a call addressed elsewhere still needs a broker and says so', async () => 
 
 test('a node that declares it does not serve keeps the old path for its own calls', async () => {
   const before = dispatches;
-  const agent = agentFor({ nodeId: 'quiet', serves: false, grants: [readGrant('quiet')] });
+  const agent = agentFor({
+    nodeId: 'quiet',
+    serves: false,
+    grants: [readGrant('quiet')],
+  });
   const outcome = await agent.invokeService({
     to: 'quiet',
     service: 'test.local',

@@ -10,5 +10,9 @@ const crashRunner = join(import.meta.dir, 'fixtures/enrollment-crash.ts');
 
 for (const scenario of scenarios) {
   if (scenario.host !== 'any') continue;
-  test(scenario.name, () => scenario.run({ crashRunner, systemd: false, check }), SCENARIO_CEILING_MS);
+  test(
+    scenario.name,
+    () => scenario.run({ crashRunner, systemd: false, check }),
+    SCENARIO_CEILING_MS,
+  );
 }

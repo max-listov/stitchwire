@@ -1,4 +1,3 @@
-import { wireLogger } from '../logger.ts';
 import { createBoundedAdmission } from 'stitchkit/application';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
@@ -9,14 +8,18 @@ import {
   type ServiceRoute,
   serviceFailure,
 } from '../../../contracts/src/service/contracts.ts';
-import type { ServiceExecutor } from './executor.ts';
-import { serviceAbortOrigin } from './cancellation.ts';
 import type { ServiceCancellationOrigin } from '../../../contracts/src/service/diagnostics.ts';
+import { wireLogger } from '../logger.ts';
+import { serviceAbortOrigin } from './cancellation.ts';
+import type { ServiceExecutor } from './executor.ts';
 import type { TraceService } from './trace.ts';
 
 /** Correlation belongs to a single authenticated lane; disconnect never replays work. */
 export class ServiceLane {
-  private readonly pending = new Map<string, { to: string; settle(outcome: ServiceOutcome): void }>();
+  private readonly pending = new Map<
+    string,
+    { to: string; settle(outcome: ServiceOutcome): void }
+  >();
   private readonly executing = new Map<string, AbortController>();
   private readonly admission = createBoundedAdmission({
     policy: { global: { maxConcurrent: SERVICE_MAX_INFLIGHT } },
@@ -36,7 +39,14 @@ export class ServiceLane {
   call(input: ServiceCall, signal?: AbortSignal): Promise<ServiceOutcome> {
     if (signal?.aborted)
       return Promise.resolve(
-        serviceFailure('cancelled', 'not-dispatched', null, 'none', undefined, serviceAbortOrigin(signal)),
+        serviceFailure(
+          'cancelled',
+          'not-dispatched',
+          null,
+          'none',
+          undefined,
+          serviceAbortOrigin(signal),
+        ),
       );
     const lease = this.admission.acquire();
     if (lease.outcome === 'refused') return Promise.resolve(serviceFailure('capacity'));
@@ -52,20 +62,35 @@ export class ServiceLane {
         lease.lease.release();
         const laneElapsedMs = performance.now() - started;
         this.trace?.(route, 'lane-result', laneElapsedMs, outcome);
-        const terminal = outcome.diagnostics?.phases.find((phase) => phase.phase === 'terminal');
+        const terminal = outcome.diagnostics?.phases.find(
+          (phase) => phase.phase === 'terminal',
+        );
         if (terminal !== undefined) {
           // Only record transport RTT when the target emitted a `terminal` phase (proving the call
           // crossed the broker to the target and back), subtracting target execution time so slow
           // owner handlers never contaminate broker latency estimates.
-          this.onTransportRtt?.(input.to, Math.max(0, laneElapsedMs - terminal.elapsedMs));
+          this.onTransportRtt?.(
+            input.to,
+            Math.max(0, laneElapsedMs - terminal.elapsedMs),
+          );
         }
         resolve(outcome);
       };
       const cancel = (code: 'cancelled' | 'timeout') => {
         if (!this.pending.has(id)) return;
-        const origin = code === 'timeout' ? 'caller-deadline' : serviceAbortOrigin(signal);
+        const origin =
+          code === 'timeout' ? 'caller-deadline' : serviceAbortOrigin(signal);
         if (sent) this.io.cancel(id, input.to, origin);
-        settle(serviceFailure(code, sent ? 'unknown' : 'not-dispatched', null, 'none', undefined, origin));
+        settle(
+          serviceFailure(
+            code,
+            sent ? 'unknown' : 'not-dispatched',
+            null,
+            'none',
+            undefined,
+            origin,
+          ),
+        );
       };
       const abort = () => cancel('cancelled');
       const timer = setTimeout(() => cancel('timeout'), input.timeoutMs);
@@ -73,7 +98,8 @@ export class ServiceLane {
       signal?.addEventListener('abort', abort, { once: true });
       this.trace?.(route, 'lane-dispatch', performance.now() - started);
       sent = this.io.call(route);
-      if (!sent) settle(serviceFailure('unavailable', 'not-dispatched', 'no-connected-lane'));
+      if (!sent)
+        settle(serviceFailure('unavailable', 'not-dispatched', 'no-connected-lane'));
     });
   }
   result(result: ServiceResult): void {
@@ -83,7 +109,11 @@ export class ServiceLane {
   invoke(call: ServiceRoute): void {
     if (this.executing.has(call.id)) return;
     if (this.executing.size >= SERVICE_MAX_INFLIGHT) {
-      this.io.result({ id: call.id, from: this.node, outcome: serviceFailure('capacity') });
+      this.io.result({
+        id: call.id,
+        from: this.node,
+        outcome: serviceFailure('capacity'),
+      });
       return;
     }
     const controller = new AbortController();
@@ -92,12 +122,17 @@ export class ServiceLane {
       .execute(call, controller.signal)
       .then(
         (outcome) => {
-          if (!controller.signal.aborted) this.io.result({ id: call.id, from: this.node, outcome });
+          if (!controller.signal.aborted)
+            this.io.result({ id: call.id, from: this.node, outcome });
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
           wireLogger.error('[wire:service] executor failed', { id: call.id, error });
-          this.io.result({ id: call.id, from: this.node, outcome: serviceFailure('unavailable', 'unknown') });
+          this.io.result({
+            id: call.id,
+            from: this.node,
+            outcome: serviceFailure('unavailable', 'unknown'),
+          });
         },
       )
       .finally(() => this.executing.delete(call.id));
@@ -108,7 +143,14 @@ export class ServiceLane {
   disconnect(origin: ServiceCancellationOrigin = 'lane-disconnect'): void {
     for (const entry of this.pending.values())
       entry.settle(
-        serviceFailure('unavailable', 'unknown', 'lane-lost-after-dispatch', 'none', undefined, origin),
+        serviceFailure(
+          'unavailable',
+          'unknown',
+          'lane-lost-after-dispatch',
+          'none',
+          undefined,
+          origin,
+        ),
       );
     for (const controller of this.executing.values()) controller.abort(origin);
   }

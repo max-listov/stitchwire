@@ -1,8 +1,16 @@
 import { z } from 'zod';
 import { FleetBundleSchema, FleetTrustSchema } from '../fleet/bundle.ts';
-import { IpAddressesSchema, MAX_NODE_BROKERS, NodeIdSchema } from '../protocol/identity.ts';
+import {
+  IpAddressesSchema,
+  MAX_NODE_BROKERS,
+  NodeIdSchema,
+} from '../protocol/identity.ts';
 import { LaneUrlSchema } from '../protocol/lane-url.ts';
-import { AbsoluteFilePathSchema, Sha256Schema, UnixSocketPathSchema } from '../protocol/paths.ts';
+import {
+  AbsoluteFilePathSchema,
+  Sha256Schema,
+  UnixSocketPathSchema,
+} from '../protocol/paths.ts';
 import { compareVersions, SEMVER } from '../protocol/release.ts';
 import { MAX_TOPIC_DESCRIPTOR_FILES } from '../protocol/topic.ts';
 import { ServiceCallSchema } from '../service/contracts.ts';
@@ -25,7 +33,10 @@ export const EnrollmentPathSchema = AbsoluteFilePathSchema.max(1024);
 /** Bootstrap carries only the addressed node's signed slice and independently trusted public keys. */
 export const EnrollmentMaterialSchema = z.strictObject({
   trust: FleetTrustSchema,
-  bundle: FleetBundleSchema.refine((bundle) => bundle.full === null, 'only an own slice may be delivered'),
+  bundle: FleetBundleSchema.refine(
+    (bundle) => bundle.full === null,
+    'only an own slice may be delivered',
+  ),
 });
 export type EnrollmentMaterial = z.infer<typeof EnrollmentMaterialSchema>;
 
@@ -47,7 +58,10 @@ export const EnrollmentBrokersSchema = z
   );
 
 /** The digest of the token a node presents to one broker; the token itself never leaves the node. */
-export const EnrollmentCredentialSchema = z.strictObject({ broker: NodeIdSchema, sha256: Sha256Schema });
+export const EnrollmentCredentialSchema = z.strictObject({
+  broker: NodeIdSchema,
+  sha256: Sha256Schema,
+});
 export type EnrollmentCredential = z.infer<typeof EnrollmentCredentialSchema>;
 
 /** Where an installed runtime lives and which bytes it is. */
@@ -79,7 +93,9 @@ export const EnrollmentSystemdLayoutSchema = z.strictObject({
 const EnrollmentSystemdSupervisorSchema = EnrollmentSystemdLayoutSchema.extend({
   artifact: EnrollmentArtifactSchema,
 });
-export type EnrollmentSystemdSupervisor = z.infer<typeof EnrollmentSystemdSupervisorSchema>;
+export type EnrollmentSystemdSupervisor = z.infer<
+  typeof EnrollmentSystemdSupervisorSchema
+>;
 const EnrollmentSupervisorSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('existing') }),
   EnrollmentSystemdSupervisorSchema,
@@ -92,8 +108,10 @@ export const EnrollmentDescriptorSchema = z.strictObject({
   path: EnrollmentPathSchema,
 });
 export type EnrollmentDescriptor = z.infer<typeof EnrollmentDescriptorSchema>;
-const ofKind = (bindings: readonly EnrollmentDescriptor[], kind: EnrollmentDescriptor['kind']) =>
-  bindings.filter((binding) => binding.kind === kind).length;
+const ofKind = (
+  bindings: readonly EnrollmentDescriptor[],
+  kind: EnrollmentDescriptor['kind'],
+) => bindings.filter((binding) => binding.kind === kind).length;
 const EnrollmentOwnerSchema = z.strictObject({
   id: NodeIdSchema,
   /**
@@ -105,7 +123,9 @@ const EnrollmentOwnerSchema = z.strictObject({
   descriptors: z
     .array(EnrollmentDescriptorSchema)
     .max(MAX_DECLARED_SERVICES + MAX_TOPIC_DESCRIPTOR_FILES)
-    .refine((bindings) => new Set(bindings.map(({ path }) => path)).size === bindings.length)
+    .refine(
+      (bindings) => new Set(bindings.map(({ path }) => path)).size === bindings.length,
+    )
     .refine((bindings) => ofKind(bindings, 'service') <= MAX_DECLARED_SERVICES)
     .refine((bindings) => ofKind(bindings, 'topic') <= MAX_TOPIC_DESCRIPTOR_FILES),
 });
@@ -156,7 +176,13 @@ export const EnrollmentRequestSchema = z.discriminatedUnion('kind', [
 ]);
 export type EnrollmentRequest = z.infer<typeof EnrollmentRequestSchema>;
 
-export const EnrollmentOperationSchema = z.enum(['plan', 'prepare', 'apply', 'status', 'detach']);
+export const EnrollmentOperationSchema = z.enum([
+  'plan',
+  'prepare',
+  'apply',
+  'status',
+  'detach',
+]);
 export type EnrollmentOperation = z.infer<typeof EnrollmentOperationSchema>;
 /** A broker admits or reads; credential preparation and owner detach are a node's operations. */
 export const ENROLLMENT_OPERATIONS = {

@@ -4,7 +4,10 @@ import { configIdentity } from '../packages/runtime/src/config/identity.ts';
 
 /** Live fixture fleet polls compete for the same lock. Wait at most five seconds to establish
  * the deliberate test condition; actual CLI writers still report immediate busy. */
-export function withFixtureConfigLock<T>(path: string, run: () => Promise<T>): Promise<T> {
+export function withFixtureConfigLock<T>(
+  path: string,
+  run: () => Promise<T>,
+): Promise<T> {
   return withExclusiveLock(`${configIdentity(path)}.lock`, run, { timeoutMs: 5000 });
 }
 

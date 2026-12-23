@@ -14,14 +14,17 @@ export const MAX_DECLARED_SERVICES = 32;
 export const ServiceNamespaceSchema = z
   .string()
   .max(127)
-  .regex(/^[a-z0-9][a-z0-9._-]*\.$/, 'a service namespace is a service-name prefix ending in "."');
+  .regex(
+    /^[a-z0-9][a-z0-9._-]*\.$/,
+    'a service namespace is a service-name prefix ending in "."',
+  );
 
 export function serviceInNamespace(namespace: string, service: string): boolean {
   return service.length > namespace.length && service.startsWith(namespace);
 }
 
 /** One node that may call the declared service, and what it may do there. */
-export const DeclaredCallerSchema = z.strictObject({
+const DeclaredCallerSchema = z.strictObject({
   caller: NodeIdSchema,
   scope: z.union([
     z.strictObject({ kind: z.literal('service-read') }),
@@ -45,7 +48,11 @@ export const ServiceDeclarationSchema = z
     for (const [index, entry] of value.callers.entries()) {
       const key = JSON.stringify([entry.caller, entry.scope]);
       if (seen.has(key))
-        ctx.addIssue({ code: 'custom', path: ['callers', index], message: 'duplicate caller scope' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['callers', index],
+          message: 'duplicate caller scope',
+        });
       seen.add(key);
     }
   });
@@ -69,7 +76,10 @@ export const SERVICE_MAX_DECLARATION_BYTES = 64 * 1024;
 export const parseServiceDeclaration = schemaParse(ServiceDeclarationSchema);
 
 /** Node → broker: the complete set of grants to call services on this node that its owners declare. */
-export const ServiceDeclareSchema = z.strictObject({ target: NodeIdSchema, grants: ServiceGrantsSchema });
+export const ServiceDeclareSchema = z.strictObject({
+  target: NodeIdSchema,
+  grants: ServiceGrantsSchema,
+});
 export type ServiceDeclare = z.infer<typeof ServiceDeclareSchema>;
 
 export const ServiceDeclareRefusalSchema = z.strictObject({

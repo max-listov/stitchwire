@@ -21,8 +21,16 @@ import { z } from 'zod';
 import { product } from '../packages/client/src/product.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { RUNTIME_BUN_FLOOR } from './pack-runtime-package.ts';
-import { assertSignedChecksums, MAX_SIGNATURE_FILE_BYTES, SIGNATURE_FILE } from './release-signature.ts';
-import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from './runtime-assets.ts';
+import {
+  assertSignedChecksums,
+  MAX_SIGNATURE_FILE_BYTES,
+  SIGNATURE_FILE,
+} from './release-signature.ts';
+import {
+  DARWIN_ARCHITECTURES,
+  macosAppArchive,
+  nativeSidecar,
+} from './runtime-assets.ts';
 
 const Name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 const Version = z.string().regex(/^\d+\.\d+\.\d+$/);
@@ -120,9 +128,12 @@ function machineOf(
 ): Pick<z.infer<typeof ReleaseAssetSchema>, 'platform' | 'arch'> {
   const arch = DARWIN_ARCHITECTURES.find(
     (entry) =>
-      file === nativeSidecar(runtimeFile(version), entry) || file === macosAppArchive(version, entry),
+      file === nativeSidecar(runtimeFile(version), entry) ||
+      file === macosAppArchive(version, entry),
   );
-  return arch === undefined ? { platform: 'any', arch: 'any' } : { platform: 'darwin', arch };
+  return arch === undefined
+    ? { platform: 'any', arch: 'any' }
+    : { platform: 'darwin', arch };
 }
 
 /** The release manifest create-candidate writes; every other writer of one (fixtures included) calls this. */
@@ -188,8 +199,8 @@ export function checksumList(
 }
 
 function regularBytes(directory: string, name: string, max: number): Buffer {
-  const path = join(directory, name),
-    stat = lstatSync(path);
+  const path = join(directory, name);
+  const stat = lstatSync(path);
   if (!stat.isFile() || stat.size > max)
     throw new Error(`candidate file is not bounded and regular: ${name}`);
   return readFileSync(path);
@@ -231,7 +242,10 @@ function verifySet<Manifest, File extends SealedFile>(
     listed.set(match[2], match[1]);
   }
   for (const entry of required(manifest))
-    if (files.filter((file) => file.role === entry.role && file.file === entry.file).length !== 1)
+    if (
+      files.filter((file) => file.role === entry.role && file.file === entry.file)
+        .length !== 1
+    )
       throw new Error(`candidate lacks unique ${entry.role}: ${entry.file}`);
   const names = new Set<string>();
   for (const entry of files) {
@@ -239,7 +253,8 @@ function verifySet<Manifest, File extends SealedFile>(
     if (names.has(entry.file) || expectedRole === undefined)
       throw new Error(`unexpected or duplicate candidate file: ${entry.file}`);
     names.add(entry.file);
-    if (entry.role !== expectedRole) throw new Error(`candidate role differs: ${entry.file}`);
+    if (entry.role !== expectedRole)
+      throw new Error(`candidate role differs: ${entry.file}`);
     const bytes = regularBytes(directory, entry.file, 256 * 1024 * 1024);
     if (
       bytes.length !== entry.bytes ||
@@ -251,14 +266,16 @@ function verifySet<Manifest, File extends SealedFile>(
   const digest = sha256(manifestBytes);
   if (listed.get('manifest.json') !== digest || listed.size !== names.size + 1)
     throw new Error('candidate manifest/checksum inventory differs');
-  const actual = readdirSync(directory).sort(),
-    expected = [...names, 'manifest.json', 'SHA256SUMS', ...proofs].sort();
+  const actual = readdirSync(directory).sort();
+  const expected = [...names, 'manifest.json', 'SHA256SUMS', ...proofs].sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected))
     throw new Error('candidate directory inventory differs');
   return { directory, manifest, files, digest, listed };
 }
 
-function releaseRequired(manifest: CandidateManifest): Array<{ role: string; file: string }> {
+function releaseRequired(
+  manifest: CandidateManifest,
+): Array<{ role: string; file: string }> {
   return [
     { role: 'candidate', file: runtimeFile(manifest.version) },
     { role: 'client', file: manifest.client.file },
@@ -275,7 +292,9 @@ function releaseRequired(manifest: CandidateManifest): Array<{ role: string; fil
 function releaseRoleOf(manifest: CandidateManifest, file: string): string | undefined {
   const required = releaseRequired(manifest).find((entry) => entry.file === file);
   if (required !== undefined) return required.role;
-  if (DARWIN_ARCHITECTURES.some((arch) => macosAppArchive(manifest.version, arch) === file))
+  if (
+    DARWIN_ARCHITECTURES.some((arch) => macosAppArchive(manifest.version, arch) === file)
+  )
     return 'macos-app';
   return undefined;
 }
@@ -319,7 +338,9 @@ function verifyRollbackSet(directory: string): SealedSet<RollbackManifest> {
     (manifest, file) => {
       if (file === manifest.rollback.file) return 'rollback';
       // Historical rollback releases had no native modules, so they are allowed, not required.
-      return DARWIN_ARCHITECTURES.some((arch) => nativeSidecar(manifest.rollback.file, arch) === file)
+      return DARWIN_ARCHITECTURES.some(
+        (arch) => nativeSidecar(manifest.rollback.file, arch) === file,
+      )
         ? 'rollback-native'
         : undefined;
     },
@@ -337,9 +358,12 @@ export function verifyCandidate(root: string, publicKey?: string): CandidatePack
   const entries = readdirSync(root).sort();
   const layout = Object.values(CANDIDATE_LAYOUT).sort();
   if (JSON.stringify(entries) !== JSON.stringify(layout))
-    throw new Error(`candidate directory holds ${entries.join(', ')}, not ${layout.join(', ')}`);
+    throw new Error(
+      `candidate directory holds ${entries.join(', ')}, not ${layout.join(', ')}`,
+    );
   for (const entry of layout)
-    if (!lstatSync(join(root, entry)).isDirectory()) throw new Error(`candidate ${entry} is not a directory`);
+    if (!lstatSync(join(root, entry)).isDirectory())
+      throw new Error(`candidate ${entry} is not a directory`);
   const release = verifyReleaseSet(join(root, CANDIDATE_LAYOUT.release), publicKey);
   const rollback = verifyRollbackSet(join(root, CANDIDATE_LAYOUT.rollback));
   if (
@@ -349,7 +373,10 @@ export function verifyCandidate(root: string, publicKey?: string): CandidatePack
     throw new Error('the rollback packet was sealed for another release set');
   return {
     release,
-    rollback: { ...rollback, binary: join(rollback.directory, rollback.manifest.rollback.file) },
+    rollback: {
+      ...rollback,
+      binary: join(rollback.directory, rollback.manifest.rollback.file),
+    },
   };
 }
 

@@ -60,7 +60,8 @@ export function canonicalBase64ByteLength(data: string): number {
   if (len === 0) return 0;
   if ((len & 3) !== 0) return -1;
   if (!CANONICAL_BASE64_SHAPE.test(data)) return -1;
-  const pad = data.charCodeAt(len - 1) === 61 ? (data.charCodeAt(len - 2) === 61 ? 2 : 1) : 0;
+  const pad =
+    data.charCodeAt(len - 1) === 61 ? (data.charCodeAt(len - 2) === 61 ? 2 : 1) : 0;
   if (pad === 2) {
     // Two `=` pads leave 4 unused trailing bits in the preceding 6-bit symbol; canonical base64 zeroes them.
     const value = BASE64_VALUES[data.charCodeAt(len - 3)] ?? -1;
@@ -77,14 +78,25 @@ export function canonicalBase64ByteLength(data: string): number {
 export const BoundedArgSchema = z.string().min(1).max(MAX_ARG_BYTES);
 
 /** `data` must be canonical base64 of exactly `bytes` bytes: what is declared is what was sent. */
-export function base64PayloadRefinement(value: { data: string; bytes: number }, ctx: z.RefinementCtx): void {
+export function base64PayloadRefinement(
+  value: { data: string; bytes: number },
+  ctx: z.RefinementCtx,
+): void {
   const decodedBytes = canonicalBase64ByteLength(value.data);
   if (decodedBytes < 0) {
-    ctx.addIssue({ code: 'custom', path: ['data'], message: 'data must be canonical base64' });
+    ctx.addIssue({
+      code: 'custom',
+      path: ['data'],
+      message: 'data must be canonical base64',
+    });
     return;
   }
   if (decodedBytes !== value.bytes) {
-    ctx.addIssue({ code: 'custom', path: ['bytes'], message: 'bytes must match decoded data length' });
+    ctx.addIssue({
+      code: 'custom',
+      path: ['bytes'],
+      message: 'bytes must match decoded data length',
+    });
   }
 }
 
@@ -94,7 +106,12 @@ export function base64PayloadRefinement(value: { data: string; bytes: number }, 
  */
 export function addInputBoundIssues(
   ctx: z.RefinementCtx,
-  input: { name: 'argv' | 'args'; values: readonly string[]; stdin: string | null; path?: readonly string[] },
+  input: {
+    name: 'argv' | 'args';
+    values: readonly string[];
+    stdin: string | null;
+    path?: readonly string[];
+  },
 ): void {
   const path = input.path ?? [];
   if (utf8ByteLength(input.values.join('\0')) > MAX_ARG_BYTES) {

@@ -6,9 +6,6 @@ import {
   EnrollmentOperationSchema,
 } from '../packages/contracts/src/enrollment/request.ts';
 import { loadNodeConfig } from '../packages/runtime/src/config/io.ts';
-import { offeredEdition } from '../packages/runtime/src/enrollment/material.ts';
-import { fixedFacts, prepareNode } from '../packages/runtime/src/enrollment/node.ts';
-import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { fileDigest } from '../packages/runtime/src/enrollment/artifact.ts';
 import {
   installationReserved,
@@ -16,11 +13,14 @@ import {
   reserveInstallation,
 } from '../packages/runtime/src/enrollment/installation.ts';
 import { RequestJournal } from '../packages/runtime/src/enrollment/journal.ts';
+import { offeredEdition } from '../packages/runtime/src/enrollment/material.ts';
+import { fixedFacts, prepareNode } from '../packages/runtime/src/enrollment/node.ts';
+import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { tablesFor } from '../packages/runtime/src/fleet/bundle.ts';
 import { externalSupervisorControl } from './enrollment-controls/negative.ts';
-import { enrollmentEntry, enrollmentStand } from './enrollment-stand.ts';
 import { withFixtureConfigLock } from './enrollment-lock.ts';
 import { refusalOf } from './enrollment-results.ts';
+import { enrollmentEntry, enrollmentStand } from './enrollment-stand.ts';
 
 test('unknown pre-existing systemd config refuses before effects; fresh config birth has a durable reservation', async () => {
   const stand = await enrollmentStand();
@@ -44,7 +44,10 @@ test('unknown pre-existing systemd config refuses before effects; fresh config b
     ...request,
     supervisor: {
       ...request.supervisor,
-      artifact: { ...request.supervisor.artifact, destination: join(stand.root, 'foreign/bin/stitchwire') },
+      artifact: {
+        ...request.supervisor.artifact,
+        destination: join(stand.root, 'foreign/bin/stitchwire'),
+      },
     },
   });
   if (foreign === null) throw new Error('fixture is supervised');
@@ -71,8 +74,8 @@ test('unknown pre-existing systemd config refuses before effects; fresh config b
     expect(measured).toBe(2);
     unlinkSync(request.config);
     unlinkSync(join(stand.root, `${request.nodeId}-fleet.json`));
-    const { material, opened } = offeredEdition(request, null),
-      tables = tablesFor(opened, request.nodeId);
+    const { material, opened } = offeredEdition(request, null);
+    const tables = tablesFor(opened, request.nodeId);
     if (tables === null) throw new Error('fixture has no own tables');
     RequestJournal.open(request).save();
     // Simulate the first durable effect of an interrupted fresh prepare, before any config bytes.
@@ -82,8 +85,8 @@ test('unknown pre-existing systemd config refuses before effects; fresh config b
       prepareNode(request, { config: null, material, opened, tables }, installation),
     );
     expect(installationReserved(request.config, installation)).toBe(true);
-    const created = readFileSync(request.config),
-      token = loadNodeConfig(request.config).brokers[0]?.token;
+    const created = readFileSync(request.config);
+    const token = loadNodeConfig(request.config).brokers[0]?.token;
     await withFixtureConfigLock(request.config, async () =>
       prepareNode(
         request,

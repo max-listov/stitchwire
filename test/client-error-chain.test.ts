@@ -21,7 +21,9 @@ describe('error chain extraction (extractWireServiceError, extractWireClientErro
 
   test('unwraps nested cause chains, picks outermost Wire error and guards against cycles/non-Errors', () => {
     const deep = new Error('layer 3', {
-      cause: new Error('layer 2', { cause: new Error('layer 1', { cause: deniedService }) }),
+      cause: new Error('layer 2', {
+        cause: new Error('layer 1', { cause: deniedService }),
+      }),
     });
     expect(extractWireServiceError(deep)).toBe(deniedService);
     expect(extractWireClientError(deep)).toBeUndefined();
@@ -29,9 +31,14 @@ describe('error chain extraction (extractWireServiceError, extractWireClientErro
 
     const wrappedClient = new Error('outer', { cause: unavailableClient });
     expect(extractWireClientError(wrappedClient)).toBe(unavailableClient);
-    expect(wireErrorCode(wrappedClient)).toEqual({ source: 'client', code: 'unavailable' });
+    expect(wireErrorCode(wrappedClient)).toEqual({
+      source: 'client',
+      code: 'unavailable',
+    });
 
-    const mixed = new WireClientError('timeout', 'outer timeout', 'unknown', { cause: deniedService });
+    const mixed = new WireClientError('timeout', 'outer timeout', 'unknown', {
+      cause: deniedService,
+    });
     expect(wireErrorCode(mixed)).toEqual({ source: 'client', code: 'timeout' });
     expect(extractWireServiceError(mixed)).toBe(deniedService);
 
@@ -53,11 +60,16 @@ describe('error chain extraction (extractWireServiceError, extractWireClientErro
     expect(wireErrorCode('string')).toBeUndefined();
 
     // Negative control: AggregateError.errors is NOT traversed; only .cause is walked.
-    const agg = new AggregateError([deniedService, unavailableClient], 'multiple failures');
+    const agg = new AggregateError(
+      [deniedService, unavailableClient],
+      'multiple failures',
+    );
     expect(extractWireServiceError(agg)).toBeUndefined();
     expect(extractWireClientError(agg)).toBeUndefined();
     expect(wireErrorCode(agg)).toBeUndefined();
-    const aggWithCause = new AggregateError([unavailableClient], 'wrapped', { cause: deniedService });
+    const aggWithCause = new AggregateError([unavailableClient], 'wrapped', {
+      cause: deniedService,
+    });
     expect(wireErrorCode(aggWithCause)).toEqual({ source: 'service', code: 'denied' });
 
     // maxDepth cutoff: chain deeper than maxDepth returns undefined
@@ -78,8 +90,14 @@ describe('error chain extraction (extractWireServiceError, extractWireClientErro
       transportCause: null,
       detail: 'owner deadline',
     });
-    const clientTimeout = new WireClientError('timeout', 'local socket deadline', 'unknown');
-    const fromService = wireErrorCode(new Error('call failed', { cause: serviceTimeout }));
+    const clientTimeout = new WireClientError(
+      'timeout',
+      'local socket deadline',
+      'unknown',
+    );
+    const fromService = wireErrorCode(
+      new Error('call failed', { cause: serviceTimeout }),
+    );
     const fromClient = wireErrorCode(new Error('call failed', { cause: clientTimeout }));
     expect(fromService?.code).toBe('timeout');
     expect(fromClient?.code).toBe('timeout');
@@ -111,7 +129,9 @@ describe('error chain extraction (extractWireServiceError, extractWireClientErro
     // Control: a Wire failure before the hostile link is still found.
     expect(
       wireErrorCode(
-        new Error('wrapped', { cause: new WireClientError('timeout', 'x', 'unknown', { cause: hostile }) }),
+        new Error('wrapped', {
+          cause: new WireClientError('timeout', 'x', 'unknown', { cause: hostile }),
+        }),
       ),
     ).toEqual({
       source: 'client',
@@ -130,7 +150,10 @@ describe('error chain extraction (extractWireServiceError, extractWireClientErro
       detail: 'x',
     });
     const wrap = (depth: number): unknown =>
-      Array.from({ length: depth }).reduce<unknown>((cause) => new Error('wrap', { cause }), service);
+      Array.from({ length: depth }).reduce<unknown>(
+        (cause) => new Error('wrap', { cause }),
+        service,
+      );
     expect(wireErrorCode(wrap(15))).toEqual({ source: 'service', code: 'denied' });
     expect(wireErrorCode(wrap(16))).toBeUndefined();
   });

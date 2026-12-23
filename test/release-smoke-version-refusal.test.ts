@@ -15,11 +15,15 @@ import {
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { refusedPair } from '../scripts/smoke/pairs.ts';
 import { compatiblePair } from '../scripts/smoke/rolling-pair.ts';
+import { fieldsOf } from './narrow.ts';
 import { freePort } from './support.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const CLI_MAIN = resolve(REPO_ROOT, 'packages/runtime/src/cli/main.ts');
-const REALTIME_CONTRACT = resolve(REPO_ROOT, 'packages/contracts/src/realtime-contract.ts');
+const REALTIME_CONTRACT = resolve(
+  REPO_ROOT,
+  'packages/contracts/src/realtime-contract.ts',
+);
 const LANE_PEER = resolve(REPO_ROOT, 'packages/runtime/src/transport/lane-peer.ts');
 const STITCHKIT_ENTRY = Bun.fileURLToPath(import.meta.resolve('stitchkit'));
 const ODD_VERSION = RELEASE_VERSION === '0.60.0' ? '0.59.0' : '0.60.0';
@@ -42,7 +46,10 @@ function writeExecutable(name: string, body: string): string {
 }
 
 function writeRealCliLauncher(name: string): string {
-  return writeExecutable(name, `#!/usr/bin/env bun\nimport ${JSON.stringify(CLI_MAIN)};\n`);
+  return writeExecutable(
+    name,
+    `#!/usr/bin/env bun\nimport ${JSON.stringify(CLI_MAIN)};\n`,
+  );
 }
 
 interface ProbeAgentSpec {
@@ -87,7 +94,9 @@ const client = createRealtimeClient(wireContract, {
     token: ${spec.mode.overrideToken === undefined ? 'lane.token' : JSON.stringify(spec.mode.overrideToken)},
     serves: true,
     version: ${JSON.stringify(spec.mode.handshakeVersion)},${
-      spec.mode.protocolVersion === undefined ? '' : `\n    protocolVersion: ${spec.mode.protocolVersion},`
+      spec.mode.protocolVersion === undefined
+        ? ''
+        : `\n    protocolVersion: ${spec.mode.protocolVersion},`
     }
   }),
   withCredentials: false,
@@ -212,21 +221,26 @@ test('passes when compatible caller connects and mismatched executor is refused 
   });
   const marker = 'pos-version';
 
-  await refusedPair({ candidate: realCli, rollback: oddAgent }, root, realCli, realCli, oddAgent, marker);
+  await refusedPair(
+    { candidate: realCli, rollback: oddAgent },
+    root,
+    realCli,
+    realCli,
+    oddAgent,
+    marker,
+  );
 
   const auditEvents = readFileSync(join(root, `${marker}-audit.jsonl`), 'utf8')
     .split('\n')
     .filter((line) => line.trim().length > 0)
-    .map((line) => DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event) as Array<{
-    kind?: string;
-    nodeId?: string;
-    version?: string;
-    detail?: string;
-  }>;
+    .map((line) => fieldsOf(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event));
 
   expect(
     auditEvents.some(
-      (event) => event.kind === 'connect' && event.nodeId === 'caller' && event.version === RELEASE_VERSION,
+      (event) =>
+        event.kind === 'connect' &&
+        event.nodeId === 'caller' &&
+        event.version === RELEASE_VERSION,
     ),
   ).toBe(true);
   expect(
@@ -234,10 +248,13 @@ test('passes when compatible caller connects and mismatched executor is refused 
       (event) =>
         event.kind === 'connect-refused' &&
         event.nodeId === 'executor' &&
-        event.detail === formatProtocolMismatchDetail(ODD_VERSION, undefined, RELEASE_VERSION),
+        event.detail ===
+          formatProtocolMismatchDetail(ODD_VERSION, undefined, RELEASE_VERSION),
     ),
   ).toBe(true);
-  expect(auditEvents.some((event) => event.kind === 'connect' && event.nodeId === 'executor')).toBe(false);
+  expect(
+    auditEvents.some((event) => event.kind === 'connect' && event.nodeId === 'executor'),
+  ).toBe(false);
 });
 
 test('fails with no-attempt diagnostic when synthetic agent never dials the broker', async () => {

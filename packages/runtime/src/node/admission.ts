@@ -1,6 +1,8 @@
-import { ownEntry } from '../json.ts';
 import { createBoundedAdmission } from 'stitchkit/application';
-import { type EventAck, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
+import {
+  type EventAck,
+  rejectedEventAck,
+} from '../../../contracts/src/protocol/event.ts';
 import {
   capacityRefusal,
   type Refused,
@@ -9,8 +11,10 @@ import {
 } from '../../../contracts/src/protocol/failure.ts';
 import { MAX_DECLARED_SERVICES } from '../../../contracts/src/service/declaration.ts';
 import type { NodeConfig } from '../config/node.ts';
+import { ownEntry } from '../json.ts';
 
-type AdmissionLease = { accepted: false; refused: Refused } | { accepted: true; release(): void };
+type AdmissionLease =
+  { accepted: false; refused: Refused } | { accepted: true; release(): void };
 
 type ExecutionProfiles = Readonly<Record<string, { concurrency: number }>>;
 
@@ -36,7 +40,9 @@ export class ExecutionAdmission {
         },
         perKey: {
           maxKeys: Math.max(1, Object.keys(profiles).length + additionalKeys),
-          limits: (name) => ({ maxConcurrent: ownEntry(profiles, name)?.concurrency ?? fallbackConcurrency }),
+          limits: (name) => ({
+            maxConcurrent: ownEntry(profiles, name)?.concurrency ?? fallbackConcurrency,
+          }),
         },
       },
     });
@@ -49,7 +55,8 @@ export class ExecutionAdmission {
   }
   acquire(name: string): AdmissionLease {
     const result = this.pool.acquire(name);
-    if (result.outcome === 'leased') return { accepted: true, release: () => result.lease.release() };
+    if (result.outcome === 'leased')
+      return { accepted: true, release: () => result.lease.release() };
     return {
       accepted: false,
       refused: capacityRefusal(
@@ -75,7 +82,9 @@ export function streamExecutionAdmission(
   // A service stream is admitted under its own key, one per bound or declared service. With a
   // services.d/ drop-in directory any declaration may arrive later: the whole declared-service
   // ceiling is reserved, explicit descriptors included (both count against it).
-  const declaredSlots = serviceDropInActive ? MAX_DECLARED_SERVICES : config.services.descriptors.length;
+  const declaredSlots = serviceDropInActive
+    ? MAX_DECLARED_SERVICES
+    : config.services.descriptors.length;
   const serviceKeys = config.services.bindings.length + declaredSlots;
   return new ExecutionAdmission(
     { maxInflight },
@@ -99,7 +108,10 @@ export class PublishAdmission {
   private readonly pool;
 
   constructor(
-    private readonly limits: Pick<NodeConfig['admission'], 'maxPendingPublishes' | 'publishAckTimeoutMs'>,
+    private readonly limits: Pick<
+      NodeConfig['admission'],
+      'maxPendingPublishes' | 'publishAckTimeoutMs'
+    >,
   ) {
     this.pool = createBoundedAdmission({
       policy: {
@@ -113,12 +125,17 @@ export class PublishAdmission {
     signal?: AbortSignal,
   ): Promise<EventAck> {
     if (signal?.aborted === true)
-      return Promise.resolve(this.failure('cancelled', 'the caller withdrew before publish dispatch'));
+      return Promise.resolve(
+        this.failure('cancelled', 'the caller withdrew before publish dispatch'),
+      );
     const admitted = this.pool.acquire();
     if (admitted.outcome === 'refused')
       return Promise.resolve(
         rejectedEventAck(
-          capacityRefusal('node pending publish limit reached', admitted.retryAfterMs ?? null),
+          capacityRefusal(
+            'node pending publish limit reached',
+            admitted.retryAfterMs ?? null,
+          ),
         ),
       );
     const release = (): void => {
@@ -155,7 +172,10 @@ export class PublishAdmission {
             .then(settle, () =>
               settle(
                 rejectedEventAck(
-                  transportFailure('lane-lost-after-dispatch', 'broker acknowledgement unavailable'),
+                  transportFailure(
+                    'lane-lost-after-dispatch',
+                    'broker acknowledgement unavailable',
+                  ),
                 ),
               ),
             )
@@ -173,7 +193,10 @@ export class PublishAdmission {
     for (const pending of [...this.pending.values()]) {
       pending.settle(
         rejectedEventAck(
-          transportFailure('lane-lost-after-dispatch', 'lost the broker connection while publishing'),
+          transportFailure(
+            'lane-lost-after-dispatch',
+            'lost the broker connection while publishing',
+          ),
         ),
       );
     }
@@ -184,8 +207,10 @@ export class PublishAdmission {
   }
 
   private failure(failure: EventAck['failure'], detail: string): EventAck {
-    if (failure === 'transport') return rejectedEventAck(transportFailure('no-connected-lane', detail));
-    if (failure === 'timeout') return rejectedEventAck(transportFailure('acknowledgement-timeout', detail));
+    if (failure === 'transport')
+      return rejectedEventAck(transportFailure('no-connected-lane', detail));
+    if (failure === 'timeout')
+      return rejectedEventAck(transportFailure('acknowledgement-timeout', detail));
     return rejectedEventAck(unclassifiedFailure(failure, detail));
   }
 }

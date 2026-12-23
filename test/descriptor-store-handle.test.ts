@@ -24,7 +24,9 @@ describe('a descriptor is read through one handle', () => {
       maxInflight: 1,
       limits: { requestBytes: 1024, responseBytes: 1024, timeoutMs: 1000 },
     });
-  const valid = JSON.stringify(catalogDescriptor([catalogOperation('peek', '/catalog/peek', 'read')]));
+  const valid = JSON.stringify(
+    catalogDescriptor([catalogOperation('peek', '/catalog/peek', 'read')]),
+  );
   const store = new ServiceDescriptorStore();
 
   test('a regular file loads', async () => {
@@ -37,7 +39,10 @@ describe('a descriptor is read through one handle', () => {
     writeFileSync(exact, valid + ' '.repeat(SERVICE_MAX_DESCRIPTOR_BYTES - valid.length));
     expect((await store.load(bindingFor(exact))).state).toBe('loaded');
     const over = join(root, 'over.json');
-    writeFileSync(over, valid + ' '.repeat(SERVICE_MAX_DESCRIPTOR_BYTES - valid.length + 1));
+    writeFileSync(
+      over,
+      valid + ' '.repeat(SERVICE_MAX_DESCRIPTOR_BYTES - valid.length + 1),
+    );
     const loaded = await store.load(bindingFor(over));
     expect(loaded.state).toBe('invalid');
     if (loaded.state === 'loaded') throw new Error('an oversized descriptor was loaded');
@@ -60,6 +65,8 @@ describe('a descriptor is read through one handle', () => {
     });
   });
   test('a missing path is unavailable, not invalid', async () => {
-    expect((await store.load(bindingFor(join(root, 'absent.json')))).state).toBe('unavailable');
+    expect((await store.load(bindingFor(join(root, 'absent.json')))).state).toBe(
+      'unavailable',
+    );
   });
 });

@@ -2,6 +2,7 @@
 import { existsSync, lstatSync, readdirSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { isAtomicStagingName } from 'stitchkit/files';
+
 const [root] = process.argv.slice(2);
 if (!root) throw new Error('missing observer root');
 const seen = new Map<string, number>();

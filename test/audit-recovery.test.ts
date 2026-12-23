@@ -1,10 +1,22 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { chmod, mkdtemp, readFile, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { DiagnosticJournalFrameSchema, DiagnosticJournalRecoveryStatusSchema } from 'stitchkit/application';
+import {
+  DiagnosticJournalFrameSchema,
+  DiagnosticJournalRecoveryStatusSchema,
+} from 'stitchkit/application';
 import { readDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
 import {
   AuditStatusSchema,
@@ -60,22 +72,30 @@ test('active recovery preserves bytes, appends readable frames and survives rest
         lastFailure: null,
         recovery: { filesChecked: 2, anomalies: 1, skippedBytes: 839 },
       });
-      expect(healthContract.endpoints.get.output.options[0].shape.audit.parse(observation)).toEqual(
-        observation,
-      );
+      expect(
+        healthContract.endpoints.get.output.options[0].shape.audit.parse(observation),
+      ).toEqual(observation);
       expect(doctorReport('broker', auditChecks(observation))).toMatchObject({
         verdict: 'warn',
         exitCode: 1,
       });
-      audit.write({ kind: 'connect', nodeId: 'new-owner', serves: true, version: '0.0.0' });
+      audit.write({
+        kind: 'connect',
+        nodeId: 'new-owner',
+        serves: true,
+        version: '0.0.0',
+      });
       await audit.flush();
-      expect((await readGenerations(path)).map(({ content }) => content)).toEqual([damaged]);
-      expect(await until(() => existsSync(`${path}.1.gz`) && !existsSync(`${path}.1`))).toBe(true);
-      const results = await read([`${path}.1.gz`, path]);
-      expect(results.filter((row) => row.type === 'frame').map((row) => row.frame.event.kind)).toEqual([
-        'connect',
-        'connect',
+      expect((await readGenerations(path)).map(({ content }) => content)).toEqual([
+        damaged,
       ]);
+      expect(
+        await until(() => existsSync(`${path}.1.gz`) && !existsSync(`${path}.1`)),
+      ).toBe(true);
+      const results = await read([`${path}.1.gz`, path]);
+      expect(
+        results.filter((row) => row.type === 'frame').map((row) => row.frame.event.kind),
+      ).toEqual(['connect', 'connect']);
       expect(results.filter((row) => row.type === 'anomaly')).toEqual([
         {
           type: 'anomaly',
@@ -97,8 +117,14 @@ test('active recovery preserves bytes, appends readable frames and survives rest
     }
     const restarted = await createAudit(path);
     try {
-      expect(restarted.status().recovery).toMatchObject({ filesChecked: 2, anomalies: 1, skippedBytes: 839 });
-      expect((await readGenerations(path)).map(({ content }) => content)).toEqual([damaged]);
+      expect(restarted.status().recovery).toMatchObject({
+        filesChecked: 2,
+        anomalies: 1,
+        skippedBytes: 839,
+      });
+      expect((await readGenerations(path)).map(({ content }) => content)).toEqual([
+        damaged,
+      ]);
     } finally {
       await restarted.close();
     }
@@ -113,7 +139,10 @@ test('clean active and damaged retained generations project bounded recovery wit
   try {
     await writeFile(path, frame);
     for (const index of [1, 7])
-      await writeFile(`${path}.${index}`, Buffer.concat([Buffer.from(frame), Buffer.alloc(839)]));
+      await writeFile(
+        `${path}.${index}`,
+        Buffer.concat([Buffer.from(frame), Buffer.alloc(839)]),
+      );
     const audit = await createAudit(path);
     try {
       expect(AuditStatusSchema.parse(audit.status())).toMatchObject({
@@ -122,7 +151,9 @@ test('clean active and damaged retained generations project bounded recovery wit
         lastFailure: null,
         recovery: { filesChecked: 3, anomalies: 2, skippedBytes: 1678 },
       });
-      expect(await until(() => [1, 7].every((index) => !existsSync(`${path}.${index}`)))).toBe(true);
+      expect(
+        await until(() => [1, 7].every((index) => !existsSync(`${path}.${index}`))),
+      ).toBe(true);
       const files = (await readJournalFiles(path)).map(({ file }) => file);
       expect(files).toEqual([`${path}.7.gz`, `${path}.1.gz`, path]);
       expect((await read(files)).filter((row) => row.type === 'frame')).toHaveLength(3);
@@ -166,7 +197,9 @@ test('a generation that cannot be compressed stays readable, and the doctor warn
     const audit = await createAudit(path);
     try {
       await chmod(root, 0o500);
-      expect(await until(() => audit.status().journal.compressionFailures === 1)).toBe(true);
+      expect(await until(() => audit.status().journal.compressionFailures === 1)).toBe(
+        true,
+      );
       expect(await readFile(`${path}.1`)).toEqual(plain);
       expect(audit.status()).toMatchObject({ dropped: 0, writeFailures: 0 });
       expect(audit.status().lastFailure).toContain('audit journal compression failed');
@@ -190,7 +223,10 @@ test('a torn append after a crash does not stop the broker at the smallest reten
   const path = join(root, 'audit.jsonl');
   // The smallest `keep` the config admits is the one most likely to leave recovery nowhere to go.
   const smallest = AuditRotationSchema.parse({ maxBytes: 64 * 1024, keep: 1 });
-  expect(AuditRotationSchema.safeParse({ maxBytes: 64 * 1024, keep: smallest.keep - 1 }).success).toBe(false);
+  expect(
+    AuditRotationSchema.safeParse({ maxBytes: 64 * 1024, keep: smallest.keep - 1 })
+      .success,
+  ).toBe(false);
   try {
     await writeFile(path, `${frame}{"schemaVersion":1,"epoch":"x","seq`);
     const audit = await createAudit(path, 4, smallest);
@@ -198,9 +234,11 @@ test('a torn append after a crash does not stop the broker at the smallest reten
       const recovery = audit.status().recovery;
       expect(recovery).toMatchObject({ anomalies: 1 });
       // The door's own recovery form accepts exactly what the framework reports, field for field.
-      expect(JournalRecoverySchema.parse(DiagnosticJournalRecoveryStatusSchema.parse(recovery))).toEqual(
-        DiagnosticJournalRecoveryStatusSchema.parse(recovery),
-      );
+      expect(
+        JournalRecoverySchema.parse(
+          DiagnosticJournalRecoveryStatusSchema.parse(recovery),
+        ),
+      ).toEqual(DiagnosticJournalRecoveryStatusSchema.parse(recovery));
     } finally {
       await audit.close();
     }
@@ -226,9 +264,11 @@ test('a torn single slot is set aside, never deleted, and the broker starts', as
       });
       // The evidence moved, byte for byte; nothing was deleted.
       expect(await readFile(quarantined[0]?.quarantinedAs ?? '')).toEqual(damaged);
-      expect(doctorReport('node', auditChecks(audit.status())).checks.map((check) => check.code)).toContain(
-        'audit.quarantined',
-      );
+      expect(
+        doctorReport('node', auditChecks(audit.status())).checks.map(
+          (check) => check.code,
+        ),
+      ).toContain('audit.quarantined');
       expect(JournalRecoverySchema.safeParse(audit.status().recovery).success).toBe(true);
     } finally {
       await audit.close();
@@ -308,7 +348,11 @@ test('bounded reader distinguishes malformed bytes and events, and continues wit
           skippedBytes: corruption.bytes.length,
         },
       });
-      expect(results[1]).toMatchObject({ type: 'frame', offset: corruption.bytes.length, frame: { event } });
+      expect(results[1]).toMatchObject({
+        type: 'frame',
+        offset: corruption.bytes.length,
+        frame: { event },
+      });
     }
     await writeFile(path, '{"torn":');
     expect(await read([path])).toMatchObject([
@@ -381,7 +425,8 @@ test('I/O and unsafe path failures throw separately; refusal does not chmod the 
     expect(await readFile(target, 'utf8')).toBe(frame);
     await expect(readFile(`${path}.lock`)).rejects.toMatchObject({ code: 'ENOENT' });
     await chmod(target, 0);
-    if (process.getuid?.() !== 0) await expect(read([target])).rejects.toMatchObject({ code: 'EACCES' });
+    if (process.getuid?.() !== 0)
+      await expect(read([target])).rejects.toMatchObject({ code: 'EACCES' });
   } finally {
     await chmod(target, 0o600).catch(() => undefined);
     await rm(root, { recursive: true, force: true });

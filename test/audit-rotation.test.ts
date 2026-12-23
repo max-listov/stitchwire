@@ -21,11 +21,20 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { type Audit, createAudit } from '../packages/runtime/src/broker/audit.ts';
-import { AuditRotationSchema, BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
+import {
+  AuditRotationSchema,
+  BrokerConfigSchema,
+} from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { readGenerations, readJournalFiles } from './journal-files.ts';
+import { present } from './narrow.ts';
 import { until } from './support.ts';
+
+const DatedRecordSchema = z.object({
+  event: z.looseObject({ kind: z.string(), ts: z.string().optional() }),
+});
 
 let dir: string;
 let path: string;
@@ -89,7 +98,8 @@ test('the active file never passes the ceiling, and what it held becomes a gener
   expect(statSync(path).size).toBeLessThanOrEqual(4 * 1024);
   const rolled = await generations();
   expect(rolled.length).toBeGreaterThan(0);
-  for (const text of rolled) expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4 * 1024);
+  for (const text of rolled)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4 * 1024);
 });
 
 test('generations shift down and the oldest is dropped, so the total is bounded', async () => {
@@ -101,14 +111,19 @@ test('generations shift down and the oldest is dropped, so the total is bounded'
 
   const rolled = await readGenerations(path);
   expect(rolled.length).toBe(keep);
-  const total = statSync(path).size + rolled.reduce((sum, { content }) => sum + content.byteLength, 0);
+  const total =
+    statSync(path).size +
+    rolled.reduce((sum, { content }) => sum + content.byteLength, 0);
   expect(total).toBeLessThanOrEqual(maxBytes * (keep + 1));
 
   // The newest generation is the one that was active most recently, which is what makes reading
   // `.1` first the right way to walk backwards through history.
-  const [newest = [], oldest = []] = rolled.map(({ content }) => content.toString('utf8').trim().split('\n'));
-  const seqOf = (line: string): number => Number(JSON.parse(line).event.nodeId.split('-')[1]);
-  expect(seqOf(newest[0] as string)).toBeGreaterThan(seqOf(oldest.at(-1) as string));
+  const [newest = [], oldest = []] = rolled.map(({ content }) =>
+    content.toString('utf8').trim().split('\n'),
+  );
+  const seqOf = (line: string): number =>
+    Number(JSON.parse(line).event.nodeId.split('-')[1]);
+  expect(seqOf(present(newest[0]))).toBeGreaterThan(seqOf(present(oldest.at(-1))));
 });
 
 test('a journal that is already over the ceiling rolls on its first write', async () => {
@@ -122,7 +137,7 @@ test('a journal that is already over the ceiling rolls on its first write', asyn
   expect((await generations()).map((text) => Buffer.byteLength(text))).toEqual([50_001]);
   const active = readFileSync(path, 'utf8').trim().split('\n');
   expect(active).toHaveLength(1);
-  expect(JSON.parse(active[0] as string).event.nodeId).toBe('first-after-restart');
+  expect(JSON.parse(present(active[0])).event.nodeId).toBe('first-after-restart');
 });
 
 test('a record that cannot fit the file ceiling is refused and counted, never silently lost', async () => {
@@ -134,7 +149,12 @@ test('a record that cannot fit the file ceiling is refused and counted, never si
   // Only reachable with a file ceiling this small. Production runs 64 MB against audit records of
   // a few hundred bytes, so this is the shape of the guarantee, not a case the fleet meets.
   const audit = await open(path, 4_096, { maxBytes: 1024, keep: 1 });
-  audit.write({ kind: 'disconnect', nodeId: 'n', broker: 'test:0', reason: 'y'.repeat(4_000) });
+  audit.write({
+    kind: 'disconnect',
+    nodeId: 'n',
+    broker: 'test:0',
+    reason: 'y'.repeat(4_000),
+  });
   await audit.flush();
 
   expect(audit.status().dropped).toBe(1);
@@ -144,7 +164,7 @@ test('a record that cannot fit the file ceiling is refused and counted, never si
   await audit.flush();
   const lines = readFileSync(path, 'utf8').trim().split('\n');
   expect(lines).toHaveLength(1);
-  expect(JSON.parse(lines[0] as string).event.nodeId).toBe('after-refusal');
+  expect(JSON.parse(present(lines[0])).event.nodeId).toBe('after-refusal');
 });
 
 test('status reports the file, not just the writer', async () => {
@@ -168,7 +188,9 @@ test('rolled generations end up compressed, private and readable, and the status
   await audit.flush();
   // Compression runs beside the writer, so the condition is every generation in its archive form.
   expect(
-    await until(async () => (await readGenerations(path)).every(({ file }) => file.endsWith('.gz'))),
+    await until(async () =>
+      (await readGenerations(path)).every(({ file }) => file.endsWith('.gz')),
+    ),
   ).toBe(true);
 
   const files = await readJournalFiles(path);
@@ -186,8 +208,14 @@ test('rolled generations end up compressed, private and readable, and the status
   // The original of the last archive goes a moment after the archive has its name.
   const stored = files.reduce((sum, { storedBytes }) => sum + storedBytes, 0);
   expect(await until(() => audit.status().journal.totalBytes === stored)).toBe(true);
-  expect(stored).toBeLessThan(files.reduce((sum, { content }) => sum + content.byteLength, 0) / 2);
-  expect(audit.status()).toMatchObject({ dropped: 0, writeFailures: 0, journal: { compressionFailures: 0 } });
+  expect(stored).toBeLessThan(
+    files.reduce((sum, { content }) => sum + content.byteLength, 0) / 2,
+  );
+  expect(audit.status()).toMatchObject({
+    dropped: 0,
+    writeFailures: 0,
+    journal: { compressionFailures: 0 },
+  });
 });
 
 test('plain generations of an earlier release are compressed in place, with every byte kept', async () => {
@@ -195,7 +223,9 @@ test('plain generations of an earlier release are compressed in place, with ever
   writeFileSync(`${path}.2`, older, { mode: 0o600 });
   writeFileSync(`${path}.1`, older, { mode: 0o600 });
   const audit = await open(path, 4_096, { maxBytes: 8 * 1024, keep: 3 });
-  expect(await until(() => existsSync(`${path}.1.gz`) && existsSync(`${path}.2.gz`))).toBe(true);
+  expect(
+    await until(() => existsSync(`${path}.1.gz`) && existsSync(`${path}.2.gz`)),
+  ).toBe(true);
   expect(await generations()).toEqual([older, older]);
   expect('recovery' in audit.status()).toBe(false);
 });
@@ -248,7 +278,7 @@ await audit.flush();
   // nothing skipped, nothing written twice across a boundary.
   expect(seen.length).toBeGreaterThan(1);
   for (let index = 1; index < seen.length; index += 1) {
-    expect(seen[index]).toBe((seen[index - 1] as number) + 1);
+    expect(seen[index]).toBe(present(seen[index - 1]) + 1);
   }
 });
 
@@ -257,15 +287,23 @@ test('the rotation knobs are bounded by the schema and default to a bounded jour
   expect(defaults.maxBytes).toBe(32 * 1024 * 1024);
   expect(defaults.keep).toBe(15);
 
-  expect(AuditRotationSchema.safeParse({ maxBytes: 8 * 1024 * 1024 * 1024, keep: 2 }).success).toBe(false);
+  expect(
+    AuditRotationSchema.safeParse({ maxBytes: 8 * 1024 * 1024 * 1024, keep: 2 }).success,
+  ).toBe(false);
   expect(AuditRotationSchema.safeParse({ maxBytes: 1024, keep: 2 }).success).toBe(false);
-  expect(AuditRotationSchema.safeParse({ maxBytes: 1024 * 1024, keep: 999 }).success).toBe(false);
+  expect(
+    AuditRotationSchema.safeParse({ maxBytes: 1024 * 1024, keep: 999 }).success,
+  ).toBe(false);
   // No generation means nowhere to move a torn file after a crash: refused at load, not at recovery.
-  expect(AuditRotationSchema.safeParse({ maxBytes: 1024 * 1024, keep: 0 }).success).toBe(false);
+  expect(AuditRotationSchema.safeParse({ maxBytes: 1024 * 1024, keep: 0 }).success).toBe(
+    false,
+  );
 
   // A broker config that says nothing about the journal still gets a ceiling: the incident
   // happened on a config that said nothing, and "you had to opt in" would repeat it.
-  const config = BrokerConfigSchema.parse({ nodes: [{ id: 'a', tokenSha256s: [sha256('t'.repeat(40))] }] });
+  const config = BrokerConfigSchema.parse({
+    nodes: [{ id: 'a', tokenSha256s: [sha256('t'.repeat(40))] }],
+  });
   expect(config.auditRotate).toEqual({ maxBytes: 32 * 1024 * 1024, keep: 15 });
 });
 
@@ -309,7 +347,12 @@ await new Promise(() => {});
 
   const restarted = await createAudit(path, 4_096, { maxBytes: 64 * 1024, keep: 2 });
   try {
-    restarted.write({ kind: 'connect', nodeId: 'after-the-restart', serves: true, version: '0.0.0' });
+    restarted.write({
+      kind: 'connect',
+      nodeId: 'after-the-restart',
+      serves: true,
+      version: '0.0.0',
+    });
     await restarted.flush();
     const nodes = readFileSync(path, 'utf8')
       .trim()
@@ -357,7 +400,7 @@ test('a record cannot reach the journal without the time it happened', async () 
   const records = readFileSync(path, 'utf8')
     .split('\n')
     .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as { event: { kind: string; ts?: string } });
+    .map((line) => DatedRecordSchema.parse(JSON.parse(line)));
   expect(records).toHaveLength(2);
   for (const record of records) {
     // Present, parseable, and actually of this moment — a hardcoded or zero stamp would satisfy

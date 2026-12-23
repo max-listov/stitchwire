@@ -15,11 +15,12 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { EventConsumer } from '../packages/runtime/src/node/event-consumer.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import { EventConsumer } from '../packages/runtime/src/node/event-consumer.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 const PORT = freePort();
@@ -32,7 +33,7 @@ let agent: AgentHandle;
 
 async function activeSubscriptions(): Promise<number> {
   const response = await fetch('http://localhost/wire/status', { unix: socket });
-  const status = (await response.json()) as { events: { activeSubscriptions: number } };
+  const status = LocalStatusSchema.parse(await response.json());
   return status.events.activeSubscriptions;
 }
 
@@ -104,7 +105,7 @@ test('a terminal frame ends the subscription even when the consumer queue is ful
       encoding: 'base64',
       data: '',
       bytes: 0,
-    } as never);
+    });
     expect(ack.accepted).toBe(true);
   }
 
@@ -120,7 +121,7 @@ test('a terminal frame ends the subscription even when the consumer queue is ful
     encoding: 'base64',
     data: '',
     bytes: 0,
-  } as never);
+  });
   expect(overflow.accepted).toBe(false);
   expect(overflow.refusal).toBe('capacity');
   expect(released).toBe(false);
@@ -155,11 +156,14 @@ test('a door consumer that drops on a quiet topic gives its slot back', async ()
   // Headers go out on open, so the response can be awaited without waiting for a single event.
   const response = await opened;
   expect(response.status).toBe(200);
-  expect(await until(async () => (await activeSubscriptions()) === before + 1)).toBe(true);
+  expect(await until(async () => (await activeSubscriptions()) === before + 1)).toBe(
+    true,
+  );
 
   // Not a single event was published on this topic: the consumer leaves exactly in the silence, where
   // the door generator stands inside `await deliveries.next()`, not on a `yield`.
   departed.abort();
+  // tolerates: the abort above already ended this body
   await response.body?.cancel().catch(() => {});
 
   expect(await until(async () => (await activeSubscriptions()) === before)).toBe(true);

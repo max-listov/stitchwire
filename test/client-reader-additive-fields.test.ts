@@ -34,7 +34,12 @@ describe('forward-compatible additive field stripping across exported sub-schema
       serves: true,
       nodesVisible: 2,
       presence: 'ready',
-      lastFailure: { at: '2026-11-23T00:00:00.000Z', reason: 'timeout', refused: false, futureFail: 1 },
+      lastFailure: {
+        at: '2026-11-23T00:00:00.000Z',
+        reason: 'timeout',
+        refused: false,
+        futureFail: 1,
+      },
       futureLaneField: 3,
     });
     expect('futureLaneField' in lane).toBe(false);
@@ -54,7 +59,15 @@ describe('forward-compatible additive field stripping across exported sub-schema
     const nodeBundle = browserContracts.FleetNodeStatusSchema.parse({
       ...edition,
       copy: 'own',
-      lanes: [{ lane: 'primary', serial: 1, syncedAt: '2026-11-23T00:00:00.000Z', detail: null, extra: 1 }],
+      lanes: [
+        {
+          lane: 'primary',
+          serial: 1,
+          syncedAt: '2026-11-23T00:00:00.000Z',
+          detail: null,
+          extra: 1,
+        },
+      ],
       futureNodeField: 2,
     });
     expect('futureNodeField' in nodeBundle).toBe(false);

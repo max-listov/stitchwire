@@ -56,8 +56,11 @@ test('a broker that refuses a publication is not handed it again', async () => {
   );
   try {
     await waitConnected(holder);
-    const refused = () => holder.status().then((status) => status.bundle.lanes[0]?.detail ?? '');
-    expect(await until(async () => (await refused()).includes('keeps no fleet bundle'))).toBe(true);
+    const refused = () =>
+      holder.status().then((status) => status.bundle.lanes[0]?.detail ?? '');
+    expect(
+      await until(async () => (await refused()).includes('keeps no fleet bundle')),
+    ).toBe(true);
     // The broker's journal is written after its answer: the refusal is read once it is recorded.
     expect(await until(() => publications(auditPath).length > 0)).toBe(true);
     expect(publications(auditPath)).toMatchObject([{ accepted: false }]);
@@ -133,7 +136,10 @@ test('a publication whose answer comes late is asked about again, and the answer
       ),
     );
     expect(
-      await until(async () => (await state())?.detail === 'publication not answered', ACK_WINDOW_CEILING_MS),
+      await until(
+        async () => (await state())?.detail === 'publication not answered',
+        ACK_WINDOW_CEILING_MS,
+      ),
     ).toBe(true);
     const unansweredAt = (await state())?.syncedAt ?? '';
     path.release();

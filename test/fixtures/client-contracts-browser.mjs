@@ -1,26 +1,47 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:net';
 
 /**
  * Prove that `@stitchwire/client/contracts` imports and executes cleanly when `globalThis.Buffer`
  * and `globalThis.process` are actually absent (`undefined`), and prove `readBrokerHealth` maps
  * refused connections consistently to `unavailable` / `not-sent` on both Bun and Node.
  */
+
+/** Both entries load only after the globals above them have been hidden or restored. */
+const loadOnDemand = (load) => load();
 const bufferDesc = Object.getOwnPropertyDescriptor(globalThis, 'Buffer');
 const processDesc = Object.getOwnPropertyDescriptor(globalThis, 'process');
 const isBun = typeof Bun !== 'undefined';
 
-Object.defineProperty(globalThis, 'Buffer', { value: undefined, configurable: true, writable: true });
-Object.defineProperty(globalThis, 'process', { value: undefined, configurable: true, writable: true });
+Object.defineProperty(globalThis, 'Buffer', {
+  value: undefined,
+  configurable: true,
+  writable: true,
+});
+Object.defineProperty(globalThis, 'process', {
+  value: undefined,
+  configurable: true,
+  writable: true,
+});
 
 try {
-  assert.equal(typeof globalThis.Buffer, 'undefined', 'Buffer must be hidden before importing /contracts');
-  assert.equal(typeof globalThis.process, 'undefined', 'process must be hidden before importing /contracts');
+  assert.equal(
+    typeof globalThis.Buffer,
+    'undefined',
+    'Buffer must be hidden before importing /contracts',
+  );
+  assert.equal(
+    typeof globalThis.process,
+    'undefined',
+    'process must be hidden before importing /contracts',
+  );
 
-  const contracts = await import('@stitchwire/client/contracts');
+  const contracts = await loadOnDemand(() => import('@stitchwire/client/contracts'));
   assert.equal(contracts.MAX_EVENT_BYTES, 256 * 1024);
   assert.equal(contracts.SERVICE_MAX_RESPONSE_BYTES, 1024 * 1024);
   const accepts = (maxEventBytes) =>
-    contracts.TopicProfileSchema.safeParse({ delivery: 'ordered', maxEventBytes }).success;
+    contracts.TopicProfileSchema.safeParse({ delivery: 'ordered', maxEventBytes })
+      .success;
   assert.equal(accepts(contracts.MAX_EVENT_BYTES), true);
   assert.equal(accepts(contracts.MAX_EVENT_BYTES + 1), false);
 
@@ -28,7 +49,10 @@ try {
     contracts.brokerHealthUrl('wss://broker.example.test:8443/'),
     'https://broker.example.test:8443/health',
   );
-  assert.equal(contracts.brokerHealthUrl('ws://127.0.0.1:8790/health'), 'http://127.0.0.1:8790/health');
+  assert.equal(
+    contracts.brokerHealthUrl('ws://127.0.0.1:8790/health'),
+    'http://127.0.0.1:8790/health',
+  );
 
   assert.equal(contracts.isTopicInNamespace('owner.node.', 'owner.node.checks'), true);
   assert.equal(contracts.isTopicInNamespace('owner.node', 'owner.nodes.checks'), false);
@@ -53,7 +77,9 @@ try {
 
   // Exercise TopicNameSchema (previously called Buffer.byteLength!) with Buffer actually undefined.
   const parsedTopics = contracts.parseTopicDescriptor({
-    topics: { 'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' } },
+    topics: {
+      'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' },
+    },
   });
   assert.equal(parsedTopics.ok, true);
 
@@ -114,7 +140,13 @@ try {
     transport: {
       broker: '127.0.0.1:8790',
       lastDisconnect: null,
-      eventLoopDelay: { state: 'unknown', sampledAt: null, lastMs: null, maxMs: null, windowMs: 300000 },
+      eventLoopDelay: {
+        state: 'unknown',
+        sampledAt: null,
+        lastMs: null,
+        maxMs: null,
+        windowMs: 300000,
+      },
     },
     audit: {
       queued: 0,
@@ -150,7 +182,12 @@ try {
       checkedAt: null,
     },
     streams: { active: 0 },
-    events: { subscriptions: 0, accepted: 0, topics: 0, recent: { count: 0, windowMs: 0 } },
+    events: {
+      subscriptions: 0,
+      accepted: 0,
+      topics: 0,
+      recent: { count: 0, windowMs: 0 },
+    },
     topics: [],
     admission: {
       maxInflightPerNode: 10,
@@ -175,7 +212,6 @@ try {
 
 // Verify readBrokerHealth maps refused TCP connections identically on Bun and Node (undici cause chain).
 // Use a real closed ephemeral port (not port 1, which WHATWG Fetch / Node undici rejects as a "bad port").
-const { createServer } = await import('node:net');
 const closedPort = await new Promise((resolve, reject) => {
   const srv = createServer();
   srv.once('error', reject);
@@ -185,14 +221,19 @@ const closedPort = await new Promise((resolve, reject) => {
     srv.close((closeErr) => (closeErr ? reject(closeErr) : resolve(port)));
   });
 });
-const { readBrokerHealth, WireClientError } = await import('@stitchwire/client');
+const { readBrokerHealth, WireClientError } = await loadOnDemand(
+  () => import('@stitchwire/client'),
+);
 let refusedErr;
 try {
   await readBrokerHealth(`http://127.0.0.1:${closedPort}`, { timeoutMs: 2000 });
 } catch (err) {
   refusedErr = err;
 }
-assert.ok(refusedErr instanceof WireClientError, 'expected WireClientError on refused connection');
+assert.ok(
+  refusedErr instanceof WireClientError,
+  'expected WireClientError on refused connection',
+);
 assert.equal(refusedErr.code, 'unavailable');
 assert.equal(refusedErr.delivery, 'not-sent');
 

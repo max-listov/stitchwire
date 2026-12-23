@@ -8,7 +8,6 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { PublishAdmission } from '../packages/runtime/src/node/admission.ts';
 import type { LaneAgent } from '../packages/runtime/src/node/agent-contract.ts';
 import { eventTopicRefusal } from '../packages/runtime/src/node/event-policy.ts';
-import type { TargetLaneSelector } from '../packages/runtime/src/node/lane-routing.ts';
 import { LocalEventBus } from '../packages/runtime/src/node/local-events.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { MultiHomePublisher } from '../packages/runtime/src/node/multi-home-publisher.ts';
@@ -26,14 +25,19 @@ const ok: EventAck = {
   detail: '',
 };
 const denied: EventAck = { ok: false, ...policyRefusal('fixture refusal') };
-const admission = () => new PublishAdmission({ maxPendingPublishes: 1, publishAckTimeoutMs: 80 });
+const admission = () =>
+  new PublishAdmission({ maxPendingPublishes: 1, publishAckTimeoutMs: 80 });
 
 const exactly = (...topics: string[]) => ({ topics, namespaces: [] });
 
 test('publish and subscribe authorize independently through one policy primitive', () => {
   expect(eventTopicRefusal(exactly('write.only'), 'write.only', 'publish')).toBeNull();
-  expect(eventTopicRefusal(exactly(), 'write.only', 'subscribe')).toMatchObject({ refusal: 'policy' });
-  expect(eventTopicRefusal(exactly(), 'read.only', 'publish')).toMatchObject({ refusal: 'policy' });
+  expect(eventTopicRefusal(exactly(), 'write.only', 'subscribe')).toMatchObject({
+    refusal: 'policy',
+  });
+  expect(eventTopicRefusal(exactly(), 'read.only', 'publish')).toMatchObject({
+    refusal: 'policy',
+  });
   expect(eventTopicRefusal(exactly('read.only'), 'read.only', 'subscribe')).toBeNull();
 });
 
@@ -41,9 +45,13 @@ test('a namespace admits the names inside it and nothing that merely starts the 
   const granted = { topics: [], namespaces: ['owner.node.'] };
   expect(eventTopicRefusal(granted, 'owner.node.metrics', 'publish')).toBeNull();
   // A bare string prefix would admit this; a namespace ends where a name segment ends.
-  expect(eventTopicRefusal(granted, 'owner.nodes.metrics', 'publish')).toMatchObject({ refusal: 'policy' });
+  expect(eventTopicRefusal(granted, 'owner.nodes.metrics', 'publish')).toMatchObject({
+    refusal: 'policy',
+  });
   // The namespace itself is not a topic inside it.
-  expect(eventTopicRefusal(granted, 'owner.node.', 'publish')).toMatchObject({ refusal: 'policy' });
+  expect(eventTopicRefusal(granted, 'owner.node.', 'publish')).toMatchObject({
+    refusal: 'policy',
+  });
 });
 
 test('multi-home status counts a publish while it is still waiting for a lane', async () => {
@@ -53,7 +61,7 @@ test('multi-home status counts a publish while it is still waiting for a lane', 
   }>();
   const selector = {
     selectConnected: () => selected.promise,
-  } as unknown as TargetLaneSelector<LaneAgent>;
+  };
   const publisher = new MultiHomePublisher(
     'publisher',
     selector,
@@ -94,7 +102,7 @@ test('publish policy runs before the local fast path', async () => {
     selectConnected: () => {
       throw new Error('denied publish must not select a physical lane');
     },
-  } as unknown as TargetLaneSelector<LaneAgent>;
+  };
   const publisher = new MultiHomePublisher(
     'publisher',
     selector,
@@ -122,9 +130,12 @@ test('publish policy runs before the local fast path', async () => {
     data: '{}',
   });
   expect(ack).toMatchObject({ ok: false, refusal: 'policy' });
-  expect(await Promise.race([subscription.next(), Bun.sleep(20).then(() => 'silent' as const)])).toBe(
-    'silent',
-  );
+  expect(
+    await Promise.race([
+      subscription.next(),
+      Bun.sleep(20).then(() => 'silent' as const),
+    ]),
+  ).toBe('silent');
   await subscription.return();
 });
 
@@ -147,9 +158,11 @@ test('caller cancellation before dispatch releases the multi-home wait slot imme
   const selector = {
     selectConnected: (_timeoutMs: number, signal?: AbortSignal) =>
       new Promise<{ state: 'aborted' }>((resolve) =>
-        signal?.addEventListener('abort', () => resolve({ state: 'aborted' }), { once: true }),
+        signal?.addEventListener('abort', () => resolve({ state: 'aborted' }), {
+          once: true,
+        }),
       ),
-  } as unknown as TargetLaneSelector<LaneAgent>;
+  };
   const publisher = new MultiHomePublisher(
     'publisher',
     selector,
@@ -204,19 +217,19 @@ test('synchronous ACK cannot release a returned physical promise before it settl
 });
 
 test('real two-broker publication returns first ACK while slow lane remains bounded', async () => {
-  const leftHttp = createServer(),
-    rightHttp = createServer();
-  const left = new Server(leftHttp, { parser: laneParser }),
-    right = new Server(rightHttp, { parser: laneParser });
+  const leftHttp = createServer();
+  const rightHttp = createServer();
+  const left = new Server(leftHttp, { parser: laneParser });
+  const right = new Server(rightHttp, { parser: laneParser });
   const sockets = new Set<Socket>();
   for (const server of [leftHttp, rightHttp])
     server.on('connection', (socket) => {
       sockets.add(socket);
       socket.on('close', () => sockets.delete(socket));
     });
-  let firstAck = 0,
-    leftSends = 0,
-    rightSends = 0;
+  let firstAck = 0;
+  let leftSends = 0;
+  let rightSends = 0;
   left.on('connection', (socket) => {
     socket.on('nodes:list', (ack: (nodes: unknown[]) => void) => ack([]));
     socket.on('event:publish', (_event: unknown, ack: (reply: EventAck) => void) => {
@@ -233,9 +246,13 @@ test('real two-broker publication returns first ACK while slow lane remains boun
       rightSends++;
     });
   });
-  const [leftPort, rightPort] = await Promise.all([listenLoopback(leftHttp), listenLoopback(rightHttp)]);
+  const [leftPort, rightPort] = await Promise.all([
+    listenLoopback(leftHttp),
+    listenLoopback(rightHttp),
+  ]);
   const phases: Array<{ phase: string; lane?: string | null; requestId?: string }> = [];
-  const trace: TracePublication = (_tuple, phase, fields) => phases.push({ phase, ...fields });
+  const trace: TracePublication = (_tuple, phase, fields) =>
+    phases.push({ phase, ...fields });
   const agent = createAgent(
     NodeConfigSchema.parse({
       nodeId: 'publisher',
@@ -255,7 +272,11 @@ test('real two-broker publication returns first ACK while slow lane remains boun
     trace,
   );
   try {
-    expect(await until(async () => (await agent.status()).lanes.every((lane) => lane.connected))).toBe(true);
+    expect(
+      await until(async () =>
+        (await agent.status()).lanes.every((lane) => lane.connected),
+      ),
+    ).toBe(true);
     expect(
       (
         await agent.publishEvent({
@@ -272,11 +293,15 @@ test('real two-broker publication returns first ACK while slow lane remains boun
     // answers, had not yet reached its deadline or reported a result.
     expect(firstAck).toBeGreaterThan(0);
     expect(
-      phases.some((p) => p.lane === 'lane-right' && (p.phase === 'timeout' || p.phase === 'lane-result')),
+      phases.some(
+        (p) =>
+          p.lane === 'lane-right' && (p.phase === 'timeout' || p.phase === 'lane-result'),
+      ),
     ).toBe(false);
     expect([leftSends, rightSends]).toEqual([1, 1]);
     // The slow lane ends at its 200ms acknowledgement deadline; both lanes then report a result.
-    const resulted = (lane: string) => phases.some((p) => p.lane === lane && p.phase === 'lane-result');
+    const resulted = (lane: string) =>
+      phases.some((p) => p.lane === lane && p.phase === 'lane-result');
     expect(await until(() => resulted('lane-left') && resulted('lane-right'))).toBe(true);
     expect(phases.filter((p) => p.lane === 'lane-left').map((p) => p.phase)).toEqual([
       'lane-dispatch',
@@ -287,9 +312,13 @@ test('real two-broker publication returns first ACK while slow lane remains boun
     ]);
     // Admission and native waits have separate clocks; their terminal callbacks may race.
     expect(
-      phases.filter((p) => p.lane === 'lane-right' && p.phase !== 'lane-result').map((p) => p.phase),
+      phases
+        .filter((p) => p.lane === 'lane-right' && p.phase !== 'lane-result')
+        .map((p) => p.phase),
     ).toEqual(['lane-dispatch', 'engine-handoff', 'timeout']);
-    expect(phases.filter((p) => p.lane === 'lane-right' && p.phase === 'lane-result')).toHaveLength(1);
+    expect(
+      phases.filter((p) => p.lane === 'lane-right' && p.phase === 'lane-result'),
+    ).toHaveLength(1);
     const native = phases.filter((p) => p.requestId !== undefined);
     expect(new Set(native.map((p) => p.requestId)).size).toBe(2);
     expect(
@@ -337,17 +366,26 @@ test('first success does not release blackholed lane admission or replay publica
 test('late success/failure/rejection is consumed; all refusals stay deterministic', async () => {
   for (const late of [ok, denied]) {
     const deferred = Promise.withResolvers<EventAck>();
-    expect((await firstAcceptedPublish([deferred.promise, Promise.resolve(ok)])).ok).toBe(true);
+    expect((await firstAcceptedPublish([deferred.promise, Promise.resolve(ok)])).ok).toBe(
+      true,
+    );
     deferred.resolve(late);
     await deferred.promise;
   }
   const rejected = Promise.withResolvers<EventAck>();
-  expect((await firstAcceptedPublish([Promise.resolve(ok), rejected.promise])).ok).toBe(true);
+  expect((await firstAcceptedPublish([Promise.resolve(ok), rejected.promise])).ok).toBe(
+    true,
+  );
   rejected.reject(new Error('late failure'));
   // Absence: a late rejection must surface nowhere, so it gets the turn it would need to.
   await Bun.sleep(1);
-  expect(await firstAcceptedPublish([Promise.resolve(denied), Promise.resolve(denied)])).toEqual(denied);
-  expect(await firstAcceptedPublish([])).toMatchObject({ ok: false, failure: 'transport' });
+  expect(
+    await firstAcceptedPublish([Promise.resolve(denied), Promise.resolve(denied)]),
+  ).toEqual(denied);
+  expect(await firstAcceptedPublish([])).toMatchObject({
+    ok: false,
+    failure: 'transport',
+  });
 });
 
 test('disconnect and synchronous send failure release pending leases; late ACK has no effect', async () => {

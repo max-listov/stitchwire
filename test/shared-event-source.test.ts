@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createBoundedChannel } from 'stitchkit/application';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { LocalEventSubscribe } from '../packages/contracts/src/door/requests.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
 import { EventSubscriptions } from '../packages/runtime/src/node/event-subscriptions.ts';
 import { LocalEventBus } from '../packages/runtime/src/node/local-events.ts';
@@ -53,14 +53,20 @@ test('fanout isolates slow readers, releases leases and never replays history to
     expect(emptied).toBe(0);
     expect(await slow.next()).toMatchObject({ value: { seq: 0 } });
     expect(await slow.next()).toMatchObject({ value: { seq: 1 } });
-    expect(await slow.next()).toMatchObject({ value: { failure: 'denied', refusal: 'capacity' } });
+    expect(await slow.next()).toMatchObject({
+      value: { failure: 'denied', refusal: 'capacity' },
+    });
     expect((await slow.next()).done).toBe(true);
     const late = source.open(false, () => detached++);
     const next = late.next();
     expect(await Promise.race([next, Bun.sleep(10).then(() => 'quiet')])).toBe('quiet');
     upstream.offer(frame(4));
-    expect(await next).toMatchObject({ value: { seq: 4, subscriptionId: late.subscriptionId } });
-    expect(await fast.next()).toMatchObject({ value: { seq: 4, subscriptionId: fast.subscriptionId } });
+    expect(await next).toMatchObject({
+      value: { seq: 4, subscriptionId: late.subscriptionId },
+    });
+    expect(await fast.next()).toMatchObject({
+      value: { seq: 4, subscriptionId: fast.subscriptionId },
+    });
     await late.return();
     await fast.return();
     expect(detached).toBe(3);
@@ -111,14 +117,20 @@ test('only live readers share upstreams; topic, historical resume and policy rem
     subscriptions.open({ topic: budgetTopic, resume: { bootId: boot, afterSeq: 3 } });
     expect(await until(() => opened.length === 8)).toBe(true);
     expect(opened.filter((request) => request.resume?.afterSeq === 3)).toHaveLength(4);
-    expect(await subscriptions.open({ topic: 'test.denied', resume: null }).next()).toMatchObject({
+    expect(
+      await subscriptions.open({ topic: 'test.denied', resume: null }).next(),
+    ).toMatchObject({
       value: { refusal: 'policy' },
     });
     expect(opened).toHaveLength(8);
     await one.return?.();
-    expect(channels.slice(0, 2).every((source) => source.getSnapshot().state === 'open')).toBe(true);
+    expect(
+      channels.slice(0, 2).every((source) => source.getSnapshot().state === 'open'),
+    ).toBe(true);
     await two.return?.();
-    expect(channels.slice(0, 2).every((source) => source.getSnapshot().state === 'closed')).toBe(true);
+    expect(
+      channels.slice(0, 2).every((source) => source.getSnapshot().state === 'closed'),
+    ).toBe(true);
     const fresh = subscriptions.open({ topic: budgetTopic, resume: null });
     expect(await until(() => opened.length === 10)).toBe(true);
     expect(fresh).not.toBe(one);
@@ -126,7 +138,9 @@ test('only live readers share upstreams; topic, historical resume and policy rem
     await subscriptions.drain();
     expect(subscriptions.snapshot().activeSubscriptions).toBe(0);
     expect(bus.subscribers(budgetTopic)).toBe(0);
-    expect(channels.every((source) => source.getSnapshot().state === 'closed')).toBe(true);
+    expect(channels.every((source) => source.getSnapshot().state === 'closed')).toBe(
+      true,
+    );
   }
 });
 
@@ -140,7 +154,10 @@ test('source failure reaches all readers and frees every lease', async () => {
     () => upstream,
     () => emptied++,
   );
-  const readers = [source.open(false, () => detached++), source.open(false, () => detached++)];
+  const readers = [
+    source.open(false, () => detached++),
+    source.open(false, () => detached++),
+  ];
   upstream.offer({
     subscriptionId: null,
     topic: budgetTopic,

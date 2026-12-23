@@ -11,7 +11,11 @@ import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { buildBundle } from '../packages/runtime/src/fleet/bundle.ts';
-import { applyBrokerTables, applyNodeTables, nodeTables } from '../packages/runtime/src/fleet/projection.ts';
+import {
+  applyBrokerTables,
+  applyNodeTables,
+  nodeTables,
+} from '../packages/runtime/src/fleet/projection.ts';
 import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
 import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
@@ -31,7 +35,11 @@ function frames(value: unknown): number {
   return parsed.frames ?? parsed.rows?.reduce((sum, row) => sum + row.frames, 0) ?? 0;
 }
 
-async function measure(name: string, iterations: number, run: () => Promise<void> | void) {
+async function measure(
+  name: string,
+  iterations: number,
+  run: () => Promise<void> | void,
+) {
   for (let i = 0; i < 100; i++) await run();
   const samples = [];
   for (let round = 0; round < 7; round++) {
@@ -81,7 +89,9 @@ try {
       to: `node${i + 1}`,
       services: { 'example.metrics': ['service-read', 'metrics.refresh'] },
     })),
-    serviceNamespaces: Object.fromEntries(Object.keys(members).map((node) => [node, ['example.']])),
+    serviceNamespaces: Object.fromEntries(
+      Object.keys(members).map((node) => [node, ['example.']]),
+    ),
   });
   const copy = join(root, 'bundle.json');
   writeFileSync(
@@ -111,7 +121,10 @@ try {
   writeFileSync(nodePath, JSON.stringify(node));
   const broker = BrokerConfigSchema.parse(
     applyBrokerTables(
-      { nodes: Object.keys(members).map((id) => ({ id, tokenSha256s: ['a'.repeat(64)] })), fleet },
+      {
+        nodes: Object.keys(members).map((id) => ({ id, tokenSha256s: ['a'.repeat(64)] })),
+        fleet,
+      },
       manifest,
     ),
   );
@@ -127,10 +140,12 @@ try {
     () => {},
   );
   await measure('fleet-agent-poll', 3000, () => follower.poll());
-  if (follower.snapshot().config !== 'aligned') throw new Error('agent poll did not reconcile');
+  if (follower.snapshot().config !== 'aligned')
+    throw new Error('agent poll did not reconcile');
   follower.stop();
   await measure('fleet-broker-poll', 3000, () => keeper.poll());
-  if (keeper.health().config !== 'aligned') throw new Error('broker poll did not reconcile');
+  if (keeper.health().config !== 'aligned')
+    throw new Error('broker poll did not reconcile');
   keeper.stop();
 
   const declarations = Array.from({ length: 6 }, (_, i) => {
@@ -163,7 +178,10 @@ try {
       JSON.stringify(
         TopicDescriptorSchema.parse({
           topics: Object.fromEntries(
-            Array.from({ length: 16 }, (_, n) => [`example.topic${i}.${n}`, { delivery: 'ordered' }]),
+            Array.from({ length: 16 }, (_, n) => [
+              `example.topic${i}.${n}`,
+              { delivery: 'ordered' },
+            ]),
           ),
         }),
       ),
@@ -175,7 +193,10 @@ try {
     { bindings: [], grants: [], namespaces: ['example.'], descriptors: declarations },
     () => {},
   );
-  const events = new TopicDeclarer('node1', { descriptors: topics, namespaces: { publish: ['example.'] } });
+  const events = new TopicDeclarer('node1', {
+    descriptors: topics,
+    namespaces: { publish: ['example.'] },
+  });
   await measure('declarations-6-services-32-topics', 1000, async () => {
     await services.refresh();
     await events.refresh();
@@ -195,7 +216,10 @@ try {
         nsp: '/',
         data: [
           'event:event',
-          { topic: `example.topic${i}`, data: Buffer.from('x'.repeat(2400)).toString('base64') },
+          {
+            topic: `example.topic${i}`,
+            data: Buffer.from('x'.repeat(2400)).toString('base64'),
+          },
         ],
       })[0],
   );
@@ -221,7 +245,10 @@ try {
   });
 
   const auditPath = join(root, 'audit.jsonl');
-  const audit = await createAudit(auditPath, 4096, { maxBytes: 64 * 1024 * 1024, keep: 0 });
+  const audit = await createAudit(auditPath, 4096, {
+    maxBytes: 64 * 1024 * 1024,
+    keep: 0,
+  });
   let auditedFrames = 0;
   const audited = new LaneVolumeMeter((row) => {
     auditedFrames += frames(row);
@@ -233,7 +260,11 @@ try {
   });
   const status = audit.status();
   await audit.close();
-  if (status.dropped !== 0 || status.writeFailures !== 0 || auditedFrames !== (100 + 7 * 30) * 96)
+  if (
+    status.dropped !== 0 ||
+    status.writeFailures !== 0 ||
+    auditedFrames !== (100 + 7 * 30) * 96
+  )
     throw new Error(`audit lost data: ${JSON.stringify(status)}`);
   console.log(
     JSON.stringify({

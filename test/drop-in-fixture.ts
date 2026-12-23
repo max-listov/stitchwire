@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 
 /** Files of the drop-in tests: declarations, descriptors and node configurations, all private. */
-export const limits = { requestBytes: 1024, responseBytes: 4096, timeoutMs: 2000 };
+const limits = { requestBytes: 1024, responseBytes: 4096, timeoutMs: 2000 };
 
 /** A temporary root with one fresh private directory per case; `remove` takes it all down. */
 export function caseDirs(prefix: string) {
@@ -31,7 +31,9 @@ export function service(dir: string, file: string, name: string, socket: string)
     service: name,
     revision: '1',
     maxInflight: 4,
-    operations: [{ id: 'ping', path: '/ping', effect: 'read', limits, response: { kind: 'unary' } }],
+    operations: [
+      { id: 'ping', path: '/ping', effect: 'read', limits, response: { kind: 'unary' } },
+    ],
   });
   return privateFile(file, {
     binding: {

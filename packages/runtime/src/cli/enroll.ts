@@ -23,7 +23,8 @@ async function requestValue(file: string): Promise<unknown> {
 export async function runEnroll(argv: string[]): Promise<number> {
   const [operation, flag, file, ...extra] = argv;
   const parsed = EnrollmentOperationSchema.safeParse(operation);
-  const usable = parsed.success && flag === '--request' && file !== undefined && extra.length === 0;
+  const usable =
+    parsed.success && flag === '--request' && file !== undefined && extra.length === 0;
   const result = await executeEnrollment(
     usable ? await requestValue(file) : null,
     parsed.success ? parsed.data : null,

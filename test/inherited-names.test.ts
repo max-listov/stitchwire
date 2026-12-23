@@ -18,10 +18,12 @@ test('constructor is an ordinary node and owner name, never an inherited grant o
     access: [{ from: 'constructor', to: '*', peer: true }],
   });
   expect(nodeTables(manifest, 'constructor').services.namespaces).toEqual([]);
-  expect(ownEntry(capabilitiesFor(manifest, new Set(['constructor'])), 'constructor')).toEqual([
-    { operation: 'peer', targets: ['*'] },
-  ]);
-  const config = BrokerConfigSchema.parse({ nodes: [{ id: 'constructor', tokenSha256s: ['a'.repeat(64)] }] });
+  expect(
+    ownEntry(capabilitiesFor(manifest, new Set(['constructor'])), 'constructor'),
+  ).toEqual([{ operation: 'peer', targets: ['*'] }]);
+  const config = BrokerConfigSchema.parse({
+    nodes: [{ id: 'constructor', tokenSha256s: ['a'.repeat(64)] }],
+  });
   expect(new Registry(config).mayPerform('peer', 'constructor', 'worker')).toBe(false);
   const grant = {
     caller: 'reader',

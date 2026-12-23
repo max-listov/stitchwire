@@ -6,7 +6,10 @@ import {
   unclassifiedFailure,
 } from '../../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../../contracts/src/protocol/identity.ts';
-import type { StreamAdmission, StreamOpen } from '../../../../contracts/src/protocol/stream.ts';
+import type {
+  StreamAdmission,
+  StreamOpen,
+} from '../../../../contracts/src/protocol/stream.ts';
 import type { ServiceGrant } from '../../../../contracts/src/service/policy-schema.ts';
 import { authorizeServiceRoute } from '../../service/policy.ts';
 import type { Audit } from '../audit.ts';
@@ -27,7 +30,7 @@ export interface StreamPlaneDeps {
   readonly serviceGrants: () => readonly ServiceGrant[];
 }
 
-export function open(
+export function handleStreamOpen(
   deps: StreamPlaneDeps,
   nodeId: NodeId,
   socketId: string,
@@ -48,7 +51,10 @@ export function open(
       from: nodeId,
       to: request.to,
       source: source.kind,
-      subject: source.kind === 'profile' ? source.profile : `${source.service}:${source.operation}`,
+      subject:
+        source.kind === 'profile'
+          ? source.profile
+          : `${source.service}:${source.operation}`,
       requestBytes:
         source.kind === 'profile'
           ? Buffer.byteLength(source.args.join('\0')) +
@@ -69,7 +75,10 @@ export function open(
   };
   if (request.from !== nodeId) {
     refuse(
-      unclassifiedFailure('rejected', `stream envelope claims '${request.from}' on a '${nodeId}' connection`),
+      unclassifiedFailure(
+        'rejected',
+        `stream envelope claims '${request.from}' on a '${nodeId}' connection`,
+      ),
     );
     return;
   }
@@ -97,7 +106,12 @@ export function open(
   }
   const target = deps.registry.serverFor(request.to);
   if (target === undefined) {
-    refuse(transportFailure('target-offline', `${request.to} holds no serving connection right now`));
+    refuse(
+      transportFailure(
+        'target-offline',
+        `${request.to} holds no serving connection right now`,
+      ),
+    );
     return;
   }
   const decision = deps.streams.open(request, socketId, target.socketId);

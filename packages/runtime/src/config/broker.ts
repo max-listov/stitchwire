@@ -35,8 +35,6 @@ import { paths } from './paths.ts';
 
 const TokenDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-export { IpAddressSchema };
-
 const BrokerNodeSchema = z
   .object({
     id: NodeIdSchema,
@@ -86,7 +84,7 @@ const CapabilityGrantSchema = z
  * but there is no wildcard for the command itself: `command: '*'` would be exactly a
  * blanket permission, and a table that can say "anything" is a table nobody reads.
  */
-export const CommandGrantSchema = z
+const CommandGrantSchema = z
   .object({
     caller: NodeIdSchema,
     targets: z
@@ -249,17 +247,23 @@ export const BrokerConfigSchema = z
      * would turn one stolen token into remote execution on every machine at once. `rpc`, `stream`,
      * `publish` and `subscribe` grant no authority to one another.
      */
-    capabilities: z.record(NodeIdSchema, z.array(CapabilityGrantSchema).max(32)).default({}),
+    capabilities: z
+      .record(NodeIdSchema, z.array(CapabilityGrantSchema).max(32))
+      .default({}),
     commandGrants: z.array(CommandGrantSchema).max(512).default([]),
     serviceGrants: ServiceGrantsSchema.default([]),
     /**
      * Service-name prefixes each node may serve and grant callers for itself. A node declares the
      * grants for its owners' services inside these; see `ServiceGrantRegistry`.
      */
-    serviceNamespaces: z.record(NodeIdSchema, z.array(ServiceNamespaceSchema).max(16)).default({}),
+    serviceNamespaces: z
+      .record(NodeIdSchema, z.array(ServiceNamespaceSchema).max(16))
+      .default({}),
     topics: z.record(TopicNameSchema, TopicDeclarationSchema).default({}),
     /** Namespaces whose topics their producer declares itself. See `TopicNamespaceGrantSchema`. */
-    topicNamespaces: z.record(TopicNamespaceSchema, TopicNamespaceGrantSchema).default({}),
+    topicNamespaces: z
+      .record(TopicNamespaceSchema, TopicNamespaceGrantSchema)
+      .default({}),
     admission: BrokerAdmissionSchema,
     /** Every admission decision and every dispatch, append-only. Not optional: a channel that can
      *  run commands on other machines and keeps no record is not one you can reason about later. */
@@ -271,16 +275,30 @@ export const BrokerConfigSchema = z
   .superRefine((config, ctx) => {
     const ids = new Set(config.nodes.map((node) => node.id));
     if (ids.size !== config.nodes.length) {
-      ctx.addIssue({ code: 'custom', path: ['nodes'], message: 'node ids must be unique' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['nodes'],
+        message: 'node ids must be unique',
+      });
     }
     // An outer node answers calls and reads only what it produces. A grant that makes it a caller,
     // a prober or a reader of someone else is refused where it is written, not only where it is used.
-    const outer = new Set(config.nodes.filter((node) => node.zone === 'outer').map((node) => node.id));
+    const outer = new Set(
+      config.nodes.filter((node) => node.zone === 'outer').map((node) => node.id),
+    );
     const callerIssue = (node: string, path: Array<string | number>): void => {
       if (outer.has(node))
-        ctx.addIssue({ code: 'custom', path, message: `'${node}' is an outer node: it is granted no calls` });
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `'${node}' is an outer node: it is granted no calls`,
+        });
     };
-    const readerIssue = (node: string, producer: string, path: Array<string | number>): void => {
+    const readerIssue = (
+      node: string,
+      producer: string,
+      path: Array<string | number>,
+    ): void => {
       if (outer.has(node) && node !== producer)
         ctx.addIssue({
           code: 'custom',
@@ -291,7 +309,8 @@ export const BrokerConfigSchema = z
     for (const [source, grants] of Object.entries(config.capabilities))
       for (const [index, grant] of grants.entries()) {
         const path = ['capabilities', source, index];
-        if (grant.operation === 'peer' || grant.operation === 'stream') callerIssue(source, path);
+        if (grant.operation === 'peer' || grant.operation === 'stream')
+          callerIssue(source, path);
         else if (grant.operation === 'subscribe')
           for (const target of grant.targets) readerIssue(source, target, path);
         else if (outer.has(source) && grant.targets.some((target) => target !== source))
@@ -310,14 +329,30 @@ export const BrokerConfigSchema = z
         readerIssue(subscriber, topic.producer, ['topics', name, 'subscribers']);
     for (const [prefix, grant] of Object.entries(config.topicNamespaces))
       for (const subscriber of grant.subscribers)
-        readerIssue(subscriber, grant.producer, ['topicNamespaces', prefix, 'subscribers']);
-    const validatePolicy = (source: string, targets: string[], path: Array<string | number>): void => {
+        readerIssue(subscriber, grant.producer, [
+          'topicNamespaces',
+          prefix,
+          'subscribers',
+        ]);
+    const validatePolicy = (
+      source: string,
+      targets: string[],
+      path: Array<string | number>,
+    ): void => {
       if (!ids.has(source)) {
-        ctx.addIssue({ code: 'custom', path, message: `policy source '${source}' is not registered` });
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `policy source '${source}' is not registered`,
+        });
       }
       for (const target of targets) {
         if (target !== '*' && !ids.has(target)) {
-          ctx.addIssue({ code: 'custom', path, message: `policy target '${target}' is not registered` });
+          ctx.addIssue({
+            code: 'custom',
+            path,
+            message: `policy target '${target}' is not registered`,
+          });
         }
       }
     };
@@ -330,7 +365,8 @@ export const BrokerConfigSchema = z
     // The budget is what the broker must be ready to hold, not what happens to be declared today:
     // every namespace counts at its ceiling, so no owner's declaration can outgrow the process.
     const topicBudget =
-      Object.keys(config.topics).length + namespaces.reduce((total, [, grant]) => total + grant.maxTopics, 0);
+      Object.keys(config.topics).length +
+      namespaces.reduce((total, [, grant]) => total + grant.maxTopics, 0);
     if (topicBudget > config.admission.maxTopics) {
       ctx.addIssue({
         code: 'custom',
@@ -339,8 +375,10 @@ export const BrokerConfigSchema = z
       });
     }
     const retainedTotal =
-      Object.values(config.topics).reduce((total, topic) => total + topic.retain.maxBytes, 0) +
-      namespaces.reduce((total, [, grant]) => total + grant.maxRetainedBytes, 0);
+      Object.values(config.topics).reduce(
+        (total, topic) => total + topic.retain.maxBytes,
+        0,
+      ) + namespaces.reduce((total, [, grant]) => total + grant.maxRetainedBytes, 0);
     if (retainedTotal > config.admission.maxRetainedBytesTotal) {
       ctx.addIssue({
         code: 'custom',

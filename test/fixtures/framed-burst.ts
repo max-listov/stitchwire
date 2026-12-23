@@ -8,6 +8,11 @@
 const PAD = 'x'.repeat(280);
 const lines: string[] = [];
 for (let i = 0; i < 400; i += 1) {
-  lines.push(JSON.stringify({ data: `${JSON.stringify({ seq: i, pad: PAD })}\n`, cursor: `c-${i}` }));
+  lines.push(
+    JSON.stringify({
+      data: `${JSON.stringify({ seq: i, pad: PAD })}\n`,
+      cursor: `c-${i}`,
+    }),
+  );
 }
 process.stdout.write(`${lines.join('\n')}\n`);

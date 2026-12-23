@@ -21,6 +21,7 @@
  * measure starts after a warm-up share of the same work, so what the first units compile and cache
  * once is not counted as kept. A leak keeps at least one object per unit; the bounds sit under that.
  */
+
 import { heapStats } from 'bun:jsc';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -28,10 +29,17 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createWireClient } from '../packages/client/src/index.ts';
 import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { brokerConfig, brokerHealth, freePort, until, waitConnected } from '../test/support.ts';
+import {
+  brokerConfig,
+  brokerHealth,
+  freePort,
+  until,
+  waitConnected,
+} from '../test/support.ts';
 import { stitchkitOverride, stitchkitVersion } from './soak-stitchkit.ts';
 
 const { positionals, values, tokens } = parseArgs({
@@ -46,7 +54,8 @@ const { positionals, values, tokens } = parseArgs({
   },
 });
 const mode = positionals[0];
-if (mode !== 'fan-in' && mode !== 'failures') throw new Error('usage: soak-memory.ts fan-in|failures');
+if (mode !== 'fan-in' && mode !== 'failures')
+  throw new Error('usage: soak-memory.ts fan-in|failures');
 
 /** Set in the re-run under `--stitchkit`: the installation whose StitchKit this run is measuring. */
 const ALTERNATIVE_VARIABLE = 'SOAK_STITCHKIT_FROM';
@@ -55,28 +64,43 @@ const ALTERNATIVE_VARIABLE = 'SOAK_STITCHKIT_FROM';
  * `--stitchkit <dir>` runs this same script again under a tsconfig that sends `stitchkit` to the
  * installation in `<dir>`: an import cannot be redirected after the module that makes it has loaded.
  */
-if (values.stitchkit !== undefined && process.env[ALTERNATIVE_VARIABLE] === undefined) {
+if (values.stitchkit !== undefined && processEnv[ALTERNATIVE_VARIABLE] === undefined) {
   const from = resolve(values.stitchkit);
   // Both `--stitchkit <dir>` and `--stitchkit=<dir>` leave the arguments; the token knows which one it was.
-  const option = tokens.find((token) => token.kind === 'option' && token.name === 'stitchkit');
+  const option = tokens.find(
+    (token) => token.kind === 'option' && token.name === 'stitchkit',
+  );
   const argv = process.argv.slice(2);
-  if (option?.kind === 'option') argv.splice(option.index, option.inlineValue === undefined ? 2 : 1);
-  const override = join(await mkdtemp(join(tmpdir(), 'wire-soak-override-')), 'tsconfig.json');
+  if (option?.kind === 'option')
+    argv.splice(option.index, option.inlineValue === undefined ? 2 : 1);
+  const override = join(
+    await mkdtemp(join(tmpdir(), 'wire-soak-override-')),
+    'tsconfig.json',
+  );
   await writeFile(override, stitchkitOverride(from));
-  const child = Bun.spawn(['bun', `--tsconfig-override=${override}`, import.meta.path, ...argv], {
-    stdio: ['inherit', 'inherit', 'inherit'],
-    env: { ...process.env, [ALTERNATIVE_VARIABLE]: from },
-  });
+  const child = Bun.spawn(
+    ['bun', `--tsconfig-override=${override}`, import.meta.path, ...argv],
+    {
+      stdio: ['inherit', 'inherit', 'inherit'],
+      env: { ...processEnv, [ALTERNATIVE_VARIABLE]: from },
+    },
+  );
   const code = await child.exited;
   await rm(dirname(override), { recursive: true, force: true });
   process.exit(code);
 }
-console.log(JSON.stringify({ stitchkit: stitchkitVersion(process.env[ALTERNATIVE_VARIABLE]), mode }));
+console.log(
+  JSON.stringify({
+    stitchkit: stitchkitVersion(processEnv[ALTERNATIVE_VARIABLE]),
+    mode,
+  }),
+);
 
 /** A positive whole number, or the run stops: `--calls abc` would otherwise make no calls and look like a pass. */
 function count(name: keyof typeof values): number {
   const value = Number(values[name]);
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`--${name} must be a positive whole number`);
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new Error(`--${name} must be a positive whole number`);
   return value;
 }
 
@@ -120,11 +144,15 @@ function validateInput(): void {
     const rate = count('rate');
     const seconds = count('seconds');
     if (rate < 10)
-      throw new Error('--rate must be at least 10: events are published in batches every 100 ms');
+      throw new Error(
+        '--rate must be at least 10: events are published in batches every 100 ms',
+      );
     // The warm-up is counted in events, and the verdict needs samples every FAN_IN_SAMPLE_MS after it:
     // the first sample ends the warm-up, then FAN_IN_MIN_SAMPLES - 2 more, then the closing one.
     const warmSeconds = FAN_IN_WARM_UP_EVENTS / rate;
-    const neededSeconds = Math.ceil(warmSeconds + ((FAN_IN_MIN_SAMPLES - 2) * FAN_IN_SAMPLE_MS) / 1000);
+    const neededSeconds = Math.ceil(
+      warmSeconds + ((FAN_IN_MIN_SAMPLES - 2) * FAN_IN_SAMPLE_MS) / 1000,
+    );
     if (seconds < neededSeconds)
       throw new Error(
         `--seconds ${seconds} at --rate ${rate} leaves too few samples after the ${FAN_IN_WARM_UP_EVENTS}-event warm-up: at least ${neededSeconds} seconds are needed`,
@@ -133,7 +161,8 @@ function validateInput(): void {
     if (count('calls') <= WARM_UP_CALLS)
       throw new Error(`--calls must exceed the ${WARM_UP_CALLS}-call warm-up`);
     // The restart verdict is measured over the restarts after the first, which is its warm-up.
-    if (count('restarts') < 2) throw new Error('--restarts must be at least 2: the first is a warm-up');
+    if (count('restarts') < 2)
+      throw new Error('--restarts must be at least 2: the first is a warm-up');
   }
 }
 validateInput();
@@ -151,11 +180,24 @@ const descriptor = {
   service: 'soak.service',
   revision: '1',
   maxInflight: BINDING_INFLIGHT,
-  operations: [{ id: 'read', path: '/soak/read', effect: 'read', limits, response: { kind: 'unary' } }],
+  operations: [
+    {
+      id: 'read',
+      path: '/soak/read',
+      effect: 'read',
+      limits,
+      response: { kind: 'unary' },
+    },
+  ],
 };
 await writeFile(join(root, 'descriptor.json'), JSON.stringify(descriptor));
 const grants: ServiceGrant[] = [
-  { caller: 'reader', target: 'worker', service: 'soak.service', scope: { kind: 'service-read' } },
+  {
+    caller: 'reader',
+    target: 'worker',
+    service: 'soak.service',
+    scope: { kind: 'service-read' },
+  },
 ];
 const standBroker = () =>
   brokerConfig(
@@ -185,7 +227,12 @@ const standBroker = () =>
   );
 let broker = await startBroker(standBroker());
 const brokers = [
-  { id: 'primary', url: `http://127.0.0.1:${port}`, token, reconnect: { minDelayMs: 100, maxDelayMs: 300 } },
+  {
+    id: 'primary',
+    url: `http://127.0.0.1:${port}`,
+    token,
+    reconnect: { minDelayMs: 100, maxDelayMs: 300 },
+  },
 ];
 const worker = await startAgent(
   NodeConfigSchema.parse({
@@ -254,15 +301,20 @@ function grew(before: Types, after: Types): Array<[string, number]> {
 
 const verdicts: Array<{ check: string; ok: boolean; [detail: string]: unknown }> = [];
 /** The least-squares slope of each type's count over `units`, steepest first. */
-function slopes(samples: ReadonlyArray<{ units: number; types: Types }>): Array<[string, number]> {
+function slopes(
+  samples: ReadonlyArray<{ units: number; types: Types }>,
+): Array<[string, number]> {
   const mean = samples.reduce((sum, sample) => sum + sample.units, 0) / samples.length;
   const spread = samples.reduce((sum, sample) => sum + (sample.units - mean) ** 2, 0);
   const types = new Set(samples.flatMap((sample) => Object.keys(sample.types)));
   return [...types]
     .map((type): [string, number] => {
-      const level = samples.reduce((sum, sample) => sum + (sample.types[type] ?? 0), 0) / samples.length;
+      const level =
+        samples.reduce((sum, sample) => sum + (sample.types[type] ?? 0), 0) /
+        samples.length;
       const covariance = samples.reduce(
-        (sum, sample) => sum + (sample.units - mean) * ((sample.types[type] ?? 0) - level),
+        (sum, sample) =>
+          sum + (sample.units - mean) * ((sample.types[type] ?? 0) - level),
         0,
       );
       return [type, spread > 0 ? covariance / spread : 0];
@@ -304,9 +356,14 @@ try {
           else if (item.kind === 'gap') gaps += 1;
           else errors += 1;
         }
+        // tolerates: closing the client at the end of the run ends its subscription this way
       })().catch(() => {});
     // Publishing starts once the broker holds every subscription; an event before that is not delivered.
-    if (!(await until(async () => (await brokerHealth(port)).events.subscriptions === TOPICS.length)))
+    if (
+      !(await until(
+        async () => (await brokerHealth(port)).events.subscriptions === TOPICS.length,
+      ))
+    )
       throw new Error('the stand did not open its subscriptions');
     snapshot('subscriptions open');
     const bootId = crypto.randomUUID();
@@ -376,20 +433,22 @@ try {
         payload: '{}',
         timeoutMs: 2000,
       });
-      const key = answer.outcome.status === 'failure' ? answer.outcome.code : answer.outcome.status;
+      const key =
+        answer.outcome.status === 'failure' ? answer.outcome.code : answer.outcome.status;
       outcomes.set(key, (outcomes.get(key) ?? 0) + 1);
     };
     // As many calls at once as the binding admits: more would be refused at its ceiling and never
     // reach the missing owner this soak is about.
     const batches = async (total: number) => {
       for (let done = 0; done < total; done += BINDING_INFLIGHT)
-        await Promise.all(Array.from({ length: Math.min(BINDING_INFLIGHT, total - done) }, call));
+        await Promise.all(
+          Array.from({ length: Math.min(BINDING_INFLIGHT, total - done) }, call),
+        );
     };
     const calls = count('calls');
-    const warmCalls = WARM_UP_CALLS;
-    await batches(warmCalls);
-    const warmedCalls = snapshot(`after ${warmCalls} warm-up calls`);
-    await batches(calls - warmCalls);
+    await batches(WARM_UP_CALLS);
+    const warmedCalls = snapshot(`after ${WARM_UP_CALLS} warm-up calls`);
+    await batches(calls - WARM_UP_CALLS);
     const afterCalls = snapshot(`after ${calls} calls to a missing owner socket`);
     // The restart cadence is the workload: each pause is the stand's own rhythm, not a wait for a state.
     const restart = async () => {
@@ -419,7 +478,13 @@ try {
       ok: [...outcomes.keys()].every((key) => key === OWNER_MISSING),
       outcomes: Object.fromEntries(outcomes),
     });
-    retained('objects kept per call', warmedCalls, afterCalls, calls - warmCalls, KEPT_PER_CALL);
+    retained(
+      'objects kept per call',
+      warmedCalls,
+      afterCalls,
+      calls - WARM_UP_CALLS,
+      KEPT_PER_CALL,
+    );
     retained(
       'objects kept per broker restart',
       warmedRestarts,

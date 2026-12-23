@@ -46,7 +46,11 @@ export function bundleChecks(status: StatusResult): DiagnosticCheck[] {
   for (const lane of status.lanes) {
     const answer = bundle.lanes.find((entry) => entry.lane === lane.id);
     if (answer === undefined) {
-      checks.push({ code: 'bundle.lane', level: 'unknown', detail: `${lane.id}: not asked yet` });
+      checks.push({
+        code: 'bundle.lane',
+        level: 'unknown',
+        detail: `${lane.id}: not asked yet`,
+      });
       continue;
     }
     const behind = (answer.serial ?? 0) < (bundle.serial ?? 0);

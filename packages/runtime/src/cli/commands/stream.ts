@@ -21,7 +21,8 @@ export interface ParsedStreamArgs {
   timeoutMs: number | undefined;
 }
 
-export type StreamArgsResult = { ok: true; value: ParsedStreamArgs } | { ok: false; message: string };
+export type StreamArgsResult =
+  { ok: true; value: ParsedStreamArgs } | { ok: false; message: string };
 
 function parseTimeoutValue(
   raw: string | undefined,
@@ -36,7 +37,11 @@ function parseTimeoutValue(
     };
   }
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < MIN_STREAM_TIMEOUT_MS || value > MAX_STREAM_TIMEOUT_MS) {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < MIN_STREAM_TIMEOUT_MS ||
+    value > MAX_STREAM_TIMEOUT_MS
+  ) {
     return {
       ok: false,
       message: `invalid '--timeout' value '${raw}': expected an integer between ${MIN_STREAM_TIMEOUT_MS} and ${MAX_STREAM_TIMEOUT_MS}\n${USAGE}`,
@@ -87,7 +92,8 @@ export function parseStreamArgs(argv: string[]): StreamArgsResult {
     const token = head[i];
     if (token === undefined) continue;
     if (token === '--timeout') {
-      if (timeoutMs !== undefined) return { ok: false, message: `duplicate option '--timeout'\n${USAGE}` };
+      if (timeoutMs !== undefined)
+        return { ok: false, message: `duplicate option '--timeout'\n${USAGE}` };
       const parsed = parseTimeoutValue(head[i + 1]);
       if (!parsed.ok) return parsed;
       timeoutMs = parsed.value;
@@ -95,11 +101,16 @@ export function parseStreamArgs(argv: string[]): StreamArgsResult {
       continue;
     }
     if (token.startsWith('--timeout=')) {
-      if (timeoutMs !== undefined) return { ok: false, message: `duplicate option '--timeout'\n${USAGE}` };
-      return { ok: false, message: `unknown option '${token}' (use '--timeout <ms>')\n${USAGE}` };
+      if (timeoutMs !== undefined)
+        return { ok: false, message: `duplicate option '--timeout'\n${USAGE}` };
+      return {
+        ok: false,
+        message: `unknown option '${token}' (use '--timeout <ms>')\n${USAGE}`,
+      };
     }
     if (token === '--cursor') {
-      if (cursor !== null) return { ok: false, message: `duplicate option '--cursor'\n${USAGE}` };
+      if (cursor !== null)
+        return { ok: false, message: `duplicate option '--cursor'\n${USAGE}` };
       const parsed = parseCursorValue(head[i + 1]);
       if (!parsed.ok) return parsed;
       cursor = parsed.value;
@@ -107,8 +118,12 @@ export function parseStreamArgs(argv: string[]): StreamArgsResult {
       continue;
     }
     if (token.startsWith('--cursor=')) {
-      if (cursor !== null) return { ok: false, message: `duplicate option '--cursor'\n${USAGE}` };
-      return { ok: false, message: `unknown option '${token}' (use '--cursor <opaque>')\n${USAGE}` };
+      if (cursor !== null)
+        return { ok: false, message: `duplicate option '--cursor'\n${USAGE}` };
+      return {
+        ok: false,
+        message: `unknown option '${token}' (use '--cursor <opaque>')\n${USAGE}`,
+      };
     }
     if (token === '--stdin') {
       if (stdin) return { ok: false, message: `duplicate option '--stdin'\n${USAGE}` };
@@ -128,7 +143,12 @@ export function parseStreamArgs(argv: string[]): StreamArgsResult {
 
   const target = positionals[0];
   const profile = positionals[1];
-  if (target === undefined || profile === undefined || target.length === 0 || profile.length === 0) {
+  if (
+    target === undefined ||
+    profile === undefined ||
+    target.length === 0 ||
+    profile.length === 0
+  ) {
     return { ok: false, message: USAGE };
   }
   if (positionals.length > 2) {

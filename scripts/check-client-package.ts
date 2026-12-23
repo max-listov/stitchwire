@@ -22,7 +22,9 @@ await mkdir(artifacts, { recursive: true });
 const args = process.argv.slice(2);
 if (args.length !== 0 && (args.length !== 2 || args[0] !== '--archive'))
   throw new Error('usage: check-client-package [--archive <downloaded-tarball>]');
-const archive = args[1] ? resolve(args[1]) : join(artifacts, `stitchwire-client-${manifest.version}.tgz`);
+const archive = args[1]
+  ? resolve(args[1])
+  : join(artifacts, `stitchwire-client-${manifest.version}.tgz`);
 
 /** Install the packed client next to a consumer that owns these peer versions and exercise it there. */
 async function prove(stitchkitVersion: string, zodVersion: string): Promise<void> {
@@ -36,7 +38,10 @@ async function prove(stitchkitVersion: string, zodVersion: string): Promise<void
     assertContractsComposition(installed);
     assertProductComposition(installed);
     await proveBrowserContracts(scratch, stitchkitVersion, zodVersion);
-    await copyFile(join(fixtures, 'client-enrollment.mjs'), join(scratch, 'client-enrollment.mjs'));
+    await copyFile(
+      join(fixtures, 'client-enrollment.mjs'),
+      join(scratch, 'client-enrollment.mjs'),
+    );
     for (const runtime of ['bun', 'node']) await proveEnrollment(stand, runtime, scratch);
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -44,7 +49,8 @@ async function prove(stitchkitVersion: string, zodVersion: string): Promise<void
 }
 
 const floor = /^>=(\d+\.\d+\.\d+) <1$/.exec(manifest.peerDependencies.stitchkit)?.[1];
-if (floor === undefined) throw new Error('The client declares stitchkit as a peer from a floor up to <1');
+if (floor === undefined)
+  throw new Error('The client declares stitchkit as a peer from a floor up to <1');
 const zodFloor = /^\^(\d+\.\d+\.\d+)$/.exec(manifest.peerDependencies.zod)?.[1];
 if (zodFloor === undefined)
   throw new Error('The client declares zod as a peer as a caret range of one version');
@@ -73,5 +79,10 @@ try {
 }
 const digest = sha256(await Bun.file(archive).bytes());
 if (!args[1])
-  await Bun.write(join(artifacts, 'SHA256SUMS'), `${digest}  stitchwire-client-${manifest.version}.tgz\n`);
-console.log(JSON.stringify({ archive, sha256: digest, typecheck: true, isolatedInstall: true }));
+  await Bun.write(
+    join(artifacts, 'SHA256SUMS'),
+    `${digest}  stitchwire-client-${manifest.version}.tgz\n`,
+  );
+console.log(
+  JSON.stringify({ archive, sha256: digest, typecheck: true, isolatedInstall: true }),
+);

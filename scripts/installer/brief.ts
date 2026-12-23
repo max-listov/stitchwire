@@ -5,7 +5,12 @@ import { type ProcessRunner, throwIfAborted } from './process.ts';
 const BRIEF_TIMEOUT_MS = 30_000;
 
 export type Role = 'node' | 'broker';
-export type Daemon = { role: Role; running: boolean; version: string | null; connected: boolean | null };
+export type Daemon = {
+  role: Role;
+  running: boolean;
+  version: string | null;
+  connected: boolean | null;
+};
 
 /** What this installer reads of `stitchwire status --brief --json`; other fields are not its business. */
 export type Brief = {
@@ -33,7 +38,7 @@ function parseDaemon(value: unknown): Daemon | null {
   };
 }
 
-export function parseBrief(text: string): Brief | null {
+function parseBrief(text: string): Brief | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -45,16 +50,25 @@ export function parseBrief(text: string): Brief | null {
   const reason = field(update, 'reason');
   const daemons = field(value, 'daemons');
   const brokers = field(value, 'brokers');
-  if (field(value, 'tool') !== 'stitchwire' || !Array.isArray(daemons) || !Array.isArray(brokers))
+  if (
+    field(value, 'tool') !== 'stitchwire' ||
+    !Array.isArray(daemons) ||
+    !Array.isArray(brokers)
+  )
     return null;
-  if (update !== null && (typeof maxVersion !== 'string' || typeof reason !== 'string')) return null;
+  if (update !== null && (typeof maxVersion !== 'string' || typeof reason !== 'string'))
+    return null;
   const parsed = daemons.map(parseDaemon);
   if (parsed.some((daemon) => daemon === null)) return null;
   return {
-    update: typeof maxVersion === 'string' && typeof reason === 'string' ? { maxVersion, reason } : null,
+    update:
+      typeof maxVersion === 'string' && typeof reason === 'string'
+        ? { maxVersion, reason }
+        : null,
     daemons: parsed.filter((daemon) => daemon !== null),
     brokersKnown:
-      brokers.length > 0 && brokers.every((broker) => typeof field(broker, 'version') === 'string'),
+      brokers.length > 0 &&
+      brokers.every((broker) => typeof field(broker, 'version') === 'string'),
   };
 }
 
@@ -67,11 +81,14 @@ export async function readBrief(params: {
   signal?: AbortSignal;
 }): Promise<Brief | null> {
   const { binary, bunExecPath, env, runner, signal } = params;
-  const shown = await runner([bunExecPath, '--no-install', binary, 'status', '--brief', '--json'], {
-    timeoutMs: BRIEF_TIMEOUT_MS,
-    env,
-    signal,
-  });
+  const shown = await runner(
+    [bunExecPath, '--no-install', binary, 'status', '--brief', '--json'],
+    {
+      timeoutMs: BRIEF_TIMEOUT_MS,
+      env,
+      signal,
+    },
+  );
   throwIfAborted(signal);
   return shown.exitCode === 0 && !shown.timedOut ? parseBrief(shown.stdout) : null;
 }
@@ -84,13 +101,18 @@ export async function readBrief(params: {
  */
 export function refuseAboveCeiling(brief: Brief | null, version: string): void {
   if (brief === null)
-    throw new RefusalError(`stitchwire ${version} cannot say which version this machine may run`);
+    throw new RefusalError(
+      `stitchwire ${version} cannot say which version this machine may run`,
+    );
   const { update } = brief;
   if (update === null || brief.daemons.some((daemon) => daemon.role === 'broker')) return;
-  if (!brief.brokersKnown) throw new RefusalError(`not upgrading to ${version}: ${update.reason}`);
+  if (!brief.brokersKnown)
+    throw new RefusalError(`not upgrading to ${version}: ${update.reason}`);
   const order = compareVersions(version, update.maxVersion);
   if (order === null)
-    throw new InstallerError(`cannot compare ${version} with the ceiling '${update.maxVersion}'`);
+    throw new InstallerError(
+      `cannot compare ${version} with the ceiling '${update.maxVersion}'`,
+    );
   if (order > 0)
     throw new RefusalError(
       `not upgrading to ${version}: ${update.reason}; the highest version is ${update.maxVersion} (--version ${update.maxVersion})`,

@@ -10,7 +10,11 @@ test('cancel during broker admission ignores late ACK and releases the lane slot
   const slots = createBoundedAdmission({ policy: { global: { maxConcurrent: 1 } } });
   let acknowledge: ((ack: EventAck) => void) | undefined;
   const consumer = openLaneEventSubscription(
-    { nodeId: 'reader', allowance: { topics: ['test.quiet'], namespaces: [] }, maxBuffered: 2 },
+    {
+      nodeId: 'reader',
+      allowance: { topics: ['test.quiet'], namespaces: [] },
+      maxBuffered: 2,
+    },
     consumers,
     slots,
     {
@@ -58,8 +62,17 @@ test('one acknowledged lane survives a neighbor ending; last lane loss is not re
       () => {},
     ),
   }));
-  const merged = new MultiHomeEventConsumer(crypto.randomUUID(), topic, sources, 4, () => {}, true);
-  expect(await merged.next()).toMatchObject({ value: { subscriptionState: 'opening', lanes: [] } });
+  const merged = new MultiHomeEventConsumer(
+    crypto.randomUUID(),
+    topic,
+    sources,
+    4,
+    () => {},
+    true,
+  );
+  expect(await merged.next()).toMatchObject({
+    value: { subscriptionState: 'opening', lanes: [] },
+  });
   for (const source of sources) {
     source.iterator.push({
       subscriptionId: source.iterator.subscriptionId,
@@ -72,9 +85,13 @@ test('one acknowledged lane survives a neighbor ending; last lane loss is not re
   const [left, right] = sources;
   if (!left || !right) throw new Error('missing test lane');
   await left.iterator.return();
-  expect(await merged.next()).toMatchObject({ value: { subscriptionState: 'ready', lanes: ['right'] } });
+  expect(await merged.next()).toMatchObject({
+    value: { subscriptionState: 'ready', lanes: ['right'] },
+  });
   await right.iterator.return();
-  expect(await merged.next()).toMatchObject({ value: { subscriptionState: 'opening', lanes: [] } });
+  expect(await merged.next()).toMatchObject({
+    value: { subscriptionState: 'opening', lanes: [] },
+  });
   expect(await merged.next()).toMatchObject({ value: { failure: 'transport' } });
   await merged.return();
 });

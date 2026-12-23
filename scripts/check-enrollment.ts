@@ -13,10 +13,12 @@ import { installRuntimeAssets } from './runtime-assets.ts';
 
 const source = resolve(flagValue(process.argv, '--artifact') ?? 'dist/stitchwire');
 const crashRunner = resolve(
-  flagValue(process.argv, '--crash-runner') ?? join(import.meta.dir, '../test/fixtures/enrollment-crash.ts'),
+  flagValue(process.argv, '--crash-runner') ??
+    join(import.meta.dir, '../test/fixtures/enrollment-crash.ts'),
 );
 const systemd = process.argv.includes('--systemd');
-if (systemd && process.platform !== 'linux') throw new Error('systemd acceptance requires Linux');
+if (systemd && process.platform !== 'linux')
+  throw new Error('systemd acceptance requires Linux');
 const installation = mkdtempSync('/tmp/we-installed-');
 const binary = join(installation, 'bin/stitchwire');
 installRuntimeAssets(source, binary);

@@ -74,7 +74,11 @@ type BrokerHealthNode = z.infer<typeof BrokerHealthNodesSchema>['nodes'][number]
 /** Audit records relevant to connection admission and handshake refusal for one node. */
 const AuditConnectionEventSchema = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('connect'), nodeId: z.string() }),
-  z.looseObject({ kind: z.literal('connect-refused'), nodeId: z.string(), detail: z.string() }),
+  z.looseObject({
+    kind: z.literal('connect-refused'),
+    nodeId: z.string(),
+    detail: z.string(),
+  }),
 ]);
 type AuditConnectionEvent = z.infer<typeof AuditConnectionEventSchema>;
 
@@ -90,7 +94,11 @@ async function brokerExecutorHealth(port: number): Promise<BrokerHealthNode | nu
   return health.nodes.find((node) => node.nodeId === 'executor') ?? null;
 }
 
-function readConnectionAudit(path: string, nodeId: string, marker: string): AuditConnectionEvent[] {
+function readConnectionAudit(
+  path: string,
+  nodeId: string,
+  marker: string,
+): AuditConnectionEvent[] {
   if (!existsSync(path)) {
     throw new Error(`${marker}: broker audit journal was not written at ${path}`);
   }
@@ -117,8 +125,16 @@ interface RefusalEvidenceInput {
 }
 
 function verifyRefusalEvidence(input: RefusalEvidenceInput): void {
-  const { marker, brokerVersion, oddVersion, admitted, doorStatus, doorError, executorHealth, auditEvents } =
-    input;
+  const {
+    marker,
+    brokerVersion,
+    oddVersion,
+    admitted,
+    doorStatus,
+    doorError,
+    executorHealth,
+    auditEvents,
+  } = input;
   if (admitted || auditEvents.some((event) => event.kind === 'connect')) {
     throw new Error(`${marker}: a node on the other wire protocol was admitted`);
   }
@@ -202,14 +218,18 @@ export async function refusedPair(
   if (binaries.candidate === binaries.rollback || brokerBinary === oddBinary) {
     throw new Error('mixed-version probe used one binary twice');
   }
-  const [brokerVersion, oddVersion] = await Promise.all([version(brokerBinary), version(oddBinary)]);
+  const [brokerVersion, oddVersion] = await Promise.all([
+    version(brokerBinary),
+    version(oddBinary),
+  ]);
   if (brokerVersion === oddVersion) {
     throw new Error(
       `${marker}: mixed-version probe received identical versions (${brokerVersion}) for broker and executor`,
     );
   }
 
-  const observationWindowMs = options.observationWindowMs ?? DEFAULT_REFUSAL_OBSERVATION_MS;
+  const observationWindowMs =
+    options.observationWindowMs ?? DEFAULT_REFUSAL_OBSERVATION_MS;
   const port = freePort();
   const callerToken = token();
   const executorToken = token();
@@ -255,13 +275,21 @@ export async function refusedPair(
   let executorHealth: BrokerHealthNode | null = null;
   let admitted = false;
 
-  const broker = start(`${marker}-broker`, brokerBinary, ['broker', '--config', brokerPath]);
+  const broker = start(`${marker}-broker`, brokerBinary, [
+    'broker',
+    '--config',
+    brokerPath,
+  ]);
   let matching: Running | undefined;
   let odd: Running | undefined;
   try {
     await waitBroker(port);
     // Start both nodes only after the broker listens so the executor's first dial hits the real gate.
-    matching = start(`${marker}-caller`, matchingBinary, ['agent', '--config', callerPath]);
+    matching = start(`${marker}-caller`, matchingBinary, [
+      'agent',
+      '--config',
+      callerPath,
+    ]);
     odd = start(`${marker}-executor`, oddBinary, ['agent', '--config', executorPath]);
     // The control: same protocol on both ends must connect, or the refusal below proves nothing.
     await waitAgent(callerSocket);
@@ -282,7 +310,8 @@ export async function refusedPair(
 
         if (
           doorStatus !== null &&
-          (doorStatus.connected || doorStatus.lanes?.some((lane) => lane.connected) === true)
+          (doorStatus.connected ||
+            doorStatus.lanes?.some((lane) => lane.connected) === true)
         ) {
           admitted = true;
           return true;
@@ -302,7 +331,10 @@ export async function refusedPair(
           !doorStatus.connected &&
           doorStatus.lanes?.[0]?.lastFailure?.refused === true;
         const healthStranded =
-          node !== null && !node.online && node.version === oddVersion && node.versionSeenAt !== null;
+          node !== null &&
+          !node.online &&
+          node.version === oddVersion &&
+          node.versionSeenAt !== null;
 
         return doorRefused && healthStranded;
       },
@@ -310,7 +342,10 @@ export async function refusedPair(
       REFUSAL_POLL_MS,
     );
   } finally {
-    await Promise.all([matching ? stop(matching) : undefined, odd ? stop(odd) : undefined]);
+    await Promise.all([
+      matching ? stop(matching) : undefined,
+      odd ? stop(odd) : undefined,
+    ]);
     // Stop broker completely before reading `auditPath` so DiagnosticJournal flushes and closes it.
     await stop(broker);
   }
@@ -410,7 +445,10 @@ export async function rollbackPair(
     ['executor', executorBinary, executorRunPath],
   ] as const) {
     const kind = role === 'broker' ? 'broker' : 'node';
-    const check = Bun.spawn([binary, 'config', 'validate', kind, config], { stdout: 'pipe', stderr: 'pipe' });
+    const check = Bun.spawn([binary, 'config', 'validate', kind, config], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
     const detail = `${await new Response(check.stdout).text()}${await new Response(check.stderr).text()}`;
     if ((await check.exited) !== 0) {
       throw new Error(
@@ -419,9 +457,21 @@ export async function rollbackPair(
       );
     }
   }
-  const broker = start(`${marker}-broker`, brokerBinary, ['broker', '--config', brokerRunPath]);
-  const caller = start(`${marker}-caller`, callerBinary, ['agent', '--config', callerRunPath]);
-  const executor = start(`${marker}-executor`, executorBinary, ['agent', '--config', executorRunPath]);
+  const broker = start(`${marker}-broker`, brokerBinary, [
+    'broker',
+    '--config',
+    brokerRunPath,
+  ]);
+  const caller = start(`${marker}-caller`, callerBinary, [
+    'agent',
+    '--config',
+    callerRunPath,
+  ]);
+  const executor = start(`${marker}-executor`, executorBinary, [
+    'agent',
+    '--config',
+    executorRunPath,
+  ]);
   try {
     await waitBroker(port);
     await Promise.all([waitAgent(callerSocket), waitAgent(executorSocket)]);
@@ -430,7 +480,8 @@ export async function rollbackPair(
     await Promise.all([stop(caller), stop(executor)]);
     await stop(broker);
   }
-  if (binaries.candidate === binaries.rollback) throw new Error('mixed-version probe used one binary twice');
+  if (binaries.candidate === binaries.rollback)
+    throw new Error('mixed-version probe used one binary twice');
 }
 
 /**
@@ -464,6 +515,15 @@ async function mismatchRefused(
  * The half-finished rollout, which is the realistic one: brokers moved, a node was missed. The
  * mirror case adds nothing — the check is symmetric by construction, since one gate decides it.
  */
-export async function halfFinishedRollout(binaries: BinaryPair, root: string): Promise<void> {
-  await mismatchRefused(binaries, root, binaries.candidate, binaries.rollback, 'half-finished-rollout');
+export async function halfFinishedRollout(
+  binaries: BinaryPair,
+  root: string,
+): Promise<void> {
+  await mismatchRefused(
+    binaries,
+    root,
+    binaries.candidate,
+    binaries.rollback,
+    'half-finished-rollout',
+  );
 }

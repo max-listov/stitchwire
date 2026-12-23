@@ -1,14 +1,17 @@
-import { SERVICE_MAX_TIMEOUT_MS, ServiceIngressSchema } from '../../contracts/src/service/contracts.ts';
+import { readBoundedBody } from 'stitchkit/http';
+import { defineRequestIngress } from 'stitchkit/server';
+import { z } from 'zod';
+import { jsonEnvelopeBytes } from '../../contracts/src/protocol/json-bounds.ts';
 import { serviceOperationTimeout } from '../../contracts/src/service/budgets.ts';
+import {
+  SERVICE_MAX_TIMEOUT_MS,
+  ServiceIngressSchema,
+} from '../../contracts/src/service/contracts.ts';
+import { SERVICE_TRACE_HEADER } from '../../contracts/src/service/diagnostics.ts';
 import {
   type ServiceDescriptor,
   ServiceDescriptorSchema,
 } from '../../contracts/src/service/policy-schema.ts';
-import { SERVICE_TRACE_HEADER } from '../../contracts/src/service/diagnostics.ts';
-import { jsonEnvelopeBytes } from '../../contracts/src/protocol/json-bounds.ts';
-import { readBoundedBody } from 'stitchkit/http';
-import { defineRequestIngress } from 'stitchkit/server';
-import { z } from 'zod';
 import { declaredLengthExceeds } from './http.ts';
 
 /** What the node established about one delivered call; the owner's handler cannot learn it from headers. */
@@ -30,7 +33,9 @@ const delivered = defineRequestIngress<ServiceCaller>('stitchwire.service-caller
  * The node-authenticated caller of the request an endpoint received from `createServiceIngress`;
  * `undefined` for any other. The parameter is structural so that a Node consumer's declarations do not pull StitchKit's server types (they need Bun's); `source` is the endpoint context (`authorize`, `beforeHandle`, a handler or `onError`).
  */
-export function serviceCaller(source: { readonly req?: Request | undefined }): ServiceCaller | undefined {
+export function serviceCaller(source: {
+  readonly req?: Request | undefined;
+}): ServiceCaller | undefined {
   return delivered.from(source);
 }
 
@@ -61,7 +66,8 @@ export function createServiceIngress(options: {
 }): (request: Request) => Promise<Response> {
   const descriptor = ServiceDescriptorSchema.parse(options.descriptor);
   const { handler } = options;
-  if (typeof handler !== 'function') throw new TypeError('Service ingress requires a handler function');
+  if (typeof handler !== 'function')
+    throw new TypeError('Service ingress requires a handler function');
   // The node's agent refuses a call whose timeoutMs exceeds its operation's budget, so no live call
   // outlasts the largest budget the descriptor declares (a stream's lifetime counts as its budget); an
   // envelope that has not been read by then belongs to no call, which makes it the default read deadline.
@@ -69,9 +75,14 @@ export function createServiceIngress(options: {
   // initial POST envelope read deadline past `SERVICE_MAX_TIMEOUT_MS` (30 s).
   const bodyTimeoutMs =
     options.bodyTimeoutMs === undefined
-      ? Math.min(SERVICE_MAX_TIMEOUT_MS, Math.max(...descriptor.operations.map(serviceOperationTimeout)))
+      ? Math.min(
+          SERVICE_MAX_TIMEOUT_MS,
+          Math.max(...descriptor.operations.map(serviceOperationTimeout)),
+        )
       : BodyTimeoutSchema.parse(options.bodyTimeoutMs);
-  const operations = new Map(descriptor.operations.map((operation) => [operation.id, operation]));
+  const operations = new Map(
+    descriptor.operations.map((operation) => [operation.id, operation]),
+  );
   // The envelope is read before any field is trusted, so its ceiling is the widest the descriptor declares.
   const envelopeBytes = jsonEnvelopeBytes(
     Math.max(...descriptor.operations.map((operation) => operation.limits.requestBytes)),
@@ -119,7 +130,8 @@ export function createServiceIngress(options: {
     if (!envelope.success) return refusal('service envelope is not a version 1 ingress');
     const call = envelope.data;
     if (call.service !== descriptor.service) return refusal('service is not served here');
-    if (call.revision !== descriptor.revision) return refusal('service revision is not served here');
+    if (call.revision !== descriptor.revision)
+      return refusal('service revision is not served here');
     const operation = operations.get(call.operation);
     if (operation === undefined) return refusal('operation is not declared');
     if (Buffer.byteLength(call.payload) > operation.limits.requestBytes)

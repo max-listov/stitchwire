@@ -1,6 +1,14 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { ProductInstallReportSchema } from 'stitchkit/products';
 import { LOCK_FILE } from '../scripts/installer/lock.ts';
@@ -39,14 +47,20 @@ describe('installer contract', () => {
   const folderOf = (published: Release): string => {
     const folder = join(s.work, `set-${index}`);
     mkdirSync(folder);
-    for (const [name, bytes] of Object.entries(published.files)) writeFileSync(join(folder, name), bytes);
+    for (const [name, bytes] of Object.entries(published.files))
+      writeFileSync(join(folder, name), bytes);
     return folder;
   };
   const run = async (...args: string[]) => {
-    const result = await s.run(prefix, { STITCHWIRE_CONFIG_DIR: configDir }, ['--json', ...args]);
+    const result = await s.run(prefix, { STITCHWIRE_CONFIG_DIR: configDir }, [
+      '--json',
+      ...args,
+    ]);
     // Whatever a successful run did, its last line is the report every Stitch installer gives.
     if (result.exitCode === 0)
-      ProductInstallReportSchema.parse(JSON.parse(result.stdout.trim().split('\n').at(-1) ?? ''));
+      ProductInstallReportSchema.parse(
+        JSON.parse(result.stdout.trim().split('\n').at(-1) ?? ''),
+      );
     return result;
   };
 
@@ -76,7 +90,8 @@ describe('installer contract', () => {
     const damage: Record<string, () => void> = {
       'invalid release checksum signature': () =>
         writeFileSync(join(folder, 'SHA256SUMS.sig'), Buffer.alloc(64)),
-      'cannot fetch release checksum signature': () => rmSync(join(folder, 'SHA256SUMS.sig')),
+      'cannot fetch release checksum signature': () =>
+        rmSync(join(folder, 'SHA256SUMS.sig')),
       'checksum mismatch': () => writeFileSync(join(folder, file), 'planted'),
       'cannot be opened as a regular file': () => {
         rmSync(join(folder, file));
@@ -108,14 +123,22 @@ describe('installer contract', () => {
     const listed = Object.entries(good.files)
       .map(([path, bytes]) => ({ name: path.replace(/^\//, ''), bytes }))
       .filter(({ name }) => !name.startsWith('SHA256SUMS'));
-    expect(listed.map(({ name }) => name)).toContain(`stitchwire-client-${good.version}.tgz`);
+    expect(listed.map(({ name }) => name)).toContain(
+      `stitchwire-client-${good.version}.tgz`,
+    );
     for (const { name, bytes } of listed) {
-      writeFileSync(join(folder, name), Buffer.concat([Buffer.from(bytes), Buffer.from('\n')]));
+      writeFileSync(
+        join(folder, name),
+        Buffer.concat([Buffer.from(bytes), Buffer.from('\n')]),
+      );
       const refused = await run('--from', folder);
       expect({ name, code: refused.exitCode }).toEqual({ name, code: 3 });
       expect(refused.stderr).toContain(`${name} checksum mismatch`);
       rmSync(join(folder, name));
-      expect({ name, code: (await run('--from', folder)).exitCode }).toEqual({ name, code: 3 });
+      expect({ name, code: (await run('--from', folder)).exitCode }).toEqual({
+        name,
+        code: 3,
+      });
       writeFileSync(join(folder, name), bytes);
     }
     expect(s.installed(prefix).binary).toBeNull();
@@ -160,7 +183,9 @@ describe('installer contract', () => {
     for (const machine of [{ platform: 'win32' }, { arch: 'ia32' }])
       expect((await invokeInstallerDirect(s, { prefix, ...machine })).exitCode).toBe(2);
     const needs = (entry: object) =>
-      resealed(release('0.99.1'), (text) => JSON.stringify({ ...JSON.parse(text), requires: [entry] }));
+      resealed(release('0.99.1'), (text) =>
+        JSON.stringify({ ...JSON.parse(text), requires: [entry] }),
+      );
     s.published = needs({ tool: 'bun', version: '999.0.0' });
     const old = await run();
     expect(old.exitCode).toBe(2);
@@ -172,9 +197,14 @@ describe('installer contract', () => {
 
   test('a release with another manifest edition or of another product is refused with code 3', async () => {
     const changed = (fields: object) =>
-      resealed(release('0.99.1'), (text) => JSON.stringify({ ...JSON.parse(text), ...fields }));
+      resealed(release('0.99.1'), (text) =>
+        JSON.stringify({ ...JSON.parse(text), ...fields }),
+      );
     for (const [fields, reason] of [
-      [{ schema: 4, candidate: { version: '0.99.1' } }, 'installs with the install.sh published beside it'],
+      [
+        { schema: 4, candidate: { version: '0.99.1' } },
+        'installs with the install.sh published beside it',
+      ],
       [{ tool: 'another-tool' }, 'not of a stitchwire release'],
     ] as const) {
       s.published = changed(fields);
@@ -263,13 +293,18 @@ describe('installer contract', () => {
       expect(leftovers(prefix)).toEqual([]);
     }
     configure(briefOf({ brokers: ['0.99.3', '0.99.4'] }));
-    expect(JSON.parse((await run()).stdout)).toMatchObject({ action: 'updated', toVersion: '0.99.3' });
+    expect(JSON.parse((await run()).stdout)).toMatchObject({
+      action: 'updated',
+      toVersion: '0.99.3',
+    });
   });
 
   test('the machine of a broker is upgraded by whoever runs the installer there', async () => {
     s.published = release('0.99.1');
     expect((await run()).exitCode).toBe(0);
-    const daemons = [{ role: 'broker' as const, running: true, version: '0.99.1', connected: null }];
+    const daemons = [
+      { role: 'broker' as const, running: true, version: '0.99.1', connected: null },
+    ];
     configure(briefOf({ brokers: ['0.99.1'], daemons }), 'broker.json');
     s.published = release('0.99.2');
     const upgraded = await run();
@@ -298,7 +333,10 @@ describe('installer contract', () => {
       aborted: false,
     });
     const daemon = (state: { version: string; connected: boolean }) =>
-      briefOf({ brokers: ['0.99.9'], daemons: [{ role: 'node', running: true, ...state }] });
+      briefOf({
+        brokers: ['0.99.9'],
+        daemons: [{ role: 'node', running: true, ...state }],
+      });
     configure(daemon({ version: '0.99.1', connected: true }));
     const runner: ProcessRunner = async (argv, runOptions) => {
       const command = argv.join(' ');
@@ -307,7 +345,9 @@ describe('installer contract', () => {
           `${process.pid} ${process.ppid} bun test\n${process.ppid} 1 sh\n${pid} 1 ${line}\n77 1 vi ${runtime}\n`,
         );
       if (command === 'launchctl list')
-        return answers(`PID\tStatus\tLabel\n${pid}\t0\tcom.example.any-name\n77\t0\tother\n`);
+        return answers(
+          `PID\tStatus\tLabel\n${pid}\t0\tcom.example.any-name\n77\t0\tother\n`,
+        );
       if (argv[0] === 'systemctl' && argv.includes('show'))
         return argv.includes('--user')
           ? answers(
@@ -346,9 +386,14 @@ describe('installer contract', () => {
       s.published = release('0.99.1');
       expect((await invokeInstallerDirect(s, { prefix, platform })).exitCode).toBe(0);
       s.published = release('0.99.2');
-      const { restarts, upgrade } = supervised(platform, () => ({ version: '0.99.2', connected: true }));
+      const { restarts, upgrade } = supervised(platform, () => ({
+        version: '0.99.2',
+        connected: true,
+      }));
       const upgraded = await upgrade();
-      expect({ code: upgraded.exitCode, stderr: upgraded.stderr }).toMatchObject({ code: 0 });
+      expect({ code: upgraded.exitCode, stderr: upgraded.stderr }).toMatchObject({
+        code: 0,
+      });
       expect(restarts).toEqual([restartOf[platform]]);
       expect(JSON.parse(upgraded.stdout)).toMatchObject({
         action: 'updated',
@@ -387,11 +432,17 @@ describe('installer contract', () => {
 
   test('an installer that runs inside the service it would restart is refused before any change', async () => {
     s.published = release('0.99.1');
-    expect((await invokeInstallerDirect(s, { prefix, platform: 'darwin' })).exitCode).toBe(0);
+    expect(
+      (await invokeInstallerDirect(s, { prefix, platform: 'darwin' })).exitCode,
+    ).toBe(0);
     s.published = release('0.99.2');
-    const { restarts, upgrade } = supervised('darwin', () => ({ version: '0.99.2', connected: true }), {
-      inside: true,
-    });
+    const { restarts, upgrade } = supervised(
+      'darwin',
+      () => ({ version: '0.99.2', connected: true }),
+      {
+        inside: true,
+      },
+    );
     const refused = await upgrade();
     expect(refused.exitCode).toBe(2);
     expect(refused.stderr).toContain('runs inside com.example.any-name');

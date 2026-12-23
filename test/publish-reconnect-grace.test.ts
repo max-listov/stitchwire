@@ -37,7 +37,9 @@ test('publish waits inside a bounded slot and dispatches once when its lane reco
   );
   const pending = agent.publishEvent(event(0));
   // The publish is held in its bounded slot while no lane is up; the broker starts only after that.
-  expect(await until(async () => (await agent.status()).events.pendingPublishes === 1)).toBe(true);
+  expect(
+    await until(async () => (await agent.status()).events.pendingPublishes === 1),
+  ).toBe(true);
   const auditPath = join(root, 'audit.jsonl');
   const broker = await startBroker(
     brokerConfig(
@@ -46,7 +48,11 @@ test('publish waits inside a bounded slot and dispatches once when its lane reco
         port,
         capabilities: { publisher: [{ operation: 'publish', targets: ['publisher'] }] },
         topics: {
-          'test.telemetry': { producer: 'publisher', subscribers: ['sink'], delivery: 'ordered' },
+          'test.telemetry': {
+            producer: 'publisher',
+            subscribers: ['sink'],
+            delivery: 'ordered',
+          },
         },
         auditPath,
       },

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { LocalStreamRequestSchema } from '../packages/contracts/src/door/requests.ts';
 import { StreamOpenSchema } from '../packages/contracts/src/protocol/stream.ts';
-import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { serviceOperationTimeout } from '../packages/contracts/src/service/budgets.ts';
+import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { type DoorStand, startDoorStand } from './door-stand.ts';
 import { until } from './support.ts';
 
@@ -32,7 +32,13 @@ test('a stream lifetime the descriptor accepts is a request the door accepts, an
   expect(timeoutMs).toBe(500);
   const request = {
     to: 'worker',
-    source: { kind: 'service', service: 'example.feed', revision: '1', operation: 'follow', payload: '{}' },
+    source: {
+      kind: 'service',
+      service: 'example.feed',
+      revision: '1',
+      operation: 'follow',
+      payload: '{}',
+    },
     timeoutMs,
   };
   expect(LocalStreamRequestSchema.safeParse(request).success).toBe(true);
@@ -58,7 +64,9 @@ const aborted: Record<string, boolean> = {};
 const owner = (request: Request): Response => {
   const { pathname } = new URL(request.url);
   if (pathname === '/feed/follow')
-    return new Response('line\n', { headers: { 'content-type': 'application/x-ndjson' } });
+    return new Response('line\n', {
+      headers: { 'content-type': 'application/x-ndjson' },
+    });
   // Never ends on its own: only the declared lifetime can finish it.
   request.signal.addEventListener('abort', () => {
     aborted[pathname] = true;
@@ -104,7 +112,9 @@ describe('a stream whose lifetime is under a second, through a broker and the cl
     const received: string[] = [];
     // The body ends, or fails, once the lifetime is over; a stream that never ended would hang here.
     for (;;) {
-      const next = await reader.read().catch(() => ({ done: true as const, value: undefined }));
+      const next = await reader
+        .read()
+        .catch(() => ({ done: true as const, value: undefined }));
       if (next.done) break;
       received.push(new TextDecoder().decode(next.value));
     }

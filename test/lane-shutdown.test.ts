@@ -1,16 +1,16 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Result } from '../packages/contracts/src/protocol/rpc.ts';
+import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
+import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import {
   drainLaneRpc,
   type PendingCall,
   type RunningCommand,
 } from '../packages/runtime/src/node/lane-rpc.ts';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 test('lane drain settles every pending call and waits for running work to observe cancellation', async () => {
@@ -37,7 +37,11 @@ test('lane drain settles every pending call and waits for running work to observ
   // Work that observed the withdrawal in time is never forced.
   expect(command.force.signal.aborted).toBe(false);
 
-  expect(await result.promise).toMatchObject({ id, failure: 'cancelled', transportCause: null });
+  expect(await result.promise).toMatchObject({
+    id,
+    failure: 'cancelled',
+    transportCause: null,
+  });
   expect(pending.size).toBe(0);
   expect(stopped).toBe(true);
 });
@@ -78,14 +82,22 @@ test('application stop aborts a running incoming command before the lane disconn
     }),
   );
   const alive = async (): Promise<boolean> => {
-    const child = Bun.spawn(['pgrep', '-f', `sleep ${marker}`], { stdout: 'pipe', stderr: 'ignore' });
+    const child = Bun.spawn(['pgrep', '-f', `sleep ${marker}`], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+    });
     const output = await new Response(child.stdout).text();
     await child.exited;
     return output.trim() !== '';
   };
   try {
     await waitConnected(caller, worker);
-    const running = caller.call({ to: 'worker', argv: ['wait'], stdin: null, timeoutMs: 30_000 });
+    const running = caller.call({
+      to: 'worker',
+      argv: ['wait'],
+      stdin: null,
+      timeoutMs: 30_000,
+    });
     expect(await until(alive)).toBe(true);
     await worker.stop();
     expect(await running).toMatchObject({ failure: 'cancelled', transportCause: null });

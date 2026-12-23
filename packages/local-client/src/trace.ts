@@ -14,7 +14,8 @@ export function emitTrace(
     if (
       (typeof returned === 'object' || typeof returned === 'function') &&
       returned !== null &&
-      typeof (returned as PromiseLike<unknown>).then === 'function'
+      'then' in returned &&
+      typeof returned.then === 'function'
     ) {
       // Absorb asynchronous observer rejections so an async callback cannot raise an unhandled rejection.
       void Promise.resolve(returned).then(undefined, () => {});

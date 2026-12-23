@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path';
+import { MACOS_APP_NAME, tryLstat, tryStat } from './app-files.ts';
 import { InstallerError } from './cli.ts';
 import {
   backupExistingDestination,
@@ -12,10 +13,7 @@ import {
   checkAppSlot,
   copyAppBesideDestination,
   findAppEntry,
-  MACOS_APP_NAME,
   type StagedMacosApp,
-  tryLstat,
-  tryStat,
   verifyCodesign,
 } from './macos-app.ts';
 import {
@@ -78,7 +76,10 @@ export async function performPhase2Swap(params: {
   }
 
   if (appPending && stagedAppState !== null) {
-    const appStagingRoot = resolveInstallerAppStagingRoot(appDir, fsOps, { home, ...appStaging });
+    const appStagingRoot = resolveInstallerAppStagingRoot(appDir, fsOps, {
+      home,
+      ...appStaging,
+    });
     tx.appStagingRoot = appStagingRoot !== appDir ? appStagingRoot : null;
     tx.appStageDir = await copyAppBesideDestination({
       stagedApp: stagedAppState.stagedApp,
@@ -93,7 +94,10 @@ export async function performPhase2Swap(params: {
         tx.appStageDir = stageDir;
       },
     });
-    if (stagedAppState.appOrigPath !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
+    if (
+      stagedAppState.appOrigPath !== null &&
+      tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()
+    ) {
       tx.appPrev = join(appStagingRoot, `${MACOS_APP_NAME}.prev.${tx.suffix}.noindex`);
     }
   }
@@ -127,9 +131,12 @@ export async function performPhase2Swap(params: {
     if (
       destInfo !== null &&
       (destInfo.isDirectory() ||
-        (destInfo.isSymbolicLink() && tryStat(fsOps, target.dest)?.isDirectory() === true))
+        (destInfo.isSymbolicLink() &&
+          tryStat(fsOps, target.dest)?.isDirectory() === true))
     ) {
-      throw new InstallerError(`destination ${target.dest} is a directory; refusing to overwrite`);
+      throw new InstallerError(
+        `destination ${target.dest} is a directory; refusing to overwrite`,
+      );
     }
     tx.replacedIndices.push(index);
     fsOps.renameSync(paths.installPath, target.dest);
@@ -150,7 +157,9 @@ export async function performPhase2Swap(params: {
     const postSwapSigned = await verifyCodesign(stagedAppState.appDest, runner, signal);
     throwIfAborted(signal);
     if (!postSwapSigned) {
-      throw new InstallerError('installed StitchWire.app failed post-swap codesign verification');
+      throw new InstallerError(
+        'installed StitchWire.app failed post-swap codesign verification',
+      );
     }
     if (findAppEntry(appDir, MACOS_APP_NAME, fsOps) !== MACOS_APP_NAME) {
       throw new InstallerError('installed bundle directory casing is not StitchWire.app');

@@ -28,7 +28,8 @@ export class CappedOutput {
   read(): { text: string; truncated: boolean } {
     const decoded = new TextDecoder().decode(Buffer.concat(this.chunks));
     const encoded = Buffer.from(decoded, 'utf8');
-    if (encoded.length <= this.limit) return { text: decoded, truncated: this.overflowed };
+    if (encoded.length <= this.limit)
+      return { text: decoded, truncated: this.overflowed };
     // Invalid source bytes can each expand to U+FFFD. Encode once, then move at most three
     // continuation bytes to retain a valid UTF-8 prefix; never rescan a shrinking multi-MiB string.
     let end = this.limit;

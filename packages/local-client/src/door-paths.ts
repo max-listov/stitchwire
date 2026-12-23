@@ -1,6 +1,9 @@
 import { localContract } from '../../contracts/src/door/local-contract.ts';
 import { doorPath } from '../../contracts/src/door/paths.ts';
-import { eventDoorContract, streamDoorContract } from '../../contracts/src/door/streams.ts';
+import {
+  eventDoorContract,
+  streamDoorContract,
+} from '../../contracts/src/door/streams.ts';
 import { serviceContract } from '../../contracts/src/service/service-contract.ts';
 
 /**

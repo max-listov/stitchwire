@@ -113,7 +113,13 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
   `,
   );
   await run(
-    ['bun', 'add', '--dev', '--ignore-scripts', `@types/node@${rootManifest.devDependencies['@types/node']}`],
+    [
+      'bun',
+      'add',
+      '--dev',
+      '--ignore-scripts',
+      `@types/node@${rootManifest.devDependencies['@types/node']}`,
+    ],
     scratch,
   );
   console.log(

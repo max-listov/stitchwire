@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile, rename, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { bindUnixSocket } from 'stitchkit/files';
 import { ServicePolicySchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
-import { bindUnixSocket } from 'stitchkit/files';
 
 test('stream opening, post-open lifetime and cancellation have separate bounded ownership', async () => {
   const root = await mkdtemp('/tmp/wire-stream-budget-');
@@ -54,7 +54,12 @@ test('stream opening, post-open lifetime and cancellation have separate bounded 
         },
       ],
       grants: [
-        { caller: 'reader', target: 'worker', service: 'example.feed', scope: { kind: 'service-read' } },
+        {
+          caller: 'reader',
+          target: 'worker',
+          service: 'example.feed',
+          scope: { kind: 'service-read' },
+        },
       ],
     }),
     'worker',
@@ -95,7 +100,10 @@ test('stream opening, post-open lifetime and cancellation have separate bounded 
 
     openingDelay = 0;
     const cancellation = new AbortController();
-    const cancelled = await executor.openStream({ ...call, timeoutMs: 30000 }, cancellation.signal);
+    const cancelled = await executor.openStream(
+      { ...call, timeoutMs: 30000 },
+      cancellation.signal,
+    );
     if (!cancelled.accepted) throw new Error('lifetime cleanup leaked admission');
     const cancellationReader = cancelled.response.body?.getReader();
     if (!cancellationReader) throw new Error('missing cancellation body');
@@ -108,7 +116,10 @@ test('stream opening, post-open lifetime and cancellation have separate bounded 
     await cancelled.close();
 
     openingDelay = 1500;
-    const refused = await executor.openStream({ ...call, timeoutMs: 30000 }, new AbortController().signal);
+    const refused = await executor.openStream(
+      { ...call, timeoutMs: 30000 },
+      new AbortController().signal,
+    );
     expect(refused).toMatchObject({ accepted: false, outcome: { code: 'timeout' } });
   } finally {
     owner.stop(true);

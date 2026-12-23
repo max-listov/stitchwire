@@ -49,7 +49,10 @@ export function dropInRefusal(
           : 'drop-in file is not a regular file (symlinks are refused)',
     };
   if (uid !== undefined && info.uid !== uid)
-    return { rule: 'owner', detail: `drop-in ${kind} is owned by uid ${info.uid}, expected ${uid}` };
+    return {
+      rule: 'owner',
+      detail: `drop-in ${kind} is owned by uid ${info.uid}, expected ${uid}`,
+    };
   if ((info.mode & 0o022) !== 0)
     return {
       rule: 'mode',
@@ -114,7 +117,8 @@ function normalizeDropInFilename(name: string): string {
 
 function assertOwnedPrivateDir(path: string, info: Stats): void {
   const refusal = dropInRefusal(info, 'directory');
-  if (refusal !== null) throw new WireClientError('permission', `${refusal.detail}: ${path}`, 'not-sent');
+  if (refusal !== null)
+    throw new WireClientError('permission', `${refusal.detail}: ${path}`, 'not-sent');
 }
 
 /**
@@ -158,7 +162,11 @@ async function ensureDropInDir(dir: string): Promise<void> {
         throw filesystemFailure(`Cannot inspect directory ${segment}`, cause);
       });
       if (!existing.isDirectory()) {
-        throw new WireClientError('permission', `Path ${segment} is not a directory`, 'not-sent');
+        throw new WireClientError(
+          'permission',
+          `Path ${segment} is not a directory`,
+          'not-sent',
+        );
       }
     }
   }
@@ -177,10 +185,16 @@ async function ensureDropInDir(dir: string): Promise<void> {
  * and contains byte-identical content. A file of another type or owner is refused; one with a
  * wider mode is rewritten.
  */
-async function matchesExistingPrivateFile(target: string, expected: Buffer): Promise<boolean> {
+async function matchesExistingPrivateFile(
+  target: string,
+  expected: Buffer,
+): Promise<boolean> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    handle = await open(
+      target,
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+    );
     const info = await handle.stat();
     const refusal = dropInRefusal(info, 'file');
     if (refusal !== null && refusal.rule !== 'mode')
@@ -201,9 +215,14 @@ async function matchesExistingPrivateFile(target: string, expected: Buffer): Pro
     const code = errnoOf(error);
     if (code === 'ENOENT') return false;
     if (code === 'ELOOP' || code === 'EISDIR') {
-      throw new WireClientError('permission', `Drop-in target ${target} is not a regular file`, 'not-sent', {
-        cause: error,
-      });
+      throw new WireClientError(
+        'permission',
+        `Drop-in target ${target} is not a regular file`,
+        'not-sent',
+        {
+          cause: error,
+        },
+      );
     }
     throw filesystemFailure(`Cannot inspect existing drop-in file ${target}`, error);
   } finally {
@@ -253,7 +272,11 @@ async function removeDropIn(dir: string, name: string): Promise<DeclarationRemov
   try {
     const info = await lstat(target);
     if (info.isDirectory()) {
-      throw new WireClientError('invalid-request', `Drop-in target ${target} is a directory`, 'not-sent');
+      throw new WireClientError(
+        'invalid-request',
+        `Drop-in target ${target} is a directory`,
+        'not-sent',
+      );
     }
     await unlink(target);
     return { path: target, removed: true };
@@ -265,10 +288,16 @@ async function removeDropIn(dir: string, name: string): Promise<DeclarationRemov
 }
 
 /** The drop-in directory a call names, or the default one beside its `node.json`. */
-function targetDir(options: DeclarationFileOptions, kind: 'services.d' | 'events.d'): string {
+function targetDir(
+  options: DeclarationFileOptions,
+  kind: 'services.d' | 'events.d',
+): string {
   try {
-    if (options.dropInDir !== undefined) return absolutePath('dropInDir', options.dropInDir);
-    return kind === 'services.d' ? defaultServiceDropInDir(options) : defaultEventDropInDir(options);
+    if (options.dropInDir !== undefined)
+      return absolutePath('dropInDir', options.dropInDir);
+    return kind === 'services.d'
+      ? defaultServiceDropInDir(options)
+      : defaultEventDropInDir(options);
   } catch (cause) {
     if (!(cause instanceof RangeError)) throw cause;
     throw new WireClientError('invalid-request', cause.message, 'not-sent', { cause });
@@ -286,13 +315,20 @@ function serializeDeclaration(
 ): string {
   const checked = schema.safeParse(value);
   if (!checked.success)
-    throw new WireClientError('invalid-request', `Invalid ${what}`, 'not-sent', { cause: checked.error });
+    throw new WireClientError('invalid-request', `Invalid ${what}`, 'not-sent', {
+      cause: checked.error,
+    });
   const serialized = `${JSON.stringify(value, null, 2)}\n`;
   const reread = schema.safeParse(JSON.parse(serialized));
   if (!reread.success)
-    throw new WireClientError('invalid-request', `Invalid ${what}: it does not survive JSON`, 'not-sent', {
-      cause: reread.error,
-    });
+    throw new WireClientError(
+      'invalid-request',
+      `Invalid ${what}: it does not survive JSON`,
+      'not-sent',
+      {
+        cause: reread.error,
+      },
+    );
   return serialized;
 }
 
@@ -309,7 +345,11 @@ export async function writeServiceDeclarationFile(
   declaration: ServiceDeclarationInput,
   options: DeclarationFileOptions = {},
 ): Promise<DeclarationWriteResult> {
-  const serialized = serializeDeclaration(declaration, ServiceDeclarationSchema, 'service declaration');
+  const serialized = serializeDeclaration(
+    declaration,
+    ServiceDeclarationSchema,
+    'service declaration',
+  );
   return writeValidatedDropIn(
     targetDir(options, 'services.d'),
     name,
@@ -337,8 +377,17 @@ export async function writeTopicDescriptorFile(
   descriptor: TopicDescriptorInput,
   options: DeclarationFileOptions = {},
 ): Promise<DeclarationWriteResult> {
-  const serialized = serializeDeclaration(descriptor, TopicDescriptorSchema, 'topic descriptor');
-  return writeValidatedDropIn(targetDir(options, 'events.d'), name, serialized, TOPIC_MAX_DESCRIPTOR_BYTES);
+  const serialized = serializeDeclaration(
+    descriptor,
+    TopicDescriptorSchema,
+    'topic descriptor',
+  );
+  return writeValidatedDropIn(
+    targetDir(options, 'events.d'),
+    name,
+    serialized,
+    TOPIC_MAX_DESCRIPTOR_BYTES,
+  );
 }
 
 /** Idempotently remove a topic descriptor file from `events.d/`. */

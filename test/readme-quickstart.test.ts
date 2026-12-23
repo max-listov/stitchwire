@@ -4,7 +4,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { bindUnixSocket } from 'stitchkit/files';
+import { z } from 'zod';
 import { createExampleCatalogHandler, descriptor } from '../examples/service/run.ts';
+import * as clientContracts from '../packages/client/src/contracts.ts';
+import * as clientEnrollment from '../packages/client/src/enrollment.ts';
+import * as clientFleet from '../packages/client/src/fleet.ts';
+import * as clientSdk from '../packages/client/src/index.ts';
 import {
   createServiceIngress,
   createWireClient,
@@ -12,6 +17,7 @@ import {
   type ServiceOutcome,
   type WireClient,
 } from '../packages/client/src/index.ts';
+import * as clientProduct from '../packages/client/src/product.ts';
 import { ServiceCallSchema } from '../packages/contracts/src/service/contracts.ts';
 import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
@@ -19,8 +25,12 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
-import { assertClientSupport, assertRootReadmeClientSupport } from '../scripts/client-support.ts';
+import {
+  assertClientSupport,
+  assertRootReadmeClientSupport,
+} from '../scripts/client-support.ts';
 import { buildRuntimePackageManifest } from '../scripts/pack-runtime-package.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, brokerLane, freePort, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
 
@@ -34,19 +44,32 @@ import { temporaryFile } from './temporary.ts';
  */
 const root = resolve(import.meta.dir, '..');
 const rootManifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-const clientManifest = JSON.parse(readFileSync(resolve(root, 'packages/client/package.json'), 'utf8'));
-const runtimeName = buildRuntimePackageManifest(rootManifest).name as string;
-const clientInstallPackages = [
-  clientManifest.name as string,
-  ...Object.keys(clientManifest.peerDependencies as Record<string, string>),
-];
-const repository = /github\.com\/([^/]+\/[^/.]+)(?:\.git)?$/.exec(rootManifest.repository.url)?.[1];
-const clientEntries = new Map(
-  Object.keys(clientManifest.exports).map((subpath) => [
-    `${clientManifest.name}${subpath.slice(1)}`,
-    resolve(root, 'packages/client/src', `${subpath === '.' ? 'index' : subpath.slice(2)}.ts`),
-  ]),
+const clientManifest = JSON.parse(
+  readFileSync(resolve(root, 'packages/client/package.json'), 'utf8'),
 );
+const runtimeName = z.string().parse(buildRuntimePackageManifest(rootManifest).name);
+const clientInstallPackages = [
+  z.string().parse(clientManifest.name),
+  ...Object.keys(fieldsOf(clientManifest.peerDependencies)),
+];
+const repository = /github\.com\/([^/]+\/[^/.]+)(?:\.git)?$/.exec(
+  rootManifest.repository.url,
+)?.[1];
+const clientEntries = new Map<string, object>([
+  ['@stitchwire/client', clientSdk],
+  ['@stitchwire/client/contracts', clientContracts],
+  ['@stitchwire/client/enrollment', clientEnrollment],
+  ['@stitchwire/client/fleet', clientFleet],
+  ['@stitchwire/client/product', clientProduct],
+]);
+
+test('the entries the READMEs are checked against are the ones the package exports', () => {
+  expect([...clientEntries.keys()].sort()).toEqual(
+    Object.keys(clientManifest.exports)
+      .map((subpath) => `${clientManifest.name}${subpath.slice(1)}`)
+      .sort(),
+  );
+});
 
 type Block = { lang: string; body: string };
 function fencedBlocks(markdown: string): Block[] {
@@ -63,7 +86,9 @@ function commandProblem(line: string): string | undefined {
   if (line === 'bun install --frozen-lockfile --ignore-scripts')
     return existsSync(resolve(root, 'bun.lock')) ? undefined : 'no bun.lock';
   if (tool === 'bun' && verb === 'run')
-    return rest[0] !== undefined && rest[0] in rootManifest.scripts ? undefined : `no script ${rest[0]}`;
+    return rest[0] !== undefined && rest[0] in rootManifest.scripts
+      ? undefined
+      : `no script ${rest[0]}`;
   if (tool === 'bun' && verb?.startsWith('scripts/'))
     return existsSync(resolve(root, verb)) ? undefined : `no file ${verb}`;
   if ((tool === 'bun' && verb === 'add') || (tool === 'npm' && verb === 'install')) {
@@ -73,18 +98,29 @@ function commandProblem(line: string): string | undefined {
       packages.length === expected.length &&
       new Set(packages).size === packages.length &&
       expected.every((pkg) => packages.includes(pkg));
-    return exactMatch ? undefined : `installs ${packages.join(' ')}, expected ${expected.join(' ')}`;
+    return exactMatch
+      ? undefined
+      : `installs ${packages.join(' ')}, expected ${expected.join(' ')}`;
   }
   if (tool === 'bunx')
-    return verb === runtimeName ? undefined : `runs ${verb}, the package is ${runtimeName}`;
+    return verb === runtimeName
+      ? undefined
+      : `runs ${verb}, the package is ${runtimeName}`;
   if (tool === 'git' && verb === 'clone')
-    return rest[0] === `https://github.com/${repository}.git` ? undefined : `clones ${rest[0]}`;
-  if (tool === 'cd') return verb === repository?.split('/')[1] ? undefined : `enters ${verb}`;
+    return rest[0] === `https://github.com/${repository}.git`
+      ? undefined
+      : `clones ${rest[0]}`;
+  if (tool === 'cd')
+    return verb === repository?.split('/')[1] ? undefined : `enters ${verb}`;
   if (tool === 'curl') {
     const url = words.find((word) => word.startsWith('https://'));
-    const path = url?.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/[^/]+\/(.+)$/);
+    const path = url?.match(
+      /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/[^/]+\/(.+)$/,
+    );
     if (path?.[1] !== repository) return `fetches ${url} outside ${repository}`;
-    return path?.[2] !== undefined && existsSync(resolve(root, path[2])) ? undefined : `no file ${path?.[2]}`;
+    return path?.[2] !== undefined && existsSync(resolve(root, path[2]))
+      ? undefined
+      : `no file ${path?.[2]}`;
   }
   return `unchecked command: ${line}`;
 }
@@ -97,7 +133,7 @@ function shellProblems(body: string): string[] {
     .flatMap((line) => commandProblem(line) ?? []);
 }
 
-async function typescriptProblems(body: string): Promise<string[]> {
+function typescriptProblems(body: string): string[] {
   const problems: string[] = [];
   for (const [, names, from] of body.matchAll(/^import \{([^}]+)\} from '([^']+)';$/gm)) {
     const entry = clientEntries.get(from ?? '');
@@ -105,15 +141,15 @@ async function typescriptProblems(body: string): Promise<string[]> {
       problems.push(`imports ${from}, not a client entry`);
       continue;
     }
-    const module = await import(entry);
     for (const name of (names ?? '').split(',').map((part) => part.trim()))
-      if (!(name in module)) problems.push(`${from} exports no ${name}`);
+      if (!(name in entry)) problems.push(`${from} exports no ${name}`);
   }
   // A path written into the example is a path the reader's agent may not have.
-  for (const [literal] of body.matchAll(/'\/[^']*'/g)) problems.push(`hard-coded path ${literal}`);
+  for (const [literal] of body.matchAll(/'\/[^']*'/g))
+    problems.push(`hard-coded path ${literal}`);
   using probe = createWireClient({ socketPath: temporaryFile('no-agent-here.sock') });
   for (const [, method] of body.matchAll(/\bwire\.(\w+)\(/g))
-    if (typeof (probe as unknown as Record<string, unknown>)[method ?? ''] !== 'function')
+    if (typeof Reflect.get(probe, method ?? '') !== 'function')
       problems.push(`the client has no ${method}()`);
   return problems;
 }
@@ -122,7 +158,8 @@ async function readmeProblems(markdown: string): Promise<string[]> {
   const problems: string[] = [];
   for (const block of fencedBlocks(markdown)) {
     if (['bash', 'sh'].includes(block.lang)) problems.push(...shellProblems(block.body));
-    else if (block.lang === 'ts') problems.push(...(await typescriptProblems(block.body)));
+    else if (block.lang === 'ts')
+      problems.push(...(await typescriptProblems(block.body)));
   }
   for (const [, command] of markdown.matchAll(/`((?:bun|bunx|npm) [^`]+)`/g))
     problems.push(...shellProblems(command ?? ''));
@@ -133,10 +170,19 @@ test('every command and import in both READMEs exists in this tree', async () =>
   for (const path of ['README.md', 'packages/client/README.md']) {
     const markdown = readFileSync(resolve(root, path), 'utf8');
     expect(fencedBlocks(markdown).length).toBeGreaterThan(0);
-    expect({ path, problems: await readmeProblems(markdown) }).toEqual({ path, problems: [] });
+    expect({ path, problems: await readmeProblems(markdown) }).toEqual({
+      path,
+      problems: [],
+    });
   }
-  assertRootReadmeClientSupport(readFileSync(resolve(root, 'README.md'), 'utf8'), clientManifest);
-  assertClientSupport(readFileSync(resolve(root, 'packages/client/README.md'), 'utf8'), clientManifest);
+  assertRootReadmeClientSupport(
+    readFileSync(resolve(root, 'README.md'), 'utf8'),
+    clientManifest,
+  );
+  assertClientSupport(
+    readFileSync(resolve(root, 'packages/client/README.md'), 'utf8'),
+    clientManifest,
+  );
 });
 
 test('a stale script, file, package, export, socket path or method is reported by name', async () => {
@@ -184,7 +230,8 @@ function skipNonCode(source: string, start: number): number {
   }
   if (ch === '/' && next === '*') {
     const end = source.indexOf('*/', start + 2);
-    if (end === -1) throw new Error('Unterminated block comment in README TypeScript block');
+    if (end === -1)
+      throw new Error('Unterminated block comment in README TypeScript block');
     return end + 2;
   }
   if (ch === "'" || ch === '"') {
@@ -204,7 +251,8 @@ function skipNonCode(source: string, start: number): number {
         continue;
       }
       if (source[i] === '`') return i + 1;
-      if (source[i] === '$' && source[i + 1] === '{') i = scanBalanced(source, i + 1).end - 1;
+      if (source[i] === '$' && source[i + 1] === '{')
+        i = scanBalanced(source, i + 1).end - 1;
     }
     throw new Error('Unterminated template literal in README TypeScript block');
   }
@@ -212,7 +260,10 @@ function skipNonCode(source: string, start: number): number {
 }
 
 /** Scan balanced delimiters from `openIndex`; returns the index after the closer and first top-level comma. */
-function scanBalanced(source: string, openIndex: number): { end: number; firstComma?: number } {
+function scanBalanced(
+  source: string,
+  openIndex: number,
+): { end: number; firstComma?: number } {
   const firstCloser = CLOSERS[source[openIndex] ?? ''];
   if (firstCloser === undefined) throw new Error(`Expected opener at index ${openIndex}`);
   const stack = [firstCloser];
@@ -233,7 +284,8 @@ function scanBalanced(source: string, openIndex: number): { end: number; firstCo
       stack.push(closer);
     } else if (ch === ')' || ch === '}' || ch === ']') {
       const expected = stack.pop();
-      if (expected !== ch) throw new Error(`Mismatched delimiter ${ch}, expected ${expected ?? 'none'}`);
+      if (expected !== ch)
+        throw new Error(`Mismatched delimiter ${ch}, expected ${expected ?? 'none'}`);
       if (stack.length === 0) return { end: i + 1, firstComma };
     }
   }
@@ -259,7 +311,8 @@ function extractInvokeServiceCalls(markdown: string): ServiceCall[] {
       const openParenIndex = i + match[0].length - 1;
       const { end, firstComma } = scanBalanced(source, openParenIndex);
       const firstArg = source.slice(openParenIndex + 1, firstComma ?? end - 1).trim();
-      if (firstArg === '') throw new Error('Empty wire.invokeService() argument in README TypeScript block');
+      if (firstArg === '')
+        throw new Error('Empty wire.invokeService() argument in README TypeScript block');
       calls.push(evaluateServiceCallArgument(firstArg));
       i = end - 1;
     }
@@ -269,14 +322,19 @@ function extractInvokeServiceCalls(markdown: string): ServiceCall[] {
 
 function evaluateServiceCallArgument(expression: string): ServiceCall {
   try {
-    const js = tsTranspiler.transformSync(`globalThis.__invokeServiceArg = (\n${expression}\n);\n`);
+    const js = tsTranspiler.transformSync(
+      `globalThis.__invokeServiceArg = (\n${expression}\n);\n`,
+    );
     const sandbox: Record<string, unknown> = {};
     runInNewContext(js, sandbox);
     return ServiceCallSchema.parse(sandbox.__invokeServiceArg);
   } catch (error) {
-    throw new Error(`Could not evaluate README wire.invokeService(...) argument:\n${expression}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Could not evaluate README wire.invokeService(...) argument:\n${expression}`,
+      {
+        cause: error,
+      },
+    );
   }
 }
 
@@ -286,7 +344,9 @@ type ExampleCatalogStand = {
   callers(): ReadonlyArray<string | undefined>;
 };
 
-async function withExampleCatalogStand<T>(run: (stand: ExampleCatalogStand) => Promise<T>): Promise<T> {
+async function withExampleCatalogStand<T>(
+  run: (stand: ExampleCatalogStand) => Promise<T>,
+): Promise<T> {
   // mkdtemp creates a private 0700 directory so the 0600 owner socket is isolated from other users.
   const dir = await mkdtemp('/tmp/wire-readme-');
   const agents: AgentHandle[] = [];
@@ -400,15 +460,19 @@ async function verifyReadmeInvokeCalls(
 ): Promise<{ calls: VerifiedReadmeInvoke[]; dispatches: number }> {
   const extracted = extractInvokeServiceCalls(markdown);
   if (extracted.length === 0)
-    throw new Error('Expected at least one wire.invokeService(...) call in README TypeScript blocks');
+    throw new Error(
+      'Expected at least one wire.invokeService(...) call in README TypeScript blocks',
+    );
   const dispatchesBefore = stand.dispatches();
   const verified: VerifiedReadmeInvoke[] = [];
   for (const [index, call] of extracted.entries()) {
     const before = stand.dispatches();
     const { outcome } = await stand.wire.invokeService(call);
     const label = `README wire.invokeService #${index + 1}`;
-    const failInvoke = (detail: string) => new ReadmeInvokeVerificationError(`${label} ${detail}`, outcome);
-    if (outcome.status !== 'response') throw failInvoke(`failed with ${outcome.code} (${outcome.delivery})`);
+    const failInvoke = (detail: string) =>
+      new ReadmeInvokeVerificationError(`${label} ${detail}`, outcome);
+    if (outcome.status !== 'response')
+      throw failInvoke(`failed with ${outcome.code} (${outcome.delivery})`);
     if (outcome.delivery !== 'received' || outcome.httpStatus !== 200)
       throw failInvoke(`returned HTTP ${outcome.httpStatus}: ${outcome.payload}`);
     let parsed: unknown;
@@ -420,7 +484,9 @@ async function verifyReadmeInvokeCalls(
     if (!Bun.deepEquals(parsed, EXPECTED_CATALOG_ITEM, true))
       throw failInvoke(`returned unexpected payload: ${outcome.payload}`);
     if (stand.dispatches() !== before + 1)
-      throw failInvoke(`expected 1 owner dispatch, observed ${stand.dispatches() - before}`);
+      throw failInvoke(
+        `expected 1 owner dispatch, observed ${stand.dispatches() - before}`,
+      );
     verified.push({ call, outcome });
   }
   return { calls: verified, dispatches: stand.dispatches() - dispatchesBefore };
@@ -438,7 +504,10 @@ test('README wire.invokeService examples succeed through the SDK, broker and exa
         expect(outcome.status).toBe('response');
         expect(outcome.delivery).toBe('received');
         expect(outcome.httpStatus).toBe(200);
-        expect(JSON.parse(outcome.payload)).toEqual({ key: 'example', value: 'synthetic example' });
+        expect(JSON.parse(outcome.payload)).toEqual({
+          key: 'example',
+          value: 'synthetic example',
+        });
       }
       totalExpectedCalls += verified.calls.length;
     }
@@ -471,9 +540,11 @@ test('an out-of-contract README invokeService payload fails live verification wi
       failure = error;
     }
     expect(failure).toBeInstanceOf(ReadmeInvokeVerificationError);
-    if (!(failure instanceof ReadmeInvokeVerificationError)) throw new Error('expected verification error');
+    if (!(failure instanceof ReadmeInvokeVerificationError))
+      throw new Error('expected verification error');
     expect(failure.outcome.status).toBe('response');
-    if (failure.outcome.status !== 'response') throw new Error('expected HTTP response outcome');
+    if (failure.outcome.status !== 'response')
+      throw new Error('expected HTTP response outcome');
     expect(failure.outcome.delivery).toBe('received');
     expect(failure.outcome.httpStatus).toBe(400);
     expect(JSON.parse(failure.outcome.payload)).toMatchObject({

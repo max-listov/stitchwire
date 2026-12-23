@@ -1,6 +1,9 @@
 import { createBoundedChannel } from 'stitchkit/application';
 import { MAX_EVENT_BYTES } from '../../../contracts/src/protocol/bounds.ts';
-import { capacityRefusal, transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  capacityRefusal,
+  transportFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import { eventDeliverySize } from '../event-delivery-size.ts';
 import { wireLogger } from '../logger.ts';
 import type { EventDelivery } from './event-consumer.ts';
@@ -30,18 +33,24 @@ export class SharedEventReader implements AsyncIterableIterator<EventDelivery> {
   }
 
   push(delivery: EventDelivery): SharedEventPushOutcome {
-    if (this.closed || ('subscriptionState' in delivery && !this.lifecycle)) return 'ignored';
+    if (this.closed || ('subscriptionState' in delivery && !this.lifecycle))
+      return 'ignored';
     if ('failure' in delivery) {
       this.finish({ ...delivery, subscriptionId: this.subscriptionId });
       return 'ignored';
     }
-    const offered = this.channel.offer({ ...delivery, subscriptionId: this.subscriptionId });
+    const offered = this.channel.offer({
+      ...delivery,
+      subscriptionId: this.subscriptionId,
+    });
     if (offered.outcome !== 'refused') return 'seq' in delivery ? 'accepted' : 'ignored';
     this.finish({
       subscriptionId: this.subscriptionId,
       topic: this.topic,
       from: 'broker',
-      ...capacityRefusal('local event reader buffer is full; resume or reconcile before continuing'),
+      ...capacityRefusal(
+        'local event reader buffer is full; resume or reconcile before continuing',
+      ),
     });
     return 'seq' in delivery ? 'dropped' : 'ignored';
   }
@@ -91,7 +100,12 @@ export class SharedEventSource {
     private readonly onEmpty: (closed: Promise<void>) => void,
     private readonly tracker?: Pick<LocalDeliveryTracker, 'settle' | 'close'>,
   ) {
-    this.state = { subscriptionId: crypto.randomUUID(), topic, subscriptionState: 'opening', lanes: [] };
+    this.state = {
+      subscriptionId: crypto.randomUUID(),
+      topic,
+      subscriptionState: 'opening',
+      lanes: [],
+    };
   }
 
   /** Number of active readers currently attached to this shared upstream. */

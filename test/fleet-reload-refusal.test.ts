@@ -8,7 +8,10 @@ import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { FleetFollower, type FleetLane } from '../packages/runtime/src/node/fleet-follower.ts';
+import {
+  FleetFollower,
+  type FleetLane,
+} from '../packages/runtime/src/node/fleet-follower.ts';
 import { fleetSigner } from './signed-fleet.ts';
 import { until } from './support.ts';
 
@@ -41,12 +44,21 @@ test('a declined reload does not stop the follower from polling and asking again
   writeFileSync(configPath, JSON.stringify(base), { mode: 0o600 });
   const manifest = FleetManifestSchema.parse({
     version: 1,
-    members: { reader: { copy: 'own', zone: 'inner' }, peer: { copy: 'own', zone: 'inner' } },
+    members: {
+      reader: { copy: 'own', zone: 'inner' },
+      peer: { copy: 'own', zone: 'inner' },
+    },
     access: [],
-    topics: { 'example.data': { producer: 'reader', subscribers: ['peer'], delivery: 'ordered' } },
+    topics: {
+      'example.data': { producer: 'reader', subscribers: ['peer'], delivery: 'ordered' },
+    },
   });
   // The kept edition projects tables the running configuration does not carry, so a reload is due.
-  writeFileSync(copy, JSON.stringify(key.edition(manifest, 1, '2026-10-20T00:00:00.000Z')), { mode: 0o600 });
+  writeFileSync(
+    copy,
+    JSON.stringify(key.edition(manifest, 1, '2026-10-20T00:00:00.000Z')),
+    { mode: 0o600 },
+  );
   const asked: number[] = [];
   const lane: FleetLane = {
     connected: true,
@@ -93,10 +105,17 @@ test('a broker whose reload was declined still adopts a newer edition', async ()
     key.edition(
       {
         version: 1,
-        members: { reader: { copy: 'full', zone: 'inner' }, peer: { copy: 'own', zone: 'inner' } },
+        members: {
+          reader: { copy: 'full', zone: 'inner' },
+          peer: { copy: 'own', zone: 'inner' },
+        },
         access: [],
         topics: {
-          [`example.edition${serial}`]: { producer: 'reader', subscribers: ['peer'], delivery: 'ordered' },
+          [`example.edition${serial}`]: {
+            producer: 'reader',
+            subscribers: ['peer'],
+            delivery: 'ordered',
+          },
         },
       },
       serial,

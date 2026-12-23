@@ -1,17 +1,19 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { z } from 'zod';
+import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import {
-  StallAuditWindow,
-  StallAuditSchema,
   type StallAudit,
+  StallAuditSchema,
+  StallAuditWindow,
 } from '../packages/runtime/src/broker/stall-audit.ts';
 import { brokerConfig, brokerHealth, freePort, until } from './support.ts';
 
 test('repeated smaller stalls remain visible across windows and quiet ticks flush', () => {
   const rows: StallAudit[] = [];
-  const window = new StallAuditWindow('broker', (row) => rows.push(StallAuditSchema.parse(row)));
+  const window = new StallAuditWindow('broker', (row) =>
+    rows.push(StallAuditSchema.parse(row)),
+  );
   const at = (ms: number) => new Date(ms).toISOString();
   window.observe(10000, 0, at(0));
   window.observe(2000, 100, at(100));
@@ -35,7 +37,8 @@ test('storm is bounded, threshold inclusive, final shutdown aggregate retained',
   const window = new StallAuditWindow('broker', (row) => rows.push(row));
   for (let i = 0; i < 1000; i++) window.observe(249, i, new Date(i).toISOString());
   expect(rows).toHaveLength(0);
-  for (let i = 0; i < 1000; i++) window.observe(250, i * 100, new Date(i * 100).toISOString());
+  for (let i = 0; i < 1000; i++)
+    window.observe(250, i * 100, new Date(i * 100).toISOString());
   expect(rows).toHaveLength(9);
   window.flush();
   expect(rows).toHaveLength(10);

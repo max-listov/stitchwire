@@ -9,6 +9,8 @@ export function assertSocketIoPresent(source: string): void {
     missing.push('socket.io');
   }
   if (missing.length > 0) {
-    throw new Error(`standalone artifact is missing bundled transport code: ${missing.join(', ')}`);
+    throw new Error(
+      `standalone artifact is missing bundled transport code: ${missing.join(', ')}`,
+    );
   }
 }

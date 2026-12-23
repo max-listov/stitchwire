@@ -1,7 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { EventError, EventFrame, EventGap } from '../packages/contracts/src/protocol/event.ts';
+import type {
+  EventError,
+  EventFrame,
+  EventGap,
+} from '../packages/contracts/src/protocol/event.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
@@ -42,7 +46,10 @@ export interface ExpectedDeliveredEvent {
 }
 
 /** A cancellable deadline timer so early frame arrivals leave no dangling timers behind. */
-function deadlineTimer(delayMs: number): { promise: Promise<'timeout'>; cancel: () => void } {
+function deadlineTimer(delayMs: number): {
+  promise: Promise<'timeout'>;
+  cancel: () => void;
+} {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const promise = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), delayMs);
@@ -125,10 +132,14 @@ export function assertDeliveredEvent(
     throw new Error(`expected event bootId '${expected.bootId}', got '${frame.bootId}'`);
   }
   if (frame.seq !== expected.seq) {
-    throw new Error(`expected event seq ${expected.seq} on '${expected.topic}', got ${frame.seq}`);
+    throw new Error(
+      `expected event seq ${expected.seq} on '${expected.topic}', got ${frame.seq}`,
+    );
   }
   if (frame.encoding !== 'base64') {
-    throw new Error(`expected base64 event encoding on '${expected.topic}', got '${String(frame.encoding)}'`);
+    throw new Error(
+      `expected base64 event encoding on '${expected.topic}', got '${String(frame.encoding)}'`,
+    );
   }
   const decoded = Buffer.from(frame.data, 'base64').toString('utf8');
   if (decoded !== expected.data) {
@@ -164,7 +175,10 @@ export interface EventStand {
 }
 
 /** `extraDescriptors` is how many more descriptor files the producer reads beside the first. */
-export async function startEventStand(readers: readonly string[], extraDescriptors = 0): Promise<EventStand> {
+export async function startEventStand(
+  readers: readonly string[],
+  extraDescriptors = 0,
+): Promise<EventStand> {
   const root = mkdtempSync(join(tmpdir(), 'wire-event-stand-'));
   const port = freePort();
   const tokens: Record<string, string> = { producer: PRODUCER_TOKEN };
@@ -175,17 +189,24 @@ export async function startEventStand(readers: readonly string[], extraDescripto
       capabilities: {
         producer: [{ operation: 'publish', targets: ['producer'] }],
         ...Object.fromEntries(
-          readers.map((name) => [name, [{ operation: 'subscribe' as const, targets: ['producer'] }]]),
+          readers.map((name) => [
+            name,
+            [{ operation: 'subscribe' as const, targets: ['producer'] }],
+          ]),
         ),
       },
-      topicNamespaces: { [NAMESPACE]: { producer: 'producer', subscribers: [...readers], maxTopics: 3 } },
+      topicNamespaces: {
+        [NAMESPACE]: { producer: 'producer', subscribers: [...readers], maxTopics: 3 },
+      },
     }),
   );
   const descriptor = join(root, 'descriptor.json');
   const describe: EventStand['describe'] = (subscribers, profile = {}) =>
     writeFileSync(
       descriptor,
-      JSON.stringify({ topics: { [TOPIC]: { delivery: 'ordered', subscribers, ...profile } } }),
+      JSON.stringify({
+        topics: { [TOPIC]: { delivery: 'ordered', subscribers, ...profile } },
+      }),
     );
   describe([...readers]);
   const descriptors = [descriptor];
@@ -208,7 +229,8 @@ export async function startEventStand(readers: readonly string[], extraDescripto
     { declarationPollMs: POLL_MS },
   );
   const agents: Agent[] = [producer];
-  const declaredAt = async () => (await producer.status()).events.declarations.lanes[0]?.declaredAt ?? '';
+  const declaredAt = async () =>
+    (await producer.status()).events.declarations.lanes[0]?.declaredAt ?? '';
   return {
     broker,
     producer,
@@ -219,7 +241,9 @@ export async function startEventStand(readers: readonly string[], extraDescripto
       writeFileSync(
         descriptor,
         JSON.stringify({
-          topics: { [`${NAMESPACE}other`]: { delivery: 'ordered', subscribers: [...readers] } },
+          topics: {
+            [`${NAMESPACE}other`]: { delivery: 'ordered', subscribers: [...readers] },
+          },
         }),
       ),
     token: (nodeId) => {
@@ -229,7 +253,8 @@ export async function startEventStand(readers: readonly string[], extraDescripto
     },
     reader: (nodeId, admission = {}) => {
       const token = tokens[nodeId];
-      if (token === undefined) throw new Error(`'${nodeId}' is not a reader of this stand`);
+      if (token === undefined)
+        throw new Error(`'${nodeId}' is not a reader of this stand`);
       const agent = createAgent(
         NodeConfigSchema.parse({
           nodeId,

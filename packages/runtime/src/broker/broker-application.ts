@@ -1,4 +1,3 @@
-import { wireLogger } from '../logger.ts';
 import {
   type ApplicationShutdownOptions,
   createApplication,
@@ -10,6 +9,7 @@ import { createServer } from 'stitchkit/server';
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import { applicationStatus } from '../application-status.ts';
 import type { BrokerConfig } from '../config/broker.ts';
+import { wireLogger } from '../logger.ts';
 import { type Audit, createAudit } from './audit.ts';
 import type { BrokerHandle } from './contracts.ts';
 import { BrokerTransportObservation } from './transport-observation.ts';
@@ -32,7 +32,11 @@ export async function startBrokerApplication<TWire extends BrokerWireRuntime>(
   const auditResource = defineManagedResource({
     id: 'audit',
     start: async () => {
-      auditWriter = await createAudit(config.auditPath, config.auditQueueLimit, config.auditRotate);
+      auditWriter = await createAudit(
+        config.auditPath,
+        config.auditQueueLimit,
+        config.auditRotate,
+      );
       return { value: auditWriter };
     },
     drain: async () => {
@@ -43,14 +47,19 @@ export async function startBrokerApplication<TWire extends BrokerWireRuntime>(
       await auditWriter?.close();
     },
   });
-  const observation = new BrokerTransportObservation(`${config.host}:${config.port}`, () => {
-    if (auditWriter === undefined) throw new Error('transport observation started before audit');
-    return auditWriter;
-  });
+  const observation = new BrokerTransportObservation(
+    `${config.host}:${config.port}`,
+    () => {
+      if (auditWriter === undefined)
+        throw new Error('transport observation started before audit');
+      return auditWriter;
+    },
+  );
   let wireRuntime: TWire | undefined;
   let application: ReturnType<typeof createApplication> | undefined;
   const projection = (): ApplicationStatus => {
-    if (application === undefined) throw new Error('broker application has not been created');
+    if (application === undefined)
+      throw new Error('broker application has not been created');
     return applicationStatus(projectApplicationStatus(application.getSnapshot()));
   };
   const wireResource = defineManagedResource({

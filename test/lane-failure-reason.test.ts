@@ -20,8 +20,8 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent, AgentStatus } from '../packages/runtime/src/node/agent-contract.ts';
 import { laneStatus } from '../packages/runtime/src/node/lane-status.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { temporaryFile } from './temporary.ts';
 import { brokerConfig, freePort, until } from './support.ts';
+import { temporaryFile } from './temporary.ts';
 
 const PORT = freePort();
 const UNREACHABLE = freePort();
@@ -101,7 +101,10 @@ function observed(status: AgentStatus): LocalStatus {
 }
 
 /** The first lane report that satisfies `want`, kept as it was seen: the state moves on after. */
-async function settle(agent: Agent, want: (lane: LaneReport) => boolean): Promise<LaneReport> {
+async function settle(
+  agent: Agent,
+  want: (lane: LaneReport) => boolean,
+): Promise<LaneReport> {
   const seen: { lane?: LaneReport } = {};
   await until(async () => {
     const [lane] = (await agent.status()).lanes;
@@ -152,14 +155,20 @@ test('the doctor prints the reason instead of a bare "down"', () => {
     connected: false,
     lastCheck: null,
     notConnectedSince: null,
-    lastFailure: { at: '2026-09-01T02:37:00.000Z', reason: 'xhr poll error', refused: false },
+    lastFailure: {
+      at: '2026-09-01T02:37:00.000Z',
+      reason: 'xhr poll error',
+      refused: false,
+    },
     eventConsumers: [],
     pendingPublishes: 0,
     nodes: [],
     presenceReady: false,
     presencePending: false,
   });
-  const lane = nodeChecks(observed(down), '/config/node.json').find((check) => check.code === 'lane');
+  const lane = nodeChecks(observed(down), '/config/node.json').find(
+    (check) => check.code === 'lane',
+  );
   expect(lane?.detail).toContain('xhr poll error');
   expect(lane?.detail).toContain('2026-09-01T02:37:00.000Z');
 });
@@ -179,14 +188,20 @@ test('a refusal says so, and says the lane is still asking', () => {
     connected: false,
     lastCheck: null,
     notConnectedSince: null,
-    lastFailure: { at: '2026-09-01T02:37:00.000Z', reason: 'release mismatch', refused: true },
+    lastFailure: {
+      at: '2026-09-01T02:37:00.000Z',
+      reason: 'release mismatch',
+      refused: true,
+    },
     eventConsumers: [],
     pendingPublishes: 0,
     nodes: [],
     presenceReady: false,
     presencePending: false,
   });
-  const lane = nodeChecks(observed(refused), '/config/node.json').find((check) => check.code === 'lane');
+  const lane = nodeChecks(observed(refused), '/config/node.json').find(
+    (check) => check.code === 'lane',
+  );
   expect(lane?.detail).toContain('refused by the broker, retrying');
 });
 
@@ -210,12 +225,15 @@ test('silence is reported as silence, not left as a bare "down"', () => {
     lastFailure: null,
     eventConsumers: [],
     pendingPublishes: 0,
-    nodes: [] as never[],
+    nodes: [],
     presenceReady: false,
     presencePending: false,
   };
 
-  const silent = laneStatus({ ...base, notConnectedSince: new Date(Date.now() - 30_000).toISOString() });
+  const silent = laneStatus({
+    ...base,
+    notConnectedSince: new Date(Date.now() - 30_000).toISOString(),
+  });
   const [lane] = silent.lanes;
   expect(lane?.lastFailure).not.toBeNull();
   expect(lane?.lastFailure?.reason).toContain('no answer from the broker');
@@ -223,14 +241,21 @@ test('silence is reported as silence, not left as a bare "down"', () => {
   expect(lane?.lastFailure?.refused).toBe(false);
 
   // A broker restarting is back well inside the window, so an ordinary rollout stays quiet.
-  const restarting = laneStatus({ ...base, notConnectedSince: new Date(Date.now() - 500).toISOString() });
+  const restarting = laneStatus({
+    ...base,
+    notConnectedSince: new Date(Date.now() - 500).toISOString(),
+  });
   expect(restarting.lanes[0]?.lastFailure).toBeNull();
 
   // And a real transport error always wins: silence is the fallback, never an override.
   const refused = laneStatus({
     ...base,
     notConnectedSince: new Date(Date.now() - 30_000).toISOString(),
-    lastFailure: { at: '2026-09-02T01:00:00.000Z', reason: 'websocket error', refused: false },
+    lastFailure: {
+      at: '2026-09-02T01:00:00.000Z',
+      reason: 'websocket error',
+      refused: false,
+    },
   });
   expect(refused.lanes[0]?.lastFailure?.reason).toBe('websocket error');
 });

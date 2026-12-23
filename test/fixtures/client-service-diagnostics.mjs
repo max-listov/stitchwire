@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createWireClient, createServiceFetch, WireClientError, LOCAL_API_VERSION } from '@stitchwire/client';
-import { createClient, defineContract, ApiError } from 'stitchkit';
+import {
+  createServiceFetch,
+  createWireClient,
+  LOCAL_API_VERSION,
+  WireClientError,
+} from '@stitchwire/client';
+import { ApiError, createClient, defineContract } from 'stitchkit';
 import { z } from 'zod';
 import { openDoor, readJson, runtime } from './_door.mjs';
 
@@ -90,7 +95,10 @@ try {
       },
     });
   const fetch = serviceFetch(input.timeoutMs);
-  const response = await fetch('http://example.invalid/read', { method: 'POST', body: '{}' });
+  const response = await fetch('http://example.invalid/read', {
+    method: 'POST',
+    body: '{}',
+  });
   assert.deepEqual(await response.json(), { ok: true });
   assert.equal(response.headers.get('x-stitchwire-trace-id'), events[0].traceId);
   assert.equal(events[1].diagnostics.traceId, events[0].traceId);
@@ -115,7 +123,8 @@ try {
   await assert.rejects(typed.read({ hang: true }), (error) => {
     assert(error instanceof ApiError);
     let cause = error;
-    for (let i = 0; i < 8 && !(cause instanceof WireClientError); i++) cause = cause?.cause;
+    for (let i = 0; i < 8 && !(cause instanceof WireClientError); i++)
+      cause = cause?.cause;
     assert(cause instanceof WireClientError);
     assert.equal(cause.metadata.cancellationOrigin, 'caller-deadline');
     assert.equal(cause.metadata.traceId, events.at(-1).traceId);

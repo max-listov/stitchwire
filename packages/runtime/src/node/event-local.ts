@@ -1,6 +1,12 @@
 import { implement } from 'stitchkit/server';
-import { type EventDeliveryFrame, toLocalEventDelivery } from '../../../contracts/src/door/local-contract.ts';
-import type { LocalEventPublish, LocalEventSubscribe } from '../../../contracts/src/door/requests.ts';
+import {
+  type EventDeliveryFrame,
+  toLocalEventDelivery,
+} from '../../../contracts/src/door/local-contract.ts';
+import type {
+  LocalEventPublish,
+  LocalEventSubscribe,
+} from '../../../contracts/src/door/requests.ts';
 import type { LocalEventPublishResult } from '../../../contracts/src/door/results.ts';
 import { eventDoorContract } from '../../../contracts/src/door/streams.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
@@ -9,8 +15,13 @@ import type { TracePublication } from './publication-trace.ts';
 
 /** The source yields WIRE frames; the service below converts each one at the door. */
 interface LocalEventSource {
-  publishEvent(request: LocalEventPublish, signal?: AbortSignal): Promise<LocalEventPublishResult>;
-  subscribeEvents(request: LocalEventSubscribe): AsyncIterableIterator<EventDeliveryFrame>;
+  publishEvent(
+    request: LocalEventPublish,
+    signal?: AbortSignal,
+  ): Promise<LocalEventPublishResult>;
+  subscribeEvents(
+    request: LocalEventSubscribe,
+  ): AsyncIterableIterator<EventDeliveryFrame>;
 }
 
 /**
@@ -25,7 +36,10 @@ interface LocalEventSource {
  * must be flushed at open so a consumer's `fetch` returns before the first event. The contract's
  * stream descriptor is that checklist made structural: a door that declares a stream gets all three.
  */
-export function createEventDoorService(source: LocalEventSource, trace?: TracePublication) {
+export function createEventDoorService(
+  source: LocalEventSource,
+  trace?: TracePublication,
+) {
   return implement(eventDoorContract, {
     publish: async ({ input, signal }) => {
       // Measured from handler entry: the framework's parsing phase (body read, validation) runs
@@ -57,7 +71,10 @@ export function createEventDoorService(source: LocalEventSource, trace?: TracePu
               subscriptionId: null,
               topic: input.topic,
               from: 'broker',
-              ...transportFailure('lane-lost-after-dispatch', 'local event source closed'),
+              ...transportFailure(
+                'lane-lost-after-dispatch',
+                'local event source closed',
+              ),
             });
         },
       };

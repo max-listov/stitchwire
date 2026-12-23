@@ -11,7 +11,11 @@ import {
 } from '../protocol/event.ts';
 import { FailureSchema, RefusalFields } from '../protocol/failure.ts';
 import { ResultFields, resultRefinement } from '../protocol/result.ts';
-import { StreamChunkFields, StreamEndFields, StreamErrorFields } from '../protocol/stream.ts';
+import {
+  StreamChunkFields,
+  StreamEndFields,
+  StreamErrorFields,
+} from '../protocol/stream.ts';
 import { LocalVersionSchema } from './common.ts';
 import { LocalEventSubscriptionStateSchema } from './event-lifecycle.ts';
 
@@ -22,9 +26,15 @@ export const LocalResultSchema = z
   .superRefine(resultRefinement);
 export type LocalResult = z.infer<typeof LocalResultSchema>;
 
-export const LocalStreamChunkSchema = z.object({ v: LocalVersionSchema, ...StreamChunkFields }).strict();
-export const LocalStreamEndSchema = z.object({ v: LocalVersionSchema, ...StreamEndFields }).strict();
-export const LocalStreamErrorSchema = z.object({ v: LocalVersionSchema, ...StreamErrorFields }).strict();
+export const LocalStreamChunkSchema = z
+  .object({ v: LocalVersionSchema, ...StreamChunkFields })
+  .strict();
+export const LocalStreamEndSchema = z
+  .object({ v: LocalVersionSchema, ...StreamEndFields })
+  .strict();
+export const LocalStreamErrorSchema = z
+  .object({ v: LocalVersionSchema, ...StreamErrorFields })
+  .strict();
 
 export const LocalStreamEventSchema = z.union([
   LocalStreamChunkSchema,

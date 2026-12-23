@@ -1,4 +1,7 @@
-import type { EnrollmentFailure, EnrollmentResult } from '../packages/contracts/src/enrollment/result.ts';
+import type {
+  EnrollmentFailure,
+  EnrollmentResult,
+} from '../packages/contracts/src/enrollment/result.ts';
 
 type Ready = Extract<EnrollmentResult, { status: 'ready' }>;
 
@@ -14,7 +17,9 @@ export function proofOf(result: EnrollmentResult): Ready['proof'] | undefined {
 
 /** The measured runtime of a `ready` or `detached` result; undefined for any other status. */
 export function runtimeOf(result: EnrollmentResult): Ready['runtime'] | undefined {
-  return result.status === 'ready' || result.status === 'detached' ? result.runtime : undefined;
+  return result.status === 'ready' || result.status === 'detached'
+    ? result.runtime
+    : undefined;
 }
 
 /** The credential digests a node result names; none for a refusal or a broker's result. */
@@ -26,5 +31,7 @@ export function credentialsOf(
 
 /** The bootstrap material a broker's result hands out; undefined for any other result. */
 export function materialOf(result: EnrollmentResult) {
-  return result.status !== 'failed' && result.kind === 'admission' ? result.material : undefined;
+  return result.status !== 'failed' && result.kind === 'admission'
+    ? result.material
+    : undefined;
 }

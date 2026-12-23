@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
 import { Server } from 'socket.io';
-import { createRealtimeClient, defineRealtimeContract, type RealtimeRequestPhaseEvent } from 'stitchkit';
+import * as socketIoClient from 'socket.io-client';
+import {
+  createRealtimeClient,
+  defineRealtimeContract,
+  type RealtimeRequestPhaseEvent,
+} from 'stitchkit';
 import { z } from 'zod';
 import { listenLoopback, until } from './support.ts';
 
@@ -34,7 +39,7 @@ test('request-only observation isolates failures and closes timeout, disconnect 
   const client = createRealtimeClient(contract, {
     url: `http://127.0.0.1:${port}`,
     transports: ['websocket'],
-    peers: { client: () => import('socket.io-client') },
+    peers: { client: async () => socketIoClient },
   });
   const phases = new Map<string, RealtimeRequestPhaseEvent[]>();
   const observe = (key: string) => (phase: RealtimeRequestPhaseEvent) => {
@@ -71,7 +76,10 @@ test('request-only observation isolates failures and closes timeout, disconnect 
       }),
     ).resolves.toEqual({ ok: true });
     await expect(
-      client.request('inspect', 'invalid', { timeoutMs: 1000, onPhase: observe('invalid') }),
+      client.request('inspect', 'invalid', {
+        timeoutMs: 1000,
+        onPhase: observe('invalid'),
+      }),
     ).rejects.toThrow();
     expect(phases.get('invalid')?.map((p) => p.phase)).toEqual([
       'engine-handoff',
@@ -94,10 +102,18 @@ test('request-only observation isolates failures and closes timeout, disconnect 
       'settled',
     ]);
     await expect(
-      client.request('inspect', 'disconnect', { timeoutMs: 1000, onPhase: observe('disconnect') }),
+      client.request('inspect', 'disconnect', {
+        timeoutMs: 1000,
+        onPhase: observe('disconnect'),
+      }),
     ).rejects.toThrow();
-    expect(phases.get('disconnect')?.map((p) => p.phase)).toEqual(['engine-handoff', 'disconnected']);
-    expect(new Set([...phases.values()].flatMap((rows) => rows.map((p) => p.requestId))).size).toBe(5);
+    expect(phases.get('disconnect')?.map((p) => p.phase)).toEqual([
+      'engine-handoff',
+      'disconnected',
+    ]);
+    expect(
+      new Set([...phases.values()].flatMap((rows) => rows.map((p) => p.requestId))).size,
+    ).toBe(5);
   } finally {
     client.disconnect();
     for (const socket of sockets) socket.destroy();

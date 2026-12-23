@@ -1,10 +1,17 @@
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runNativeCommand } from 'stitchkit/process';
 import { bindUnixSocket } from 'stitchkit/files';
-import { createServiceFetch, createServiceIngress, createWireClient } from '../packages/client/src/index.ts';
+import { runNativeCommand } from 'stitchkit/process';
+import {
+  createServiceFetch,
+  createServiceIngress,
+  createWireClient,
+} from '../packages/client/src/index.ts';
 import type { ServiceClientTrace } from '../packages/contracts/src/service/diagnostics.ts';
-import type { ServiceDescriptor, ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
+import type {
+  ServiceDescriptor,
+  ServiceGrant,
+} from '../packages/contracts/src/service/policy-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
@@ -148,7 +155,9 @@ export async function startDoorStand({
       maxOutputBytes: 65536,
     });
     if (activated.exitCode !== 0)
-      throw new Error(`activation fixture failed: ${new TextDecoder().decode(activated.stderr)}`);
+      throw new Error(
+        `activation fixture failed: ${new TextDecoder().decode(activated.stderr)}`,
+      );
     workerConfig = NodeConfigSchema.parse(JSON.parse(await readFile(path, 'utf8')));
   }
   const worker = await startAgent(workerConfig);

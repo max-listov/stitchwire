@@ -10,14 +10,25 @@ import { openBundle, reduceBundle } from '../packages/runtime/src/fleet/bundle.t
 import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
 import { fleetSigner } from './signed-fleet.ts';
 
-const key = fleetSigner('fixture'),
-  trust = key.trust;
+const key = fleetSigner('fixture');
+const trust = key.trust;
 const edition = (allow: boolean, serial = 123) =>
   key.edition(
     {
       version: 1,
-      members: { alpha: { copy: 'full', zone: 'inner' }, beta: { copy: 'own', zone: 'inner' } },
-      access: allow ? [{ from: 'alpha', to: 'beta', services: { 'example.catalog': ['service-read'] } }] : [],
+      members: {
+        alpha: { copy: 'full', zone: 'inner' },
+        beta: { copy: 'own', zone: 'inner' },
+      },
+      access: allow
+        ? [
+            {
+              from: 'alpha',
+              to: 'beta',
+              services: { 'example.catalog': ['service-read'] },
+            },
+          ]
+        : [],
     },
     serial,
     '2026-01-01T00:00:00.000Z',
@@ -25,19 +36,21 @@ const edition = (allow: boolean, serial = 123) =>
 
 test('CLI, broker and own-copy follower refuse a different signed edition at the same serial', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fleet-edition-'));
-  const first = edition(false),
-    conflict = edition(true),
-    higher = edition(true, 124);
+  const first = edition(false);
+  const conflict = edition(true);
+  const higher = edition(true, 124);
   const opening = openBundle(first, trust, { requireFull: true });
   if (!opening.ok) throw new Error(opening.detail);
   const reduced = reduceBundle(opening.opened, 'beta');
   if (reduced === null) throw new Error('fixture slice missing');
-  const copy = join(root, 'copy.json'),
-    source = join(root, 'source.json'),
-    config = join(root, 'node.json');
+  const copy = join(root, 'copy.json');
+  const source = join(root, 'source.json');
+  const config = join(root, 'node.json');
   const raw = {
     nodeId: 'beta',
-    brokers: [{ id: 'primary', url: 'https://broker.example.invalid', token: 'x'.repeat(40) }],
+    brokers: [
+      { id: 'primary', url: 'https://broker.example.invalid', token: 'x'.repeat(40) },
+    ],
     agentSocket: join(root, 'agent.sock'),
     fleet: { trust, copy, sources: [source], pollMs: 200 },
   };
@@ -71,7 +84,10 @@ test('CLI, broker and own-copy follower refuse a different signed edition at the
     expect(new TextDecoder().decode(refused.stderr)).toContain('conflicts');
     expect(readFileSync(copy)).toEqual(before);
     expect((await cli(higher)).exitCode).toBe(0);
-    expect(JSON.parse(readFileSync(copy, 'utf8'))).toMatchObject({ serial: 124, full: null });
+    expect(JSON.parse(readFileSync(copy, 'utf8'))).toMatchObject({
+      serial: 124,
+      full: null,
+    });
     const brokerCopy = join(root, 'broker.json');
     const broker = BrokerConfigSchema.parse({
       nodes: [
@@ -104,15 +120,18 @@ test('CLI, broker and own-copy follower refuse a different signed edition at the
     ] as const) {
       writeFileSync(copy, JSON.stringify(reduced));
       writeFileSync(source, JSON.stringify(offered));
-      const node = NodeConfigSchema.parse(raw),
-        follower = new FleetFollower('beta', node.fleet, node, undefined, undefined);
+      const node = NodeConfigSchema.parse(raw);
+      const follower = new FleetFollower('beta', node.fleet, node, undefined, undefined);
       try {
         follower.start();
         expect(follower.snapshot().serial).toBe(expected);
       } finally {
         follower.stop();
       }
-      expect(JSON.parse(readFileSync(copy, 'utf8'))).toMatchObject({ serial: expected, full: null });
+      expect(JSON.parse(readFileSync(copy, 'utf8'))).toMatchObject({
+        serial: expected,
+        full: null,
+      });
     }
   } finally {
     keeper?.stop();

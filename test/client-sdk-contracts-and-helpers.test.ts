@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import * as browserContracts from '../packages/client/src/contracts.ts';
 import {
   brokerHealthUrl,
   isTopicAuthorized,
@@ -7,7 +8,6 @@ import {
   readBrokerHealth,
   TopicProfileSchema,
 } from '../packages/client/src/index.ts';
-import * as browserContracts from '../packages/client/src/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { brokerConfig, freePort } from './support.ts';
 
@@ -20,7 +20,9 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     expect(brokerHealthUrl('https://broker.example.test/wire/')).toBe(
       'https://broker.example.test/wire/health',
     );
-    expect(brokerHealthUrl('http://127.0.0.1:8790/health')).toBe('http://127.0.0.1:8790/health');
+    expect(brokerHealthUrl('http://127.0.0.1:8790/health')).toBe(
+      'http://127.0.0.1:8790/health',
+    );
 
     for (const invalid of [
       'not a url',
@@ -34,12 +36,16 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     ]) {
       expect(() => brokerHealthUrl(invalid)).toThrow(TypeError);
     }
-    expect(brokerHealthUrl('ws://127.0.0.1:8790/edge')).toBe('http://127.0.0.1:8790/edge/health');
+    expect(brokerHealthUrl('ws://127.0.0.1:8790/edge')).toBe(
+      'http://127.0.0.1:8790/edge/health',
+    );
   });
 
   test('reads live broker /health over ws:// lane URL and tolerates additive fields', async () => {
     const port = freePort();
-    const broker = await startBroker(brokerConfig({ worker: 'worker-secret-token-health' }, { port }));
+    const broker = await startBroker(
+      brokerConfig({ worker: 'worker-secret-token-health' }, { port }),
+    );
     try {
       const health = await readBrokerHealth(`ws://127.0.0.1:${port}`);
       expect(health.ok).toBe(true);
@@ -87,11 +93,15 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
       code: 'invalid-request',
       delivery: 'not-sent',
     });
-    await expect(readBrokerHealth('http://127.0.0.1:9', { timeoutMs: 10 })).rejects.toMatchObject({
+    await expect(
+      readBrokerHealth('http://127.0.0.1:9', { timeoutMs: 10 }),
+    ).rejects.toMatchObject({
       code: 'invalid-request',
       delivery: 'not-sent',
     });
-    await expect(readBrokerHealth('http://127.0.0.1:9', { maxResponseBytes: 0 })).rejects.toMatchObject({
+    await expect(
+      readBrokerHealth('http://127.0.0.1:9', { maxResponseBytes: 0 }),
+    ).rejects.toMatchObject({
       code: 'invalid-request',
       delivery: 'not-sent',
     });
@@ -100,10 +110,16 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     const redirectServer = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/other' } }),
+      fetch: () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: 'http://127.0.0.1/other' },
+        }),
     });
     try {
-      await expect(readBrokerHealth(`http://127.0.0.1:${redirectServer.port}`)).rejects.toMatchObject({
+      await expect(
+        readBrokerHealth(`http://127.0.0.1:${redirectServer.port}`),
+      ).rejects.toMatchObject({
         code: 'transport',
       });
     } finally {
@@ -120,8 +136,12 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     await expect(
       readBrokerHealth('http://127.0.0.1:9', {
         fetch: async () => {
-          const inner = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
-          throw new TypeError('fetch failed', { cause: new AggregateError([inner], 'dual-stack') });
+          const inner = Object.assign(new Error('connect ECONNREFUSED'), {
+            code: 'ECONNREFUSED',
+          });
+          throw new TypeError('fetch failed', {
+            cause: new AggregateError([inner], 'dual-stack'),
+          });
         },
       }),
     ).rejects.toMatchObject({ code: 'unavailable', delivery: 'not-sent' });
@@ -170,9 +190,9 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
       fetch: async () => new Response('{not json', { status: 200 }),
     }).catch((error: unknown) => error);
     expect(notJson).toMatchObject({ code: 'invalid-response' });
-    expect(Reflect.get(Object(Reflect.get(Object(notJson), 'metadata')), 'cause')).toBeInstanceOf(
-      SyntaxError,
-    );
+    expect(
+      Reflect.get(Object(Reflect.get(Object(notJson), 'metadata')), 'cause'),
+    ).toBeInstanceOf(SyntaxError);
 
     await expect(
       readBrokerHealth('http://127.0.0.1:9', {
@@ -182,7 +202,9 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
 
     const aborted = new AbortController();
     aborted.abort(new Error('stop'));
-    await expect(readBrokerHealth('http://127.0.0.1:9', { signal: aborted.signal })).rejects.toMatchObject({
+    await expect(
+      readBrokerHealth('http://127.0.0.1:9', { signal: aborted.signal }),
+    ).rejects.toMatchObject({
       code: 'cancelled',
       delivery: 'not-sent',
     });
@@ -199,7 +221,11 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
   });
 
   /** A response whose body sends its first bytes, then stalls until cancelled. */
-  function stalledBody(): { response: Response; started: Promise<void>; cancelled: () => boolean } {
+  function stalledBody(): {
+    response: Response;
+    started: Promise<void>;
+    cancelled: () => boolean;
+  } {
     let cancelled = false;
     let markStarted = () => {};
     const started = new Promise<void>((resolve) => {
@@ -217,7 +243,11 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
         cancelled = true;
       },
     });
-    return { response: new Response(body, { status: 200 }), started, cancelled: () => cancelled };
+    return {
+      response: new Response(body, { status: 200 }),
+      started,
+      cancelled: () => cancelled,
+    };
   }
 
   test('a body that stalls after its first bytes ends as timeout, not as cancelled', async () => {
@@ -241,7 +271,10 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     });
     await stalled.started;
     caller.abort(new Error('operator stopped'));
-    await expect(reading).rejects.toMatchObject({ code: 'cancelled', delivery: 'unknown' });
+    await expect(reading).rejects.toMatchObject({
+      code: 'cancelled',
+      delivery: 'unknown',
+    });
     expect(stalled.cancelled()).toBe(true);
   });
 
@@ -262,7 +295,10 @@ describe('brokerHealthUrl and readBrokerHealth', () => {
     });
     await inFlight;
     caller.abort(new Error('operator stopped'));
-    await expect(reading).rejects.toMatchObject({ code: 'cancelled', delivery: 'unknown' });
+    await expect(reading).rejects.toMatchObject({
+      code: 'cancelled',
+      delivery: 'unknown',
+    });
   });
 });
 
@@ -271,12 +307,19 @@ describe('topic descriptor contracts and namespace authorization helpers', () =>
     const valid = parseTopicDescriptor({
       topics: {
         'owner.node.checks': { delivery: 'ordered', publicationMode: 'on-change' },
-        'owner.node.fast': { delivery: 'latest-wins', publicationMode: 'periodic', maxEventBytes: 8192 },
+        'owner.node.fast': {
+          delivery: 'latest-wins',
+          publicationMode: 'periodic',
+          maxEventBytes: 8192,
+        },
       },
     });
     expect(valid.ok).toBe(true);
     if (valid.ok) {
-      expect(valid.value.topics['owner.node.checks']?.retain).toEqual({ maxAgeMs: 0, maxBytes: 0 });
+      expect(valid.value.topics['owner.node.checks']?.retain).toEqual({
+        maxAgeMs: 0,
+        maxBytes: 0,
+      });
     }
 
     const contradiction = TopicProfileSchema.safeParse({
@@ -285,7 +328,9 @@ describe('topic descriptor contracts and namespace authorization helpers', () =>
     });
     expect(contradiction.success).toBe(false);
 
-    const bad = parseTopicDescriptor({ topics: { 'Invalid Topic!': { delivery: 'ordered' } } });
+    const bad = parseTopicDescriptor({
+      topics: { 'Invalid Topic!': { delivery: 'ordered' } },
+    });
     expect(bad.ok).toBe(false);
   });
 
@@ -297,7 +342,15 @@ describe('topic descriptor contracts and namespace authorization helpers', () =>
     expect(isTopicInNamespace('', 'owner.node.checks')).toBe(false);
     expect(isTopicInNamespace('.', '.checks')).toBe(false);
     // One rule: a namespace the schema refuses covers nothing, whatever its last character.
-    for (const namespace of ['A.', 'owner .', '-owner.', `${'a'.repeat(128)}.`, 'owner.', 'a:', 'x-y.z:'])
+    for (const namespace of [
+      'A.',
+      'owner .',
+      '-owner.',
+      `${'a'.repeat(128)}.`,
+      'owner.',
+      'a:',
+      'x-y.z:',
+    ])
       expect(isTopicInNamespace(namespace, `${namespace}topic`)).toBe(
         browserContracts.TopicNamespaceSchema.safeParse(namespace).success,
       );
@@ -320,7 +373,9 @@ describe('topic descriptor contracts and namespace authorization helpers', () =>
     expect(browserContracts.isTopicAuthorized).toBe(isTopicAuthorized);
     expect(browserContracts.parseTopicDescriptor).toBe(parseTopicDescriptor);
     expect(browserContracts.brokerHealthUrl).toBe(brokerHealthUrl);
-    expect(browserContracts.ClientErrorCodeSchema.parse('unavailable')).toBe('unavailable');
+    expect(browserContracts.ClientErrorCodeSchema.parse('unavailable')).toBe(
+      'unavailable',
+    );
     expect(browserContracts.ServiceFailureCodeSchema.parse('offline')).toBe('offline');
     expect(browserContracts.FleetConfigStateSchema.parse('aligned')).toBe('aligned');
   });

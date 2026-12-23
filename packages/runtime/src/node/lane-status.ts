@@ -55,7 +55,8 @@ export function laneStatus(inputs: LaneStatusInputs): AgentStatus {
    * Three seconds: a broker that is merely restarting is back well inside that, so this does not
    * shout at an ordinary rollout.
    */
-  const silentFor = notConnectedSince === null ? 0 : Date.now() - Date.parse(notConnectedSince);
+  const silentFor =
+    notConnectedSince === null ? 0 : Date.now() - Date.parse(notConnectedSince);
   const subscriptions = subscriptionSnapshot(eventConsumers);
   const failure =
     lastFailure ??

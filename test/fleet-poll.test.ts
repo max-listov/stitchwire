@@ -8,8 +8,15 @@ import { FleetKeeper } from '../packages/runtime/src/broker/fleet-keeper.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { applyBrokerTables, applyNodeTables, nodeTables } from '../packages/runtime/src/fleet/projection.ts';
-import { type EditionSource, FleetConfigReconciler } from '../packages/runtime/src/fleet/reconcile.ts';
+import {
+  applyBrokerTables,
+  applyNodeTables,
+  nodeTables,
+} from '../packages/runtime/src/fleet/projection.ts';
+import {
+  type EditionSource,
+  FleetConfigReconciler,
+} from '../packages/runtime/src/fleet/reconcile.ts';
 import { FleetFollower } from '../packages/runtime/src/node/fleet-follower.ts';
 import { fleetSigner } from './signed-fleet.ts';
 
@@ -27,13 +34,19 @@ test('FleetFollower.poll() and FleetKeeper.poll() reconcile on the first pass, r
       alpha: { copy: 'full', zone: 'inner' },
       beta: { copy: 'full', zone: 'inner' },
     },
-    access: [{ from: 'alpha', to: 'beta', services: { 'example.metrics': ['service-read'] } }],
+    access: [
+      { from: 'alpha', to: 'beta', services: { 'example.metrics': ['service-read'] } },
+    ],
     serviceNamespaces: { alpha: ['example.'], beta: ['example.'] },
   });
   const bundlePath = join(root, 'bundle.json');
-  writeFileSync(bundlePath, JSON.stringify(key.edition(manifest, 1, '2026-01-01T00:00:00.000Z')), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    bundlePath,
+    JSON.stringify(key.edition(manifest, 1, '2026-01-01T00:00:00.000Z')),
+    {
+      mode: 0o600,
+    },
+  );
   const fleet = { copy: bundlePath, trust: key.trust };
 
   const nodeBase = {
@@ -41,7 +54,9 @@ test('FleetFollower.poll() and FleetKeeper.poll() reconcile on the first pass, r
     brokers: [{ id: 'primary', url: 'http://127.0.0.1:1', token: 't'.repeat(40) }],
     fleet,
   };
-  const alignedNode = NodeConfigSchema.parse(applyNodeTables(nodeBase, nodeTables(manifest, 'beta')));
+  const alignedNode = NodeConfigSchema.parse(
+    applyNodeTables(nodeBase, nodeTables(manifest, 'beta')),
+  );
   const nodePath = join(root, 'node.json');
   writeFileSync(nodePath, JSON.stringify(alignedNode), { mode: 0o600 });
 
@@ -56,7 +71,13 @@ test('FleetFollower.poll() and FleetKeeper.poll() reconcile on the first pass, r
   const brokerPath = join(root, 'broker.json');
   writeFileSync(brokerPath, JSON.stringify(alignedBroker), { mode: 0o600 });
 
-  const follower = new FleetFollower('beta', alignedNode.fleet, alignedNode, nodePath, undefined);
+  const follower = new FleetFollower(
+    'beta',
+    alignedNode.fleet,
+    alignedNode,
+    nodePath,
+    undefined,
+  );
   const keeper = new FleetKeeper(
     alignedBroker.fleet,
     alignedBroker,
@@ -77,10 +98,14 @@ test('FleetFollower.poll() and FleetKeeper.poll() reconcile on the first pass, r
     expect(follower.snapshot().config).toBe('drifted');
 
     // Recovery control: a hand-edited config on disk is rewritten back to the kept edition on the next poll.
-    writeFileSync(nodePath, JSON.stringify(NodeConfigSchema.parse(nodeBase)), { mode: 0o600 });
+    writeFileSync(nodePath, JSON.stringify(NodeConfigSchema.parse(nodeBase)), {
+      mode: 0o600,
+    });
     await follower.poll();
     expect(follower.snapshot().config).toBe('aligned');
-    expect(JSON.parse(readFileSync(nodePath, 'utf8')).services.namespaces).toEqual(['example.']);
+    expect(JSON.parse(readFileSync(nodePath, 'utf8')).services.namespaces).toEqual([
+      'example.',
+    ]);
 
     // Stopped follower refuses further polls and leaves on-disk drift untouched.
     follower.stop();
@@ -97,7 +122,9 @@ test('FleetFollower.poll() and FleetKeeper.poll() reconcile on the first pass, r
     await keeper.poll();
     expect(keeper.health().config).toBe('drifted');
 
-    writeFileSync(brokerPath, JSON.stringify(BrokerConfigSchema.parse(brokerBase)), { mode: 0o600 });
+    writeFileSync(brokerPath, JSON.stringify(BrokerConfigSchema.parse(brokerBase)), {
+      mode: 0o600,
+    });
     await keeper.poll();
     expect(keeper.health().config).toBe('aligned');
     expect(JSON.parse(readFileSync(brokerPath, 'utf8')).serviceNamespaces).toEqual({

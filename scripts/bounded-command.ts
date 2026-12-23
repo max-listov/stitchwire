@@ -8,7 +8,12 @@ import { runNativeCommand } from 'stitchkit/process';
 export function runBounded(
   executable: string,
   args: string[],
-  options: { cwd?: string; stdin?: Uint8Array; timeoutMs?: number; maxOutputBytes?: number } = {},
+  options: {
+    cwd?: string;
+    stdin?: Uint8Array;
+    timeoutMs?: number;
+    maxOutputBytes?: number;
+  } = {},
 ): Promise<{ exitCode: number | null; stdout: Uint8Array; stderr: Uint8Array }> {
   return runNativeCommand({
     executable,

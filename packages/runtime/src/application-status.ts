@@ -6,7 +6,9 @@ import type { ApplicationStatus } from '../../contracts/src/door/status.ts';
  * writers are strict, so a field the framework adds to its projection would otherwise fail every
  * answer instead of staying out of it.
  */
-export function applicationStatus(status: ReturnType<typeof projectApplicationStatus>): ApplicationStatus {
+export function applicationStatus(
+  status: ReturnType<typeof projectApplicationStatus>,
+): ApplicationStatus {
   const { total, ready, degraded, failed } = status.resources;
   return {
     id: status.id,

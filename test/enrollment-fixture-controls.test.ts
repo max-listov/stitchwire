@@ -7,16 +7,16 @@ import { createWireClient } from '../packages/local-client/src/client.ts';
 import { executeEnrollment } from '../packages/runtime/src/enrollment/operation.ts';
 import { runEnrollmentCrash } from './enrollment-crash-runner.ts';
 import { pastBusy, withFixtureConfigLock } from './enrollment-lock.ts';
-import { enrollmentStand } from './enrollment-stand.ts';
-import { PROCESS_START_CEILING_MS, until } from './support.ts';
 import { refusalOf } from './enrollment-results.ts';
 import { SCENARIO_CEILING_MS } from './enrollment-scenarios/registry.ts';
+import { enrollmentStand } from './enrollment-stand.ts';
+import { PROCESS_START_CEILING_MS, until } from './support.ts';
 
 test(
   'fixture busy is bounded before a real crash cut; only real drift under a held lock is a conflict',
   async () => {
-    const stand = await enrollmentStand(),
-      runner = join(import.meta.dir, 'fixtures/enrollment-crash.ts');
+    const stand = await enrollmentStand();
+    const runner = join(import.meta.dir, 'fixtures/enrollment-crash.ts');
     const client = createWireClient({ socketPath: stand.worker.socket });
     async function settled(run: () => Promise<EnrollmentResult>) {
       const result = await pastBusy(run, (answer) => answer);
@@ -24,7 +24,9 @@ test(
       return result;
     }
     try {
-      expect((await settled(() => executeEnrollment(stand.admission, 'apply'))).status).toBe('admitted');
+      expect(
+        (await settled(() => executeEnrollment(stand.admission, 'apply'))).status,
+      ).toBe('admitted');
       const worker = await stand.startWorker();
       await stand.awaitProofRoute();
       const attached = await settled(() => executeEnrollment(stand.request, 'apply'));
@@ -38,9 +40,17 @@ test(
       const file = join(stand.root, 'controlled-crash.json');
       stand.write(file, update);
       await withFixtureConfigLock(update.config, async () => {
-        const child = await runEnrollmentCrash(runner, file, 'apply', 'owner-intent', 250);
+        const child = await runEnrollmentCrash(
+          runner,
+          file,
+          'apply',
+          'owner-intent',
+          250,
+        );
         expect(child.exitCode).toBe(0);
-        const result = EnrollmentResultSchema.parse(JSON.parse(new TextDecoder().decode(child.stdout)));
+        const result = EnrollmentResultSchema.parse(
+          JSON.parse(new TextDecoder().decode(child.stdout)),
+        );
         expect(refusalOf(result)).toMatchObject({
           code: 'busy',
           phase: 'configuration',
@@ -58,7 +68,8 @@ test(
           // a journal that names the intent is the child standing at the lock this test holds.
           const journal = join(`${retry.config}.enrollment`, `${retry.requestId}.json`);
           const intended = () =>
-            existsSync(journal) && JSON.parse(readFileSync(journal, 'utf8')).intent === 'attach';
+            existsSync(journal) &&
+            JSON.parse(readFileSync(journal, 'utf8')).intent === 'attach';
           expect(await until(intended, PROCESS_START_CEILING_MS)).toBe(true);
         });
       } finally {
@@ -71,14 +82,18 @@ test(
         owner: { id: 'first', descriptors: [] },
       };
       stand.write(file, detach);
-      expect((await runEnrollmentCrash(runner, file, 'detach', 'owner-intent')).exitCode).toBe(73);
+      expect(
+        (await runEnrollmentCrash(runner, file, 'detach', 'owner-intent')).exitCode,
+      ).toBe(73);
       await withFixtureConfigLock(detach.config, async () => {
         // A held lock alone does not turn an aligned node into a drifted one: its reconciler has
         // nothing to write and takes no lock. The verdict is read after reconciliations that ran
         // while this test held the lock, never before the agent had a chance to meet it.
         for (let reading = 0; reading < 2; reading++) {
           const last = (await client.status()).bundle.checkedAt;
-          expect(await until(async () => (await client.status()).bundle.checkedAt !== last)).toBe(true);
+          expect(
+            await until(async () => (await client.status()).bundle.checkedAt !== last),
+          ).toBe(true);
           expect((await client.status()).bundle.config).toBe('aligned');
         }
         // Real drift under the held lock cannot be repaired. The node says so, and for as long as the
@@ -107,11 +122,15 @@ test(
         await until(async () => {
           result = await executeEnrollment(detach, 'status');
           return (
-            refusalOf(result)?.code === 'declaration-refused' && refusalOf(result)?.phase === 'verification'
+            refusalOf(result)?.code === 'declaration-refused' &&
+            refusalOf(result)?.phase === 'verification'
           );
         }),
       ).toBe(true);
-      expect(refusalOf(result)).toMatchObject({ code: 'declaration-refused', phase: 'verification' });
+      expect(refusalOf(result)).toMatchObject({
+        code: 'declaration-refused',
+        phase: 'verification',
+      });
       expect((await client.status()).bundle.config).toBe('aligned');
       expect(readFileSync(detach.config)).toEqual(before);
       expect(worker.exitCode).toBeNull();

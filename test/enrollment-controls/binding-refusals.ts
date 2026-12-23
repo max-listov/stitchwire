@@ -16,10 +16,18 @@ export async function bindingRefusalControls(
 ) {
   const config = readFileSync(request.config);
   const receipt = readFileSync(`${request.config}.enrollment/owners.json`);
-  async function refused(descriptors: EnrollmentDescriptor[], code: string, label: string) {
+  async function refused(
+    descriptors: EnrollmentDescriptor[],
+    code: string,
+    label: string,
+  ) {
     const result = (
       await stand.cli(
-        { ...request, requestId: crypto.randomUUID(), owner: { id: 'foreign', descriptors } },
+        {
+          ...request,
+          requestId: crypto.randomUUID(),
+          owner: { id: 'foreign', descriptors },
+        },
         'apply',
       )
     ).result;
@@ -30,7 +38,11 @@ export async function bindingRefusalControls(
       `${label} preserves config and ownership`,
     );
   }
-  await refused(stand.first.bindings, 'owner-conflict', 'foreign typed paths are refused');
+  await refused(
+    stand.first.bindings,
+    'owner-conflict',
+    'foreign typed paths are refused',
+  );
   const alias = join(stand.root, 'topic-alias.json');
   symlinkSync(stand.first.topicPath, alias);
   await refused(

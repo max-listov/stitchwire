@@ -39,7 +39,11 @@ export function streamSink(realtime: WireRealtime, audit: Audit): StreamSink {
 }
 
 /** Where a service router's calls go: the serving node's socket, and the journal. */
-export function serviceSink(realtime: WireRealtime, audit: Audit, registry: Registry): ServiceSink {
+export function serviceSink(
+  realtime: WireRealtime,
+  audit: Audit,
+  registry: Registry,
+): ServiceSink {
   return {
     audit: (call, phase, outcome, facts) =>
       audit.write({

@@ -3,10 +3,17 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { EnrollmentNodeRequestSchema } from '../packages/contracts/src/enrollment/request.ts';
 import { requestedInstallation } from '../packages/runtime/src/enrollment/installation.ts';
-import { AGENT_UNIT, exampleUnit, renderUnit } from '../packages/runtime/src/enrollment/unit.ts';
+import {
+  AGENT_UNIT,
+  exampleUnit,
+  renderUnit,
+} from '../packages/runtime/src/enrollment/unit.ts';
 
 const example = (role: string) =>
-  readFileSync(resolve(import.meta.dir, `../contrib/systemd/stitchwire-${role}.service`), 'utf8')
+  readFileSync(
+    resolve(import.meta.dir, `../contrib/systemd/stitchwire-${role}.service`),
+    'utf8',
+  )
     .split('\n')
     .filter((line) => !line.startsWith('#'))
     .join('\n')
@@ -72,7 +79,9 @@ test('enrollment installs the same shape with absolute paths, the canonical name
     stateDir: '/s$',
   });
   expect(odd).toContain('ExecStart="/b%%h/$$HOME"');
-  expect(odd).toContain('Environment="STITCHWIRE_CONFIG_DIR=/d%%" "STITCHWIRE_STATE_DIR=/s$"');
+  expect(odd).toContain(
+    'Environment="STITCHWIRE_CONFIG_DIR=/d%%" "STITCHWIRE_STATE_DIR=/s$"',
+  );
 });
 
 test('a unit name is a plain service name', () => {
@@ -80,14 +89,27 @@ test('a unit name is a plain service name', () => {
     kind: 'systemd',
     scope: 'system',
     bun: '/usr/bin/bun',
-    artifact: { source: '/tmp/stitchwire', destination: '/usr/local/bin/stitchwire', sha256: '0'.repeat(64) },
+    artifact: {
+      source: '/tmp/stitchwire',
+      destination: '/usr/local/bin/stitchwire',
+      sha256: '0'.repeat(64),
+    },
   };
   for (const unit of ['stitchwire-check-1.service', 'a.b:c_d-e.service'])
-    expect(EnrollmentNodeRequestSchema.shape.supervisor.safeParse({ ...supervisor, unit }).success).toBe(
-      true,
-    );
-  for (const unit of ['../x.service', 'a/b.service', 'x@y.service', 'x.socket', '%h.service', '-x.service'])
-    expect(EnrollmentNodeRequestSchema.shape.supervisor.safeParse({ ...supervisor, unit }).success).toBe(
-      false,
-    );
+    expect(
+      EnrollmentNodeRequestSchema.shape.supervisor.safeParse({ ...supervisor, unit })
+        .success,
+    ).toBe(true);
+  for (const unit of [
+    '../x.service',
+    'a/b.service',
+    'x@y.service',
+    'x.socket',
+    '%h.service',
+    '-x.service',
+  ])
+    expect(
+      EnrollmentNodeRequestSchema.shape.supervisor.safeParse({ ...supervisor, unit })
+        .success,
+    ).toBe(false);
 });

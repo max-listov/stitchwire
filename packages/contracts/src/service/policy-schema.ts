@@ -18,7 +18,6 @@ export const ServiceLimitsSchema = z.strictObject({
   responseBytes: z.number().int().min(1).max(SERVICE_MAX_RESPONSE_BYTES),
   timeoutMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS),
 });
-export type ServiceLimits = z.infer<typeof ServiceLimitsSchema>;
 /**
  * Operation-level ceilings for streaming responses: the total payload can span up to the wire
  * stream ceiling (`MAX_STREAM_TOTAL_BYTES`), while `timeoutMs` still bounds only opening/header
@@ -29,7 +28,6 @@ export const ServiceStreamOperationLimitsSchema = z.strictObject({
   responseBytes: z.number().int().min(1).max(MAX_STREAM_TOTAL_BYTES),
   timeoutMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS),
 });
-export type ServiceStreamOperationLimits = z.infer<typeof ServiceStreamOperationLimitsSchema>;
 /**
  * Optional service-binding ceiling dedicated to streaming operations (`response.kind === 'stream'`),
  * decoupling multi-megabyte and multi-minute streams from the unary `limits` ceiling.
@@ -94,7 +92,11 @@ export const ServiceDescriptorSchema = z
     const paths = new Set<string>();
     for (const [index, operation] of value.operations.entries()) {
       if (ids.has(operation.id))
-        ctx.addIssue({ code: 'custom', path: ['operations', index, 'id'], message: 'duplicate operation' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['operations', index, 'id'],
+          message: 'duplicate operation',
+        });
       if (paths.has(operation.path))
         ctx.addIssue({
           code: 'custom',
@@ -125,9 +127,14 @@ const ServiceGrantBaseSchema = z.strictObject({
   service: ServiceIdSchema,
 });
 export const ServiceGrantSchema = z.union([
-  ServiceGrantBaseSchema.extend({ scope: z.strictObject({ kind: z.literal('service-read') }) }),
   ServiceGrantBaseSchema.extend({
-    scope: z.strictObject({ kind: z.literal('operation'), operation: ServiceOperationIdSchema }),
+    scope: z.strictObject({ kind: z.literal('service-read') }),
+  }),
+  ServiceGrantBaseSchema.extend({
+    scope: z.strictObject({
+      kind: z.literal('operation'),
+      operation: ServiceOperationIdSchema,
+    }),
   }),
 ]);
 export type ServiceGrant = z.infer<typeof ServiceGrantSchema>;
@@ -137,25 +144,40 @@ export type ServiceGrant = z.infer<typeof ServiceGrantSchema>;
  * declarations, the fleet bundle, lane frames — is bounded in bytes; a configuration file is the
  * operator's own.
  */
-export const ServiceGrantsSchema = z.array(ServiceGrantSchema).superRefine((grants, ctx) => {
-  const keys = new Set<string>();
-  for (const [index, grant] of grants.entries()) {
-    const key = JSON.stringify([grant.caller, grant.target, grant.service, grant.scope]);
-    if (keys.has(key))
-      ctx.addIssue({ code: 'custom', path: [index], message: 'duplicate or conflicting operation grant' });
-    keys.add(key);
-  }
-});
+export const ServiceGrantsSchema = z
+  .array(ServiceGrantSchema)
+  .superRefine((grants, ctx) => {
+    const keys = new Set<string>();
+    for (const [index, grant] of grants.entries()) {
+      const key = JSON.stringify([
+        grant.caller,
+        grant.target,
+        grant.service,
+        grant.scope,
+      ]);
+      if (keys.has(key))
+        ctx.addIssue({
+          code: 'custom',
+          path: [index],
+          message: 'duplicate or conflicting operation grant',
+        });
+      keys.add(key);
+    }
+  });
 /** One service per binding and one budget per socket, for every schema that carries bindings. */
 export function checkServiceBindings(
   value: { bindings: readonly ServiceBinding[] },
   ctx: z.RefinementCtx,
 ): void {
-  const ids = new Set<string>(),
-    sockets = new Set<string>();
+  const ids = new Set<string>();
+  const sockets = new Set<string>();
   for (const [index, binding] of value.bindings.entries()) {
     if (ids.has(binding.service))
-      ctx.addIssue({ code: 'custom', path: ['bindings', index], message: 'duplicate service binding' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['bindings', index],
+        message: 'duplicate service binding',
+      });
     if (sockets.has(binding.socketPath))
       ctx.addIssue({
         code: 'custom',

@@ -3,8 +3,14 @@ import { z } from 'zod';
 import { TRANSPORT_CAUSES } from '../../contracts/src/protocol/failure.ts';
 import { NodeIdSchema } from '../../contracts/src/protocol/identity.ts';
 import { serviceOperationTimeout } from '../../contracts/src/service/budgets.ts';
-import { type ServiceOutcome, ServiceRequestPayloadSchema } from '../../contracts/src/service/contracts.ts';
-import { SERVICE_TRACE_HEADER, type ServiceClientTrace } from '../../contracts/src/service/diagnostics.ts';
+import {
+  type ServiceOutcome,
+  ServiceRequestPayloadSchema,
+} from '../../contracts/src/service/contracts.ts';
+import {
+  SERVICE_TRACE_HEADER,
+  type ServiceClientTrace,
+} from '../../contracts/src/service/diagnostics.ts';
 import {
   type ServiceDescriptor,
   ServiceDescriptorSchema,
@@ -95,7 +101,8 @@ async function readRequestText(request: Request, maxBytes: number): Promise<stri
   const bytes = await readBoundedBody(request.body, {
     maxBytes,
     signal: request.signal,
-    limitError: () => invalidRequest('service request body exceeds its declared byte limit'),
+    limitError: () =>
+      invalidRequest('service request body exceeds its declared byte limit'),
     abortError: cancelledRequest,
   });
   if (request.body === null) return '{}';
@@ -170,7 +177,8 @@ function streamFailure(
       frame.failure === 'offline' ||
       frame.failure === 'denied' ||
       frame.failure === 'rejected' ||
-      (frame.transportCause != null && TRANSPORT_CAUSES[frame.transportCause].delivery === 'not-dispatched'));
+      (frame.transportCause != null &&
+        TRANSPORT_CAUSES[frame.transportCause].delivery === 'not-dispatched'));
   return {
     status: 'failure',
     code,
@@ -198,7 +206,9 @@ export function createServiceFetch(
   },
 ): (input: string | Request | URL, init?: RequestInit) => Promise<Response> {
   if (typeof client.invokeService !== 'function' || typeof client.stream !== 'function')
-    throw new TypeError('Wire service adapter requires invokeService and stream capabilities');
+    throw new TypeError(
+      'Wire service adapter requires invokeService and stream capabilities',
+    );
   const { onTrace, ...definition } = binding;
   const config = BindingSchema.parse(definition);
   const origin = new URL(config.baseUrl).origin;
@@ -210,7 +220,9 @@ export function createServiceFetch(
           : new Request(input, init)
         : new Request(String(input), init);
     const url = new URL(request.url);
-    const operation = config.descriptor.operations.find((entry) => url.pathname === entry.path);
+    const operation = config.descriptor.operations.find(
+      (entry) => url.pathname === entry.path,
+    );
     if (
       url.origin !== origin ||
       url.search ||
@@ -222,7 +234,8 @@ export function createServiceFetch(
     )
       throw invalidRequest('request does not match a declared virtual service operation');
     const traceId = crypto.randomUUID();
-    if (operation.response.kind === 'unary') emitTrace(onTrace, { traceId, phase: 'start' });
+    if (operation.response.kind === 'unary')
+      emitTrace(onTrace, { traceId, phase: 'start' });
     let body: string;
     try {
       body = await readRequestText(request, operation.limits.requestBytes);
@@ -231,7 +244,8 @@ export function createServiceFetch(
     } catch (error) {
       if (operation.response.kind === 'unary') {
         emitTrace(onTrace, endedWithoutOutcome(traceId, error));
-        if (error instanceof WireServiceError) throw new WireServiceError(error.outcome, traceId);
+        if (error instanceof WireServiceError)
+          throw new WireServiceError(error.outcome, traceId);
       }
       throw error;
     }
@@ -268,11 +282,16 @@ export function createServiceFetch(
                   controller.enqueue(next.value.data);
                   return;
                 }
-                if (next.value.kind === 'end' && next.value.frame.reason === 'completed') {
+                if (
+                  next.value.kind === 'end' &&
+                  next.value.frame.reason === 'completed'
+                ) {
                   controller.close();
                   return;
                 }
-                controller.error(new WireServiceError(streamFailure(next.value, receivedChunk)));
+                controller.error(
+                  new WireServiceError(streamFailure(next.value, receivedChunk)),
+                );
               } catch (error) {
                 controller.error(error);
               }
@@ -307,7 +326,9 @@ export function createServiceFetch(
       traceId,
       phase: 'result',
       diagnostics: outcome.diagnostics,
-      ...(outcome.status === 'failure' ? { cancellationOrigin: outcome.cancellationOrigin } : {}),
+      ...(outcome.status === 'failure'
+        ? { cancellationOrigin: outcome.cancellationOrigin }
+        : {}),
     });
     if (outcome.status === 'failure') throw new WireServiceError(outcome, traceId);
     return new Response(outcome.payload, {

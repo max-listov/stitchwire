@@ -24,7 +24,10 @@ const synthetic: Contents = (role) => `synthetic ${role}\n`;
  * A release set as create-candidate seals it — the same manifest and checksum writers — as a map from
  * file name to bytes, so a test can serve it or write it. `contents` chooses each file's bytes.
  */
-export function releaseSetFiles(version: string, contents: Contents = synthetic): Map<string, Buffer> {
+export function releaseSetFiles(
+  version: string,
+  contents: Contents = synthetic,
+): Map<string, Buffer> {
   const runtime = runtimeFile(version);
   const client = {
     package: '@stitchwire/client',
@@ -49,7 +52,9 @@ export function releaseSetFiles(version: string, contents: Contents = synthetic)
     out.set(entry.file, bytes);
     return { ...entry, bytes: bytes.length, sha256: sha256(bytes) };
   });
-  const manifest = Buffer.from(manifestText(releaseManifest({ version, client, files, builtAt: BUILT_AT })));
+  const manifest = Buffer.from(
+    manifestText(releaseManifest({ version, client, files, builtAt: BUILT_AT })),
+  );
   out.set('manifest.json', manifest);
   out.set('SHA256SUMS', Buffer.from(checksumList(files, sha256(manifest))));
   return out;
@@ -70,10 +75,16 @@ export function candidateFixture(
   const rollbackName = `stitchwire-${previous}.rollback`;
   const rollbackBytes = Buffer.from(rollback);
   const files: RollbackFile[] = [
-    { role: 'rollback', file: rollbackName, bytes: rollbackBytes.length, sha256: sha256(rollbackBytes) },
+    {
+      role: 'rollback',
+      file: rollbackName,
+      bytes: rollbackBytes.length,
+      sha256: sha256(rollbackBytes),
+    },
   ];
   const releaseManifestBytes = release.get('manifest.json');
-  if (releaseManifestBytes === undefined) throw new Error('the release set has no manifest');
+  if (releaseManifestBytes === undefined)
+    throw new Error('the release set has no manifest');
   const manifest = Buffer.from(
     manifestText(
       rollbackManifest({

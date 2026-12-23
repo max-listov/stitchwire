@@ -13,7 +13,7 @@ import { BrokerHealthWithheldSchema } from '../packages/contracts/src/protocol/b
 import type { Presence } from '../packages/contracts/src/protocol/presence.ts';
 import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
-import * as fleetHealth from '../packages/runtime/src/broker/health.ts';
+import { fleetStandingOf } from '../packages/runtime/src/broker/health.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
@@ -35,7 +35,10 @@ describe('live broker presence announcements, nodes:list and /health agreement',
   const requestTimeout = { timeoutMs: RAW_REQUEST_TIMEOUT_MS };
 
   type WireClient = ReturnType<
-    typeof createRealtimeClient<typeof wireContract.serverToClient, typeof wireContract.clientToServer>
+    typeof createRealtimeClient<
+      typeof wireContract.serverToClient,
+      typeof wireContract.clientToServer
+    >
   >;
   const openClients: WireClient[] = [];
   let broker: Awaited<ReturnType<typeof startBroker>>;
@@ -55,7 +58,8 @@ describe('live broker presence announcements, nodes:list and /health agreement',
       transports: ['websocket'],
     });
     client.connect();
-    if (!(await until(() => client.connected))) throw new Error(`lane '${nodeId}' never connected`);
+    if (!(await until(() => client.connected)))
+      throw new Error(`lane '${nodeId}' never connected`);
     openClients.push(client);
     return client;
   }
@@ -94,17 +98,23 @@ describe('live broker presence announcements, nodes:list and /health agreement',
 
     const workerCli = await dial('worker', false);
     expect(
-      await until(() => workerEvents().some((row) => row.online && !row.serves && row.connections === 1)),
+      await until(() =>
+        workerEvents().some((row) => row.online && !row.serves && row.connections === 1),
+      ),
     ).toBe(true);
 
     const workerSrv1 = await dial('worker', true);
     expect(
-      await until(() => workerEvents().some((row) => row.online && row.serves && row.connections === 2)),
+      await until(() =>
+        workerEvents().some((row) => row.online && row.serves && row.connections === 2),
+      ),
     ).toBe(true);
 
     const workerSrv2 = await dial('worker', true);
     expect(
-      await until(() => workerEvents().some((row) => row.online && row.serves && row.connections === 3)),
+      await until(() =>
+        workerEvents().some((row) => row.online && row.serves && row.connections === 3),
+      ),
     ).toBe(true);
 
     const [innerListLive, outerListLive, healthLive] = await Promise.all([
@@ -113,9 +123,13 @@ describe('live broker presence announcements, nodes:list and /health agreement',
       brokerHealth(port),
     ]);
     expect(innerListLive).toEqual(healthLive.nodes);
-    expect(outerListLive).toEqual(healthLive.nodes.filter((row) => row.nodeId === 'edge'));
-    expect(healthLive.fleet).toEqual(fleetHealth.fleetStandingOf(healthLive.nodes));
-    expect(workerEvents().at(-1)).toEqual(healthLive.nodes.find((row) => row.nodeId === 'worker'));
+    expect(outerListLive).toEqual(
+      healthLive.nodes.filter((row) => row.nodeId === 'edge'),
+    );
+    expect(healthLive.fleet).toEqual(fleetStandingOf(healthLive.nodes));
+    expect(workerEvents().at(-1)).toEqual(
+      healthLive.nodes.find((row) => row.nodeId === 'worker'),
+    );
 
     workerSrv1.disconnect();
     workerSrv2.disconnect();
@@ -123,7 +137,12 @@ describe('live broker presence announcements, nodes:list and /health agreement',
     expect(
       await until(() => {
         const latest = workerEvents().at(-1);
-        return latest !== undefined && !latest.online && !latest.serves && latest.connections === 0;
+        return (
+          latest !== undefined &&
+          !latest.online &&
+          !latest.serves &&
+          latest.connections === 0
+        );
       }),
     ).toBe(true);
 
@@ -131,7 +150,12 @@ describe('live broker presence announcements, nodes:list and /health agreement',
     const stale = createRealtimeClient(wireContract, {
       url: `http://127.0.0.1:${port}`,
       peers: { client: loadLanePeer },
-      auth: () => ({ nodeId: 'stale', token: tokens.stale, serves: true, version: '0.9.0' }),
+      auth: () => ({
+        nodeId: 'stale',
+        token: tokens.stale,
+        serves: true,
+        version: '0.9.0',
+      }),
       withCredentials: false,
       transports: ['websocket'],
       reconnectionDelay: 50,
@@ -142,7 +166,9 @@ describe('live broker presence announcements, nodes:list and /health agreement',
     stale.connect();
     expect(
       await until(async () => {
-        const row = (await brokerHealth(port)).nodes.find((entry) => entry.nodeId === 'stale');
+        const row = (await brokerHealth(port)).nodes.find(
+          (entry) => entry.nodeId === 'stale',
+        );
         return row?.version === '0.9.0';
       }),
     ).toBe(true);
@@ -154,9 +180,13 @@ describe('live broker presence announcements, nodes:list and /health agreement',
       brokerHealth(port),
     ]);
     expect(innerListAfter).toEqual(healthAfter.nodes);
-    expect(outerListAfter).toEqual(healthAfter.nodes.filter((row) => row.nodeId === 'edge'));
-    expect(healthAfter.fleet).toEqual(fleetHealth.fleetStandingOf(healthAfter.nodes));
-    expect(healthAfter.nodes.find((row) => row.nodeId === 'worker')).toEqual(workerEvents().at(-1));
+    expect(outerListAfter).toEqual(
+      healthAfter.nodes.filter((row) => row.nodeId === 'edge'),
+    );
+    expect(healthAfter.fleet).toEqual(fleetStandingOf(healthAfter.nodes));
+    expect(healthAfter.nodes.find((row) => row.nodeId === 'worker')).toEqual(
+      workerEvents().at(-1),
+    );
     expect(healthAfter.nodes.find((row) => row.nodeId === 'stale')).toMatchObject({
       online: false,
       version: '0.9.0',

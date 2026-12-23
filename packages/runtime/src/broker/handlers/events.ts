@@ -12,7 +12,10 @@ import {
   unclassifiedFailure,
 } from '../../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../../contracts/src/protocol/identity.ts';
-import type { EventDeclare, EventDeclareAck } from '../../../../contracts/src/protocol/topic.ts';
+import type {
+  EventDeclare,
+  EventDeclareAck,
+} from '../../../../contracts/src/protocol/topic.ts';
 import type { Audit } from '../audit.ts';
 import type { EventRouter } from '../events.ts';
 import type { Registry } from '../registry.ts';
@@ -50,7 +53,7 @@ function undeclared(topic: string, namespace: string, producer: string): Refused
   );
 }
 
-export function subscribe(
+export function handleSubscribe(
   deps: EventPlaneDeps,
   nodeId: NodeId,
   socketId: string,
@@ -79,7 +82,12 @@ export function subscribe(
     acknowledge(rejectedEventAck(refused));
   };
   if (request.subscriber !== nodeId) {
-    refuse(unclassifiedFailure('rejected', 'subscription identity does not match the authenticated socket'));
+    refuse(
+      unclassifiedFailure(
+        'rejected',
+        'subscription identity does not match the authenticated socket',
+      ),
+    );
     return;
   }
   if (found.state === 'unknown') {
@@ -100,7 +108,9 @@ export function subscribe(
     return;
   }
   if (!deps.registry.mayPerform('subscribe', nodeId, topic.producer)) {
-    refuse(policyRefusal(`subscribe capability does not allow ${nodeId} → ${topic.producer}`));
+    refuse(
+      policyRefusal(`subscribe capability does not allow ${nodeId} → ${topic.producer}`),
+    );
     return;
   }
   const decision = deps.eventsRouter.subscribe(request, socketId);
@@ -113,7 +123,7 @@ export function subscribe(
   acknowledge(decision);
 }
 
-export function unsubscribe(
+export function handleUnsubscribe(
   deps: EventPlaneDeps,
   nodeId: NodeId,
   socketId: string,
@@ -123,7 +133,7 @@ export function unsubscribe(
   acknowledge(deps.eventsRouter.unsubscribe(socketId, nodeId, request));
 }
 
-export function publish(
+export function handlePublish(
   deps: EventPlaneDeps,
   nodeId: NodeId,
   socketId: string,
@@ -153,7 +163,12 @@ export function publish(
     acknowledge(rejectedEventAck(refused));
   };
   if (event.producer !== nodeId) {
-    refuse(unclassifiedFailure('rejected', 'publisher identity does not match the authenticated socket'));
+    refuse(
+      unclassifiedFailure(
+        'rejected',
+        'publisher identity does not match the authenticated socket',
+      ),
+    );
     return;
   }
   if (found.state === 'unknown') {
@@ -171,7 +186,9 @@ export function publish(
   }
   const topic = found.declaration;
   if (!deps.registry.mayPerform('publish', nodeId, topic.producer)) {
-    refuse(policyRefusal(`publish capability does not allow ${nodeId} → ${topic.producer}`));
+    refuse(
+      policyRefusal(`publish capability does not allow ${nodeId} → ${topic.producer}`),
+    );
     return;
   }
   const decision = deps.eventsRouter.publish(nodeId, event, socketId);
@@ -185,7 +202,7 @@ export function publish(
 }
 
 /** A producer states the complete set of topics its owner declares; each name gets its verdict. */
-export function declare(
+export function handleTopicDeclare(
   deps: EventPlaneDeps,
   nodeId: NodeId,
   request: EventDeclare,

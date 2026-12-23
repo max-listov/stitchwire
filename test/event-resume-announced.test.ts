@@ -77,10 +77,16 @@ test('a resume inside a refused boot opening hears one boundary, to the boot tha
   await settle();
   expect(heard).toEqual([]);
 
-  expect(await until(() => router.publish('worker', publish(accepted, 0), 'socket-worker').ok)).toBe(true);
+  expect(
+    await until(() => router.publish('worker', publish(accepted, 0), 'socket-worker').ok),
+  ).toBe(true);
   expect(await until(() => heard.some((item) => item.kind === 'event'))).toBe(true);
   const boundaries = heard.flatMap((item) => (item.kind === 'gap' ? [item.value] : []));
   expect(boundaries).toHaveLength(1);
-  expect(boundaries[0]).toMatchObject({ reason: 'boot-change', bootId: announced, nextBootId: accepted });
+  expect(boundaries[0]).toMatchObject({
+    reason: 'boot-change',
+    bootId: announced,
+    nextBootId: accepted,
+  });
   router.stop();
 });

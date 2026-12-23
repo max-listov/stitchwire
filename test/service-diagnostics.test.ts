@@ -62,7 +62,10 @@ test('lane provenance survives deadline and abort, IDs do not reuse caller trace
   const routes: ServiceRoute[] = [];
   const lane = new ServiceLane(
     'reader',
-    new ServiceExecutor(ServicePolicySchema.parse({ bindings: [], grants: [] }), 'reader'),
+    new ServiceExecutor(
+      ServicePolicySchema.parse({ bindings: [], grants: [] }),
+      'reader',
+    ),
     {
       call: (route) => {
         routes.push(route);
@@ -113,7 +116,14 @@ test('lane provenance survives deadline and abort, IDs do not reuse caller trace
 test('router separates trusted terminal sources and rejects foreign cancellation and forged broker origin', async () => {
   const results: ServiceResult[] = [];
   const router = new ServiceRouter(
-    () => [{ caller: 'reader', target: 'worker', service: call.service, scope: { kind: 'service-read' } }],
+    () => [
+      {
+        caller: 'reader',
+        target: 'worker',
+        service: call.service,
+        scope: { kind: 'service-read' },
+      },
+    ],
     {
       target: () => 'target-socket',
       invoke: () => {},
@@ -123,7 +133,12 @@ test('router separates trusted terminal sources and rejects foreign cancellation
     },
     () => null,
   );
-  const route = (): ServiceRoute => ({ ...call, from: 'reader', id: crypto.randomUUID(), timeoutMs: 100 });
+  const route = (): ServiceRoute => ({
+    ...call,
+    from: 'reader',
+    id: crypto.randomUUID(),
+    timeoutMs: 100,
+  });
   const a = route();
   router.call('caller-socket', 'reader', a);
   router.cancel('foreign-socket', a.id, 'caller-abort');
@@ -138,7 +153,9 @@ test('router separates trusted terminal sources and rejects foreign cancellation
   expect(results).toHaveLength(1);
   router.call('caller-socket', 'reader', route());
   router.disconnect('caller-socket');
-  expect(results.at(-1)?.outcome).toMatchObject({ cancellationOrigin: 'caller-disconnect' });
+  expect(results.at(-1)?.outcome).toMatchObject({
+    cancellationOrigin: 'caller-disconnect',
+  });
   router.call('caller-socket', 'reader', route());
   router.disconnect('target-socket');
   expect(results.at(-1)?.outcome).toMatchObject({
@@ -148,7 +165,9 @@ test('router separates trusted terminal sources and rejects foreign cancellation
   const answered = results.length;
   router.call('caller-socket', 'reader', { ...route(), timeoutMs: 20 });
   expect(await until(() => results.length > answered)).toBe(true);
-  expect(results.at(-1)?.outcome).toMatchObject({ cancellationOrigin: 'broker-deadline' });
+  expect(results.at(-1)?.outcome).toMatchObject({
+    cancellationOrigin: 'broker-deadline',
+  });
   for (let i = 0; i < 64; i++) {
     const current = route();
     router.call('caller-socket', 'reader', current);
@@ -163,7 +182,9 @@ test('router separates trusted terminal sources and rejects foreign cancellation
   }
   router.call('caller-socket', 'reader', route());
   router.stop();
-  expect(results.at(-1)?.outcome).toMatchObject({ cancellationOrigin: 'broker-shutdown' });
+  expect(results.at(-1)?.outcome).toMatchObject({
+    cancellationOrigin: 'broker-shutdown',
+  });
 });
 
 test('SDK exposes correlation before early invalid and closed failures', async () => {
@@ -201,7 +222,11 @@ test('real Unix SDK keeps concurrent trace IDs when deadline and external abort 
         if (input.traceId) received.push(input.traceId);
         if (received.length === 2) entered.resolve();
         await Bun.sleep(150);
-        return Response.json({ v: LOCAL_API_VERSION, traceId: input.traceId, outcome: response });
+        return Response.json({
+          v: LOCAL_API_VERSION,
+          traceId: input.traceId,
+          outcome: response,
+        });
       },
     }),
   );
@@ -231,18 +256,27 @@ test('real Unix SDK keeps concurrent trace IDs when deadline and external abort 
     await entered.promise;
     controller.abort();
     const [a, b] = await Promise.all([deadline, aborted]);
-    expect(a.metadata).toMatchObject({ traceId: ids[0], cancellationOrigin: 'caller-deadline' });
-    expect(b.metadata).toMatchObject({ traceId: ids[1], cancellationOrigin: 'caller-abort' });
+    expect(a.metadata).toMatchObject({
+      traceId: ids[0],
+      cancellationOrigin: 'caller-deadline',
+    });
+    expect(b.metadata).toMatchObject({
+      traceId: ids[1],
+      cancellationOrigin: 'caller-abort',
+    });
     expect(a.delivery).toBe('unknown');
     expect(b.delivery).toBe('unknown');
     expect(ids[0]).not.toBe(ids[1]);
     expect(received.sort()).toEqual(ids.sort());
     using shortHeaders = createWireClient({ socketPath: socket, openTimeoutMs: 10 });
-    expect((await shortHeaders.invokeService({ ...call, timeoutMs: 1000 })).outcome).toEqual(response);
+    expect(
+      (await shortHeaders.invokeService({ ...call, timeoutMs: 1000 })).outcome,
+    ).toEqual(response);
     const error = await shortHeaders
       .invokeService({ ...call, timeoutMs: 20 })
       .catch((error: unknown) => error);
-    if (!(error instanceof WireClientError)) throw new Error('expected operation timeout');
+    if (!(error instanceof WireClientError))
+      throw new Error('expected operation timeout');
     expect(error).toMatchObject({
       code: 'timeout',
       delivery: 'unknown',

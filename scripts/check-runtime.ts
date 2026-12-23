@@ -1,25 +1,28 @@
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { bindUnixSocket, writeFileAtomicSync } from 'stitchkit/files';
 import { z } from 'zod';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import {
   LocalServiceResultSchema,
   ServiceIngressSchema,
 } from '../packages/contracts/src/service/contracts.ts';
-import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
-import { sha256 } from '../packages/runtime/src/config/io.ts';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import { DoctorReportSchema } from '../packages/runtime/src/cli/doctor-report.ts';
+import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { freePort, until } from '../test/support.ts';
 import { installRuntimeAssets } from './runtime-assets.ts';
-import { bindUnixSocket, writeFileAtomicSync } from 'stitchkit/files';
 
 const root = resolve(import.meta.dir, '..');
 const scratch = await mkdtemp(join(tmpdir(), 'wire-runtime-proof-'));
 const artifact = join(scratch, 'bin/stitchwire');
 const processes: ReturnType<typeof Bun.spawn>[] = [];
 let owner: ReturnType<typeof Bun.serve> | undefined;
-const paths = Object.fromEntries(['left', 'right', 'reader', 'worker'].map((id) => [id, join(scratch, id)]));
+const paths = Object.fromEntries(
+  ['left', 'right', 'reader', 'worker'].map((id) => [id, join(scratch, id)]),
+);
 function directory(id: string): string {
   const path = paths[id];
   if (!path) throw new Error('Unknown isolated runtime');
@@ -27,7 +30,7 @@ function directory(id: string): string {
 }
 function environment(id: string) {
   return {
-    PATH: process.env.PATH ?? '',
+    PATH: processEnv.PATH ?? '',
     STITCHWIRE_CONFIG_DIR: directory(id),
     STITCHWIRE_STATE_DIR: directory(id),
   };
@@ -69,14 +72,21 @@ async function run(argv: string[], id = 'reader', expectedExit = 0): Promise<voi
     // The tests run on synthetic fixtures and never read this run's configuration, but they inherit
     // its environment; cut every credential this run minted before the report shows their output.
     // Without it a failure here is a bare exit code nobody can diagnose (attempt 418a1c66).
-    throw new Error(`Isolated doctor tests ${verdict}\n${redact(`${stdout}\n${stderr}`)}`);
+    throw new Error(
+      `Isolated doctor tests ${verdict}\n${redact(`${stdout}\n${stderr}`)}`,
+    );
   }
   if (code !== expectedExit)
-    throw new Error(`Isolated command ${argv[1] ?? 'script'} ${verdict}; output withheld to protect config`);
+    throw new Error(
+      `Isolated command ${argv[1] ?? 'script'} ${verdict}; output withheld to protect config`,
+    );
 }
 const credentials: string[] = [];
 function redact(text: string): string {
-  return credentials.reduce((value, secret) => value.replaceAll(secret, '[redacted credential]'), text);
+  return credentials.reduce(
+    (value, secret) => value.replaceAll(secret, '[redacted credential]'),
+    text,
+  );
 }
 async function save(path: string, data: unknown): Promise<void> {
   writeFileAtomicSync(path, JSON.stringify(data), { mode: 0o600 });
@@ -90,7 +100,16 @@ try {
   for (const id of ['reader', 'worker']) {
     const configPath = join(directory(id), 'node.json');
     await run(
-      [artifact, 'init', 'node', '--id', id, '--broker', `http://127.0.0.1:${ports[0]}`, configPath],
+      [
+        artifact,
+        'init',
+        'node',
+        '--id',
+        id,
+        '--broker',
+        `http://127.0.0.1:${ports[0]}`,
+        configPath,
+      ],
       id,
     );
     const config = await Bun.file(configPath).json();
@@ -104,7 +123,15 @@ try {
         expectedSha256: sha256(before),
         value: { ...config, events: { ...config.events, descriptors: [] } },
       });
-      const update = [artifact, 'config', 'update', 'node', configPath, '--request', updatePath];
+      const update = [
+        artifact,
+        'config',
+        'update',
+        'node',
+        configPath,
+        '--request',
+        updatePath,
+      ];
       await run([...update, '--check'], id);
       if ((await Bun.file(configPath).text()) !== before)
         throw new Error('Standalone config check changed bytes');
@@ -172,12 +199,15 @@ try {
       'reader',
       '--read',
       'worker',
-      ...(kind === 'node' ? ['--socket', join(scratch, 'owner.sock'), '--endpoint', '/invoke'] : []),
+      ...(kind === 'node'
+        ? ['--socket', join(scratch, 'owner.sock'), '--endpoint', '/invoke']
+        : []),
     ];
     const before = await Bun.file(path).text();
     const candidatePath = `${path}.candidate`;
     await run([...args, '--apply', 'no', '--out', candidatePath], id);
-    if ((await Bun.file(path).text()) !== before) throw new Error('Dry-run modified configuration');
+    if ((await Bun.file(path).text()) !== before)
+      throw new Error('Dry-run modified configuration');
     await copyFile(path, `${path}.backup`);
     await run([...args, '--apply', 'yes'], id);
     if ((await Bun.file(path).text()) !== (await Bun.file(candidatePath).text()))
@@ -198,12 +228,19 @@ try {
   );
   for (const id of ['left', 'right', 'worker', 'reader']) {
     processes.push(
-      Bun.spawn([process.execPath, artifact, id === 'left' || id === 'right' ? 'broker' : 'agent'], {
-        cwd: scratch,
-        env: environment(id),
-        stdout: 'ignore',
-        stderr: 'ignore',
-      }),
+      Bun.spawn(
+        [
+          process.execPath,
+          artifact,
+          id === 'left' || id === 'right' ? 'broker' : 'agent',
+        ],
+        {
+          cwd: scratch,
+          env: environment(id),
+          stdout: 'ignore',
+          stderr: 'ignore',
+        },
+      ),
     );
   }
   const socket = join(directory('reader'), 'agent.sock');
@@ -211,14 +248,19 @@ try {
     try {
       const status = LocalStatusSchema.parse(
         await (
-          await fetch('http://localhost/wire/status', { unix: socket, signal: AbortSignal.timeout(250) })
+          await fetch('http://localhost/wire/status', {
+            unix: socket,
+            signal: AbortSignal.timeout(250),
+          })
         ).json(),
       );
       const lanes =
         status.connected &&
         status.lanes.length === 2 &&
         status.lanes.every((lane) => lane.connected) &&
-        status.nodes.some((node) => node.nodeId === 'worker' && node.online && node.serves);
+        status.nodes.some(
+          (node) => node.nodeId === 'worker' && node.online && node.serves,
+        );
       if (!lanes) return false;
       const brokers = await Promise.all(
         ports.map(async (number) =>
@@ -236,7 +278,9 @@ try {
         ['reader', 'worker'].every((id) =>
           broker.fleet.machines.some(
             (machine) =>
-              machine.nodeId === id && machine.online && machine.release.current === status.version,
+              machine.nodeId === id &&
+              machine.online &&
+              machine.release.current === status.version,
           ),
         ),
       );
@@ -257,7 +301,9 @@ try {
   });
   for (const id of ['reader', 'worker']) {
     for (const journal of ['publication-audit', 'service-audit']) {
-      const record = await Bun.file(join(directory(id), `agent.sock.${journal}.jsonl.lock`)).json();
+      const record = await Bun.file(
+        join(directory(id), `agent.sock.${journal}.jsonl.lock`),
+      ).json();
       if (!lockOwner.safeParse(record).success)
         throw new Error(`Standalone ${id}/${journal} lock has no OS process identity`);
     }
@@ -265,7 +311,11 @@ try {
   await run([artifact, 'doctor']);
   await run([artifact, 'doctor', '--json']);
   await run([artifact, 'doctor', '--json', '--broker', `http://127.0.0.1:${ports[0]}`]);
-  await run([artifact, 'doctor', '--json', '--config', join(scratch, 'missing.json')], 'reader', 3);
+  await run(
+    [artifact, 'doctor', '--json', '--config', join(scratch, 'missing.json')],
+    'reader',
+    3,
+  );
   for (const revision of ['1', 'wrong']) {
     const result = LocalServiceResultSchema.parse(
       await (
@@ -288,12 +338,17 @@ try {
     if (
       revision === '1'
         ? result.outcome.status !== 'response'
-        : result.outcome.status !== 'failure' || result.outcome.delivery !== 'not-dispatched'
+        : result.outcome.status !== 'failure' ||
+          result.outcome.delivery !== 'not-dispatched'
     )
       throw new Error('Standalone service outcome mismatch');
   }
   if (dispatches !== 1) throw new Error('Denied request reached isolated owner');
-  await run(['test', join(root, 'test/doctor.test.ts'), join(root, 'test/doctor-transport.test.ts')]);
+  await run([
+    'test',
+    join(root, 'test/doctor.test.ts'),
+    join(root, 'test/doctor-transport.test.ts'),
+  ]);
   console.log(
     JSON.stringify({
       standaloneRuntime: true,

@@ -6,7 +6,10 @@ import {
   readBrokerHealth,
   readBrokerLiveness,
 } from '../../../local-client/src/broker-health.ts';
-import { type BrokerHealth, BrokerHealthResultSchema } from '../../../local-client/src/contracts.ts';
+import {
+  type BrokerHealth,
+  BrokerHealthResultSchema,
+} from '../../../local-client/src/contracts.ts';
 import { WireClientError } from '../../../local-client/src/errors.ts';
 import { readJson } from '../../../local-client/src/http.ts';
 
@@ -50,16 +53,25 @@ export async function readDoctorObservation<T>(
       signal: AbortSignal.timeout(OBSERVATION_DEADLINE_MS),
       ...(body === undefined
         ? {}
-        : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        : {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
     });
     if (!response.ok)
-      throw new DiagnosticReadError('observation.http', `Observation returned HTTP ${response.status}`);
-    if (!response.body) throw new DiagnosticReadError('observation.body', 'Observation has no body');
+      throw new DiagnosticReadError(
+        'observation.http',
+        `Observation returned HTTP ${response.status}`,
+      );
+    if (!response.body)
+      throw new DiagnosticReadError('observation.body', 'Observation has no body');
     let value: unknown;
     try {
       value = await readJson(response, OBSERVATION_MAX_BYTES);
     } catch (cause) {
-      const code = cause instanceof WireClientError ? BODY_READ_CODES[cause.code] : undefined;
+      const code =
+        cause instanceof WireClientError ? BODY_READ_CODES[cause.code] : undefined;
       if (code === undefined) throw cause;
       throw new DiagnosticReadError(
         code,
@@ -80,16 +92,21 @@ export async function readDoctorObservation<T>(
   } catch (error) {
     if (error instanceof DiagnosticReadError) throw error;
     if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))
-      throw new DiagnosticReadError('observation.timeout', 'Observation exceeded the five-second deadline', {
-        cause: error,
-      });
+      throw new DiagnosticReadError(
+        'observation.timeout',
+        'Observation exceeded the five-second deadline',
+        {
+          cause: error,
+        },
+      );
     throw new DiagnosticReadError(
       'observation.transport',
       'Observation endpoint is unavailable or refused the transport request',
       { cause: error },
     );
   } finally {
-    if (response?.body && !response.body.locked) await response.body.cancel().catch(() => undefined);
+    if (response?.body && !response.body.locked)
+      await response.body.cancel().catch(() => undefined);
   }
 }
 
@@ -108,7 +125,9 @@ const BROKER_READ_CODES: Readonly<Record<string, string>> = {
  * remote body.
  */
 export async function readBrokerObservation(laneUrl: string): Promise<BrokerHealth> {
-  return diagnosed(() => readBrokerHealth(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }));
+  return diagnosed(() =>
+    readBrokerHealth(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }),
+  );
 }
 
 /**
@@ -116,15 +135,22 @@ export async function readBrokerObservation(laneUrl: string): Promise<BrokerHeal
  * under the same deadline. A broker gives its whole snapshot only on its own machine; this is what a
  * node about to enroll can know of every broker it will dial.
  */
-export async function readBrokerLivenessObservation(laneUrl: string): Promise<BrokerLiveness> {
-  return diagnosed(() => readBrokerLiveness(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }));
+export async function readBrokerLivenessObservation(
+  laneUrl: string,
+): Promise<BrokerLiveness> {
+  return diagnosed(() =>
+    readBrokerLiveness(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }),
+  );
 }
 
 /**
  * One broker's whole snapshot, read by the local agent over its own lane to that broker: how a node
  * off the broker's machine diagnoses it. An unavailable answer is reported with the agent's reason.
  */
-export async function readLaneObservation(socket: string, lane: string): Promise<BrokerHealth> {
+export async function readLaneObservation(
+  socket: string,
+  lane: string,
+): Promise<BrokerHealth> {
   const answer = await readDoctorObservation(
     `http://localhost${doorPath(localContract, 'brokerHealth')}`,
     BrokerHealthResultSchema,
@@ -144,8 +170,12 @@ async function diagnosed<T>(read: () => Promise<T>): Promise<T> {
     return await read();
   } catch (error) {
     if (!(error instanceof WireClientError)) throw error;
-    throw new DiagnosticReadError(BROKER_READ_CODES[error.code] ?? 'observation.transport', error.message, {
-      cause: error,
-    });
+    throw new DiagnosticReadError(
+      BROKER_READ_CODES[error.code] ?? 'observation.transport',
+      error.message,
+      {
+        cause: error,
+      },
+    );
   }
 }

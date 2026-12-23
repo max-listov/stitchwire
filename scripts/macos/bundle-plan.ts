@@ -3,76 +3,81 @@
  * fingerprint of exactly those inputs, which the bundle records in its Info.plist. Info.plist is sealed by
  * the code signature, so a verified bundle's fingerprint is the one it was built with.
  */
+
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { type IconSource, resolveIconSource } from './icon.ts';
+import { APPLE_ICON_TILE_PX } from 'stitchkit/service-host/macos';
+import { z } from 'zod';
+import type { DarwinArchitecture } from '../runtime-assets.ts';
 
-export const DEFAULT_BUNDLE_NAME = 'StitchWire';
-export const DEFAULT_DISPLAY_NAME = 'StitchWire';
-export const DEFAULT_BUNDLE_ID = 'com.stitchwire.app';
-export const DEFAULT_EXECUTABLE = 'stitchwire-launcher';
-export const DEFAULT_LOCAL_NETWORK_USAGE =
-  'StitchWire runs background agent connections and local-network checks on macOS.';
+export const BUNDLE_NAME = 'StitchWire';
+export const BUNDLE_ID = 'com.stitchwire.app';
+export const LAUNCHER_NAME = 'stitchwire-launcher';
 export const FINGERPRINT_KEY = 'StitchWireBuildFingerprint';
+/** The oldest macOS the Bun runtime itself runs on. Without a pin `clang` targets the building Mac's own version. */
+export const MINIMUM_MACOS = '13.0';
 
 const ROOT = resolve(import.meta.dir, '../..');
-export const DEFAULT_LAUNCHER_SOURCE = join(ROOT, 'contrib/launchd/stitchwire-launcher.c');
-const CFLAGS = ['-O2', '-Wall', '-Wextra', '-Werror'];
+export const LAUNCHER_SOURCE = join(ROOT, 'contrib/launchd/stitchwire-launcher.c');
+const BRAND_MARK = join(ROOT, 'docs/assets/stitchwire-mark.png');
+const COMPILER_FLAGS = [
+  '-O2',
+  '-Wall',
+  '-Wextra',
+  '-Werror',
+  `-mmacosx-version-min=${MINIMUM_MACOS}`,
+];
+const TILE_COLOR = '#FBF2EC';
+/** The mark fills its own picture edge to edge, so the tile leaves it room to breathe. */
+const MARK_INSET_PX = 48;
 
 export type BundleOptions = {
-  bundleName?: string;
-  displayName?: string;
-  bundleId?: string;
-  executable?: string;
   version?: string;
-  identity?: string | null;
   sourceFile?: string;
-  iconPath?: string;
-  extraCFlags?: string[];
-  localNetworkUsageDescription?: string;
+  /** Compile the launcher for another Mac; the building one's architecture otherwise. */
+  arch?: DarwinArchitecture;
 };
 
 export type BundlePlan = {
-  bundleName: string;
-  bundleId: string;
-  executable: string;
-  sourceFile: string;
+  version: string;
   launcherSource: Buffer;
-  cflags: string[];
-  infoPlist: Record<string, unknown>;
-  icon: IconSource;
+  compilerFlags: string[];
+  /** Entries of ours beside those every app bundle has. */
+  infoPlist: Record<string, string>;
+  icon: { kind: 'svg'; svg: string; applySquircleFrame: true; backgroundColor: string };
   fingerprint: string;
 };
 
-export function packageVersion(root = ROOT): string {
-  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: unknown };
-  if (typeof manifest.version !== 'string' || manifest.version.length === 0) {
-    throw new Error('package.json does not declare a string version');
+const VersionedManifestSchema = z.object({ version: z.string().min(1) });
+
+function packageVersion(root = ROOT): string {
+  const manifest = VersionedManifestSchema.safeParse(
+    JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')),
+  );
+  if (!manifest.success) {
+    throw new Error('package.json does not declare a string version', {
+      cause: manifest.error,
+    });
   }
-  return manifest.version;
+  return manifest.data.version;
 }
 
-export function buildInfoPlist(options: BundleOptions = {}): Record<string, unknown> {
-  const displayName = options.displayName ?? options.bundleName ?? DEFAULT_DISPLAY_NAME;
-  const version = options.version ?? packageVersion();
+function brandIcon(): BundlePlan['icon'] {
+  const span = APPLE_ICON_TILE_PX - MARK_INSET_PX * 2;
+  const mark = readFileSync(BRAND_MARK).toString('base64');
   return {
-    CFBundleIdentifier: options.bundleId ?? DEFAULT_BUNDLE_ID,
-    CFBundleName: displayName,
-    CFBundleDisplayName: displayName,
-    CFBundleExecutable: options.executable ?? DEFAULT_EXECUTABLE,
-    CFBundlePackageType: 'APPL',
-    CFBundleShortVersionString: version,
-    CFBundleVersion: version,
-    CFBundleIconFile: 'AppIcon',
-    NSHighResolutionCapable: true,
-    LSBackgroundOnly: true,
-    NSLocalNetworkUsageDescription: options.localNetworkUsageDescription ?? DEFAULT_LOCAL_NETWORK_USAGE,
+    kind: 'svg',
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${APPLE_ICON_TILE_PX}" height="${APPLE_ICON_TILE_PX}"><image href="data:image/png;base64,${mark}" x="${MARK_INSET_PX}" y="${MARK_INSET_PX}" width="${span}" height="${span}"/></svg>`,
+    applySquircleFrame: true,
+    backgroundColor: TILE_COLOR,
   };
 }
 
 /** Each input is hashed with its label and length, so two different input sets never give one byte stream. */
-export function buildFingerprint(parts: ReadonlyArray<readonly [string, string | Buffer]>): string {
+export function buildFingerprint(
+  parts: ReadonlyArray<readonly [string, string | Buffer]>,
+): string {
   const hash = createHash('sha256');
   for (const [label, value] of parts) {
     const bytes = typeof value === 'string' ? Buffer.from(value) : value;
@@ -83,40 +88,32 @@ export function buildFingerprint(parts: ReadonlyArray<readonly [string, string |
 }
 
 export function planBundle(options: BundleOptions = {}): BundlePlan {
-  const sourceFile = options.sourceFile ?? DEFAULT_LAUNCHER_SOURCE;
-  const launcherSource = readFileSync(sourceFile);
-  const cflags = [...CFLAGS, ...(options.extraCFlags ?? [])];
-  const infoPlist = buildInfoPlist(options);
-  const icon = resolveIconSource(options.iconPath);
-  const executable = options.executable ?? DEFAULT_EXECUTABLE;
-  return {
-    bundleName: options.bundleName ?? DEFAULT_BUNDLE_NAME,
-    bundleId: options.bundleId ?? DEFAULT_BUNDLE_ID,
-    executable,
-    sourceFile,
-    launcherSource,
-    cflags,
-    infoPlist,
-    icon,
-    fingerprint: buildFingerprint([
-      ['launcher', launcherSource],
-      ['cflags', JSON.stringify(cflags)],
-      ['executable', executable],
-      ['info-plist', JSON.stringify(infoPlist)],
-      [`icon ${icon.format} ${icon.extension}`, icon.bytes],
-    ]),
+  const version = options.version ?? packageVersion();
+  const launcherSource = readFileSync(options.sourceFile ?? LAUNCHER_SOURCE);
+  const compilerFlags = [
+    ...COMPILER_FLAGS,
+    ...(options.arch === undefined
+      ? []
+      : ['-arch', options.arch === 'arm64' ? 'arm64' : 'x86_64']),
+  ];
+  const infoPlist = {
+    NSLocalNetworkUsageDescription:
+      'StitchWire runs background agent connections and local-network checks on macOS.',
   };
-}
-
-/** The fingerprint a bundle records, or null for a bundle built before it recorded one. */
-export function readBundleFingerprint(appPath: string): string | null {
-  const plist = join(appPath, 'Contents/Info.plist');
-  const result = Bun.spawnSync(['plutil', '-extract', FINGERPRINT_KEY, 'raw', '-o', '-', plist], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  if (result.exitCode === 0) return result.stdout.toString().trim();
-  const detail = `${result.stdout.toString()}${result.stderr.toString()}`.trim();
-  if (detail.includes('No value at that key path')) return null;
-  throw new Error(`plutil -extract ${FINGERPRINT_KEY} ${plist}: ${detail || `exit ${result.exitCode}`}`);
+  const icon = brandIcon();
+  const fingerprint = buildFingerprint([
+    ['launcher', launcherSource],
+    ['compiler-flags', JSON.stringify(compilerFlags)],
+    ['bundle', JSON.stringify([BUNDLE_ID, BUNDLE_NAME, LAUNCHER_NAME, version])],
+    ['info-plist', JSON.stringify(infoPlist)],
+    ['icon', JSON.stringify(icon)],
+  ]);
+  return {
+    version,
+    launcherSource,
+    compilerFlags,
+    infoPlist: { ...infoPlist, [FINGERPRINT_KEY]: fingerprint },
+    icon,
+    fingerprint,
+  };
 }

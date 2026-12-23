@@ -1,6 +1,9 @@
 import { createBoundedAdmission } from 'stitchkit/application';
 import { createUnixClientTransport } from 'stitchkit/server';
-import { DOOR_MAX_REQUEST_BYTES, MAX_COMMAND_TIMEOUT_MS } from '../../contracts/src/protocol/bounds.ts';
+import {
+  DOOR_MAX_REQUEST_BYTES,
+  MAX_COMMAND_TIMEOUT_MS,
+} from '../../contracts/src/protocol/bounds.ts';
 import { type ClientErrorCode, localError, WireClientError } from './errors.ts';
 import { COMMAND_RESULT_GRACE_MS, type ResolvedOptions } from './options.ts';
 
@@ -10,7 +13,8 @@ import { COMMAND_RESULT_GRACE_MS, type ResolvedOptions } from './options.ts';
  * caller's deadline always fires first and a call at the boundary ends with one verdict —
  * `timeout` from the caller's deadline — instead of whichever of two equal timers ran first.
  */
-export const UNARY_HEADERS_TIMEOUT_MS = MAX_COMMAND_TIMEOUT_MS + COMMAND_RESULT_GRACE_MS + 5_000;
+export const UNARY_HEADERS_TIMEOUT_MS =
+  MAX_COMMAND_TIMEOUT_MS + COMMAND_RESULT_GRACE_MS + 5_000;
 
 export class Operation {
   readonly controller = new AbortController();
@@ -41,20 +45,27 @@ export class Operation {
 
   abort(code: ClientErrorCode): void {
     this.controller.abort(
-      new WireClientError(code, `Wire operation ${code}`, this.sent ? 'unknown' : 'not-sent', {
-        ...(code === 'timeout'
-          ? { cancellationOrigin: 'caller-deadline' }
-          : code === 'cancelled'
-            ? { cancellationOrigin: 'caller-abort' }
-            : {}),
-      }),
+      new WireClientError(
+        code,
+        `Wire operation ${code}`,
+        this.sent ? 'unknown' : 'not-sent',
+        {
+          ...(code === 'timeout'
+            ? { cancellationOrigin: 'caller-deadline' }
+            : code === 'cancelled'
+              ? { cancellationOrigin: 'caller-abort' }
+              : {}),
+        },
+      ),
     );
     this.finish();
   }
 
   error(error: unknown): WireClientError {
     const reason: unknown = this.controller.signal.reason;
-    return reason instanceof WireClientError ? reason : localError(error, this.sent ? 'unknown' : 'not-sent');
+    return reason instanceof WireClientError
+      ? reason
+      : localError(error, this.sent ? 'unknown' : 'not-sent');
   }
 
   finish(): void {
@@ -99,10 +110,15 @@ export class ClientSession {
   }
 
   begin(signal?: AbortSignal): Operation {
-    if (this.closed) throw new WireClientError('closed', 'Wire client is closed', 'not-sent');
+    if (this.closed)
+      throw new WireClientError('closed', 'Wire client is closed', 'not-sent');
     const admitted = this.admission.acquire();
     if (admitted.outcome === 'refused')
-      throw new WireClientError('capacity', 'Wire client concurrency limit reached', 'not-sent');
+      throw new WireClientError(
+        'capacity',
+        'Wire client concurrency limit reached',
+        'not-sent',
+      );
     const operation = new Operation(() => {
       this.active.delete(operation);
       admitted.lease.release();

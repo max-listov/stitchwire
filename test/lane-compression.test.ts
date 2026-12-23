@@ -1,14 +1,17 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { z } from 'zod';
 import { bindUnixSocket } from 'stitchkit/files';
+import { z } from 'zod';
 import { createWireClient } from '../packages/client/src/index.ts';
+import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { LaneVolumeSchema, laneVolumeRows } from '../packages/runtime/src/transport/lane-volume.ts';
+import {
+  LaneVolumeSchema,
+  laneVolumeRows,
+} from '../packages/runtime/src/transport/lane-volume.ts';
 import { observationPayload } from './fixtures/lane-payload.ts';
-import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 test('SDK unary and events cross both compressed broker legs with measured bytes and unchanged bounds', async () => {
@@ -17,7 +20,11 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
   let response = payload;
   const socketPath = `${root}/owner.sock`;
   const descriptorPath = `${root}/descriptor.json`;
-  const limits = { requestBytes: 1024, responseBytes: Buffer.byteLength(payload), timeoutMs: 5000 };
+  const limits = {
+    requestBytes: 1024,
+    responseBytes: Buffer.byteLength(payload),
+    timeoutMs: 5000,
+  };
   const grant: ServiceGrant = {
     caller: 'reader',
     target: 'worker',
@@ -30,7 +37,15 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
       service: 'example.data',
       revision: '1',
       maxInflight: 2,
-      operations: [{ id: 'read', path: '/read', effect: 'read', limits, response: { kind: 'unary' } }],
+      operations: [
+        {
+          id: 'read',
+          path: '/read',
+          effect: 'read',
+          limits,
+          response: { kind: 'unary' },
+        },
+      ],
     }),
   );
   const owner = bindUnixSocket({ path: socketPath, mode: 0o600 }, (unix) =>
@@ -54,7 +69,13 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
           worker: [{ operation: 'publish', targets: ['worker'] }],
           reader: [{ operation: 'subscribe', targets: ['worker'] }],
         },
-        topics: { 'example.events': { producer: 'worker', subscribers: ['reader'], delivery: 'ordered' } },
+        topics: {
+          'example.events': {
+            producer: 'worker',
+            subscribers: ['reader'],
+            delivery: 'ordered',
+          },
+        },
       },
     ),
   );
@@ -100,15 +121,23 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
       payload: '{}',
       timeoutMs: 5000,
     };
-    expect((await client.invokeService(call)).outcome).toMatchObject({ status: 'response', payload });
+    expect((await client.invokeService(call)).outcome).toMatchObject({
+      status: 'response',
+      payload,
+    });
     response = `${payload} `;
     expect((await client.invokeService(call)).outcome).toMatchObject({
       status: 'failure',
       code: 'invalid-response',
     });
     response = payload;
-    expect((await client.invokeService(call)).outcome).toMatchObject({ status: 'response', payload });
-    expect((await client.invokeService({ ...call, operation: 'absent' })).outcome).toMatchObject({
+    expect((await client.invokeService(call)).outcome).toMatchObject({
+      status: 'response',
+      payload,
+    });
+    expect(
+      (await client.invokeService({ ...call, operation: 'absent' })).outcome,
+    ).toMatchObject({
       status: 'failure',
     });
 
@@ -124,11 +153,15 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
       value: { kind: 'subscription', frame: { subscriptionState: 'ready' } },
     });
     expect((await client.status()).events.activeSubscriptions).toBe(2);
-    expect((await client.status()).lanes[0]?.eventSubscriptions.activeSubscriptions).toBe(1);
+    expect((await client.status()).lanes[0]?.eventSubscriptions.activeSubscriptions).toBe(
+      1,
+    );
     const bootId = crypto.randomUUID();
     for (let seq = 0; seq < 12; seq++) {
       const data = observationPayload(2400);
-      expect((await producer.publish({ topic: 'example.events', bootId, seq, data })).ok).toBe(true);
+      expect(
+        (await producer.publish({ topic: 'example.events', bootId, seq, data })).ok,
+      ).toBe(true);
       let item = await feed.next();
       while (!item.done && item.value.kind === 'subscription') item = await feed.next();
       expect(item.done).toBe(false);
@@ -137,7 +170,8 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
       expect(Buffer.from(item.value.data).toString()).toBe(data);
       const second = await secondFeed.next();
       expect(second).toMatchObject({ value: { kind: 'event', frame: { seq } } });
-      if (second.done || second.value.kind !== 'event') throw new Error('expected second event');
+      if (second.done || second.value.kind !== 'event')
+        throw new Error('expected second event');
       expect(second.value.frame.subscriptionId).not.toBe(item.value.frame.subscriptionId);
       expect(Buffer.from(second.value.data).toString()).toBe(data);
     }
@@ -154,8 +188,12 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
         const parsed = LaneVolumeSchema.safeParse(event);
         return parsed.success ? laneVolumeRows(parsed.data) : [];
       });
-    const outputs = rows.filter((row) => row.event === 'service:result' && row.direction === 'out');
-    const inputs = rows.filter((row) => row.event === 'service:result' && row.direction === 'in');
+    const outputs = rows.filter(
+      (row) => row.event === 'service:result' && row.direction === 'out',
+    );
+    const inputs = rows.filter(
+      (row) => row.event === 'service:result' && row.direction === 'in',
+    );
     expect(outputs.length).toBeGreaterThan(0);
     expect(inputs.length).toBeGreaterThan(0);
     for (const group of [outputs, inputs]) {
@@ -167,10 +205,14 @@ test('SDK unary and events cross both compressed broker legs with measured bytes
       ['event:publish', 'in'],
       ['event:event', 'out'],
     ]) {
-      const events = rows.filter((row) => row.event === event && row.direction === direction);
+      const events = rows.filter(
+        (row) => row.event === event && row.direction === direction,
+      );
       expect(events.reduce((n, row) => n + row.frames, 0)).toBe(12);
       expect(events.every((row) => row.topic === 'example.events')).toBe(true);
-      expect(events.reduce((n, row) => n + row.encodedBytes, 0)).toBeLessThan((12 * 2400) / 3);
+      expect(events.reduce((n, row) => n + row.encodedBytes, 0)).toBeLessThan(
+        (12 * 2400) / 3,
+      );
     }
   } finally {
     await reader.stop();

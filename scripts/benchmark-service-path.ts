@@ -1,14 +1,14 @@
 import { strict as assert } from 'node:assert';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir, cpus } from 'node:os';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWireClient } from '../packages/client/src/index.ts';
 import { bindUnixSocket } from 'stitchkit/files';
+import { z } from 'zod';
+import { createWireClient } from '../packages/client/src/index.ts';
+import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { z } from 'zod';
-import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
 import { brokerConfig, freePort, waitConnected } from '../test/support.ts';
 import { median } from './bench-stats.ts';
 
@@ -36,7 +36,9 @@ await writeFile(
     service: 'example.data',
     revision: '1',
     maxInflight: 4,
-    operations: [{ id: 'read', path: '/read', effect: 'read', limits, response: { kind: 'unary' } }],
+    operations: [
+      { id: 'read', path: '/read', effect: 'read', limits, response: { kind: 'unary' } },
+    ],
   }),
 );
 const owner = bindUnixSocket({ path: ownerPath, mode: 0o600 }, (unix) =>
@@ -134,7 +136,8 @@ try {
       p99Ms: median(samples.map((s) => s.p99Ms ?? Number.NaN)),
       delivered: 1000 + 7 * callsPerRound,
       denied: 1,
-      caveat: 'local synthetic sequential service workload; not fleet latency or idle CPU',
+      caveat:
+        'local synthetic sequential service workload; not fleet latency or idle CPU',
     }),
   );
 } finally {

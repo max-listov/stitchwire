@@ -1,6 +1,9 @@
 import { implement } from 'stitchkit/server';
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
-import type { BrokerHealth, BrokerHealthWithheld } from '../../../contracts/src/protocol/broker-health.ts';
+import type {
+  BrokerHealth,
+  BrokerHealthWithheld,
+} from '../../../contracts/src/protocol/broker-health.ts';
 import type { Presence } from '../../../contracts/src/protocol/presence.ts';
 import {
   DEFAULT_WIRE_PROTOCOL_WINDOW,
@@ -22,9 +25,14 @@ import type { WireParts } from './wire-parts.ts';
  * terminates TLS also connects from loopback, and it appends `X-Forwarded-For` (`node-zones.md`), so
  * a request it relayed is not local whoever sent it. An unknown socket address is not local.
  */
-export function readsOnThisMachine(ipAddress: string | undefined, headers: Headers | undefined): boolean {
+export function readsOnThisMachine(
+  ipAddress: string | undefined,
+  headers: Headers | undefined,
+): boolean {
   if (ipAddress === undefined || !isLoopbackHost(ipAddress)) return false;
-  return !['x-forwarded-for', 'forwarded', 'x-real-ip'].some((name) => headers?.has(name) === true);
+  return !['x-forwarded-for', 'forwarded', 'x-real-ip'].some(
+    (name) => headers?.has(name) === true,
+  );
 }
 
 /**
@@ -62,7 +70,10 @@ export function healthService(input: {
       bundle: fleet.health(),
       audit: audit.status(),
       streams: streams.status(),
-      events: { ...eventsRouter.status(), recent: eventsRouter.admissions(5, Date.now()) },
+      events: {
+        ...eventsRouter.status(),
+        recent: eventsRouter.admissions(5, Date.now()),
+      },
       topics: eventsRouter.topics(Date.now()),
       admission: {
         maxInflightPerNode: config.admission.maxInflightPerNode,
@@ -86,7 +97,8 @@ export function healthService(input: {
   return {
     snapshot,
     service: implement(healthContract, {
-      get: (ctx) => (readsOnThisMachine(ctx.ipAddress, ctx.req?.headers) ? snapshot() : withheld()),
+      get: (ctx) =>
+        readsOnThisMachine(ctx.ipAddress, ctx.req?.headers) ? snapshot() : withheld(),
     }),
   };
 }

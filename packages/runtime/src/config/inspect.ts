@@ -1,7 +1,13 @@
 import { readJsonOnce } from 'stitchkit/files';
 import { z } from 'zod';
-import { FleetTrustSchema, MAX_FLEET_BUNDLE_BYTES } from '../../../contracts/src/fleet/bundle.ts';
-import { FleetKeyIdSchema, FleetSerialSchema } from '../../../contracts/src/fleet/identity.ts';
+import {
+  FleetTrustSchema,
+  MAX_FLEET_BUNDLE_BYTES,
+} from '../../../contracts/src/fleet/bundle.ts';
+import {
+  FleetKeyIdSchema,
+  FleetSerialSchema,
+} from '../../../contracts/src/fleet/identity.ts';
 import { NodeIdSchema } from '../../../contracts/src/protocol/identity.ts';
 import { Sha256Schema } from '../../../contracts/src/protocol/paths.ts';
 import { openBundle, tablesFor } from '../fleet/bundle.ts';
@@ -17,9 +23,11 @@ import { BrokerConfigSchema } from './broker.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES, sha256 } from './io.ts';
 import { NodeConfigSchema } from './node.ts';
 
-const DialSchema = NodeConfigSchema.shape.brokers.element.pick({ id: true, url: true }).safeExtend({
-  tokenSha256: Sha256Schema,
-});
+const DialSchema = NodeConfigSchema.shape.brokers.element
+  .pick({ id: true, url: true })
+  .safeExtend({
+    tokenSha256: Sha256Schema,
+  });
 export const ConfigInspectionSchema = z.strictObject({
   kind: z.enum(['node', 'broker']),
   nodeId: NodeIdSchema.nullable(),
@@ -52,7 +60,12 @@ export function inspectConfig(kind: 'node' | 'broker', path: string): ConfigInsp
   const answer: ConfigInspection = {
     kind,
     nodeId: node?.nodeId ?? null,
-    brokers: node?.brokers.map(({ id, url, token }) => ({ id, url, tokenSha256: sha256(token) })) ?? [],
+    brokers:
+      node?.brokers.map(({ id, url, token }) => ({
+        id,
+        url,
+        tokenSha256: sha256(token),
+      })) ?? [],
     nodes: broker?.nodes ?? [],
     fleet:
       fleet === undefined
@@ -66,7 +79,8 @@ export function inspectConfig(kind: 'node' | 'broker', path: string): ConfigInsp
             detail: 'no verified retained bundle',
           },
   };
-  if (fleet === undefined || answer.fleet === null) return ConfigInspectionSchema.parse(answer);
+  if (fleet === undefined || answer.fleet === null)
+    return ConfigInspectionSchema.parse(answer);
   const kept = readJsonOnce(fleet.copy, anyJson, { limit: MAX_FLEET_BUNDLE_BYTES });
   if (kept.state !== 'read') {
     answer.fleet.detail = `retained bundle is ${kept.state}`;
@@ -88,15 +102,18 @@ export function inspectConfig(kind: 'node' | 'broker', path: string): ConfigInsp
   const tables = node === null ? null : tablesFor(opened, node.nodeId);
   let projected: Json;
   if (node !== null && tables !== null) projected = applyNodeTables(raw, tables);
-  else if (broker !== null && opened.manifest !== null) projected = applyBrokerTables(raw, opened.manifest);
+  else if (broker !== null && opened.manifest !== null)
+    projected = applyBrokerTables(raw, opened.manifest);
   else {
     answer.fleet.detail = 'retained edition has no applicable tables';
     return ConfigInspectionSchema.parse(answer);
   }
   const tablesOf = node === null ? brokerTablesOf : nodeTablesOf;
-  const current = asJson(tablesOf(raw)),
-    wanted = asJson(tablesOf(projected));
-  const differences = Object.keys(wanted).filter((name) => !sameTables(current[name], wanted[name]));
+  const current = asJson(tablesOf(raw));
+  const wanted = asJson(tablesOf(projected));
+  const differences = Object.keys(wanted).filter(
+    (name) => !sameTables(current[name], wanted[name]),
+  );
   answer.fleet.state = differences.length === 0 ? 'aligned' : 'drifted';
   answer.fleet.detail =
     differences.length === 0

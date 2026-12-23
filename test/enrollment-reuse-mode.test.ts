@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { RegularFileError, type RegularFileRefusal } from 'stitchkit/files';
+import { z } from 'zod';
 import type { EnrollmentArtifact } from '../packages/contracts/src/enrollment/request.ts';
 import { errnoOf } from '../packages/local-client/src/errno.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
@@ -21,10 +22,17 @@ import {
   installArtifact,
   verifyArtifactPath,
 } from '../packages/runtime/src/enrollment/artifact.ts';
-import { EnrollmentError, failureOf } from '../packages/runtime/src/enrollment/failure.ts';
+import {
+  EnrollmentError,
+  failureOf,
+} from '../packages/runtime/src/enrollment/failure.ts';
 import { writeOnce } from '../packages/runtime/src/enrollment/files.ts';
-import type { Installation, Supervision } from '../packages/runtime/src/enrollment/installation.ts';
+import type {
+  Installation,
+  Supervision,
+} from '../packages/runtime/src/enrollment/installation.ts';
 import { checkUnitFile } from '../packages/runtime/src/enrollment/systemd.ts';
+import { instanceOf } from './narrow.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const SYSTEMD_MODULE = resolve(REPO_ROOT, 'packages/runtime/src/enrollment/systemd.ts');
@@ -46,7 +54,12 @@ function writeWithMode(path: string, content: Uint8Array | string, mode: number)
   return lstatSync(path);
 }
 
-function expectFileUnchanged(path: string, before: Stats, mode: number, expected: Uint8Array | string): void {
+function expectFileUnchanged(
+  path: string,
+  before: Stats,
+  mode: number,
+  expected: Uint8Array | string,
+): void {
   const after = lstatSync(path);
   expect(after.isFile()).toBe(true);
   expect(after.ino).toBe(before.ino);
@@ -64,25 +77,31 @@ function captureError(run: () => void): unknown {
   }
 }
 
-function expectArtifactMismatch(run: () => void, regularReason?: RegularFileRefusal): void {
+function expectArtifactMismatch(
+  run: () => void,
+  regularReason?: RegularFileRefusal,
+): void {
   const error = captureError(run);
   expect(error).toBeInstanceOf(EnrollmentError);
-  expect((error as EnrollmentError).code).toBe('artifact-mismatch');
+  expect(instanceOf(EnrollmentError, error).code).toBe('artifact-mismatch');
   if (regularReason !== undefined) {
-    expect((error as EnrollmentError).cause).toBeInstanceOf(RegularFileError);
-    expect(((error as EnrollmentError).cause as RegularFileError).reason).toBe(regularReason);
+    expect(instanceOf(EnrollmentError, error).cause).toBeInstanceOf(RegularFileError);
+    expect(
+      instanceOf(RegularFileError, instanceOf(EnrollmentError, error).cause).reason,
+    ).toBe(regularReason);
   }
 }
 
-interface UnitProbeResult {
-  ok: boolean;
-  unitPath: string;
-  enrollmentCode: string | null;
-  causeName: string | null;
-  causeReason: string | null;
-  failureCode: string | null;
-  systemCode: string | null;
-}
+const UnitProbeResultSchema = z.strictObject({
+  ok: z.boolean(),
+  unitPath: z.string(),
+  enrollmentCode: z.string().nullable(),
+  causeName: z.string().nullable(),
+  causeReason: z.string().nullable(),
+  failureCode: z.string().nullable(),
+  systemCode: z.string().nullable(),
+});
+type UnitProbeResult = z.infer<typeof UnitProbeResultSchema>;
 
 /**
  * Run `publishUnit` or `checkUnit` in a child process whose `HOME` is `homeDir` so `node:os`
@@ -122,16 +141,21 @@ function runUnitProbe(
       }));
     }
   `;
-  const result = Bun.spawnSync([process.execPath, '-e', script, action, JSON.stringify(payload)], {
-    cwd: REPO_ROOT,
-    env: { HOME: homeDir, PATH: process.env.PATH ?? '/usr/bin:/bin' },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const result = Bun.spawnSync(
+    [process.execPath, '-e', script, action, JSON.stringify(payload)],
+    {
+      cwd: REPO_ROOT,
+      env: { HOME: homeDir, PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   if (result.exitCode !== 0) {
-    throw new Error(`unit probe failed (${result.exitCode}): ${result.stderr.toString()}`);
+    throw new Error(
+      `unit probe failed (${result.exitCode}): ${result.stderr.toString()}`,
+    );
   }
-  return JSON.parse(result.stdout.toString().trim()) as UnitProbeResult;
+  return UnitProbeResultSchema.parse(JSON.parse(result.stdout.toString().trim()));
 }
 
 function makeUnitCase(label: string, unitText: string) {
@@ -178,10 +202,15 @@ describe('writeOnce mode, type and byte verification on reuse', () => {
     test(`mode ${label}: refuses wrong modes (${wrongModes.map((m) => m.toString(8)).join(', ')}) leaving file untouched`, () => {
       const bytes = Buffer.from(`payload-wrong-mode-${label}\n`);
       for (const badMode of wrongModes) {
-        const target = join(caseDir(`write-once-bad-${label}-${badMode.toString(8)}`), 'file');
+        const target = join(
+          caseDir(`write-once-bad-${label}-${badMode.toString(8)}`),
+          'file',
+        );
         const before = writeWithMode(target, bytes, badMode);
 
-        expect(errnoOf(captureError(() => writeOnce(target, bytes, mode)))).toBe('EEXIST');
+        expect(errnoOf(captureError(() => writeOnce(target, bytes, mode)))).toBe(
+          'EEXIST',
+        );
         expectFileUnchanged(target, before, badMode, bytes);
       }
     });
@@ -203,20 +232,26 @@ describe('writeOnce mode, type and byte verification on reuse', () => {
       const dangDir = caseDir(`write-once-dangling-${label}`);
       const dangling = join(dangDir, 'dangling');
       symlinkSync(join(dangDir, 'missing'), dangling);
-      expect(errnoOf(captureError(() => writeOnce(dangling, bytes, mode)))).toBe('EEXIST');
+      expect(errnoOf(captureError(() => writeOnce(dangling, bytes, mode)))).toBe(
+        'EEXIST',
+      );
       expect(lstatSync(dangling).isSymbolicLink()).toBe(true);
 
       // Directory at target.
       const dirTarget = join(caseDir(`write-once-dir-${label}`), 'subdir');
       mkdirSync(dirTarget, { mode: 0o700 });
-      expect(errnoOf(captureError(() => writeOnce(dirTarget, bytes, mode)))).toBe('EEXIST');
+      expect(errnoOf(captureError(() => writeOnce(dirTarget, bytes, mode)))).toBe(
+        'EEXIST',
+      );
       expect(lstatSync(dirTarget).isDirectory()).toBe(true);
 
       // Corrupted bytes with valid mode.
       const corrupted = Buffer.from(`corrupted-for-${label}\n`);
       const corruptPath = join(caseDir(`write-once-corrupt-${label}`), 'file');
       const before = writeWithMode(corruptPath, corrupted, mode);
-      expect(errnoOf(captureError(() => writeOnce(corruptPath, bytes, mode)))).toBe('EEXIST');
+      expect(errnoOf(captureError(() => writeOnce(corruptPath, bytes, mode)))).toBe(
+        'EEXIST',
+      );
       expectFileUnchanged(corruptPath, before, mode, corrupted);
     });
   }
@@ -229,7 +264,11 @@ describe('runtime artifact reuse mode and type verification (0700)', () => {
   function makeArtifact(dir: string): EnrollmentArtifact {
     const source = join(dir, 'source/stitchwire');
     writeWithMode(source, runtimeBytes, 0o755);
-    return { source, destination: join(dir, 'installed/bin/stitchwire'), sha256: runtimeSha };
+    return {
+      source,
+      destination: join(dir, 'installed/bin/stitchwire'),
+      sha256: runtimeSha,
+    };
   }
 
   test('fresh install accepts 0755 source, writes 0700 destination, and reuses destination after source removal', () => {
@@ -300,7 +339,8 @@ describe('runtime artifact reuse mode and type verification (0700)', () => {
 });
 
 describe('systemd unit reuse mode and type verification (0600)', () => {
-  const unitText = '[Unit]\nDescription=StitchWire test agent\n\n[Service]\nExecStart=/bin/true\n';
+  const unitText =
+    '[Unit]\nDescription=StitchWire test agent\n\n[Service]\nExecStart=/bin/true\n';
 
   test('publishUnit creates 0600 unit, reuses exact 0600 unit preserving inode, and checkUnit passes file check', () => {
     const { homeDir, installation } = makeUnitCase('unit-ok', unitText);
@@ -328,7 +368,10 @@ describe('systemd unit reuse mode and type verification (0600)', () => {
 
   test('checkUnit and publishUnit refuse wrong modes (0644, 0660, 01600) leaving file untouched', () => {
     for (const badMode of [0o644, 0o660, 0o1600]) {
-      const { homeDir, unitPath, installation } = makeUnitCase(`unit-bad-${badMode.toString(8)}`, unitText);
+      const { homeDir, unitPath, installation } = makeUnitCase(
+        `unit-bad-${badMode.toString(8)}`,
+        unitText,
+      );
       const before = writeWithMode(unitPath, unitText, badMode);
 
       expect(runUnitProbe(homeDir, 'check', installation.supervision)).toMatchObject({
@@ -348,7 +391,10 @@ describe('systemd unit reuse mode and type verification (0600)', () => {
   test('checkUnit and publishUnit refuse live symlink, dangling symlink, directory and corrupted 0600 unit', () => {
     // Live symlink pointing to matching 0600 unit file.
     {
-      const { homeDir, unitDir, unitPath, installation } = makeUnitCase('unit-symlink', unitText);
+      const { homeDir, unitDir, unitPath, installation } = makeUnitCase(
+        'unit-symlink',
+        unitText,
+      );
       mkdirSync(unitDir, { recursive: true, mode: 0o700 });
       const backing = join(homeDir, 'backing.service');
       const backingBefore = writeWithMode(backing, unitText, 0o600);
@@ -370,7 +416,10 @@ describe('systemd unit reuse mode and type verification (0600)', () => {
 
     // Dangling symlink at unit path.
     {
-      const { homeDir, unitDir, unitPath, installation } = makeUnitCase('unit-dangling', unitText);
+      const { homeDir, unitDir, unitPath, installation } = makeUnitCase(
+        'unit-dangling',
+        unitText,
+      );
       mkdirSync(unitDir, { recursive: true, mode: 0o700 });
       symlinkSync(join(homeDir, 'missing.service'), unitPath);
 
@@ -459,7 +508,9 @@ describe('systemd unit reuse mode and type verification (0600)', () => {
       mkdirSync(roCase.unitDir, { recursive: true, mode: 0o700 });
       chmodSync(roCase.unitDir, 0o500);
       try {
-        expect(runUnitProbe(roCase.homeDir, 'publish', roCase.installation)).toMatchObject({
+        expect(
+          runUnitProbe(roCase.homeDir, 'publish', roCase.installation),
+        ).toMatchObject({
           ok: false,
           enrollmentCode: null,
           failureCode: 'permission-denied',

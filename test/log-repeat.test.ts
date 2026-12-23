@@ -7,7 +7,10 @@ function logger() {
   const written: Array<{ message: string; data: Record<string, unknown> }> = [];
   const write = (message: string, data?: Record<string, unknown>) =>
     written.push({ message, data: data ?? {} });
-  const sink = repeatLimited({ info: write, warn: write, error: write, debug: write }, { now: () => at });
+  const sink = repeatLimited(
+    { info: write, warn: write, error: write, debug: write },
+    { now: () => at },
+  );
   return { sink, written, advance: (ms: number) => (at += ms) };
 }
 
@@ -38,7 +41,10 @@ test('a failure of one kind repeated thousands of times is written once, then co
 test('a different message, scope or cause is a different kind and is written at once', () => {
   const { sink, written } = logger();
   sink.error('[wire:service] owner I/O failed', ownerFailure('a'));
-  sink.error('[wire:service] owner I/O failed', { ...ownerFailure('b'), service: 'owner.other' });
+  sink.error('[wire:service] owner I/O failed', {
+    ...ownerFailure('b'),
+    service: 'owner.other',
+  });
   sink.error('[wire:service] owner I/O failed', {
     ...ownerFailure('c'),
     error: { code: 'EACCES', message: 'EACCES' },
@@ -50,7 +56,8 @@ test('a different message, scope or cause is a different kind and is written at 
 
 test('information is never held back, and a kind that stopped is written plainly when it returns', () => {
   const { sink, written, advance } = logger();
-  for (let index = 0; index < 3; index++) sink.info('[wire] lane connection changed', { lane: 'dev' });
+  for (let index = 0; index < 3; index++)
+    sink.info('[wire] lane connection changed', { lane: 'dev' });
   expect(written).toHaveLength(3);
   sink.warn('[wire] subscription lost', { lane: 'dev' });
   advance(DEFAULT_REPEAT_WINDOW_MS);
@@ -66,13 +73,16 @@ test('a different reason, path or refusal in the data is a different kind, and a
   sink.error('[wire] bundle refused', { refused: [{ service: 'b', detail: 'outside' }] });
   expect(written).toHaveLength(4);
   for (const delay of [241, 210, 228])
-    sink.error(`[wire] subscription lost; attempt ${delay % 7}, retrying in ${delay}ms`, { lane: 'dev' });
+    sink.error(`[wire] subscription lost; attempt ${delay % 7}, retrying in ${delay}ms`, {
+      lane: 'dev',
+    });
   expect(written).toHaveLength(5);
 });
 
 test('the kinds remembered are bounded to the most recent 256', () => {
   const { sink, written } = logger();
-  for (let kind = 0; kind < 1_000; kind++) sink.error('[wire] failed', { resource: `resource-${kind}` });
+  for (let kind = 0; kind < 1_000; kind++)
+    sink.error('[wire] failed', { resource: `resource-${kind}` });
   expect(written).toHaveLength(1_000);
   // The latest kind is still remembered, so it is held back; the first was evicted, so it is written again.
   sink.error('[wire] failed', { resource: 'resource-999' });
@@ -123,10 +133,14 @@ test('a field that merely ends in the letters id is still part of the kind', () 
 test('a kind evicted for room writes the count it holds instead of dropping it', () => {
   const { sink, written } = logger();
   sink.error('[wire] first kind', { lane: 'first' });
-  for (let repeat = 0; repeat < 7; repeat++) sink.error('[wire] first kind', { lane: 'first' });
-  for (let kind = 0; kind < 256; kind++) sink.error('[wire] other kind', { lane: `lane-${kind}` });
+  for (let repeat = 0; repeat < 7; repeat++)
+    sink.error('[wire] first kind', { lane: 'first' });
+  for (let kind = 0; kind < 256; kind++)
+    sink.error('[wire] other kind', { lane: `lane-${kind}` });
   const flushed = written.find(
-    (entry) => entry.message === '[wire] first kind' && entry.data.repeatedSinceLastWrite !== undefined,
+    (entry) =>
+      entry.message === '[wire] first kind' &&
+      entry.data.repeatedSinceLastWrite !== undefined,
   );
   expect(flushed?.data.repeatedSinceLastWrite).toBe(7);
 });
@@ -146,7 +160,10 @@ test('a cause with a code is one kind whatever its message says about the call',
   // Negative control: another code under the same text is another failure, written at once.
   sink.error('[wire:service] owner I/O failed', {
     service: 'owner.window',
-    error: { code: 'EACCES', message: `EACCES: permission denied, connect '/run/owner-0.sock'` },
+    error: {
+      code: 'EACCES',
+      message: `EACCES: permission denied, connect '/run/owner-0.sock'`,
+    },
   });
   expect(written).toHaveLength(2);
 });

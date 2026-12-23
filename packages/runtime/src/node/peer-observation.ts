@@ -1,3 +1,4 @@
+import { LOCAL_API_VERSION } from '../../../contracts/src/door/common.ts';
 import {
   PEER_FRESH_MS,
   PEER_MAX_INFLIGHT,
@@ -10,7 +11,6 @@ import {
   type PeerOutcome,
   type PeerRequest,
 } from '../../../contracts/src/peer-contract.ts';
-import { LOCAL_API_VERSION } from '../../../contracts/src/door/common.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 
 export interface PeerRoute {
@@ -59,9 +59,9 @@ export class PeerObserver {
     };
   }
   read(request: PeerRequest, route: PeerRoute): Promise<PeerObservation> {
-    const key = `${route.id}/${request.to}`,
-      epoch = route.epoch(request.to),
-      now = this.clock();
+    const key = `${route.id}/${request.to}`;
+    const epoch = route.epoch(request.to);
+    const now = this.clock();
     let entry = this.entries.get(key);
     if (entry?.epoch !== epoch) {
       this.entries.delete(key);
@@ -81,13 +81,17 @@ export class PeerObserver {
         ageMs: held.wall === null ? null : Math.max(0, this.clock() - held.at),
         sampleCount: ok ? samples.length : 0,
         latestMs: ok ? (samples.at(-1)?.ms ?? null) : null,
-        medianMs: ok && middle !== undefined && lower !== undefined ? (middle + lower) / 2 : null,
+        medianMs:
+          ok && middle !== undefined && lower !== undefined ? (middle + lower) / 2 : null,
       };
     };
     if (entry && now - entry.at <= PEER_FRESH_MS) return Promise.resolve(render(entry));
     if (request.mode === 'cached')
       return Promise.resolve(
-        render(entry ?? { epoch, samples: [], at: now, outcome: 'stale', wall: null }, 'stale'),
+        render(
+          entry ?? { epoch, samples: [], at: now, outcome: 'stale', wall: null },
+          'stale',
+        ),
       );
     this.recent = this.recent.filter((at) => now - at < PEER_WINDOW_MS);
     if (this.recent.length >= PEER_MAX_PER_MINUTE || this.inflight >= PEER_MAX_INFLIGHT)
@@ -96,7 +100,13 @@ export class PeerObserver {
       const evict = [...this.entries].find(([, value]) => !value.pending);
       if (evict) this.entries.delete(evict[0]);
     }
-    const held: Entry = entry ?? { epoch, samples: [], at: now, outcome: 'stale', wall: null };
+    const held: Entry = entry ?? {
+      epoch,
+      samples: [],
+      at: now,
+      outcome: 'stale',
+      wall: null,
+    };
     this.entries.set(key, held);
     this.recent.push(now);
     this.inflight += 1;
@@ -118,7 +128,8 @@ export class PeerObserver {
       held.wall = nowIso();
       held.outcome = outcome;
       held.samples = held.samples.filter((s) => ended - s.at <= PEER_WINDOW_MS);
-      if (outcome === 'ok') held.samples.push({ at: ended, ms: Math.max(0, ended - started) });
+      if (outcome === 'ok')
+        held.samples.push({ at: ended, ms: Math.max(0, ended - started) });
       held.samples = held.samples.slice(-PEER_MAX_SAMPLES);
       return render(held);
     });

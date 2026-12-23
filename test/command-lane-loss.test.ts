@@ -17,7 +17,10 @@ import { brokerConfig, freePort, until, waitConnected } from './support.ts';
  */
 
 const fixture = join(import.meta.dir, 'fixtures/cooperative-command.ts');
-const markerSchema = z.strictObject({ pid: z.number().int(), childPid: z.number().int() });
+const markerSchema = z.strictObject({
+  pid: z.number().int(),
+  childPid: z.number().int(),
+});
 
 test('a command running on a target whose lane is lost is stopped, and the caller is told the lane was lost', async () => {
   const port = freePort();
@@ -31,7 +34,9 @@ test('a command running on a target whose lane is lost is stopped, and the calle
       {
         port,
         capabilities: { caller: [{ operation: 'peer', targets: ['worker'] }] },
-        commandGrants: [{ caller: 'caller', targets: ['worker'], command: 'transaction' }],
+        commandGrants: [
+          { caller: 'caller', targets: ['worker'], command: 'transaction' },
+        ],
       },
     ),
   );
@@ -49,7 +54,9 @@ test('a command running on a target whose lane is lost is stopped, and the calle
   const worker = await startAgent(
     NodeConfigSchema.parse({
       nodeId: 'worker',
-      brokers: [{ id: 'primary', url: `http://127.0.0.1:${path.port}`, token: workerToken }],
+      brokers: [
+        { id: 'primary', url: `http://127.0.0.1:${path.port}`, token: workerToken },
+      ],
       agentSocket: join(root, 'worker.sock'),
       allow: {
         transaction: {
@@ -64,7 +71,12 @@ test('a command running on a target whose lane is lost is stopped, and the calle
   );
   try {
     await waitConnected(caller, worker);
-    const running = caller.call({ to: 'worker', argv: ['transaction'], stdin: null, timeoutMs: 30_000 });
+    const running = caller.call({
+      to: 'worker',
+      argv: ['transaction'],
+      stdin: null,
+      timeoutMs: 30_000,
+    });
     const readMarker = (): z.infer<typeof markerSchema> | undefined => {
       try {
         return markerSchema.parse(JSON.parse(readFileSync(marker, 'utf8')));
@@ -79,8 +91,13 @@ test('a command running on a target whose lane is lost is stopped, and the calle
 
     path.cut();
 
-    expect(await running).toMatchObject({ failure: 'transport', transportCause: 'lane-lost-after-dispatch' });
-    expect(await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid))).toBe(true);
+    expect(await running).toMatchObject({
+      failure: 'transport',
+      transportCause: 'lane-lost-after-dispatch',
+    });
+    expect(
+      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
+    ).toBe(true);
   } finally {
     await caller.stop();
     await worker.stop();

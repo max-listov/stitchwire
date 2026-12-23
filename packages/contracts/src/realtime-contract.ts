@@ -22,7 +22,12 @@ import {
 } from './protocol/event.ts';
 import { PresenceSchema } from './protocol/presence.ts';
 import { BrokerWelcomeSchema } from './protocol/protocol-version.ts';
-import { AdmissionSchema, CancelSchema, InvocationSchema, ResultSchema } from './protocol/rpc.ts';
+import {
+  AdmissionSchema,
+  CancelSchema,
+  InvocationSchema,
+  ResultSchema,
+} from './protocol/rpc.ts';
 import {
   StreamAckSchema,
   StreamAdmissionSchema,
@@ -35,7 +40,11 @@ import {
   StreamWindowSchema,
 } from './protocol/stream.ts';
 import { EventDeclareAckSchema, EventDeclareSchema } from './protocol/topic.ts';
-import { ServiceCancelSchema, WireServiceResultSchema, WireServiceRouteSchema } from './service/contracts.ts';
+import {
+  ServiceCancelSchema,
+  WireServiceResultSchema,
+  WireServiceRouteSchema,
+} from './service/contracts.ts';
 import { ServiceDeclareAckSchema, ServiceDeclareSchema } from './service/declaration.ts';
 
 export const wireContract = defineRealtimeContract({
@@ -76,7 +85,10 @@ export const wireContract = defineRealtimeContract({
     /** Caller → broker. The ack is admission only. */
     'rpc:call': { args: z.tuple([InvocationSchema]), ack: AdmissionSchema },
     /** Executor → broker, to be routed back to the caller. */
-    'rpc:result': { args: z.tuple([ResultSchema]), ack: z.object({ ok: z.boolean() }).strict() },
+    'rpc:result': {
+      args: z.tuple([ResultSchema]),
+      ack: z.object({ ok: z.boolean() }).strict(),
+    },
     /** Caller → broker: stop waiting, and stop the work. */
     'rpc:cancel': { args: z.tuple([CancelSchema]) },
     /** Anyone → broker: who is on the wire right now. */
@@ -95,7 +107,10 @@ export const wireContract = defineRealtimeContract({
     /** Producer → broker: the complete set of topics its owner declares, sent on every connect. */
     'event:declare': { args: z.tuple([EventDeclareSchema]), ack: EventDeclareAckSchema },
     /** Serving node → broker: the complete set of grants to call it that its owners declare. */
-    'service:declare': { args: z.tuple([ServiceDeclareSchema]), ack: ServiceDeclareAckSchema },
+    'service:declare': {
+      args: z.tuple([ServiceDeclareSchema]),
+      ack: ServiceDeclareAckSchema,
+    },
     /** Node → broker, on connect and on offer: the fleet bundle edition it keeps. */
     'fleet:sync': { args: z.tuple([FleetSyncSchema]), ack: FleetSyncAckSchema },
     /** Any node → broker: a complete signed fleet bundle to keep and hand on. */

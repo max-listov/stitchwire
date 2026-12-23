@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { readDiagnosticJournalLockDiagnosis } from 'stitchkit/application';
-import { processState } from '../node/process-state.ts';
 import { errnoOf } from '../../../local-client/src/errno.ts';
+import { processState } from '../node/process-state.ts';
 
 /** Report the framework's evidence without treating PID presence as owner identity. */
 export function describeLock(path: string, lockPath: string, error: unknown): string {

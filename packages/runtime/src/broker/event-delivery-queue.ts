@@ -52,13 +52,17 @@ export interface SubscriptionQueueState {
 /** Exact UTF-8 byte length of `{"kind":"","value":}` surrounding `delivery.kind` and `delivery.value`. */
 const DELIVERY_ENVELOPE_WRAPPER_BYTES = 20;
 
-export function createDeliveryChannel(topic: TopicDeclaration): BoundedChannel<EventDelivery> {
+export function createDeliveryChannel(
+  topic: TopicDeclaration,
+): BoundedChannel<EventDelivery> {
   return createBoundedChannel<EventDelivery>({
     policy: topic.delivery === 'latest-wins' ? 'latest' : 'ordered',
     maxItems: topic.queueDepth + 1,
     maxBytes: (topic.queueDepth + 1) * (topic.maxEventBytes * 2 + 8192),
     sizeOf: (delivery) =>
-      DELIVERY_ENVELOPE_WRAPPER_BYTES + delivery.kind.length + eventDeliverySize(delivery.value),
+      DELIVERY_ENVELOPE_WRAPPER_BYTES +
+      delivery.kind.length +
+      eventDeliverySize(delivery.value),
   });
 }
 
@@ -88,7 +92,8 @@ export function pushDelivery(
 ): void {
   if (state.topic.delivery === 'latest-wins') {
     if (delivery.kind === 'gap') {
-      if (delivery.value.reason === 'boot-change') state.pendingBootChange = delivery.value;
+      if (delivery.value.reason === 'boot-change')
+        state.pendingBootChange = delivery.value;
       else state.pendingGap = delivery.value;
     } else {
       state.delivery.offer(delivery);
@@ -100,7 +105,7 @@ export function pushDelivery(
   if (delivery.kind === 'gap') state.queuedGap = delivery.value;
 }
 
-export function mergeGap(
+function mergeGap(
   state: SubscriptionQueueState,
   fromSeq: number,
   toSeq: number,
@@ -128,8 +133,10 @@ export function enqueueFrame(state: SubscriptionQueueState, frame: EventFrame): 
   } else if (state.pendingGap !== null) {
     mergeGap(state, frame.seq, frame.seq, 'overflow', frame.bootId);
   } else {
-    const eventCount = state.delivery.getSnapshot().queuedItems - (state.queuedGap === null ? 0 : 1);
-    if (eventCount >= state.topic.queueDepth) mergeGap(state, frame.seq, frame.seq, 'overflow', frame.bootId);
+    const eventCount =
+      state.delivery.getSnapshot().queuedItems - (state.queuedGap === null ? 0 : 1);
+    if (eventCount >= state.topic.queueDepth)
+      mergeGap(state, frame.seq, frame.seq, 'overflow', frame.bootId);
     else state.delivery.offer({ kind: 'event', value: frame });
   }
 }
@@ -176,7 +183,8 @@ export function transitionBoot(
     reason: 'boot-change',
     nextBootId,
   });
-  if (state.topic.delivery === 'ordered') pushDelivery(state, { kind: 'gap', value: gap });
+  if (state.topic.delivery === 'ordered')
+    pushDelivery(state, { kind: 'gap', value: gap });
   else state.pendingBootChange = gap;
 }
 
@@ -194,7 +202,13 @@ export function seedSubscriptionResume(
     state.announcedSeq = resume.afterSeq;
     pushDelivery(state, {
       kind: 'gap',
-      value: buildEventGap(state, resume.bootId, resume.afterSeq, resume.afterSeq, 'resume'),
+      value: buildEventGap(
+        state,
+        resume.bootId,
+        resume.afterSeq,
+        resume.afterSeq,
+        'resume',
+      ),
     });
     return true;
   }
@@ -244,7 +258,9 @@ export function seedSubscriptionResume(
 }
 
 /** Max unacknowledged deliveries permitted in flight for one subscription. */
-export function deliveryWindowSize(state: Pick<SubscriptionQueueState, 'request' | 'topic'>): number {
+export function deliveryWindowSize(
+  state: Pick<SubscriptionQueueState, 'request' | 'topic'>,
+): number {
   // Latest-wins topics coalesce bursts between deliveries, so strictly one frame in flight
   // preserves coalescing regardless of the subscriber's advertised window.
   if (state.topic.delivery === 'latest-wins') return 1;
@@ -254,10 +270,14 @@ export function deliveryWindowSize(state: Pick<SubscriptionQueueState, 'request'
 
 /** True when a subscription has an eligible next frame/gap respecting in-flight and gap barriers. */
 export function canDispatchDelivery(
-  state: SubscriptionQueueState & { inFlight: { readonly size: number }; gapInFlight: boolean },
+  state: SubscriptionQueueState & {
+    inFlight: { readonly size: number };
+    gapInFlight: boolean;
+  },
 ): boolean {
   if (state.gapInFlight) return false;
-  if (state.pendingBootChange !== null || state.deferredGap !== null) return state.inFlight.size === 0;
+  if (state.pendingBootChange !== null || state.deferredGap !== null)
+    return state.inFlight.size === 0;
   if (state.topic.delivery === 'latest-wins') {
     if (state.inFlight.size >= 1) return false;
     return state.pendingGap !== null || state.delivery.getSnapshot().queuedItems > 0;

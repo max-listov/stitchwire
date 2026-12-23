@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { LOCAL_API_VERSION, createWireClient } from '@stitchwire/client';
+import { createWireClient, LOCAL_API_VERSION } from '@stitchwire/client';
 import { line, openDoor, runtime } from './_door.mjs';
 
-const subscriptionId = crypto.randomUUID(),
-  bootId = crypto.randomUUID();
+const subscriptionId = crypto.randomUUID();
+const bootId = crypto.randomUUID();
 const payload = Buffer.alloc(32768, 120).toString('base64');
 const offered = 600;
-let bytes = 0,
-  requests = 0;
+let bytes = 0;
+let requests = 0;
 const door = await openDoor('stream-lifetime', (_req, response) => {
   requests++;
   response.writeHead(200, { 'content-type': 'application/x-ndjson' });

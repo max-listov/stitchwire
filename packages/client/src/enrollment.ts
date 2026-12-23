@@ -6,6 +6,26 @@
  * The list is the public surface: the blocks these schemas are composed from stay internal, so the
  * contract can be rearranged without breaking a consumer that built on a part of it.
  */
+
+export {
+  type FleetAdmissionCode,
+  FleetAdmissionCodeSchema,
+  type FleetAdmissionDelta,
+  type FleetAdmissionFailure,
+  type FleetAdmissionGrants,
+  type FleetAdmissionNodeRequest,
+  FleetAdmissionNodeRequestSchema,
+  type FleetAdmissionOperation,
+  FleetAdmissionOperationSchema,
+  type FleetAdmissionPhase,
+  FleetAdmissionPhaseSchema,
+  type FleetAdmissionRequest,
+  FleetAdmissionRequestSchema,
+  type FleetAdmissionResult,
+  FleetAdmissionResultSchema,
+  type FleetAdmissionStatus,
+  FleetAdmissionStatusSchema,
+} from '../../contracts/src/enrollment/fleet-admission.ts';
 export {
   ENROLLMENT_OPERATIONS,
   type EnrollmentAdmissionRequest,
@@ -39,22 +59,3 @@ export {
   EnrollmentResultSchema,
   type EnrollmentRuntime,
 } from '../../contracts/src/enrollment/result.ts';
-export {
-  type FleetAdmissionCode,
-  FleetAdmissionCodeSchema,
-  type FleetAdmissionDelta,
-  type FleetAdmissionFailure,
-  type FleetAdmissionGrants,
-  type FleetAdmissionNodeRequest,
-  FleetAdmissionNodeRequestSchema,
-  type FleetAdmissionOperation,
-  FleetAdmissionOperationSchema,
-  type FleetAdmissionPhase,
-  FleetAdmissionPhaseSchema,
-  type FleetAdmissionRequest,
-  FleetAdmissionRequestSchema,
-  type FleetAdmissionResult,
-  FleetAdmissionResultSchema,
-  type FleetAdmissionStatus,
-  FleetAdmissionStatusSchema,
-} from '../../contracts/src/enrollment/fleet-admission.ts';

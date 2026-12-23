@@ -15,7 +15,7 @@ test('the UTF-8 length is what an encoder writes, across slice boundaries and lo
     pair,
     '\ud800',
     '\udc00',
-    `a\ud800b`,
+    'a\ud800b',
     `${'x'.repeat(SLICE - 1)}${pair}`,
     `${'x'.repeat(SLICE - 1)}\ud800`,
     `${'x'.repeat(SLICE)}${pair}`,

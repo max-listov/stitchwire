@@ -1,17 +1,23 @@
 import { expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createClient, defineContract } from 'stitchkit';
+import { bindUnixSocket } from 'stitchkit/files';
 import { createHandler, implement } from 'stitchkit/server';
 import { z } from 'zod';
 import { createServiceFetch, createWireClient } from '../packages/client/src/index.ts';
-import { bindUnixSocket } from 'stitchkit/files';
-import { ServiceIngressSchema, type ServiceRoute } from '../packages/contracts/src/service/contracts.ts';
 import { serviceDescriptorFromContract } from '../packages/contracts/src/service/contract-descriptor.ts';
+import {
+  ServiceIngressSchema,
+  type ServiceRoute,
+} from '../packages/contracts/src/service/contracts.ts';
 import { ServicePolicySchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { isPrivateUnixEndpoint, ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
+import {
+  isPrivateUnixEndpoint,
+  ServiceExecutor,
+} from '../packages/runtime/src/service/executor.ts';
 import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
 import { serviceTraceRecords } from '../packages/runtime/src/service/trace.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
@@ -44,7 +50,10 @@ const ownerContract = defineContract(
       effect: 'read',
       path: '/follow',
       desc: 'follow',
-      input: z.object({ count: z.number().int().min(1).max(4), afterSeq: z.number().int().optional() }),
+      input: z.object({
+        count: z.number().int().min(1).max(4),
+        afterSeq: z.number().int().optional(),
+      }),
       timeout: 2000,
       stream: {
         item: z.object({ seq: z.number().int() }),
@@ -84,7 +93,12 @@ const grant = {
   scope: { kind: 'service-read' as const },
 };
 
-const endpointStat = (input: { uid: number; gid: number; mode: number; kind: 'socket' | 'directory' }) => ({
+const endpointStat = (input: {
+  uid: number;
+  gid: number;
+  mode: number;
+  kind: 'socket' | 'directory';
+}) => ({
   uid: input.uid,
   gid: input.gid,
   mode: input.mode,
@@ -98,12 +112,19 @@ test('owner endpoint accepts only the agent uid/gid without world access', () =>
   const directory = endpointStat({ ...identity, mode: 0o040750, kind: 'directory' });
   expect(isPrivateUnixEndpoint(socket, directory, identity)).toBe(true);
   expect(
-    isPrivateUnixEndpoint(endpointStat({ ...identity, mode: 0o140666, kind: 'socket' }), directory, identity),
+    isPrivateUnixEndpoint(
+      endpointStat({ ...identity, mode: 0o140666, kind: 'socket' }),
+      directory,
+      identity,
+    ),
   ).toBe(false);
 });
 
 test('service lane loss settles once without replay and releases admission', async () => {
-  const executor = new ServiceExecutor(ServicePolicySchema.parse({ bindings: [], grants: [] }), 'reader');
+  const executor = new ServiceExecutor(
+    ServicePolicySchema.parse({ bindings: [], grants: [] }),
+    'reader',
+  );
   let connected = true;
   let dispatches = 0;
   const lane = new ServiceLane('reader', executor, {
@@ -188,13 +209,16 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
           abortEntered.resolve();
           await new Promise<void>((resolve) => {
             if (request.signal.aborted) resolve();
-            else request.signal.addEventListener('abort', () => resolve(), { once: true });
+            else
+              request.signal.addEventListener('abort', () => resolve(), { once: true });
           });
           abortObserved.resolve();
           return Response.json({});
         }
         if (call.operation === 'follow' && call.payload.includes('"count":4'))
-          return new Response('', { headers: { 'content-type': 'application/x-ndjson' } });
+          return new Response('', {
+            headers: { 'content-type': 'application/x-ndjson' },
+          });
         return ownerHandler(
           new Request(`http://owner.invalid/catalog/1/${call.operation}`, {
             method: 'POST',
@@ -236,7 +260,11 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
     }),
   );
   const reader = await startAgent(
-    NodeConfigSchema.parse({ nodeId: 'reader', brokers, agentSocket: `${root}/reader.sock` }),
+    NodeConfigSchema.parse({
+      nodeId: 'reader',
+      brokers,
+      agentSocket: `${root}/reader.sock`,
+    }),
   );
   const wire = createWireClient({ socketPath: `${root}/reader.sock` });
   try {
@@ -260,7 +288,10 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
       timeoutMs: 2000,
       traceId: sharedTrace,
     };
-    const pair = await Promise.all([wire.invokeService(diagnosticCall), wire.invokeService(diagnosticCall)]);
+    const pair = await Promise.all([
+      wire.invokeService(diagnosticCall),
+      wire.invokeService(diagnosticCall),
+    ]);
     const successful = pair.find((result) => result.outcome.status === 'response');
     expect(successful?.traceId).toBe(sharedTrace);
     expect(successful?.outcome.diagnostics?.phases.map((entry) => entry.phase)).toEqual([
@@ -276,7 +307,9 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
       'body-end',
       'terminal',
     ]);
-    expect(pair[0]?.outcome.diagnostics?.requestId).not.toBe(pair[1]?.outcome.diagnostics?.requestId);
+    expect(pair[0]?.outcome.diagnostics?.requestId).not.toBe(
+      pair[1]?.outcome.diagnostics?.requestId,
+    );
     expect(ownerTraceIds).toContain(sharedTrace);
     const abortController = new AbortController();
     const aborted = wire
@@ -295,12 +328,15 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
     // Owner disconnect precedes executor lease release; wait for the observable terminal record.
     expect(
       await until(async () =>
-        (await readFile(`${root}/worker.sock.service-audit.jsonl`, 'utf8')).includes('door-disconnect'),
+        (await readFile(`${root}/worker.sock.service-audit.jsonl`, 'utf8')).includes(
+          'door-disconnect',
+        ),
       ),
     ).toBe(true);
     expect(await ownerClient.empty({})).toEqual({ accepted: true });
     const values: number[] = [];
-    for await (const item of await ownerClient.follow({ count: 3 })) values.push(item.seq);
+    for await (const item of await ownerClient.follow({ count: 3 }))
+      values.push(item.seq);
     expect(values).toEqual([0, 1, 2]);
     using reconnectedWire = createWireClient({ socketPath: `${root}/reader.sock` });
     const reconnectedOwner = createClient(ownerContract, {
@@ -312,7 +348,8 @@ test('one typed owner contract crosses Wire as unary and explicit-terminal strea
       }),
     });
     const resumed: number[] = [];
-    for await (const item of await reconnectedOwner.follow({ count: 3, afterSeq: 1 })) resumed.push(item.seq);
+    for await (const item of await reconnectedOwner.follow({ count: 3, afterSeq: 1 }))
+      resumed.push(item.seq);
     expect(resumed).toEqual([2]);
     const emptyStream: Array<{ accepted: true }> = [];
     for await (const item of await ownerClient.watch({})) emptyStream.push(item);
@@ -409,15 +446,17 @@ test('descriptor failures and insecure endpoints fail closed before owner execut
     });
     try {
       await chmod(socket, 0o666);
-      expect(await executor.execute(call, new AbortController().signal)).toMatchObject({ code: 'denied' });
+      expect(await executor.execute(call, new AbortController().signal)).toMatchObject({
+        code: 'denied',
+      });
       await chmod(socket, 0o600);
       // Long enough that the request is on the wire before the deadline, however loaded the machine is.
-      expect(await executor.execute({ ...call, timeoutMs: 300 }, new AbortController().signal)).toMatchObject(
-        {
-          code: 'timeout',
-          delivery: 'unknown',
-        },
-      );
+      expect(
+        await executor.execute({ ...call, timeoutMs: 300 }, new AbortController().signal),
+      ).toMatchObject({
+        code: 'timeout',
+        delivery: 'unknown',
+      });
       await writeFile(descriptorPath, '{');
       expect(await executor.execute(call, new AbortController().signal)).toMatchObject({
         code: 'invalid-response',

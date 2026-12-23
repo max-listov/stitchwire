@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const HeapGraphSchema = z.object({
+const HeapGraphSchema = z.object({
   version: z.literal(3),
   type: z.literal('Inspector'),
   nodes: z.array(z.number().int().nonnegative()),
@@ -13,13 +13,15 @@ export const HeapGraphSchema = z.object({
 /** Paths describe classes and edge kinds only; arbitrary property names may contain payload data. */
 export function retainingPaths(value: unknown, target: string, limit = 3) {
   const graph = HeapGraphSchema.parse(value);
-  if (graph.nodes.length % 4 !== 0 || graph.edges.length % 4 !== 0) throw new Error('incomplete heap graph');
+  if (graph.nodes.length % 4 !== 0 || graph.edges.length % 4 !== 0)
+    throw new Error('incomplete heap graph');
   const nodes = new Map<number, string>();
   for (let offset = 0; offset < graph.nodes.length; offset += 4) {
     const id = graph.nodes[offset];
     const index = graph.nodes[offset + 2];
     const name = index === undefined ? undefined : graph.nodeClassNames[index];
-    if (id === undefined || name === undefined || nodes.has(id)) throw new Error('invalid heap node');
+    if (id === undefined || name === undefined || nodes.has(id))
+      throw new Error('invalid heap node');
     nodes.set(id, name);
   }
   if (!nodes.has(0)) throw new Error('heap graph has no root');
@@ -29,7 +31,13 @@ export function retainingPaths(value: unknown, target: string, limit = 3) {
     const to = graph.edges[offset + 1];
     const kindIndex = graph.edges[offset + 2];
     const kind = kindIndex === undefined ? undefined : graph.edgeTypes[kindIndex];
-    if (from === undefined || to === undefined || !nodes.has(from) || !nodes.has(to) || kind === undefined)
+    if (
+      from === undefined ||
+      to === undefined ||
+      !nodes.has(from) ||
+      !nodes.has(to) ||
+      kind === undefined
+    )
       throw new Error('invalid heap edge');
     const list = outgoing.get(from) ?? [];
     list.push({ to, kind });

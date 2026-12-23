@@ -2,7 +2,7 @@
 /**
  * Full repository verification pipeline organized into dependency-respecting parallel waves:
  *
- *   1. Wave 1 (parallel, fail-fast): `typecheck`, `lint`, `check:prose`, `build`.
+ *   1. Wave 1 (parallel, fail-fast): `typecheck`, `lint` (the whole `devkit quality check`), `build`.
  *   2. Wave 2 (parallel): sharded `bun run test` alongside the independent post-build runtime,
  *      package, boundary, and security checks (keeping `dependency-inventory` strictly before
  *      `check:runtime-package` because the latter packs `dist/THIRD_PARTY_NOTICES.txt`).
@@ -35,11 +35,17 @@ async function runBuffered(label: string, argv: string[]): Promise<StepResult> {
 }
 
 function flushResult(result: StepResult): void {
-  console.log(`$ ${result.label} (${(result.elapsedMs / 1000).toFixed(1)}s, exit ${result.exitCode})`);
+  console.log(
+    `$ ${result.label} (${(result.elapsedMs / 1000).toFixed(1)}s, exit ${result.exitCode})`,
+  );
   if (result.stdout.trim() !== '')
-    process.stdout.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
+    process.stdout.write(
+      result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`,
+    );
   if (result.stderr.trim() !== '')
-    process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`);
+    process.stderr.write(
+      result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`,
+    );
 }
 
 async function runWave(
@@ -49,19 +55,22 @@ async function runWave(
 ): Promise<StepResult[]> {
   let cursor = 0;
   const allResults: StepResult[] = [];
-  const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
-    while (cursor < tasks.length) {
-      const index = cursor;
-      cursor += 1;
-      const task = tasks[index];
-      if (task === undefined) return;
-      const results = await task();
-      for (const result of results) {
-        allResults.push(result);
-        if (flushImmediately) flushResult(result);
+  const workers = Array.from(
+    { length: Math.min(concurrency, tasks.length) },
+    async () => {
+      while (cursor < tasks.length) {
+        const index = cursor;
+        cursor += 1;
+        const task = tasks[index];
+        if (task === undefined) return;
+        const results = await task();
+        for (const result of results) {
+          allResults.push(result);
+          if (flushImmediately) flushResult(result);
+        }
       }
-    }
-  });
+    },
+  );
   await Promise.all(workers);
   return allResults;
 }
@@ -82,10 +91,9 @@ const wave1Results = await runWave(
   [
     async () => [await runBuffered('bun run typecheck', ['bun', 'run', 'typecheck'])],
     async () => [await runBuffered('bun run lint', ['bun', 'run', 'lint'])],
-    async () => [await runBuffered('bun run check:prose', ['bun', 'run', 'check:prose'])],
     async () => [await runBuffered('bun run build', ['bun', 'run', 'build'])],
   ],
-  4,
+  3,
 );
 throwOnFailures(wave1Results);
 
@@ -96,8 +104,16 @@ const [testResult, postBuildResults] = await Promise.all([
   runBuffered('bun run test', ['bun', 'run', 'test']),
   runWave(
     [
-      async () => [await runBuffered('bun run check:enrollment', ['bun', 'run', 'check:enrollment'])],
-      async () => [await runBuffered('bun run check:client-package', ['bun', 'run', 'check:client-package'])],
+      async () => [
+        await runBuffered('bun run check:enrollment', ['bun', 'run', 'check:enrollment']),
+      ],
+      async () => [
+        await runBuffered('bun run check:client-package', [
+          'bun',
+          'run',
+          'check:client-package',
+        ]),
+      ],
       async () => {
         const inventory = await runBuffered('bun scripts/dependency-inventory.ts', [
           'bun',
@@ -111,12 +127,21 @@ const [testResult, postBuildResults] = await Promise.all([
         ]);
         return [inventory, runtimePkg];
       },
-      async () => [await runBuffered('bun run check:runtime', ['bun', 'run', 'check:runtime'])],
       async () => [
-        await runBuffered('bun scripts/publication-guard.ts', ['bun', 'scripts/publication-guard.ts']),
+        await runBuffered('bun run check:runtime', ['bun', 'run', 'check:runtime']),
       ],
-      async () => [await runBuffered('bun run audit:content', ['bun', 'run', 'audit:content'])],
-      async () => [await runBuffered('bun run check:installer', ['bun', 'run', 'check:installer'])],
+      async () => [
+        await runBuffered('bun scripts/publication-guard.ts', [
+          'bun',
+          'scripts/publication-guard.ts',
+        ]),
+      ],
+      async () => [
+        await runBuffered('bun run audit:content', ['bun', 'run', 'audit:content']),
+      ],
+      async () => [
+        await runBuffered('bun run check:installer', ['bun', 'run', 'check:installer']),
+      ],
     ],
     POST_BUILD_CONCURRENCY,
   ),
@@ -124,4 +149,6 @@ const [testResult, postBuildResults] = await Promise.all([
 flushResult(testResult);
 throwOnFailures([...postBuildResults, testResult]);
 
-console.log(`✓ verify completed in ${((performance.now() - started) / 1000).toFixed(1)}s`);
+console.log(
+  `✓ verify completed in ${((performance.now() - started) / 1000).toFixed(1)}s`,
+);

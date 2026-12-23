@@ -15,7 +15,11 @@ test('discoverTestFiles matches repository tests outside test/ and skips node_mo
   const repoFiles = discoverTestFiles();
   expect(repoFiles).toContain('scripts/standalone-socket-io.test.ts');
   expect(repoFiles).toContain('test/release-speedup.test.ts');
-  expect(repoFiles.some((file) => file.startsWith('node_modules/') || file.startsWith('dist/'))).toBe(false);
+  expect(
+    repoFiles.some(
+      (file) => file.startsWith('node_modules/') || file.startsWith('dist/'),
+    ),
+  ).toBe(false);
 
   const scratch = mkdtempSync(join(tmpdir(), 'wire-discover-tests-'));
   try {
@@ -51,7 +55,13 @@ test('sharesFor scales parallel shards with free cores and stays bounded under l
 });
 
 test('dealShares distributes heaviest files first onto lightest shares and falls back cleanly for unseen files', () => {
-  const files = ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts', 'test/d.test.ts', 'test/e.test.ts'];
+  const files = [
+    'test/a.test.ts',
+    'test/b.test.ts',
+    'test/c.test.ts',
+    'test/d.test.ts',
+    'test/e.test.ts',
+  ];
   const shares = dealShares(files, 2, {
     'test/a.test.ts': 10_000,
     'test/b.test.ts': 6_000,
@@ -72,7 +82,8 @@ test('aggregateShardReceipts sums exact counts, handles assert-only shards, form
   const shareAssertOnly = '\n 9 pass\n 0 fail\nRan 9 tests across 1 file. [210.3s]\n';
   const shareA =
     '\n 120 pass\n 1 skip\n 0 fail\n 900 expect() calls\nRan 121 tests across 20 files. [12.3s]\n';
-  const shareB = '\n 80 pass\n 0 fail\n 450 expect() calls\nRan 80 tests across 15 files. [10.1s]\n';
+  const shareB =
+    '\n 80 pass\n 0 fail\n 450 expect() calls\nRan 80 tests across 15 files. [10.1s]\n';
   const totals = aggregateShardReceipts(
     [
       { index: 0, expectedFiles: 1, code: 0, output: shareAssertOnly },
@@ -84,14 +95,25 @@ test('aggregateShardReceipts sums exact counts, handles assert-only shards, form
   expect(totals).toEqual({ pass: 209, skip: 1, fail: 0, assertions: 1350, files: 36 });
 
   const formatted = formatAggregatedReceipt(totals, 3, 210_340);
-  expect(parseBunTestReceipt(formatted)).toEqual({ pass: 209, skip: 1, fail: 0, assertions: 1350 });
+  expect(parseBunTestReceipt(formatted)).toEqual({
+    pass: 209,
+    skip: 1,
+    fail: 0,
+    assertions: 1350,
+  });
 
   // Negative controls: non-zero exit, missing file count, invalid/todo receipt, or zero total assertions must throw.
   expect(() =>
-    aggregateShardReceipts([{ index: 0, expectedFiles: 20, code: 1, output: shareA }], 20),
+    aggregateShardReceipts(
+      [{ index: 0, expectedFiles: 20, code: 1, output: shareA }],
+      20,
+    ),
   ).toThrow('exit code 1');
   expect(() =>
-    aggregateShardReceipts([{ index: 0, expectedFiles: 21, code: 0, output: shareA }], 21),
+    aggregateShardReceipts(
+      [{ index: 0, expectedFiles: 21, code: 0, output: shareA }],
+      21,
+    ),
   ).toThrow('dealt 21 file(s) but Bun ran 20');
   expect(() =>
     aggregateShardReceipts(
@@ -100,14 +122,18 @@ test('aggregateShardReceipts sums exact counts, handles assert-only shards, form
           index: 0,
           expectedFiles: 2,
           code: 0,
-          output: '\n 2 pass\n 1 todo\n 0 fail\n 4 expect() calls\nRan 3 tests across 2 files.\n',
+          output:
+            '\n 2 pass\n 1 todo\n 0 fail\n 4 expect() calls\nRan 3 tests across 2 files.\n',
         },
       ],
       2,
     ),
   ).toThrow('Missing successful full-test receipt');
   expect(() =>
-    aggregateShardReceipts([{ index: 0, expectedFiles: 1, code: 0, output: shareAssertOnly }], 1),
+    aggregateShardReceipts(
+      [{ index: 0, expectedFiles: 1, code: 0, output: shareAssertOnly }],
+      1,
+    ),
   ).toThrow('expected at least 1 expect() call across shares');
   expect(() =>
     aggregateShardReceipts(

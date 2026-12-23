@@ -1,18 +1,21 @@
 import { chmodSync, existsSync, lstatSync } from 'node:fs';
-import type { z } from 'zod';
-import { createDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
 import type { DiagnosticJournal, DiagnosticJournalConfig } from 'stitchkit/application';
+import { createDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
+import type { z } from 'zod';
 import type { AuditStatus } from '../../../contracts/src/door/status.ts';
+import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { type AuditRotation, AuditRotationSchema } from '../config/broker.ts';
 import { ensureStateDir } from '../config/io.ts';
 import { wireLogger } from '../logger.ts';
-import { describeLock } from './audit-lock.ts';
-import { AuditRecordSchema, type AuditEvent } from './audit-schema.ts';
-import { PublicationPhaseBatchRecordSchema, publicationTraceRecords } from '../node/publication-trace.ts';
+import {
+  PublicationPhaseBatchRecordSchema,
+  publicationTraceRecords,
+} from '../node/publication-trace.ts';
 import { ServiceAuditBatchSchema } from '../service/audit-schema.ts';
 import { ServicePhaseBatchRecordSchema, serviceTraceRecords } from '../service/trace.ts';
+import { describeLock } from './audit-lock.ts';
+import { type AuditEvent, AuditRecordSchema } from './audit-schema.ts';
 import { ServiceAuditBatcher, serviceAuditRecords } from './service-audit.ts';
-import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 
 /** Pre-flush hook registered by lossless trace batchers sharing one audit writer. */
 export interface AuditBatchHook {
@@ -103,7 +106,10 @@ export async function createAudit(
     lock: 'reclaim-stale',
     onFailure: (failure) => {
       lastFailure = `audit journal ${failure.phase} failed: ${String(failure.error)}`;
-      wireLogger.error('[wire] audit journal failed', { phase: failure.phase, error: failure.error });
+      wireLogger.error('[wire] audit journal failed', {
+        phase: failure.phase,
+        error: failure.error,
+      });
     },
   });
   let closed = false;
@@ -121,10 +127,14 @@ export async function createAudit(
     const needsSizeGuard =
       record.kind === 'service-batch'
         ? maxRecordBytes < 16_384 || record.rows.length > 8
-        : record.kind === 'service-phase-batch' || record.kind === 'publication-phase-batch'
+        : record.kind === 'service-phase-batch' ||
+            record.kind === 'publication-phase-batch'
           ? maxRecordBytes < 16_384 || record.phases.length > 16
           : false;
-    if (needsSizeGuard && Buffer.byteLength(JSON.stringify(record)) + 512 > maxRecordBytes) {
+    if (
+      needsSizeGuard &&
+      Buffer.byteLength(JSON.stringify(record)) + 512 > maxRecordBytes
+    ) {
       if (record.kind === 'service-batch') {
         const parsed = ServiceAuditBatchSchema.safeParse(record);
         if (parsed.success) {
@@ -147,8 +157,12 @@ export async function createAudit(
     }
     const submitted = journal.submit(record);
     if (submitted.outcome === 'refused') {
-      if (record.kind === 'service-batch') extraDropped += Math.max(0, record.rows.length - 1);
-      else if (record.kind === 'service-phase-batch' || record.kind === 'publication-phase-batch')
+      if (record.kind === 'service-batch')
+        extraDropped += Math.max(0, record.rows.length - 1);
+      else if (
+        record.kind === 'service-phase-batch' ||
+        record.kind === 'publication-phase-batch'
+      )
         extraDropped += Math.max(0, record.phases.length - 1);
       lastFailure = `audit record refused: ${submitted.reason}`;
       wireLogger.error('[wire] audit record refused', { reason: submitted.reason });
@@ -172,18 +186,27 @@ export async function createAudit(
       // Other kinds do not flush pending service facts: a live broker writes an event publication
       // between almost every two of them, and flushing on each left batches of about two rows.
       // Service facts are ordered by their ordinal and timestamp, not by journal position.
-      if (record.kind === 'service' && !closed) services.record({ ...record, ordinal: ++serviceOrdinal });
-      else submit(record.kind === 'service' ? { ...record, ordinal: ++serviceOrdinal } : record);
+      if (record.kind === 'service' && !closed)
+        services.record({ ...record, ordinal: ++serviceOrdinal });
+      else
+        submit(
+          record.kind === 'service' ? { ...record, ordinal: ++serviceOrdinal } : record,
+        );
     },
     status() {
       const journalStatus = journal.getStatus();
-      const pendingBatchPhases = batchers.reduce((total, batcher) => total + batcher.pendingCount(), 0);
+      const pendingBatchPhases = batchers.reduce(
+        (total, batcher) => total + batcher.pendingCount(),
+        0,
+      );
       return {
         queued: journalStatus.pendingItems + services.pendingRows + pendingBatchPhases,
         dropped: journalStatus.refused + extraDropped,
         writeFailures: journalStatus.failedRecords + journalStatus.rotationFailures,
         lastFailure,
-        ...(journalStatus.recovery === undefined ? {} : { recovery: journalStatus.recovery }),
+        ...(journalStatus.recovery === undefined
+          ? {}
+          : { recovery: journalStatus.recovery }),
         journal: {
           path,
           bytes: journalStatus.currentFileBytes,

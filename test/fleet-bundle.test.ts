@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type FleetBundle, FleetSlicePayloadSchema } from '../packages/contracts/src/fleet/bundle.ts';
+import {
+  type FleetBundle,
+  FleetSlicePayloadSchema,
+} from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { bundleChecks } from '../packages/runtime/src/cli/bundle-checks.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
@@ -28,7 +31,11 @@ import {
   serviceGrantsFor,
 } from '../packages/runtime/src/fleet/projection.ts';
 import { reconcile } from '../packages/runtime/src/fleet/reconcile.ts';
-import { generateSigningKey, openDocument, signDocument } from '../packages/runtime/src/fleet/signature.ts';
+import {
+  generateSigningKey,
+  openDocument,
+  signDocument,
+} from '../packages/runtime/src/fleet/signature.ts';
 import { status } from './doctor-fixture.ts';
 
 /**
@@ -56,11 +63,19 @@ const manifest = FleetManifestSchema.parse({
     { from: 'alpha', to: '*', peer: true },
     { from: 'alpha', to: 'beta', commands: ['probe', 'inventory'], stream: true },
     { from: 'alpha', to: 'gamma', commands: ['probe'] },
-    { from: 'edge', to: 'alpha', services: { 'owner.relay': ['service-read', 'alert.deliver'] } },
+    {
+      from: 'edge',
+      to: 'alpha',
+      services: { 'owner.relay': ['service-read', 'alert.deliver'] },
+    },
     { from: 'beta', to: 'gamma', services: { 'owner.window': ['service-read'] } },
   ],
   topics: {
-    'release.gamma.lifecycle': { producer: 'gamma', subscribers: ['alpha'], delivery: 'ordered' },
+    'release.gamma.lifecycle': {
+      producer: 'gamma',
+      subscribers: ['alpha'],
+      delivery: 'ordered',
+    },
   },
   topicNamespaces: {
     'owner.beta.': { producer: 'beta', subscribers: ['alpha', 'edge'], maxTopics: 8 },
@@ -80,23 +95,32 @@ const bundle = (serial = 7, body = manifest): FleetBundle =>
 describe('the manifest names every node it grants anything to', () => {
   const base = {
     version: 1,
-    members: { alpha: { copy: 'full', zone: 'inner' }, beta: { copy: 'own', zone: 'inner' } },
+    members: {
+      alpha: { copy: 'full', zone: 'inner' },
+      beta: { copy: 'own', zone: 'inner' },
+    },
     access: [],
   };
   const refusal = (value: unknown): string => {
     const parsed = FleetManifestSchema.safeParse(value);
-    return parsed.success ? '' : parsed.error.issues.map((issue) => issue.message).join('\n');
+    return parsed.success
+      ? ''
+      : parsed.error.issues.map((issue) => issue.message).join('\n');
   };
 
   test('a grant to a node that is not a member is refused where it is written', () => {
-    expect(refusal({ ...base, access: [{ from: 'alpha', to: 'ghost', peer: true }] })).toContain(
-      "'ghost' is not a member",
+    expect(
+      refusal({ ...base, access: [{ from: 'alpha', to: 'ghost', peer: true }] }),
+    ).toContain("'ghost' is not a member");
+    expect(refusal({ ...base, serviceNamespaces: { ghost: ['owner.'] } })).toContain(
+      'not a member',
     );
-    expect(refusal({ ...base, serviceNamespaces: { ghost: ['owner.'] } })).toContain('not a member');
   });
 
   test('a pair that grants nothing, a pair stated twice and overlapping namespaces are refused', () => {
-    expect(refusal({ ...base, access: [{ from: 'alpha', to: 'beta' }] })).toContain('grants nothing');
+    expect(refusal({ ...base, access: [{ from: 'alpha', to: 'beta' }] })).toContain(
+      'grants nothing',
+    );
     expect(
       refusal({
         ...base,
@@ -106,9 +130,16 @@ describe('the manifest names every node it grants anything to', () => {
         ],
       }),
     ).toContain('duplicate access pair');
-    const grant = (producer: string) => ({ producer, subscribers: ['alpha'], maxTopics: 1 });
+    const grant = (producer: string) => ({
+      producer,
+      subscribers: ['alpha'],
+      maxTopics: 1,
+    });
     expect(
-      refusal({ ...base, topicNamespaces: { 'owner.': grant('alpha'), 'owner.beta.': grant('beta') } }),
+      refusal({
+        ...base,
+        topicNamespaces: { 'owner.': grant('alpha'), 'owner.beta.': grant('beta') },
+      }),
     ).toContain('overlaps');
   });
 
@@ -142,16 +173,21 @@ describe('each machine projects exactly what the manifest says about it', () => 
     const pairs = commandGrantsFor(manifest, everyNode).flatMap((grant) =>
       grant.targets.map((target) => `${grant.caller} → ${target}:${grant.command}`),
     );
-    expect(pairs.sort()).toEqual(['alpha → beta:inventory', 'alpha → beta:probe', 'alpha → gamma:probe']);
+    expect(pairs.sort()).toEqual([
+      'alpha → beta:inventory',
+      'alpha → beta:probe',
+      'alpha → gamma:probe',
+    ]);
   });
 
   test('publish and subscribe follow the topics and namespaces, one row per operation', () => {
     const capabilities = capabilitiesFor(manifest, everyNode);
-    expect(capabilities.alpha?.find((row) => row.operation === 'subscribe')?.targets).toEqual([
-      'beta',
-      'gamma',
-    ]);
-    expect(capabilities.beta?.find((row) => row.operation === 'publish')?.targets).toEqual(['beta']);
+    expect(
+      capabilities.alpha?.find((row) => row.operation === 'subscribe')?.targets,
+    ).toEqual(['beta', 'gamma']);
+    expect(
+      capabilities.beta?.find((row) => row.operation === 'publish')?.targets,
+    ).toEqual(['beta']);
     for (const rows of Object.values(capabilities))
       expect(new Set(rows.map((row) => row.operation)).size).toBe(rows.length);
   });
@@ -160,7 +196,9 @@ describe('each machine projects exactly what the manifest says about it', () => 
     const forNode = serviceGrantsFor(manifest, servedBy('alpha'));
     expect(forNode.some((grant) => grant.caller === 'edge')).toBe(true);
     expect(
-      serviceGrantsFor(manifest, roster(new Set(['alpha', 'beta']))).some((grant) => grant.caller === 'edge'),
+      serviceGrantsFor(manifest, roster(new Set(['alpha', 'beta']))).some(
+        (grant) => grant.caller === 'edge',
+      ),
     ).toBe(false);
   });
 
@@ -168,12 +206,21 @@ describe('each machine projects exactly what the manifest says about it', () => 
     const node = applyNodeTables(
       {
         nodeId: 'gamma',
-        brokers: [{ id: 'primary', url: 'https://broker.invalid', token: 't'.repeat(40) }],
+        brokers: [
+          { id: 'primary', url: 'https://broker.invalid', token: 't'.repeat(40) },
+        ],
         allow: { probe: { bin: '/bin/true' } },
         events: { publish: ['invented.topic'], descriptors: ['/opt/owner/topics.json'] },
         services: {
           bindings: [],
-          grants: [{ caller: 'x', target: 'gamma', service: 'invented', scope: { kind: 'service-read' } }],
+          grants: [
+            {
+              caller: 'x',
+              target: 'gamma',
+              service: 'invented',
+              scope: { kind: 'service-read' },
+            },
+          ],
           descriptors: ['/opt/owner/service.json'],
         },
       },
@@ -185,10 +232,13 @@ describe('each machine projects exactly what the manifest says about it', () => 
       namespaces: { publish: [], subscribe: [] },
       descriptors: ['/opt/owner/topics.json'],
     });
-    expect(node.services).toMatchObject({ namespaces: ['owner.'], descriptors: ['/opt/owner/service.json'] });
+    expect(node.services).toMatchObject({
+      namespaces: ['owner.'],
+      descriptors: ['/opt/owner/service.json'],
+    });
     expect(JSON.stringify(node.services)).not.toContain('invented');
     expect(node.allow).toEqual({ probe: { bin: '/bin/true' } });
-    expect((node.brokers as Array<{ token: string }>)[0]?.token).toBe('t'.repeat(40));
+    expect(node.brokers).toMatchObject([{ token: 't'.repeat(40) }]);
 
     const broker = applyBrokerTables(
       {
@@ -196,7 +246,9 @@ describe('each machine projects exactly what the manifest says about it', () => 
           { id: 'alpha', tokenSha256s: ['a'.repeat(64)] },
           { id: 'beta', tokenSha256s: ['b'.repeat(64)] },
         ],
-        commandGrants: [{ caller: 'alpha', targets: ['alpha'], command: 'invented-command' }],
+        commandGrants: [
+          { caller: 'alpha', targets: ['alpha'], command: 'invented-command' },
+        ],
       },
       manifest,
     );
@@ -214,7 +266,10 @@ describe('a signature holds the exact bytes a trusted key signed', () => {
     const tampered = openDocument({ ...signed, payload: '{"a":[2,1],"b":2}' }, trust);
     expect(tampered.ok ? '' : tampered.detail).toContain('does not match');
     const stranger = generateSigningKey();
-    const foreign = openDocument(signDocument({ a: 1 }, 'signer', stranger.privateKeyPem), trust);
+    const foreign = openDocument(
+      signDocument({ a: 1 }, 'signer', stranger.privateKeyPem),
+      trust,
+    );
     expect(foreign.ok ? '' : foreign.detail).toContain('does not match');
     const unknown = openDocument({ ...signed, keyId: 'other' }, trust);
     expect(unknown.ok ? '' : unknown.detail).toContain('not a trusted key');
@@ -237,14 +292,18 @@ describe('a bundle is whole, consistent and reduced before it leaves', () => {
     const reduced = reduceBundle(opening.opened, 'gamma');
     expect(reduced?.full).toBeNull();
     expect(Object.keys(reduced?.slices ?? {})).toEqual(['gamma']);
-    const payload = FleetSlicePayloadSchema.parse(JSON.parse(reduced?.slices.gamma?.payload ?? '{}'));
+    const payload = FleetSlicePayloadSchema.parse(
+      JSON.parse(reduced?.slices.gamma?.payload ?? '{}'),
+    );
     const said = JSON.stringify(payload);
     // Its own readers are the only other names it may see; the rest of the fleet is absent.
     for (const other of ['alpha', 'edge', 'owner.beta.', 'probe', 'inventory'])
       expect(said).not.toContain(other);
     expect(said).toContain('beta');
     const kept = openBundle(reduced, trust, { requireFull: false });
-    expect(kept.ok && tablesFor(kept.opened, 'gamma')).toEqual(nodeTables(manifest, 'gamma'));
+    expect(kept.ok && tablesFor(kept.opened, 'gamma')).toEqual(
+      nodeTables(manifest, 'gamma'),
+    );
     // A reduced copy cannot be handed to a broker as the fleet's edition.
     const asFull = openBundle(reduced, trust, { requireFull: true });
     expect(asFull.ok ? '' : asFull.detail).toContain('no full part');
@@ -264,10 +323,13 @@ describe('a bundle is whole, consistent and reduced before it leaves', () => {
     const lying = {
       ...full,
       slices: { ...full.slices, gamma: bundle(7, wrong).slices.gamma },
-    } as FleetBundle;
+    };
     const refused = openBundle(lying, trust, { requireFull: true });
     expect(refused.ok ? '' : refused.detail).toContain('differs from the full manifest');
-    const swapped = { ...full, slices: { gamma: full.slices.edge, edge: full.slices.gamma } } as FleetBundle;
+    const swapped = {
+      ...full,
+      slices: { gamma: full.slices.edge, edge: full.slices.gamma },
+    };
     const swap = openBundle(swapped, trust, { requireFull: true });
     expect(swap.ok ? '' : swap.detail).toContain('signed for');
     const stale = { ...full, serial: 8 };
@@ -299,7 +361,12 @@ describe('doctor reads the bundle the way the process reports it', () => {
         signer: 'signer',
         config: 'aligned',
         lanes: [
-          { lane: lane?.id ?? 'primary', serial: 7, syncedAt: '2026-09-15T01:00:01.000Z', detail: null },
+          {
+            lane: lane?.id ?? 'primary',
+            serial: 7,
+            syncedAt: '2026-09-15T01:00:01.000Z',
+            detail: null,
+          },
         ],
       }),
     );
@@ -320,7 +387,12 @@ describe('doctor reads the bundle the way the process reports it', () => {
         config: 'drifted',
         detail: 'the projected configuration is invalid: allow: bad',
         lanes: [
-          { lane: lane?.id ?? 'primary', serial: 7, syncedAt: '2026-09-15T01:00:01.000Z', detail: null },
+          {
+            lane: lane?.id ?? 'primary',
+            serial: 7,
+            syncedAt: '2026-09-15T01:00:01.000Z',
+            detail: null,
+          },
         ],
       }),
     );
@@ -332,7 +404,11 @@ describe('doctor reads the bundle the way the process reports it', () => {
     const unknown = bundleChecks(
       withBundle({ config: 'unknown', detail: 'no verified fleet bundle is kept yet' }),
     );
-    expect(unknown.map((check) => check.level)).toEqual(['unknown', 'unknown', 'unknown']);
+    expect(unknown.map((check) => check.level)).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
   });
 });
 
@@ -379,9 +455,14 @@ describe('rewriting a configuration never restarts a process in a loop', () => {
     writeFileSync(brokerFile, JSON.stringify({ ...aligned, commandGrants: [] }));
     expect(await run(aligned)).toEqual({ state: 'aligned', wrote: true });
     expect(
-      sameTables(brokerTablesOf(JSON.parse(readFileSync(brokerFile, 'utf8'))), brokerTablesOf(aligned)),
+      sameTables(
+        brokerTablesOf(JSON.parse(readFileSync(brokerFile, 'utf8'))),
+        brokerTablesOf(aligned),
+      ),
     ).toBe(true);
-    expect(JSON.parse(readFileSync(`${brokerFile}.before-bundle`, 'utf8')).commandGrants).toEqual([]);
+    expect(
+      JSON.parse(readFileSync(`${brokerFile}.before-bundle`, 'utf8')).commandGrants,
+    ).toEqual([]);
   });
 
   test('a projection the schema refuses is reported, and the file is left alone', async () => {

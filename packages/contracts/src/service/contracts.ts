@@ -1,21 +1,21 @@
 import { z } from 'zod';
 import { LocalVersionSchema } from '../door/common.ts';
-import { NodeIdSchema } from '../protocol/identity.ts';
-import { utf8ByteLength } from '../protocol/payload.ts';
-import { SERVICE_MAX_REQUEST_BYTES } from './request-bounds.ts';
-import {
-  ServiceCancellationOriginSchema,
-  ServiceDiagnosticsSchema,
-  type ServiceCancellationOrigin,
-} from './diagnostics.ts';
 import {
   type Refusal,
   RefusalSchema,
+  RetryAfterSchema,
   TRANSPORT_CAUSES,
   type TransportCause,
   TransportCauseSchema,
-  RetryAfterSchema,
 } from '../protocol/failure.ts';
+import { NodeIdSchema } from '../protocol/identity.ts';
+import { utf8ByteLength } from '../protocol/payload.ts';
+import {
+  type ServiceCancellationOrigin,
+  ServiceCancellationOriginSchema,
+  ServiceDiagnosticsSchema,
+} from './diagnostics.ts';
+import { SERVICE_MAX_REQUEST_BYTES } from './request-bounds.ts';
 
 export const SERVICE_MAX_RESPONSE_BYTES = 1_048_576;
 export const SERVICE_MAX_ENVELOPE_BYTES = 8_388_608;
@@ -64,7 +64,10 @@ function utf8BoundedText(maxBytes: number) {
     .superRefine((text, ctx) => {
       // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes, so shorter strings cannot exceed maxBytes.
       if (text.length * 3 > maxBytes && utf8ByteLength(text) > maxBytes) {
-        ctx.addIssue({ code: 'custom', message: `JSON payload exceeds ${maxBytes} UTF-8 bytes` });
+        ctx.addIssue({
+          code: 'custom',
+          message: `JSON payload exceeds ${maxBytes} UTF-8 bytes`,
+        });
       }
     });
 }
@@ -76,7 +79,10 @@ function jsonText(maxBytes: number) {
     .superRefine((text, ctx) => {
       // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes, so shorter strings cannot exceed maxBytes.
       if (text.length * 3 > maxBytes && utf8ByteLength(text) > maxBytes) {
-        ctx.addIssue({ code: 'custom', message: `JSON payload exceeds ${maxBytes} UTF-8 bytes` });
+        ctx.addIssue({
+          code: 'custom',
+          message: `JSON payload exceeds ${maxBytes} UTF-8 bytes`,
+        });
         return;
       }
       if (!isValidJson(text)) {
@@ -87,7 +93,9 @@ function jsonText(maxBytes: number) {
 export const ServiceRequestPayloadSchema = jsonText(SERVICE_MAX_REQUEST_BYTES);
 export const ServiceResponsePayloadSchema = jsonText(SERVICE_MAX_RESPONSE_BYTES);
 export const WireServiceRequestPayloadSchema = utf8BoundedText(SERVICE_MAX_REQUEST_BYTES);
-export const WireServiceResponsePayloadSchema = utf8BoundedText(SERVICE_MAX_RESPONSE_BYTES);
+export const WireServiceResponsePayloadSchema = utf8BoundedText(
+  SERVICE_MAX_RESPONSE_BYTES,
+);
 
 const serviceCallFields = {
   traceId: z.uuid().optional(),
@@ -156,7 +164,8 @@ export const ServiceFailureOutcomeSchema = z
     diagnostics: ServiceDiagnosticsSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    const transport = value.transportCause === null ? undefined : TRANSPORT_CAUSES[value.transportCause];
+    const transport =
+      value.transportCause === null ? undefined : TRANSPORT_CAUSES[value.transportCause];
     if (transport !== undefined && value.code !== transport.serviceCode)
       ctx.addIssue({
         code: 'custom',
@@ -169,7 +178,10 @@ export const ServiceFailureOutcomeSchema = z
         path: ['delivery'],
         message: `${value.transportCause} requires delivery "${transport.delivery}"`,
       });
-    const refusalCode: Record<Exclude<Refusal, 'none'>, z.infer<typeof ServiceFailureCodeSchema>> = {
+    const refusalCode: Record<
+      Exclude<Refusal, 'none'>,
+      z.infer<typeof ServiceFailureCodeSchema>
+    > = {
       policy: 'denied',
       capacity: 'capacity',
       request: 'invalid-request',

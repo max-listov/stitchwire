@@ -2,13 +2,19 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  PeerObservationSchema,
+  type PeerReply,
+} from '../packages/contracts/src/peer-contract.ts';
 import { PeerProbes } from '../packages/runtime/src/broker/peer-probes.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { PeerObserver, type PeerRoute } from '../packages/runtime/src/node/peer-observation.ts';
-import { PeerObservationSchema, type PeerReply } from '../packages/contracts/src/peer-contract.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import {
+  PeerObserver,
+  type PeerRoute,
+} from '../packages/runtime/src/node/peer-observation.ts';
 import { brokerConfig, freePort, until } from './support.ts';
 
 test('peer echo authenticates exact target socket, times out and frees bounded slots', async () => {
@@ -27,9 +33,12 @@ test('peer echo authenticates exact target socket, times out and frees bounded s
     expect(replies.at(-1)?.outcome).toBe('denied');
     router.open('caller', 'caller', undefined, true, crypto.randomUUID());
     expect(replies.at(-1)?.outcome).toBe('offline');
-    for (let i = 0; i < 9; i++) router.open('caller', 'caller', 'target', true, crypto.randomUUID());
+    for (let i = 0; i < 9; i++)
+      router.open('caller', 'caller', 'target', true, crypto.randomUUID());
     expect(replies.at(-1)?.outcome).toBe('capacity');
-    expect(await until(() => replies.filter((r) => r.outcome === 'timeout').length >= 8)).toBe(true);
+    expect(
+      await until(() => replies.filter((r) => r.outcome === 'timeout').length >= 8),
+    ).toBe(true);
     expect(replies.filter((r) => r.outcome === 'timeout')).toHaveLength(8);
     router.open('caller', 'caller', 'target', true, crypto.randomUUID());
     router.disconnect('target');
@@ -40,9 +49,9 @@ test('peer echo authenticates exact target socket, times out and frees bounded s
 });
 
 test('single flight, delay, stale, route change, failed samples and finite demand rate', async () => {
-  let time = 0,
-    epoch = '1',
-    calls = 0;
+  let time = 0;
+  let epoch = '1';
+  let calls = 0;
   const observer = new PeerObserver('caller', () => time);
   const route: PeerRoute = {
     id: 'primary',
@@ -55,11 +64,21 @@ test('single flight, delay, stale, route change, failed samples and finite deman
       return 'ok';
     },
   };
-  const request = { to: 'worker', mode: 'observe' } satisfies Parameters<PeerObserver['read']>[0];
-  const five = await Promise.all(Array.from({ length: 5 }, () => observer.read(request, route)));
-  if (five[0] === undefined) throw new Error('single-flight readers returned no observation');
+  const request = { to: 'worker', mode: 'observe' } satisfies Parameters<
+    PeerObserver['read']
+  >[0];
+  const five = await Promise.all(
+    Array.from({ length: 5 }, () => observer.read(request, route)),
+  );
+  if (five[0] === undefined)
+    throw new Error('single-flight readers returned no observation');
   expect(calls).toBe(1);
-  expect(five[0]).toMatchObject({ outcome: 'ok', latestMs: 40, medianMs: 40, sampleCount: 1 });
+  expect(five[0]).toMatchObject({
+    outcome: 'ok',
+    latestMs: 40,
+    medianMs: 40,
+    sampleCount: 1,
+  });
   expect(await observer.read(request, route)).toEqual(five[0]);
   time += 5_001;
   expect(await observer.read({ ...request, mode: 'cached' }, route)).toMatchObject({
@@ -79,11 +98,21 @@ test('single flight, delay, stale, route change, failed samples and finite deman
   expect(changed.sampleCount).toBe(1);
   time += 5_001;
   const failed = await observer.read(request, { ...route, probe: async () => 'timeout' });
-  expect(failed).toMatchObject({ outcome: 'timeout', latestMs: null, medianMs: null, sampleCount: 0 });
+  expect(failed).toMatchObject({
+    outcome: 'timeout',
+    latestMs: null,
+    medianMs: null,
+    sampleCount: 0,
+  });
   // Unknown targets cannot turn the cache into an unbounded probe fan-out.
   for (let i = 0; i < 56; i++)
-    await observer.read({ ...request, to: `n-${i}` }, { ...route, probe: async () => 'offline' });
-  expect((await observer.read({ ...request, to: 'over-limit' }, route)).outcome).toBe('capacity');
+    await observer.read(
+      { ...request, to: `n-${i}` },
+      { ...route, probe: async () => 'offline' },
+    );
+  expect((await observer.read({ ...request, to: 'over-limit' }, route)).outcome).toBe(
+    'capacity',
+  );
 });
 
 test('route invalidation during flight cannot overwrite a newer cache entry', async () => {
@@ -99,7 +128,9 @@ test('route invalidation during flight cannot overwrite a newer cache entry', as
         finish = resolve;
       }),
   };
-  const req = { to: 'worker', mode: 'observe' } satisfies Parameters<PeerObserver['read']>[0];
+  const req = { to: 'worker', mode: 'observe' } satisfies Parameters<
+    PeerObserver['read']
+  >[0];
   const old = observer.read(req, route);
   epoch = 'b';
   const current = await observer.read(req, { ...route, probe: async () => 'ok' });
@@ -113,11 +144,13 @@ test('route invalidation during flight cannot overwrite a newer cache entry', as
 });
 
 const root = mkdtempSync(join(tmpdir(), 'wire-peer-door-'));
-const token = 'p'.repeat(40),
-  ports = [freePort(), freePort()];
+const token = 'p'.repeat(40);
+const ports = [freePort(), freePort()];
 const brokers: Awaited<ReturnType<typeof startBroker>>[] = [];
-let caller: AgentHandle, worker: AgentHandle;
-const workerServes = async () => (await caller.status()).nodes.some((n) => n.nodeId === 'worker' && n.serves);
+let caller: AgentHandle;
+let worker: AgentHandle;
+const workerServes = async () =>
+  (await caller.status()).nodes.some((n) => n.nodeId === 'worker' && n.serves);
 beforeAll(async () => {
   for (const port of ports)
     brokers.push(
@@ -126,8 +159,12 @@ beforeAll(async () => {
           { caller: token, worker: token, absent: token },
           {
             port,
-            capabilities: { caller: [{ operation: 'peer', targets: ['worker', 'absent'] }] },
-            commandGrants: [{ caller: 'caller', targets: ['worker', 'absent'], command: 'echo' }],
+            capabilities: {
+              caller: [{ operation: 'peer', targets: ['worker', 'absent'] }],
+            },
+            commandGrants: [
+              { caller: 'caller', targets: ['worker', 'absent'], command: 'echo' },
+            ],
           },
         ),
       ),
@@ -136,7 +173,11 @@ beforeAll(async () => {
     NodeConfigSchema.parse({
       nodeId: 'caller',
       agentSocket: join(root, 'caller.sock'),
-      brokers: ports.map((port, i) => ({ id: `lane-${i}`, url: `http://127.0.0.1:${port}`, token })),
+      brokers: ports.map((port, i) => ({
+        id: `lane-${i}`,
+        url: `http://127.0.0.1:${port}`,
+        token,
+      })),
     }),
   );
   worker = await startAgent(
@@ -182,10 +223,14 @@ test('real Unix door selects serving alternate, supports exact lanes and explici
   expect((await query({ to: 'worker', route: 'lane-0' })).outcome).toBe('offline');
   expect((await query({ to: 'absent' })).outcome).toBe('offline');
   expect((await query({ to: 'caller' })).outcome).toBe('denied');
-  expect((await query({ to: 'worker', route: 'not-declared' })).outcome).toBe('unsupported');
+  expect((await query({ to: 'worker', route: 'not-declared' })).outcome).toBe(
+    'unsupported',
+  );
   await worker.stop();
   expect(await until(async () => !(await workerServes()))).toBe(true);
-  expect((await query({ to: 'worker', route: 'lane-1', mode: 'cached' })).outcome).toBe('stale');
+  expect((await query({ to: 'worker', route: 'lane-1', mode: 'cached' })).outcome).toBe(
+    'stale',
+  );
   worker = await startAgent(
     NodeConfigSchema.parse({
       nodeId: 'worker',

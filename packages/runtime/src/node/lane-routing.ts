@@ -17,7 +17,9 @@ const EXPLORE_INTERVAL_MS = 30_000;
 
 function updateEwma(previous: number | undefined, sampleMs: number): number {
   const clamped = Math.max(0, sampleMs);
-  return previous === undefined ? clamped : previous + RTT_EWMA_ALPHA * (clamped - previous);
+  return previous === undefined
+    ? clamped
+    : previous + RTT_EWMA_ALPHA * (clamped - previous);
 }
 
 /** A roster belongs to one live connection. Ordered presence notices keep its snapshot current. */
@@ -71,7 +73,10 @@ export class LanePresence {
     else this.finish();
   }
 
-  connect(snapshot: (accept: (nodes: Presence[]) => void) => boolean, timeoutMs = 5_000): void {
+  connect(
+    snapshot: (accept: (nodes: Presence[]) => void) => boolean,
+    timeoutMs = 5_000,
+  ): void {
     this.disconnect();
     this.awaitingSnapshot = true;
     const generation = this.generation;
@@ -178,7 +183,9 @@ export class TargetLaneSelector<T extends RoutableLane> {
 
   constructor(
     private readonly lanes: T[],
-    private readonly availability: RevisionSignal = createRevisionSignal({ maxWaiters: 4_096 }),
+    private readonly availability: RevisionSignal = createRevisionSignal({
+      maxWaiters: 4_096,
+    }),
     options: TargetLaneSelectorOptions<T> = {},
   ) {
     this.now = options.now ?? (() => performance.now());
@@ -242,7 +249,8 @@ export class TargetLaneSelector<T extends RoutableLane> {
     let chosen: IndexedLane<T> | undefined;
     let bestDistance = this.lanes.length;
     for (const candidate of candidates) {
-      const distance = (candidate.index - this.next + this.lanes.length) % this.lanes.length;
+      const distance =
+        (candidate.index - this.next + this.lanes.length) % this.lanes.length;
       if (chosen === undefined || distance < bestDistance) {
         bestDistance = distance;
         chosen = candidate;
@@ -253,7 +261,11 @@ export class TargetLaneSelector<T extends RoutableLane> {
     return chosen.lane;
   }
 
-  private ensureExploreState(target: NodeId, now: number, eligible: readonly IndexedLane<T>[]): ExploreState {
+  private ensureExploreState(
+    target: NodeId,
+    now: number,
+    eligible: readonly IndexedLane<T>[],
+  ): ExploreState {
     let state = this.explore.get(target);
     if (state === undefined) {
       while (this.explore.size >= MAX_NODES) {
@@ -314,7 +326,10 @@ export class TargetLaneSelector<T extends RoutableLane> {
 
     const now = this.now();
     const state = this.ensureExploreState(target, now, eligible);
-    if (state.callsSinceExplore >= EXPLORE_EVERY_CALLS || now - state.lastExploreAt >= EXPLORE_INTERVAL_MS) {
+    if (
+      state.callsSinceExplore >= EXPLORE_EVERY_CALLS ||
+      now - state.lastExploreAt >= EXPLORE_INTERVAL_MS
+    ) {
       const probed = slower[state.slowCursor % slower.length];
       state.callsSinceExplore = 0;
       state.lastExploreAt = now;
@@ -326,7 +341,11 @@ export class TargetLaneSelector<T extends RoutableLane> {
     return this.pickRoundRobin(equivalent);
   }
 
-  async select(target: string, timeoutMs = 5_000, signal?: AbortSignal): Promise<LaneSelection<T>> {
+  async select(
+    target: string,
+    timeoutMs = 5_000,
+    signal?: AbortSignal,
+  ): Promise<LaneSelection<T>> {
     const deadline = performance.now() + Math.min(timeoutMs, 5_000);
     while (true) {
       const revision = this.availability.getSnapshot().revision;
@@ -355,7 +374,9 @@ export class TargetLaneSelector<T extends RoutableLane> {
       }
       const result = await this.availability.wait(
         revision,
-        signal === undefined ? { timeoutMs: remaining } : { timeoutMs: remaining, signal },
+        signal === undefined
+          ? { timeoutMs: remaining }
+          : { timeoutMs: remaining, signal },
       );
       if (result.outcome === 'aborted') return { state: 'aborted' };
       if (result.outcome !== 'changed') {
@@ -367,7 +388,10 @@ export class TargetLaneSelector<T extends RoutableLane> {
     }
   }
 
-  async selectConnected(timeoutMs = 5_000, signal?: AbortSignal): Promise<ConnectedLaneSelection<T>> {
+  async selectConnected(
+    timeoutMs = 5_000,
+    signal?: AbortSignal,
+  ): Promise<ConnectedLaneSelection<T>> {
     const deadline = performance.now() + Math.min(timeoutMs, 5_000);
     while (true) {
       const revision = this.availability.getSnapshot().revision;
@@ -381,10 +405,13 @@ export class TargetLaneSelector<T extends RoutableLane> {
       if (remaining <= 0) return { state: 'unavailable', cause: 'no-connected-lane' };
       const result = await this.availability.wait(
         revision,
-        signal === undefined ? { timeoutMs: remaining } : { timeoutMs: remaining, signal },
+        signal === undefined
+          ? { timeoutMs: remaining }
+          : { timeoutMs: remaining, signal },
       );
       if (result.outcome === 'aborted') return { state: 'aborted' };
-      if (result.outcome !== 'changed') return { state: 'unavailable', cause: 'no-connected-lane' };
+      if (result.outcome !== 'changed')
+        return { state: 'unavailable', cause: 'no-connected-lane' };
     }
   }
 }

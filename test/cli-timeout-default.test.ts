@@ -17,6 +17,7 @@ import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { chunk, end, result, withDoor } from './client-fixture.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const CLI = join(import.meta.dir, '..', 'packages', 'runtime', 'src', 'cli', 'main.ts');
@@ -30,7 +31,11 @@ interface CliOutput {
 }
 
 /** Runs the CLI with only `STITCHWIRE_AGENT_SOCKET` and empty config/state directories (no `node.json`). */
-async function runCli(socketPath: string, emptyDir: string, args: string[]): Promise<CliOutput> {
+async function runCli(
+  socketPath: string,
+  emptyDir: string,
+  args: string[],
+): Promise<CliOutput> {
   const proc = Bun.spawn([process.execPath, CLI, ...args], {
     stdout: 'pipe',
     stderr: 'pipe',
@@ -120,49 +125,77 @@ async function withWireStand(
 
 describe('CLI default timeout follows the running node config through the Unix door', () => {
   test('node defaultTimeoutMs below 30s (12s) passes a 15s profile ceiling while explicit --timeout 20000 is refused', async () => {
-    await withWireStand({ callerDefaultTimeoutMs: 12_000, profileTimeoutMs: 15_000 }, async (cli) => {
-      const callDefault = await cli(['call', 'worker', '--', 'echo', 'ok']);
-      expect(callDefault.code).toBe(0);
-      expect(callDefault.stdout).toBe('ok\n');
+    await withWireStand(
+      { callerDefaultTimeoutMs: 12_000, profileTimeoutMs: 15_000 },
+      async (cli) => {
+        const callDefault = await cli(['call', 'worker', '--', 'echo', 'ok']);
+        expect(callDefault.code).toBe(0);
+        expect(callDefault.stdout).toBe('ok\n');
 
-      const streamDefault = await cli(['stream', 'worker', 'greet']);
-      expect(streamDefault.code).toBe(0);
-      expect(streamDefault.stdout).toContain('live-frame');
-      expect(streamDefault.stderr).toContain('stream ended: completed');
+        const streamDefault = await cli(['stream', 'worker', 'greet']);
+        expect(streamDefault.code).toBe(0);
+        expect(streamDefault.stdout).toContain('live-frame');
+        expect(streamDefault.stderr).toContain('stream ended: completed');
 
-      const callOver = await cli(['call', 'worker', '--timeout', '20000', '--', 'echo', 'ok']);
-      expect(callOver.code).toBe(1);
-      expect(callOver.stderr).toContain('denied/request');
-      expect(callOver.stderr).toContain('15000ms');
+        const callOver = await cli([
+          'call',
+          'worker',
+          '--timeout',
+          '20000',
+          '--',
+          'echo',
+          'ok',
+        ]);
+        expect(callOver.code).toBe(1);
+        expect(callOver.stderr).toContain('denied/request');
+        expect(callOver.stderr).toContain('15000ms');
 
-      const streamOver = await cli(['stream', 'worker', 'greet', '--timeout', '20000']);
-      expect(streamOver.code).toBe(1);
-      expect(streamOver.stderr).toContain('denied/request');
-      expect(streamOver.stderr).toContain('timeout exceeds profile limit');
-    });
+        const streamOver = await cli(['stream', 'worker', 'greet', '--timeout', '20000']);
+        expect(streamOver.code).toBe(1);
+        expect(streamOver.stderr).toContain('denied/request');
+        expect(streamOver.stderr).toContain('timeout exceeds profile limit');
+      },
+    );
   });
 
   test('node defaultTimeoutMs above 30s (45s) is refused by a 35s profile ceiling while explicit --timeout 7000 succeeds', async () => {
-    await withWireStand({ callerDefaultTimeoutMs: 45_000, profileTimeoutMs: 35_000 }, async (cli) => {
-      const callDefault = await cli(['call', 'worker', '--', 'echo', 'ok']);
-      expect(callDefault.code).toBe(1);
-      expect(callDefault.stderr).toContain('denied/request');
-      expect(callDefault.stderr).toContain('35000ms');
+    await withWireStand(
+      { callerDefaultTimeoutMs: 45_000, profileTimeoutMs: 35_000 },
+      async (cli) => {
+        const callDefault = await cli(['call', 'worker', '--', 'echo', 'ok']);
+        expect(callDefault.code).toBe(1);
+        expect(callDefault.stderr).toContain('denied/request');
+        expect(callDefault.stderr).toContain('35000ms');
 
-      const streamDefault = await cli(['stream', 'worker', 'greet']);
-      expect(streamDefault.code).toBe(1);
-      expect(streamDefault.stderr).toContain('denied/request');
-      expect(streamDefault.stderr).toContain('timeout exceeds profile limit');
+        const streamDefault = await cli(['stream', 'worker', 'greet']);
+        expect(streamDefault.code).toBe(1);
+        expect(streamDefault.stderr).toContain('denied/request');
+        expect(streamDefault.stderr).toContain('timeout exceeds profile limit');
 
-      const callOverride = await cli(['call', 'worker', '--timeout', '7000', '--', 'echo', 'ok']);
-      expect(callOverride.code).toBe(0);
-      expect(callOverride.stdout).toBe('ok\n');
+        const callOverride = await cli([
+          'call',
+          'worker',
+          '--timeout',
+          '7000',
+          '--',
+          'echo',
+          'ok',
+        ]);
+        expect(callOverride.code).toBe(0);
+        expect(callOverride.stdout).toBe('ok\n');
 
-      const streamOverride = await cli(['stream', 'worker', 'greet', '--timeout', '7000']);
-      expect(streamOverride.code).toBe(0);
-      expect(streamOverride.stdout).toContain('live-frame');
-      expect(streamOverride.stderr).toContain('stream ended: completed');
-    });
+        const streamOverride = await cli([
+          'stream',
+          'worker',
+          'greet',
+          '--timeout',
+          '7000',
+        ]);
+        expect(streamOverride.code).toBe(0);
+        expect(streamOverride.stdout).toContain('live-frame');
+        expect(streamOverride.stderr).toContain('stream ended: completed');
+      },
+    );
   });
 });
 
@@ -178,7 +211,10 @@ describe('Unix door wire-body boundary for CLI and public SDK', () => {
             raw += part;
           });
           request.on('end', () => {
-            seen.push({ url: request.url ?? '', body: JSON.parse(raw) as Record<string, unknown> });
+            seen.push({
+              url: request.url ?? '',
+              body: fieldsOf(JSON.parse(raw)),
+            });
             if (request.url === '/wire/call') {
               response.setHeader('content-type', 'application/json');
               response.end(JSON.stringify(result({ stdout: 'ok\n' })));
@@ -186,18 +222,42 @@ describe('Unix door wire-body boundary for CLI and public SDK', () => {
             }
             const frame = chunk();
             response.writeHead(200, { 'content-type': 'application/x-ndjson' });
-            response.end(`${JSON.stringify(frame)}\n${JSON.stringify(end(frame.streamId))}\n`);
+            response.end(
+              `${JSON.stringify(frame)}\n${JSON.stringify(end(frame.streamId))}\n`,
+            );
           });
         },
         async (socketPath) => {
-          expect((await runCli(socketPath, emptyDir, ['call', 'worker', '--', 'echo', 'ok'])).code).toBe(0);
-          expect((await runCli(socketPath, emptyDir, ['stream', 'worker', 'greet'])).code).toBe(0);
           expect(
-            (await runCli(socketPath, emptyDir, ['call', 'worker', '--timeout', '7000', '--', 'echo', 'ok']))
+            (await runCli(socketPath, emptyDir, ['call', 'worker', '--', 'echo', 'ok']))
               .code,
           ).toBe(0);
           expect(
-            (await runCli(socketPath, emptyDir, ['stream', 'worker', 'greet', '--timeout', '7000'])).code,
+            (await runCli(socketPath, emptyDir, ['stream', 'worker', 'greet'])).code,
+          ).toBe(0);
+          expect(
+            (
+              await runCli(socketPath, emptyDir, [
+                'call',
+                'worker',
+                '--timeout',
+                '7000',
+                '--',
+                'echo',
+                'ok',
+              ])
+            ).code,
+          ).toBe(0);
+          expect(
+            (
+              await runCli(socketPath, emptyDir, [
+                'stream',
+                'worker',
+                'greet',
+                '--timeout',
+                '7000',
+              ])
+            ).code,
           ).toBe(0);
         },
       );
@@ -226,7 +286,10 @@ describe('Unix door wire-body boundary for CLI and public SDK', () => {
           raw += part;
         });
         request.on('end', () => {
-          seen.push({ url: request.url ?? '', body: JSON.parse(raw) as Record<string, unknown> });
+          seen.push({
+            url: request.url ?? '',
+            body: fieldsOf(JSON.parse(raw)),
+          });
           if (request.url === '/wire/call') {
             response.setHeader('content-type', 'application/json');
             response.end(JSON.stringify(result()));
@@ -234,18 +297,26 @@ describe('Unix door wire-body boundary for CLI and public SDK', () => {
           }
           const frame = chunk();
           response.writeHead(200, { 'content-type': 'application/x-ndjson' });
-          response.end(`${JSON.stringify(frame)}\n${JSON.stringify(end(frame.streamId))}\n`);
+          response.end(
+            `${JSON.stringify(frame)}\n${JSON.stringify(end(frame.streamId))}\n`,
+          );
         });
       },
       async (socketPath) => {
         using defaultClient = createWireClient({ socketPath });
         await defaultClient.call({ to: 'worker', argv: ['echo'] });
-        for await (const _item of defaultClient.stream({ to: 'worker', profile: 'greet' })) {
+        for await (const _item of defaultClient.stream({
+          to: 'worker',
+          profile: 'greet',
+        })) {
         }
 
         using customClient = createWireClient({ socketPath, timeoutMs: 12_000 });
         await customClient.call({ to: 'worker', argv: ['echo'] });
-        for await (const _item of customClient.stream({ to: 'worker', profile: 'greet' })) {
+        for await (const _item of customClient.stream({
+          to: 'worker',
+          profile: 'greet',
+        })) {
         }
         await customClient.call({ to: 'worker', argv: ['echo'], timeoutMs: 7_000 });
         for await (const _item of customClient.stream({
@@ -280,11 +351,16 @@ describe('Unix door wire-body boundary for CLI and public SDK', () => {
         expect(omitted).toMatchObject({
           code: 'cancelled',
           delivery: 'not-sent',
-          metadata: { timing: { timeoutMs: MAX_STREAM_TIMEOUT_MS + COMMAND_RESULT_GRACE_MS } },
+          metadata: {
+            timing: { timeoutMs: MAX_STREAM_TIMEOUT_MS + COMMAND_RESULT_GRACE_MS },
+          },
         });
 
         const explicit = await client
-          .call({ to: 'worker', argv: ['echo'], timeoutMs: 7_000 }, { signal: AbortSignal.abort() })
+          .call(
+            { to: 'worker', argv: ['echo'], timeoutMs: 7_000 },
+            { signal: AbortSignal.abort() },
+          )
           .catch((error: unknown) => error);
         expect(explicit).toMatchObject({
           code: 'cancelled',

@@ -1,8 +1,8 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 
 export async function withDoor(
   handler: (request: IncomingMessage, response: ServerResponse) => void,

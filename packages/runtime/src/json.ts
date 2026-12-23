@@ -2,7 +2,10 @@
 export type Json = Record<string, unknown>;
 
 /** JSON dictionaries have own entries; Object.prototype never grants a named capability. */
-export function ownEntry<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+export function ownEntry<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
@@ -22,7 +25,10 @@ export function asJson(value: unknown): Json {
  * Code-unit order rather than locale order: the result is signed bytes, and a locale must not
  * change a signature.
  */
-export function sortedDeep(value: unknown, orderRows?: (left: unknown, right: unknown) => number): unknown {
+export function sortedDeep(
+  value: unknown,
+  orderRows?: (left: unknown, right: unknown) => number,
+): unknown {
   if (Array.isArray(value)) {
     const items = value.map((item) => sortedDeep(item, orderRows));
     return orderRows === undefined ? items : items.sort(orderRows);

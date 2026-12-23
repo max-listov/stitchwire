@@ -17,7 +17,9 @@ import type { Outcome, Steps } from './steps.ts';
 import { OWN_EFFECTS, settled } from './wait.ts';
 
 function localBrokerUrl(config: BrokerConfig): string {
-  const host = ['0.0.0.0', '::', '127.0.0.1'].includes(config.host) ? '127.0.0.1' : config.host;
+  const host = ['0.0.0.0', '::', '127.0.0.1'].includes(config.host)
+    ? '127.0.0.1'
+    : config.host;
   return `http://${host.includes(':') ? `[${host}]` : host}:${config.port}`;
 }
 
@@ -29,7 +31,11 @@ async function observe(request: EnrollmentAdmissionRequest) {
   if (config.fleet === undefined) throw new EnrollmentError('admission-denied');
   const opened = verifiedCopy(config.fleet.copy, config.fleet.trust, true);
   const material = materialFor(opened, config.fleet.trust, request.nodeId);
-  const health = await brokerObservation(localBrokerUrl(config), request.expectedVersion, opened.serial);
+  const health = await brokerObservation(
+    localBrokerUrl(config),
+    request.expectedVersion,
+    opened.serial,
+  );
   // Revocation wins over the roster: a revoked digest is never admitted even while still listed on
   // the node's row, and enrollment refuses both revoked digests and any second digest for a listed node.
   const revoked = new Set(config.revokedTokenSha256s);
@@ -37,10 +43,12 @@ async function observe(request: EnrollmentAdmissionRequest) {
   const listed = listedRow?.tokenSha256s ?? [];
   const admitted = listed.filter((digest) => !revoked.has(digest));
   const addressesMatch =
-    request.addresses === undefined || sameAddresses(listedRow?.addresses, request.addresses);
+    request.addresses === undefined ||
+    sameAddresses(listedRow?.addresses, request.addresses);
   if (
     request.tokenSha256 !== undefined &&
-    (revoked.has(request.tokenSha256) || (listed.length > 0 && !listed.includes(request.tokenSha256)))
+    (revoked.has(request.tokenSha256) ||
+      (listed.length > 0 && !listed.includes(request.tokenSha256)))
   )
     throw new EnrollmentError('credential-conflict');
   const running = health.fleet.machines.some((node) => node.nodeId === request.nodeId);
@@ -65,13 +73,18 @@ function admit(
   // Defense-in-depth before any write: refuse a revoked digest or a conflicting digest for an
   // already-listed node row even if this helper is called outside the preflight guard.
   const revoked = new Set(config.revokedTokenSha256s);
-  if (revoked.has(digest) || (observed.listed.length > 0 && !observed.listed.includes(digest)))
+  if (
+    revoked.has(digest) ||
+    (observed.listed.length > 0 && !observed.listed.includes(digest))
+  )
     throw new EnrollmentError('credential-conflict');
   if (opened.manifest === null) throw new EnrollmentError('bundle-invalid');
   // Project over the raw JSON rather than writing Zod-materialised defaults (such as
   // `maxRetainedBytes: 0` on topic namespaces), so FleetKeeper sees `aligned` immediately instead
   // of rewriting broker.json and triggering a spurious supervisor reload 5 seconds later.
-  const currentBytes = readRegularFileSync(request.config, { limit: MAX_CONFIG_FILE_BYTES });
+  const currentBytes = readRegularFileSync(request.config, {
+    limit: MAX_CONFIG_FILE_BYTES,
+  });
   const rawConfig = asJson(parseJsonBytes(currentBytes));
   // Gate row insertion on `listed`, never on `admitted`: a node whose listed digest(s) are all
   // revoked already owns a roster row and must never gain a duplicate `nodeId` entry.
@@ -87,7 +100,9 @@ function admit(
               id: request.nodeId,
               tokenSha256s: [digest],
               note: '',
-              ...(requestedAddresses === undefined ? {} : { addresses: [...requestedAddresses] }),
+              ...(requestedAddresses === undefined
+                ? {}
+                : { addresses: [...requestedAddresses] }),
             },
           ],
         }
@@ -96,20 +111,24 @@ function admit(
             ...rawConfig,
             nodes: rawNodes.map((entry) => {
               const row = asJson(entry);
-              return row.id === request.nodeId ? { ...row, addresses: [...requestedAddresses] } : row;
+              return row.id === request.nodeId
+                ? { ...row, addresses: [...requestedAddresses] }
+                : row;
             }),
           }
         : rawConfig;
   const projected = applyBrokerTables(raw, opened.manifest);
   BrokerConfigSchema.parse(projected);
   const body = `${JSON.stringify(projected, null, 2)}\n`;
-  if (!Buffer.from(currentBytes).equals(Buffer.from(body))) writePrivate(request.config, projected);
+  if (!Buffer.from(currentBytes).equals(Buffer.from(body)))
+    writePrivate(request.config, projected);
   const reloaded = loadBrokerConfig(request.config);
   const confirmed = reloaded.nodes.find((node) => node.id === request.nodeId);
   if (
     !confirmed?.tokenSha256s.includes(digest) ||
     reloaded.revokedTokenSha256s.includes(digest) ||
-    (request.addresses !== undefined && !sameAddresses(confirmed.addresses, request.addresses))
+    (request.addresses !== undefined &&
+      !sameAddresses(confirmed.addresses, request.addresses))
   )
     throw new EnrollmentError('credential-conflict');
 }

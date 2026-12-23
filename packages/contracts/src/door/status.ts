@@ -6,7 +6,10 @@ import { NodeIdSchema } from '../protocol/identity.ts';
 import { PresenceSchema } from '../protocol/presence.ts';
 import { ReleaseStandingSchema } from '../protocol/release.ts';
 import { EventDeclareRefusalSchema, TopicNamespaceSchema } from '../protocol/topic.ts';
-import { ServiceDeclareRefusalSchema, ServiceNamespaceSchema } from '../service/declaration.ts';
+import {
+  ServiceDeclareRefusalSchema,
+  ServiceNamespaceSchema,
+} from '../service/declaration.ts';
 import { LocalVersionSchema } from './common.ts';
 import { LocalEventDeliveryCountsSchema } from './results.ts';
 
@@ -37,7 +40,9 @@ export const QuarantinedFileSchema = z
   .object({
     file: z.string(),
     quarantinedAs: z.string(),
-    reason: z.enum(['not-a-regular-file', 'torn-without-retention-slot', 'unreadable']).optional(),
+    reason: z
+      .enum(['not-a-regular-file', 'torn-without-retention-slot', 'unreadable'])
+      .optional(),
     code: z.string().optional(),
   })
   .strict();
@@ -98,7 +103,10 @@ export const LaneFailureSchema = z
   .strict();
 
 export const LaneEventSubscriptionsSchema = z
-  .object({ observedAt: z.iso.datetime(), activeSubscriptions: z.number().int().nonnegative() })
+  .object({
+    observedAt: z.iso.datetime(),
+    activeSubscriptions: z.number().int().nonnegative(),
+  })
   .strict();
 
 export const LaneStatusSchema = z
@@ -181,7 +189,10 @@ export const TopicDeclarationsStatusSchema = z
   .strict();
 
 export const EventNamespacesStatusSchema = z
-  .object({ publish: z.array(TopicNamespaceSchema), subscribe: z.array(TopicNamespaceSchema) })
+  .object({
+    publish: z.array(TopicNamespaceSchema),
+    subscribe: z.array(TopicNamespaceSchema),
+  })
   .strict();
 
 export const EventSubscriptionStatusSchema = z
@@ -243,7 +254,10 @@ export const ServiceDeclarationsStatusSchema = z
  * as read here, and each broker's answer about who may call. Empty when no declaration is bound.
  */
 export const ServicesStatusSchema = z
-  .object({ namespaces: z.array(ServiceNamespaceSchema), declarations: ServiceDeclarationsStatusSchema })
+  .object({
+    namespaces: z.array(ServiceNamespaceSchema),
+    declarations: ServiceDeclarationsStatusSchema,
+  })
   .strict();
 
 /**
@@ -275,7 +289,9 @@ export const AdmissionStatusSchema = z
  * different one. Reporting the origin is what turns "the config says X" into "the RUNNING agent
  * read X, from here".
  */
-export const ConfigOriginSchema = z.object({ path: z.string(), mode: z.string().nullable() }).strict();
+export const ConfigOriginSchema = z
+  .object({ path: z.string(), mode: z.string().nullable() })
+  .strict();
 
 export const ApplicationResourcesSchema = z
   .object({

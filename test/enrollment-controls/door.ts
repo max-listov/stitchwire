@@ -1,10 +1,10 @@
 import { existsSync, renameSync, unlinkSync } from 'node:fs';
 import { bindUnixSocket } from 'stitchkit/files';
 import type { EnrollmentNodeRequest } from '../../packages/contracts/src/enrollment/request.ts';
-import { nodeObservation } from '../../packages/runtime/src/enrollment/observe.ts';
 import { command } from '../../packages/runtime/src/enrollment/native.ts';
-import type { enrollmentStand } from '../enrollment-stand.ts';
+import { nodeObservation } from '../../packages/runtime/src/enrollment/observe.ts';
 import { refusalOf } from '../enrollment-results.ts';
+import type { enrollmentStand } from '../enrollment-stand.ts';
 
 /** A matching live unit and its old listener must not certify a healthy foreign replacement door. */
 export async function foreignDoorControl(
@@ -15,7 +15,15 @@ export async function foreignDoorControl(
   const status = await nodeObservation(request);
   if (status === null) return false;
   const pid = async () =>
-    (await command('/usr/bin/systemctl', ['show', unit, '--property', 'MainPID', '--value'])).text;
+    (
+      await command('/usr/bin/systemctl', [
+        'show',
+        unit,
+        '--property',
+        'MainPID',
+        '--value',
+      ])
+    ).text;
   const before = await pid();
   const saved = `${request.agentSocket}.held`;
   let foreign: Bun.Server<undefined> | undefined;
@@ -38,16 +46,23 @@ export async function foreignDoorControl(
       signal: AbortSignal.timeout(5000),
     });
     await response.arrayBuffer();
-    const result = (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'status')).result;
-    refused = hits > 0 && refusalOf(result)?.code === 'runtime-conflict' && (await pid()) === before;
+    const result = (
+      await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'status')
+    ).result;
+    refused =
+      hits > 0 &&
+      refusalOf(result)?.code === 'runtime-conflict' &&
+      (await pid()) === before;
   } finally {
     await foreign?.stop(true);
-    if (foreign !== undefined && existsSync(request.agentSocket)) unlinkSync(request.agentSocket);
+    if (foreign !== undefined && existsSync(request.agentSocket))
+      unlinkSync(request.agentSocket);
     renameSync(saved, request.agentSocket);
   }
   return (
     refused &&
-    (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'status')).result.status === 'ready' &&
+    (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'status')).result
+      .status === 'ready' &&
     (await pid()) === before
   );
 }

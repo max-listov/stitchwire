@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from 'bun:test';
 import { getRequestContext, wrapInRequestContext } from 'stitchkit/observability';
 import { createHandler } from 'stitchkit/server';
+import { serviceFailure } from '../packages/contracts/src/service/contracts.ts';
 import { wireLogger } from '../packages/runtime/src/logger.ts';
 import { createLocalServiceRoute } from '../packages/runtime/src/service/local.ts';
-import { serviceFailure } from '../packages/contracts/src/service/contracts.ts';
 
 test('runtime stderr bounds and redacts diagnostics without losing ordinary facts', () => {
   const output: unknown[][] = [];
@@ -33,7 +33,9 @@ test('runtime stderr bounds and redacts diagnostics without losing ordinary fact
     sink.mockImplementation(() => {
       throw new Error('stderr unavailable');
     });
-    expect(() => wireLogger.error('still settles', { token: 'fixture-token-secret' })).not.toThrow();
+    expect(() =>
+      wireLogger.error('still settles', { token: 'fixture-token-secret' }),
+    ).not.toThrow();
   } finally {
     sink.mockRestore();
   }

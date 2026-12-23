@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServiceFetch } from '@stitchwire/client';
 import { ApiError, createClient, defineContract } from 'stitchkit';
-import { runtime } from './_door.mjs';
 import { z } from 'zod';
+import { runtime } from './_door.mjs';
 
 const contract = defineContract(
   { prefix: '/empty-input' },
@@ -75,7 +75,9 @@ const wire = {
       },
       async next() {
         const value = items.shift();
-        return value === undefined ? { done: true, value: undefined } : { done: false, value };
+        return value === undefined
+          ? { done: true, value: undefined }
+          : { done: false, value };
       },
       async return() {
         items.length = 0;

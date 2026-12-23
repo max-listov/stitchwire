@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { MAX_ARG_COUNT, MAX_COMMAND_TIMEOUT_MS, MAX_STDIN_BYTES } from './bounds.ts';
-import { FailureSchema, RefusalFields, type Refused, refusalRefinement } from './failure.ts';
+import {
+  FailureSchema,
+  RefusalFields,
+  type Refused,
+  refusalRefinement,
+} from './failure.ts';
 import { type NodeId, NodeIdSchema, nowIso } from './identity.ts';
 import { addInputBoundIssues, BoundedArgSchema } from './payload.ts';
 import { ResultFields, resultRefinement } from './result.ts';
@@ -21,7 +26,11 @@ export const InvocationSchema = z
   })
   .strict()
   .superRefine((invocation, ctx) =>
-    addInputBoundIssues(ctx, { name: 'argv', values: invocation.argv, stdin: invocation.stdin }),
+    addInputBoundIssues(ctx, {
+      name: 'argv',
+      values: invocation.argv,
+      stdin: invocation.stdin,
+    }),
   );
 export type Invocation = z.infer<typeof InvocationSchema>;
 
@@ -58,9 +67,12 @@ export const HandshakeSchema = z
     protocolVersion: z.number().int().min(1).max(1_000_000).optional(),
   })
   .strict();
-export type Handshake = z.infer<typeof HandshakeSchema>;
 
-export function syntheticResult(id: string, refused: Refused, from: NodeId | 'broker' = 'broker'): Result {
+export function syntheticResult(
+  id: string,
+  refused: Refused,
+  from: NodeId | 'broker' = 'broker',
+): Result {
   return {
     id,
     ts: nowIso(),

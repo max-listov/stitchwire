@@ -1,5 +1,6 @@
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { cp, mkdir, rm, copyFile } from 'node:fs/promises';
+import { z } from 'zod';
 
 /**
  * The one directory npm can receive the client from.
@@ -10,25 +11,38 @@ import { cp, mkdir, rm, copyFile } from 'node:fs/promises';
  */
 export const CLIENT_PACKAGE_STAGE = 'dist/client-package';
 
-type SourceManifest = Record<string, unknown> & { private?: unknown };
+const SourceManifestSchema = z.looseObject({ private: z.unknown() });
+type SourceManifest = z.infer<typeof SourceManifestSchema>;
 
 /** The source manifest without the fields that keep it out of a registry or only serve this workspace. */
-export function publishableClientManifest(source: SourceManifest): Record<string, unknown> {
-  if (source.private !== true) throw new Error('packages/client/package.json must stay private: true');
-  const { private: _private, scripts: _scripts, devDependencies: _devDependencies, ...published } = source;
+export function publishableClientManifest(
+  source: SourceManifest,
+): Record<string, unknown> {
+  if (source.private !== true)
+    throw new Error('packages/client/package.json must stay private: true');
+  const {
+    private: _private,
+    scripts: _scripts,
+    devDependencies: _devDependencies,
+    ...published
+  } = source;
   return { ...published, publishConfig: { access: 'public' } };
 }
 
 /** Copy the built bundle, README and LICENSE beside the publishable manifest. */
-export async function stageClientPackage(root: string): Promise<string> {
+async function stageClientPackage(root: string): Promise<string> {
   const stage = resolve(root, CLIENT_PACKAGE_STAGE);
   await rm(stage, { recursive: true, force: true });
   await mkdir(stage, { recursive: true });
-  await cp(resolve(root, 'packages/client/dist'), resolve(stage, 'dist'), { recursive: true });
+  await cp(resolve(root, 'packages/client/dist'), resolve(stage, 'dist'), {
+    recursive: true,
+  });
   await copyFile(resolve(root, 'packages/client/README.md'), resolve(stage, 'README.md'));
   // A license scanner looks at the package root, which is where the packer takes it from.
   await copyFile(resolve(root, 'LICENSE'), resolve(stage, 'LICENSE'));
-  const source = (await Bun.file(resolve(root, 'packages/client/package.json')).json()) as SourceManifest;
+  const source = SourceManifestSchema.parse(
+    await Bun.file(resolve(root, 'packages/client/package.json')).json(),
+  );
   await Bun.write(
     resolve(stage, 'package.json'),
     `${JSON.stringify(publishableClientManifest(source), null, 2)}\n`,
@@ -54,7 +68,16 @@ async function buildClient(root: string): Promise<string[]> {
   });
   if (!build.success) throw new AggregateError(build.logs, 'Client bundle failed');
   const declarations = Bun.spawn(
-    ['bun', 'x', '--no-install', 'tsc', '--project', 'packages/client/tsconfig.json', '--noEmit', 'false'],
+    [
+      'bun',
+      'x',
+      '--no-install',
+      'tsc',
+      '--project',
+      'packages/client/tsconfig.json',
+      '--noEmit',
+      'false',
+    ],
     { cwd: root, stdout: 'inherit', stderr: 'inherit' },
   );
   if ((await declarations.exited) !== 0) throw new Error('Client declarations failed');
@@ -63,13 +86,20 @@ async function buildClient(root: string): Promise<string[]> {
   // shape, not the consumer's business, so the published manifest points at a shim in the root of
   // `dist` and the layout underneath stays an implementation detail.
   for (const entry of entries)
-    await Bun.write(resolve(output, `${entry}.d.ts`), `export * from './types/client/src/${entry}.js';\n`);
+    await Bun.write(
+      resolve(output, `${entry}.d.ts`),
+      `export * from './types/client/src/${entry}.js';\n`,
+    );
   const sizes: string[] = [];
   for (const artifact of build.outputs) {
     const source = await artifact.text();
     if (source.includes(root) || /from ["'](?:socket\.io|bun:|stitchdevkit)/.test(source))
-      throw new Error('Client bundle contains a server/runtime/tooling dependency or source path');
-    sizes.push(`${artifact.path.slice(output.length + 1)} ${Buffer.byteLength(source)} bytes`);
+      throw new Error(
+        'Client bundle contains a server/runtime/tooling dependency or source path',
+      );
+    sizes.push(
+      `${artifact.path.slice(output.length + 1)} ${Buffer.byteLength(source)} bytes`,
+    );
   }
   return sizes;
 }

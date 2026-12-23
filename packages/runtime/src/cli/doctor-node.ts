@@ -1,11 +1,14 @@
 import type { StatusResult } from '../../../local-client/src/contracts.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
-import { auditChecks, type DiagnosticCheck } from './doctor-report.ts';
-import { declarationChecks, serviceDeclarationChecks } from './declaration-checks.ts';
-import { subscriptionChecks } from './subscription-checks.ts';
 import { bundleChecks } from './bundle-checks.ts';
+import { declarationChecks, serviceDeclarationChecks } from './declaration-checks.ts';
+import { auditChecks, type DiagnosticCheck } from './doctor-report.ts';
+import { subscriptionChecks } from './subscription-checks.ts';
 
-export function nodeChecks(status: StatusResult, expectedConfig: string): DiagnosticCheck[] {
+export function nodeChecks(
+  status: StatusResult,
+  expectedConfig: string,
+): DiagnosticCheck[] {
   const checks: DiagnosticCheck[] = [
     {
       code: 'link',
@@ -57,7 +60,11 @@ export function nodeChecks(status: StatusResult, expectedConfig: string): Diagno
   const config = status.config;
   checks.push({
     code: 'config',
-    level: !config ? 'unknown' : config.path !== expectedConfig || config.mode !== '600' ? 'fail' : 'ok',
+    level: !config
+      ? 'unknown'
+      : config.path !== expectedConfig || config.mode !== '600'
+        ? 'fail'
+        : 'ok',
     detail: !config
       ? 'Loaded configuration identity unavailable'
       : config.path !== expectedConfig
@@ -80,10 +87,13 @@ export function nodeChecks(status: StatusResult, expectedConfig: string): Diagno
         : app.health !== 'healthy' || app.resources.degraded > 0
           ? 'warn'
           : 'ok',
-    detail: app ? `ready=${app.ready}, health=${app.health}` : 'Lifecycle observation unavailable',
+    detail: app
+      ? `ready=${app.ready}, health=${app.health}`
+      : 'Lifecycle observation unavailable',
   });
   checks.push(...auditChecks(status.publicationAudit));
-  if (status.serviceAudit) checks.push(...auditChecks(status.serviceAudit, 'service-audit'));
+  if (status.serviceAudit)
+    checks.push(...auditChecks(status.serviceAudit, 'service-audit'));
   checks.push({
     code: 'version',
     level: status.version === RELEASE_VERSION ? 'ok' : 'fail',
@@ -105,7 +115,9 @@ export function nodeChecks(status: StatusResult, expectedConfig: string): Diagno
   if (status.serves && status.connected)
     checks.push({
       code: 'serving',
-      level: status.nodes.some((node) => node.nodeId === status.nodeId && node.online && node.serves)
+      level: status.nodes.some(
+        (node) => node.nodeId === status.nodeId && node.online && node.serves,
+      )
         ? 'ok'
         : 'fail',
       detail: 'Serving identity must be visible at the broker',

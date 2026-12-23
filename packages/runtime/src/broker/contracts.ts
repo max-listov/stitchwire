@@ -9,8 +9,11 @@
  * one already renewing certificates for everything else on that machine.
  */
 
-import { defineContract } from 'stitchkit';
-import type { ApplicationShutdownOptions, ApplicationShutdownResult } from 'stitchkit/application';
+import type {
+  ApplicationShutdownOptions,
+  ApplicationShutdownResult,
+} from 'stitchkit/application';
+import { defineContract } from '../../../contracts/src/define-contract.ts';
 import {
   BrokerHealthAnswerSchema,
   type EventLoopDelaySnapshot,
@@ -29,7 +32,7 @@ export interface WireIdentity {
 }
 
 export const healthContract = defineContract(
-  { prefix: 'health' },
+  { prefix: 'health', scope: 'public' },
   {
     get: {
       method: 'GET',

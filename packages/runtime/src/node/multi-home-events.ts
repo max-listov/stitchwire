@@ -1,6 +1,14 @@
-import type { EventError, EventFrame, EventGap, EventResume } from '../../../contracts/src/protocol/event.ts';
+import type {
+  EventError,
+  EventFrame,
+  EventGap,
+  EventResume,
+} from '../../../contracts/src/protocol/event.ts';
 import { eventGap } from '../../../contracts/src/protocol/event.ts';
-import { transportFailure, unclassifiedFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  transportFailure,
+  unclassifiedFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import type { EventDelivery } from './event-consumer.ts';
 
 interface LaneSource {
@@ -44,7 +52,12 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
   private readonly readyLanes = new Set<string>();
   /** The resume answer already handed to the consumer, and which lanes have given it. Every broker
    *  answers a resume independently, so without this a two-lane node resyncs twice per wake. */
-  private resumeEcho: { bootId: string; fromSeq: number; toSeq: number; lanes: Set<string> } | null = null;
+  private resumeEcho: {
+    bootId: string;
+    fromSeq: number;
+    toSeq: number;
+    lanes: Set<string>;
+  } | null = null;
 
   constructor(
     readonly subscriptionId: string,
@@ -70,7 +83,8 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
     }
     if ('failure' in delivery) {
       this.terminalErrors.push(delivery);
-      if (this.readyLanes.delete(laneId) && this.lifecycle) return [this.subscriptionState()];
+      if (this.readyLanes.delete(laneId) && this.lifecycle)
+        return [this.subscriptionState()];
       return [];
     }
     if ('seq' in delivery) {
@@ -89,7 +103,10 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
         subscriptionId: this.subscriptionId,
         topic: this.topic,
         from: 'broker',
-        ...unclassifiedFailure('transport', 'divergent boot boundaries require a fresh subscription'),
+        ...unclassifiedFailure(
+          'transport',
+          'divergent boot boundaries require a fresh subscription',
+        ),
       });
       this.terminal = true;
       void this.finish();
@@ -212,7 +229,9 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
       // A `resume` gap at or behind the cursor is not stale duplication — it is the broker saying
       // it cannot vouch for continuity from here. Pass it on so the consumer resyncs, and leave the
       // cursor where it is, because nothing was proven lost.
-      return gap.reason === 'resume' ? eventGap({ ...gap, subscriptionId: this.subscriptionId }) : null;
+      return gap.reason === 'resume'
+        ? eventGap({ ...gap, subscriptionId: this.subscriptionId })
+        : null;
     }
     // `toSeq > highSequence` is guaranteed by the branch above, so the recomputed `fromSeq` cannot
     // pass `toSeq`. The factory makes that a checked fact rather than a deduction from a neighbour.
@@ -241,7 +260,8 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
    * — which is why its queue discards instead of blocking. See `local-events.ts`.
    */
   private async waitForCapacity(): Promise<void> {
-    if (this.queue.length < this.maxBuffered || this.waiter !== null || this.terminal) return;
+    if (this.queue.length < this.maxBuffered || this.waiter !== null || this.terminal)
+      return;
     await new Promise<void>((resolve) => this.capacityWaiters.push(resolve));
   }
 
@@ -271,7 +291,8 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
           if (this.terminal) {
             for (let rest = index; rest < deliveries.length; rest += 1) {
               const remaining = deliveries[rest];
-              if (remaining !== undefined && 'seq' in remaining) source.onFrameDiscarded?.(remaining);
+              if (remaining !== undefined && 'seq' in remaining)
+                source.onFrameDiscarded?.(remaining);
             }
             return;
           }
@@ -292,7 +313,10 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
                   subscriptionId: this.subscriptionId,
                   topic: this.topic,
                   from: 'broker',
-                  ...transportFailure('no-connected-lane', 'all broker lanes are unavailable'),
+                  ...transportFailure(
+                    'no-connected-lane',
+                    'all broker lanes are unavailable',
+                  ),
                 }
               : { ...representative, subscriptionId: this.subscriptionId },
           );
@@ -337,7 +361,9 @@ export class MultiHomeEventConsumer implements AsyncIterableIterator<EventDelive
   private finish(): Promise<void> {
     if (this.closing !== null) return this.closing;
     for (const release of this.capacityWaiters.splice(0)) release();
-    this.closing = Promise.all(this.sources.map((source) => source.iterator.return?.())).then(() => {
+    this.closing = Promise.all(
+      this.sources.map((source) => source.iterator.return?.()),
+    ).then(() => {
       this.onDone();
     });
     return this.closing;

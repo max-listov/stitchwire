@@ -39,7 +39,10 @@ export type ReleaseSource = {
   verifyListed(sums: ReadonlyMap<string, string>): Promise<void>;
 };
 
-export function networkSource(baseUrl: string, transport: TransportOptions): ReleaseSource {
+export function networkSource(
+  baseUrl: string,
+  transport: TransportOptions,
+): ReleaseSource {
   return {
     origin: baseUrl,
     readMetadata: (name) => fetchBytes(`${baseUrl}/${name}`, transport),
@@ -52,7 +55,11 @@ export function networkSource(baseUrl: string, transport: TransportOptions): Rel
 const FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const CHUNK_BYTES = 1024 * 1024;
 
-function openMember(folder: string, name: string, maxBytes: number): { fd: number; size: number } {
+function openMember(
+  folder: string,
+  name: string,
+  maxBytes: number,
+): { fd: number; size: number } {
   if (!FILE_NAME_PATTERN.test(name))
     throw new ReleaseSetError(`release file name '${name}' is not a plain name`);
   const path = join(folder, name);
@@ -78,7 +85,8 @@ function openMember(folder: string, name: string, maxBytes: number): { fd: numbe
 export function folderSource(folder: string, signal?: AbortSignal): ReleaseSource {
   const root = resolve(folder);
   const checkAbort = (): void => {
-    if (signal?.aborted) throw new InstallerAbortError('copy interrupted', { cause: signal.reason });
+    if (signal?.aborted)
+      throw new InstallerAbortError('copy interrupted', { cause: signal.reason });
   };
   return {
     origin: root,
@@ -94,7 +102,8 @@ export function folderSource(folder: string, signal?: AbortSignal): ReleaseSourc
           offset += read;
         }
         // A file that shrank while it was read is not the file that was listed.
-        if (offset !== size) throw new ReleaseSetError(`${join(root, name)} changed while it was read`);
+        if (offset !== size)
+          throw new ReleaseSetError(`${join(root, name)} changed while it was read`);
         return bytes;
       } finally {
         closeSync(fd);
@@ -116,7 +125,9 @@ export function folderSource(folder: string, signal?: AbortSignal): ReleaseSourc
           }
           const got = hash.digest('hex');
           if (got !== wanted)
-            throw new ReleaseSetError(`${name} checksum mismatch (expected ${wanted}, got ${got})`);
+            throw new ReleaseSetError(
+              `${name} checksum mismatch (expected ${wanted}, got ${got})`,
+            );
         } finally {
           closeSync(fd);
         }
@@ -129,7 +140,10 @@ export function folderSource(folder: string, signal?: AbortSignal): ReleaseSourc
       try {
         out = openSync(
           dest,
-          fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+          fsConstants.O_WRONLY |
+            fsConstants.O_CREAT |
+            fsConstants.O_EXCL |
+            fsConstants.O_NOFOLLOW,
           0o600,
         );
         const hash = createHash('sha256');
@@ -147,9 +161,11 @@ export function folderSource(folder: string, signal?: AbortSignal): ReleaseSourc
           const chunk = buffer.subarray(0, read);
           hash.update(chunk);
           let written = 0;
-          while (written < read) written += writeSync(out, chunk, written, read - written);
+          while (written < read)
+            written += writeSync(out, chunk, written, read - written);
         }
-        if (total !== size) throw new ReleaseSetError(`${join(root, name)} changed while it was copied`);
+        if (total !== size)
+          throw new ReleaseSetError(`${join(root, name)} changed while it was copied`);
         fsyncSync(out);
         closeSync(out);
         out = null;

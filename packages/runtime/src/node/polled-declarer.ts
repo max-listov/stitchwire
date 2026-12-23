@@ -62,7 +62,11 @@ export abstract class PolledDeclarer<
   /** Reads the files and, when the request they make changed, sends it to every connected lane. */
   abstract refresh(): Promise<void>;
   /** Puts the request to one lane; `null` when the lane gave no answer. */
-  protected abstract ask(lane: string, connection: Lane, request: Request): Promise<LaneResult | null>;
+  protected abstract ask(
+    lane: string,
+    connection: Lane,
+    request: Request,
+  ): Promise<LaneResult | null>;
   /** Called with each answer a lane gave. */
   protected abstract report(result: LaneResult): void;
 
@@ -92,7 +96,9 @@ export abstract class PolledDeclarer<
 
   /** The answers the lanes gave, in lane order. */
   protected laneResults(): LaneResult[] {
-    return [...this.results.values()].sort((left, right) => left.lane.localeCompare(right.lane));
+    return [...this.results.values()].sort((left, right) =>
+      left.lane.localeCompare(right.lane),
+    );
   }
 
   /**
@@ -140,10 +146,13 @@ export abstract class PolledDeclarer<
         this.watchFailure = { cause };
         if (!this.watchFailureLogged) {
           this.watchFailureLogged = true;
-          wireLogger.error('[wire] cannot watch for the drop-in directory; polling for it instead', {
-            path: this.dropInDir,
-            cause: String(cause).slice(0, 200),
-          });
+          wireLogger.error(
+            '[wire] cannot watch for the drop-in directory; polling for it instead',
+            {
+              path: this.dropInDir,
+              cause: String(cause).slice(0, 200),
+            },
+          );
         }
         this.syncTimer();
       },
@@ -166,7 +175,9 @@ export abstract class PolledDeclarer<
   /** Connected lanes that have not answered the current request: what the next poll asks again. */
   get owing(): string[] {
     if (this.request === null) return [];
-    return [...this.lanes].flatMap(([id, lane]) => (lane.connected && !this.results.has(id) ? [id] : []));
+    return [...this.lanes].flatMap(([id, lane]) =>
+      lane.connected && !this.results.has(id) ? [id] : [],
+    );
   }
 
   /**
@@ -205,7 +216,9 @@ export abstract class PolledDeclarer<
     this.results.delete(id);
     this.syncTimer();
     if (!lane.connected) return;
-    const { answer: result, current } = await this.questions.track(id, () => this.ask(id, lane, request));
+    const { answer: result, current } = await this.questions.track(id, () =>
+      this.ask(id, lane, request),
+    );
     if (result === null || !current || this.stopped()) return;
     this.results.set(id, result);
     this.report(result);

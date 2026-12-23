@@ -21,7 +21,8 @@ test('broker admission records requested IP addresses on initial apply and updat
     );
     expect(applied.status).toBe('admitted');
     expect(
-      loadBrokerConfig(stand.brokerConfig).nodes.find((node) => node.id === 'worker')?.addresses,
+      loadBrokerConfig(stand.brokerConfig).nodes.find((node) => node.id === 'worker')
+        ?.addresses,
     ).toEqual(['203.0.113.7']);
 
     // Status agrees when the requested addresses match the broker row.
@@ -49,7 +50,8 @@ test('broker admission records requested IP addresses on initial apply and updat
     );
     expect(updated.status).toBe('admitted');
     expect(
-      loadBrokerConfig(stand.brokerConfig).nodes.find((node) => node.id === 'worker')?.addresses,
+      loadBrokerConfig(stand.brokerConfig).nodes.find((node) => node.id === 'worker')
+        ?.addresses,
     ).toEqual(['203.0.113.8']);
   } finally {
     await stand.stop();

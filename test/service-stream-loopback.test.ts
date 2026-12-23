@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bindUnixSocket } from 'stitchkit/files';
+import { z } from 'zod';
 import {
   createServiceFetch,
   createServiceIngress,
@@ -11,7 +12,10 @@ import {
   decodeWireData,
   WireServiceError,
 } from '../packages/client/src/index.ts';
-import type { ServiceDescriptor, ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
+import type {
+  ServiceDescriptor,
+  ServiceGrant,
+} from '../packages/contracts/src/service/policy-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
@@ -20,7 +24,13 @@ import { EventSubscriptions } from '../packages/runtime/src/node/event-subscript
 import { LOCAL_STREAM_CONSUMER_LIMIT_DETAIL } from '../packages/runtime/src/node/lane-stream.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
+import { fieldsOf, instanceOf } from './narrow.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+
+const ChunkRequestSchema = z.looseObject({
+  chunks: z.number().optional(),
+  chunkBytes: z.number().optional(),
+});
 
 /**
  * Verifies local self-loopback for `service-stream`: a serving node streaming a service on itself
@@ -130,7 +140,11 @@ function readGrant(nodeId: string, service = 'example.feed'): ServiceGrant {
   };
 }
 
-function bindingFor(socketPath: string, service = 'example.feed', customDescriptor = descriptorPath) {
+function bindingFor(
+  socketPath: string,
+  service = 'example.feed',
+  customDescriptor = descriptorPath,
+) {
   return {
     service,
     descriptorPath: customDescriptor,
@@ -211,7 +225,7 @@ beforeAll(async () => {
             );
           }
           if (pathname === '/feed/items') {
-            const parsed = JSON.parse(body || '{}') as { chunks?: number; chunkBytes?: number };
+            const parsed = ChunkRequestSchema.parse(JSON.parse(body || '{}'));
             const chunks = parsed.chunks ?? 3;
             const chunkBytes = parsed.chunkBytes ?? 16;
             const payload = 'a'.repeat(chunkBytes);
@@ -246,7 +260,10 @@ beforeAll(async () => {
   chmodSync(worldSocket, 0o666);
 
   const worldDescriptorPath = join(root, 'world-descriptor.json');
-  await writeFile(worldDescriptorPath, JSON.stringify({ ...descriptor, service: 'example.world' }));
+  await writeFile(
+    worldDescriptorPath,
+    JSON.stringify({ ...descriptor, service: 'example.world' }),
+  );
 
   const doorSocket = join(root, 'door.sock');
   doorAgent = await startAgent(
@@ -269,7 +286,10 @@ beforeAll(async () => {
         maxStreamProducers: 4,
       },
       services: {
-        bindings: [bindingFor(ownerSocket), bindingFor(worldSocket, 'example.world', worldDescriptorPath)],
+        bindings: [
+          bindingFor(ownerSocket),
+          bindingFor(worldSocket, 'example.world', worldDescriptorPath),
+        ],
         grants: [readGrant('worker'), readGrant('worker', 'example.world')],
       },
     }),
@@ -344,7 +364,10 @@ test('serves: false and self-addressed profile streams do NOT shortcut locally',
       nodeId: 'caller-only',
       serves: false,
       brokers: [deadBroker],
-      services: { bindings: [bindingFor(ownerSocket)], grants: [readGrant('caller-only')] },
+      services: {
+        bindings: [bindingFor(ownerSocket)],
+        grants: [readGrant('caller-only')],
+      },
     }),
   );
   extraAgents.push(nonServing);
@@ -414,14 +437,17 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
   // Missing write grant → denied, not-dispatched, owner untouched.
   let deniedError: unknown;
   try {
-    const res = await doorFetch('http://service.local/feed/write', { method: 'POST', body: '{}' });
+    const res = await doorFetch('http://service.local/feed/write', {
+      method: 'POST',
+      body: '{}',
+    });
     await res.text();
   } catch (error) {
     deniedError = error;
   }
   expect(deniedError).toBeInstanceOf(WireServiceError);
-  expect((deniedError as WireServiceError).outcome.code).toBe('denied');
-  expect((deniedError as WireServiceError).delivery).toBe('not-dispatched');
+  expect(instanceOf(WireServiceError, deniedError).outcome.code).toBe('denied');
+  expect(instanceOf(WireServiceError, deniedError).delivery).toBe('not-dispatched');
 
   // Wrong revision → unsupported, not-dispatched.
   const wrongRevisionFetch = createServiceFetch(doorClient, {
@@ -431,15 +457,20 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
   });
   let revError: unknown;
   try {
-    const res = await wrongRevisionFetch('http://service.local/feed/items', { method: 'POST', body: '{}' });
+    const res = await wrongRevisionFetch('http://service.local/feed/items', {
+      method: 'POST',
+      body: '{}',
+    });
     await res.text();
   } catch (error) {
     revError = error;
   }
   expect(revError).toBeInstanceOf(WireServiceError);
-  expect((revError as WireServiceError).outcome.code).toBe('denied');
-  expect((revError as WireServiceError).detail).toBe('service stream unsupported');
-  expect((revError as WireServiceError).delivery).toBe('not-dispatched');
+  expect(instanceOf(WireServiceError, revError).outcome.code).toBe('denied');
+  expect(instanceOf(WireServiceError, revError).detail).toBe(
+    'service stream unsupported',
+  );
+  expect(instanceOf(WireServiceError, revError).delivery).toBe('not-dispatched');
 
   // Unary operation requested via stream → unsupported, not-dispatched.
   const unaryFeed = await doorClient.stream({
@@ -457,7 +488,11 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
   for await (const item of unaryFeed) unaryItems.push(item);
   expect(unaryItems[0]).toMatchObject({
     kind: 'error',
-    frame: { failure: 'denied', refusal: 'request', detail: 'service stream invalid-request' },
+    frame: {
+      failure: 'denied',
+      refusal: 'request',
+      detail: 'service stream invalid-request',
+    },
   });
 
   // Timeout exceeding declared operation limit → rejected pre-dispatch.
@@ -474,7 +509,10 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
   });
   const overTimeoutItems = [];
   for await (const item of overTimeoutFeed) overTimeoutItems.push(item);
-  expect(overTimeoutItems[0]).toMatchObject({ kind: 'error', frame: { refusal: 'request' } });
+  expect(overTimeoutItems[0]).toMatchObject({
+    kind: 'error',
+    frame: { refusal: 'request' },
+  });
 
   // World-accessible owner socket (0o666) → refused before dispatching to owner.
   const worldFeed = await doorClient.stream({
@@ -490,21 +528,27 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
   });
   const worldItems = [];
   for await (const item of worldFeed) worldItems.push(item);
-  expect(worldItems[0]).toMatchObject({ kind: 'error', frame: { failure: 'denied', refusal: 'policy' } });
+  expect(worldItems[0]).toMatchObject({
+    kind: 'error',
+    frame: { failure: 'denied', refusal: 'policy' },
+  });
   expect(worldCalls).toBe(0);
   expect(ownerCalls).toBe(before);
 
   // Exceeding `responseBytes` after owner invocation → invalid-response + delivery: unknown.
   let limitError: unknown;
   try {
-    const res = await doorFetch('http://service.local/feed/small', { method: 'POST', body: '{}' });
+    const res = await doorFetch('http://service.local/feed/small', {
+      method: 'POST',
+      body: '{}',
+    });
     await res.text();
   } catch (error) {
     limitError = error;
   }
   expect(limitError).toBeInstanceOf(WireServiceError);
-  expect((limitError as WireServiceError).outcome.code).toBe('invalid-response');
-  expect((limitError as WireServiceError).delivery).toBe('unknown');
+  expect(instanceOf(WireServiceError, limitError).outcome.code).toBe('invalid-response');
+  expect(instanceOf(WireServiceError, limitError).delivery).toBe('unknown');
 
   // Opening timeout (stalled before headers) and post-headers stream lifetime timeout.
   const timeoutAgent = createAgent(
@@ -512,7 +556,10 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
       nodeId: 'timeout-worker',
       serves: true,
       brokers: [deadBroker],
-      services: { bindings: [bindingFor(ownerSocket)], grants: [readGrant('timeout-worker')] },
+      services: {
+        bindings: [bindingFor(ownerSocket)],
+        grants: [readGrant('timeout-worker')],
+      },
     }),
   );
   extraAgents.push(timeoutAgent);
@@ -532,7 +579,10 @@ test('policy, revision, operation kind, socket privacy, responseBytes and timeou
   })) {
     openTimeoutItems.push(item);
   }
-  expect(openTimeoutItems[0]).toMatchObject({ failure: 'timeout', detail: 'service stream timeout' });
+  expect(openTimeoutItems[0]).toMatchObject({
+    failure: 'timeout',
+    detail: 'service stream timeout',
+  });
   await holdOpenAborted.promise;
 
   // Post-headers stream lifetime timeout.
@@ -570,7 +620,10 @@ test('early consumer return cancels owner stream and releases admission slots; s
         maxStreamConsumers: 1,
         maxStreamProducers: 1,
       },
-      services: { bindings: [bindingFor(ownerSocket)], grants: [readGrant('slow-reader')] },
+      services: {
+        bindings: [bindingFor(ownerSocket)],
+        grants: [readGrant('slow-reader')],
+      },
     }),
     undefined,
     undefined,
@@ -682,7 +735,9 @@ test('maxStreamConsumers is shared with remote broker lanes and maxStreams refus
       refusedEvents.push(event);
     }
     expect(refusedEvents[0]).toMatchObject({ refusal: 'capacity', reason: 'limit' });
-    expect((refusedEvents[0] as { detail?: string }).detail).not.toBe(LOCAL_STREAM_CONSUMER_LIMIT_DETAIL);
+    expect(fieldsOf(refusedEvents[0]).detail).not.toBe(
+      LOCAL_STREAM_CONSUMER_LIMIT_DETAIL,
+    );
   }
   await held.return?.();
   await holdBodyCancelled.promise;
@@ -744,7 +799,8 @@ test('maxStreamConsumers is shared with remote broker lanes and maxStreams refus
   try {
     await Promise.all([waitConnected(peer), waitConnected(caller)]);
     await until(
-      () => caller.status().then((s) => s.nodes.some((n) => n.nodeId === 'peer' && n.online)),
+      () =>
+        caller.status().then((s) => s.nodes.some((n) => n.nodeId === 'peer' && n.online)),
       4_000,
     );
     const remote = caller.openStream({
@@ -808,8 +864,15 @@ test('drainLocal synchronously cancels active loopback streams and refuses post-
       serves: true,
       brokers: [deadBroker],
       agentSocket: drainSocket,
-      admission: { maxStreamBufferedBytes: 32 * 1024, maxStreamConsumers: 4, maxStreamProducers: 4 },
-      services: { bindings: [bindingFor(ownerSocket)], grants: [readGrant('drain-node')] },
+      admission: {
+        maxStreamBufferedBytes: 32 * 1024,
+        maxStreamConsumers: 4,
+        maxStreamProducers: 4,
+      },
+      services: {
+        bindings: [bindingFor(ownerSocket)],
+        grants: [readGrant('drain-node')],
+      },
     }),
   );
   const drainClient = createWireClient({ socketPath: drainSocket });
@@ -821,10 +884,12 @@ test('drainLocal synchronously cancels active loopback streams and refuses post-
   const held = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   const disconnect = spyOn(ServiceLane.prototype, 'disconnect');
-  const subscriptions = spyOn(EventSubscriptions.prototype, 'drain').mockImplementation(async () => {
-    entered.resolve();
-    await held.promise;
-  });
+  const subscriptions = spyOn(EventSubscriptions.prototype, 'drain').mockImplementation(
+    async () => {
+      entered.resolve();
+      await held.promise;
+    },
+  );
   try {
     // 1. Pre-headers hung loopback stream (`items.hold-open` has a 5 s ceiling so drain wins deterministically).
     const preHeaders = agent.openStream({
@@ -900,13 +965,18 @@ test('drainLocal synchronously cancels active loopback streams and refuses post-
 
     let postDrainFetchError: unknown;
     try {
-      const response = await drainFetch('http://service.local/feed/items', { method: 'POST', body: '{}' });
+      const response = await drainFetch('http://service.local/feed/items', {
+        method: 'POST',
+        body: '{}',
+      });
       await response.text();
     } catch (error) {
       postDrainFetchError = error;
     }
     expect(postDrainFetchError).toBeInstanceOf(WireServiceError);
-    expect((postDrainFetchError as WireServiceError).delivery).toBe('not-dispatched');
+    expect(instanceOf(WireServiceError, postDrainFetchError).delivery).toBe(
+      'not-dispatched',
+    );
     expect(ownerCalls).toBe(ownerCallsBeforePostDrain);
   } finally {
     held.resolve();

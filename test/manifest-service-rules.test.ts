@@ -13,7 +13,9 @@ test('wildcard service rules refuse at manifest ingress; concrete services and p
     FleetManifestSchema.safeParse({
       version: 1,
       members,
-      access: [{ from: 'alpha', to: '*', services: { 'owner.catalog': ['service-read'] } }],
+      access: [
+        { from: 'alpha', to: '*', services: { 'owner.catalog': ['service-read'] } },
+      ],
     }).success,
   ).toBe(false);
   const manifest = FleetManifestSchema.parse({
@@ -25,7 +27,11 @@ test('wildcard service rules refuse at manifest ingress; concrete services and p
       { from: 'alpha', to: 'beta', services: { 'owner.catalog': ['service-read'] } },
     ],
     topics: {
-      'owner.local': { producer: 'alpha', subscribers: ['beta', 'gamma'], delivery: 'ordered' },
+      'owner.local': {
+        producer: 'alpha',
+        subscribers: ['beta', 'gamma'],
+        delivery: 'ordered',
+      },
       'owner.foreign': { producer: 'alpha', subscribers: ['gamma'], delivery: 'ordered' },
     },
   });
@@ -34,8 +40,13 @@ test('wildcard service rules refuse at manifest ingress; concrete services and p
   const projected = BrokerConfigSchema.parse({ nodes, ...tables });
   expect(projected.topics['owner.local']?.subscribers).toEqual(['beta']);
   expect(projected.topics['owner.foreign']).toBeUndefined();
-  expect(projected.capabilities.alpha).toContainEqual({ operation: 'peer', targets: ['*'] });
-  expect(projected.capabilities.alpha?.some((entry) => entry.targets.includes('gamma'))).toBe(false);
+  expect(projected.capabilities.alpha).toContainEqual({
+    operation: 'peer',
+    targets: ['*'],
+  });
+  expect(
+    projected.capabilities.alpha?.some((entry) => entry.targets.includes('gamma')),
+  ).toBe(false);
   expect(projected.serviceGrants).toHaveLength(1);
   expect(nodeTables(manifest, 'beta').services.grants).toHaveLength(1);
   expect(nodeTables(manifest, 'gamma').events.subscribe).toContain('owner.local');

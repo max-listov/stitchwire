@@ -1,10 +1,20 @@
 import { expect, test } from 'bun:test';
 import { createWireClient } from '../packages/client/src/index.ts';
-import { withDoor } from './client-fixture.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { withDoor } from './client-fixture.ts';
 
-function state(subscriptionId: string, subscriptionState: 'opening' | 'ready', lanes: string[]) {
-  return { v: LOCAL_API_VERSION, subscriptionId, topic: 'test.quiet', subscriptionState, lanes };
+function state(
+  subscriptionId: string,
+  subscriptionState: 'opening' | 'ready',
+  lanes: string[],
+) {
+  return {
+    v: LOCAL_API_VERSION,
+    subscriptionId,
+    topic: 'test.quiet',
+    subscriptionState,
+    lanes,
+  };
 }
 
 test('HTTP headers and blank keepalive never confirm quiet admission or clear open timeout', async () => {
@@ -33,10 +43,15 @@ test('admitted but unacknowledged quiet handle remains bounded; ready removes th
     (_request, response) => {
       response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       response.write(`${JSON.stringify(state(id, 'opening', []))}\n`);
-      if (++attempt === 2) response.write(`${JSON.stringify(state(id, 'ready', ['lane']))}\n`);
+      if (++attempt === 2)
+        response.write(`${JSON.stringify(state(id, 'ready', ['lane']))}\n`);
     },
     async (socketPath) => {
-      using client = createWireClient({ socketPath, openTimeoutMs: 100, maxConcurrentRequests: 1 });
+      using client = createWireClient({
+        socketPath,
+        openTimeoutMs: 100,
+        maxConcurrentRequests: 1,
+      });
       const first = client.subscribe({ topic: 'test.quiet', lifecycle: true });
       expect(await first.next()).toMatchObject({
         value: { kind: 'subscription', frame: { subscriptionState: 'opening' } },
@@ -44,7 +59,9 @@ test('admitted but unacknowledged quiet handle remains bounded; ready removes th
       await expect(first.next()).rejects.toMatchObject({ code: 'timeout' });
       const second = client.subscribe({ topic: 'test.quiet', lifecycle: true });
       await second.next();
-      expect(await second.next()).toMatchObject({ value: { frame: { subscriptionState: 'ready' } } });
+      expect(await second.next()).toMatchObject({
+        value: { frame: { subscriptionState: 'ready' } },
+      });
       const pending = second.next().catch((error: unknown) => error);
       await Bun.sleep(150);
       second.close();

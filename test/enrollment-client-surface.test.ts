@@ -2,8 +2,14 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as surface from '../packages/client/src/enrollment.ts';
-import { EnrollmentNodeRequestSchema, EnrollmentResultSchema } from '../packages/client/src/enrollment.ts';
-import { MINIMUM_BUN_VERSION, supportsBun } from '../packages/contracts/src/enrollment/request.ts';
+import {
+  EnrollmentNodeRequestSchema,
+  EnrollmentResultSchema,
+} from '../packages/client/src/enrollment.ts';
+import {
+  MINIMUM_BUN_VERSION,
+  supportsBun,
+} from '../packages/contracts/src/enrollment/request.ts';
 
 test('the enrollment entry of the SDK exports exactly its documented names', () => {
   // A name added here becomes a promise to every orchestrator: it is added on purpose, never by `export *`.
@@ -88,12 +94,24 @@ test('a result carries the fields of its own status and no others', () => {
     firstFailure: null,
   };
   const runtime = { version: '1.2.3', installation: null };
-  const ready = { ...shell, kind: 'node', status: 'ready', credentials: [], runtime, proof: null };
+  const ready = {
+    ...shell,
+    kind: 'node',
+    status: 'ready',
+    credentials: [],
+    runtime,
+    proof: null,
+  };
   const parsed = EnrollmentResultSchema.parse(ready);
   // The type follows the status: no null check stands between `ready` and its runtime.
   if (parsed.status !== 'ready') throw new Error('a ready result parses as ready');
   expect(parsed.runtime.version).toBe('1.2.3');
-  const failure = { code: 'busy', phase: 'configuration', at: shell.observedAt, systemCode: 'LOCK_TIMEOUT' };
+  const failure = {
+    code: 'busy',
+    phase: 'configuration',
+    at: shell.observedAt,
+    systemCode: 'LOCK_TIMEOUT',
+  };
   const refused = EnrollmentResultSchema.parse({ ...shell, status: 'failed', failure });
   if (refused.status !== 'failed') throw new Error('a refusal parses as failed');
   expect(refused.failure.code).toBe('busy');

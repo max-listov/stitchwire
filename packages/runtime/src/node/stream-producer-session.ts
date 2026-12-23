@@ -1,4 +1,8 @@
-import { NativeCommandError, type NativeCommandStream, streamNativeCommand } from 'stitchkit/process';
+import {
+  NativeCommandError,
+  type NativeCommandStream,
+  streamNativeCommand,
+} from 'stitchkit/process';
 import { MAX_STDIN_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import {
   type Refused,
@@ -39,7 +43,8 @@ function validateRequest(invoke: StreamInvoke, profile: StreamProfile): string |
   if (source.kind !== 'profile') return null;
   const callerArgsProblem = validateCallerArgs(source.args, profile.callerArgs);
   if (callerArgsProblem !== null) return callerArgsProblem;
-  if (profile.stdin.mode === 'none' && source.stdin !== null) return 'profile does not accept stdin';
+  if (profile.stdin.mode === 'none' && source.stdin !== null)
+    return 'profile does not accept stdin';
   if (
     profile.stdin.mode === 'text' &&
     source.stdin !== null &&
@@ -48,7 +53,10 @@ function validateRequest(invoke: StreamInvoke, profile: StreamProfile): string |
     return 'stdin exceeds profile byte limit';
   }
   if (invoke.open.timeoutMs > profile.timeoutMs) return 'timeout exceeds profile limit';
-  if (source.cursor !== null && (profile.format.mode !== 'ndjson' || !profile.format.stableCursor)) {
+  if (
+    source.cursor !== null &&
+    (profile.format.mode !== 'ndjson' || !profile.format.stableCursor)
+  ) {
     return 'resume is unsupported by this producer profile';
   }
   return null;
@@ -143,15 +151,22 @@ export class ProducerSession {
         cwd: this.profile.cwd,
         envPolicy: 'declared-only',
         env,
-        ...(source.stdin === null ? {} : { stdin: new TextEncoder().encode(source.stdin) }),
+        ...(source.stdin === null
+          ? {}
+          : { stdin: new TextEncoder().encode(source.stdin) }),
         maxStdinBytes: MAX_STDIN_BYTES,
         signal: this.lifetime.signal,
         stop: { target: 'group', signal: 'SIGTERM', graceMs: ORDINARY_STOP_GRACE_MS },
         onLeaderSettled: (event) =>
-          status.resolve('exitCode' in event ? exitStatus(event.exitCode, event.signal) : 1),
+          status.resolve(
+            'exitCode' in event ? exitStatus(event.exitCode, event.signal) : 1,
+          ),
       });
     } catch (error) {
-      await this.sendError('error', unclassifiedFailure('exec', startFailure(this.profile.bin, error)));
+      await this.sendError(
+        'error',
+        unclassifiedFailure('exec', startFailure(this.profile.bin, error)),
+      );
       this.finish();
       return;
     }
@@ -164,13 +179,20 @@ export class ProducerSession {
       ),
     ]);
 
-    const timeout = setTimeout(() => void this.cancel('timeout', true), this.invoke.open.timeoutMs);
+    const timeout = setTimeout(
+      () => void this.cancel('timeout', true),
+      this.invoke.open.timeoutMs,
+    );
     try {
       const stdoutRun =
         this.profile.format.mode === 'ndjson'
           ? this.reader.readFramed(command.stdout, this.profile.format.stableCursor)
           : this.reader.readRaw(command.stdout, 'stdout');
-      await Promise.all([command.result, stdoutRun, this.reader.readRaw(command.stderr, 'stderr')]);
+      await Promise.all([
+        command.result,
+        stdoutRun,
+        this.reader.readRaw(command.stderr, 'stderr'),
+      ]);
       if (!this.cancelled) {
         await this.sendTail;
         await this.drainInFlight();
@@ -187,14 +209,18 @@ export class ProducerSession {
     } catch (error) {
       if (!this.cancelled) {
         const effectiveError = this.firstAckError ?? error;
-        if (effectiveError instanceof NativeCommandError && effectiveError.code === 'COMMAND_UNAVAILABLE') {
+        if (
+          effectiveError instanceof NativeCommandError &&
+          effectiveError.code === 'COMMAND_UNAVAILABLE'
+        ) {
           await this.sendError(
             'error',
             unclassifiedFailure('exec', startFailure(this.profile.bin, effectiveError)),
           );
           return;
         }
-        const reason = effectiveError instanceof ProducerFailure ? effectiveError.reason : 'error';
+        const reason =
+          effectiveError instanceof ProducerFailure ? effectiveError.reason : 'error';
         await this.cancel(reason, false);
         await this.sendError(reason, producerRefusal(reason, String(effectiveError)));
         // A reported timeout or credit cancellation must still emit a terminal frame when it
@@ -212,7 +238,8 @@ export class ProducerSession {
   private async runService(): Promise<void> {
     const source = this.invoke.open.source;
     if (source.kind !== 'service') return;
-    if (this.serviceSource === null) throw new Error('service stream execution is not configured');
+    if (this.serviceSource === null)
+      throw new Error('service stream execution is not configured');
     try {
       const dispatched = await this.serviceSource.open();
       if (this.cancelled) {
@@ -225,7 +252,8 @@ export class ProducerSession {
       if (!dispatched.accepted) {
         const refused = serviceOutcomeRefusal(dispatched.outcome);
         await this.sendError(
-          dispatched.outcome.status === 'failure' && dispatched.outcome.code === 'unsupported'
+          dispatched.outcome.status === 'failure' &&
+            dispatched.outcome.code === 'unsupported'
             ? 'unsupported'
             : 'error',
           refused,
@@ -234,7 +262,10 @@ export class ProducerSession {
       }
       this.producerMaxBytes = dispatched.resolved.limits.responseBytes;
       if (!dispatched.response.ok || dispatched.response.body === null) {
-        await this.sendError('error', unclassifiedFailure('exec', 'owner refused service stream response'));
+        await this.sendError(
+          'error',
+          unclassifiedFailure('exec', 'owner refused service stream response'),
+        );
         return;
       }
       await this.reader.readRaw(
@@ -266,7 +297,10 @@ export class ProducerSession {
                 ? effectiveError.reason
                 : 'error';
         await this.cancel(reason, false);
-        await this.sendError(reason, serviceStreamFailure(reason, String(effectiveError)));
+        await this.sendError(
+          reason,
+          serviceStreamFailure(reason, String(effectiveError)),
+        );
       } else if (this.reportCancellation) {
         this.reportCancellation = false;
         await this.sendEnd(0, this.cancellationReason);
@@ -284,6 +318,7 @@ export class ProducerSession {
   ): Promise<void> {
     if (this.firstAckError !== null) return Promise.reject(this.firstAckError);
     const queued = this.sendTail.then(() => this.sendBytes(channel, bytes, cursor));
+    // tolerates: the caller awaits `queued` and gets the failure; the tail only keeps the order
     this.sendTail = queued.catch(() => {});
     return queued;
   }
@@ -303,7 +338,10 @@ export class ProducerSession {
     if (this.firstAckError !== null) throw this.firstAckError;
     const maxTotal = Math.min(this.producerMaxBytes, this.invoke.limits.maxStreamBytes);
     if (this.totalBytes + bytes.byteLength > maxTotal) {
-      throw new ProducerFailure('limit', 'producer exceeded the stream total byte ceiling');
+      throw new ProducerFailure(
+        'limit',
+        'producer exceeded the stream total byte ceiling',
+      );
     }
     // Account credit, totals, sequence and cursor strictly before dispatching so the next
     // pipelined chunk cannot reuse credit or sequence numbers while this ACK is in flight.
@@ -336,7 +374,10 @@ export class ProducerSession {
           const failure =
             error instanceof ProducerFailure
               ? error
-              : new ProducerFailure('error', `stream chunk transport failed: ${String(error)}`);
+              : new ProducerFailure(
+                  'error',
+                  `stream chunk transport failed: ${String(error)}`,
+                );
           if (!(error instanceof ProducerFailure)) failure.cause = error;
           this.recordAckFailure(failure);
         },

@@ -65,7 +65,10 @@ test('an event refused for lack of publish capacity is not delivered to local su
     // The first event is the only one the reader hears.
     expect(await reader.next()).toMatchObject({ value: { seq: 0 } });
     // Absence is the claim, so a short wait is the only way to assert it.
-    const more = await Promise.race([reader.next(), Bun.sleep(100).then(() => 'nothing' as const)]);
+    const more = await Promise.race([
+      reader.next(),
+      Bun.sleep(100).then(() => 'nothing' as const),
+    ]);
     expect(more).toBe('nothing');
   } finally {
     await reader.return();
@@ -110,7 +113,10 @@ test('an event refused for the node publish rate is not delivered to local subsc
     expect(await reader.next()).toMatchObject({ value: { seq: 0 } });
     // Local delivery is synchronous inside `publish`, so a delivered event would already be queued;
     // absence is the claim, so a short wait is the only way to assert it.
-    const more = await Promise.race([reader.next(), Bun.sleep(100).then(() => 'nothing' as const)]);
+    const more = await Promise.race([
+      reader.next(),
+      Bun.sleep(100).then(() => 'nothing' as const),
+    ]);
     expect(more).toBe('nothing');
   } finally {
     await reader.return();
@@ -126,7 +132,12 @@ test('a broker refusal does not take back the local delivery', async () => {
   const reader = local.open('test.order', crypto.randomUUID(), 8);
   const publisher = new MultiHomePublisher(
     'publisher',
-    oneLane(async () => ({ ...accepted, ok: false, failure: 'denied', refusal: 'capacity' })),
+    oneLane(async () => ({
+      ...accepted,
+      ok: false,
+      failure: 'denied',
+      refusal: 'capacity',
+    })),
     local,
     config.admission,
     { topics: ['test.order'], namespaces: [] },

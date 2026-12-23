@@ -10,7 +10,10 @@ import { PROCESS_START_CEILING_MS, until } from '../support.ts';
  * and the first owner applies again: each is `ready`. Before the write and after it, enrollment
  * judges only what belongs to the request, so a conflict among other files is never this owner's.
  */
-export async function foreignDropInConflictControl(context: Enrolled, check: Check): Promise<void> {
+export async function foreignDropInConflictControl(
+  context: Enrolled,
+  check: Check,
+): Promise<void> {
   const { stand, request, worker } = context;
   const dir = join(dirname(request.config), 'services.d');
   mkdirSync(dir, { mode: 0o700 });
@@ -31,7 +34,9 @@ export async function foreignDropInConflictControl(context: Enrolled, check: Che
   });
   const conflict = async () => {
     const { refused } = (await worker.status()).services.declarations;
-    return refused.some((entry) => entry.path === foreign[1] && entry.service === 'owner.dup');
+    return refused.some(
+      (entry) => entry.path === foreign[1] && entry.service === 'owner.dup',
+    );
   };
   check(
     await until(conflict, PROCESS_START_CEILING_MS),
@@ -48,7 +53,9 @@ export async function foreignDropInConflictControl(context: Enrolled, check: Che
     attached.status === 'ready',
     `an unrelated owner attaches beside the foreign conflict: ${refusalOf(attached)?.code ?? 'ok'} at ${refusalOf(attached)?.phase ?? 'complete'}`,
   );
-  const repeated = (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')).result;
+  const repeated = (
+    await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')
+  ).result;
   check(
     repeated.status === 'ready',
     `the first owner applies again beside it: ${refusalOf(repeated)?.code ?? 'ok'} at ${refusalOf(repeated)?.phase ?? 'complete'}`,

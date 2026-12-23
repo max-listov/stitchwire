@@ -11,13 +11,20 @@
 import { describe, expect, test } from 'bun:test';
 import type { NodeId, NodeZone } from '../packages/contracts/src/protocol/identity.ts';
 import type { Departure } from '../packages/contracts/src/protocol/presence.ts';
-import * as fleetHealth from '../packages/runtime/src/broker/health.ts';
+import {
+  fleetPresence,
+  fleetStandingOf,
+  nodePresence,
+} from '../packages/runtime/src/broker/health.ts';
 import {
   classifyDeparture,
   Registry,
   type RegistryPresence,
 } from '../packages/runtime/src/broker/registry.ts';
-import { type BrokerConfig, BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
+import {
+  type BrokerConfig,
+  BrokerConfigSchema,
+} from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 
@@ -98,7 +105,9 @@ class LegacyReferenceRegistry {
   }
 }
 
-function makeConfig(entries: ReadonlyArray<{ id: string; zone?: NodeZone }>): BrokerConfig {
+function makeConfig(
+  entries: ReadonlyArray<{ id: string; zone?: NodeZone }>,
+): BrokerConfig {
   return BrokerConfigSchema.parse({
     nodes: entries.map(({ id, zone }, index) => ({
       id,
@@ -115,8 +124,8 @@ function assertFullParity(
   nodeIds: readonly string[],
 ): void {
   expect(registry.presence()).toEqual(legacy.presence());
-  const decoratedAll = fleetHealth.presence(registry, stranded);
-  expect(fleetHealth.fleetStandingOf(decoratedAll).machines.map((machine) => machine.nodeId)).toEqual(
+  const decoratedAll = fleetPresence(registry, stranded);
+  expect(fleetStandingOf(decoratedAll).machines.map((machine) => machine.nodeId)).toEqual(
     decoratedAll.map((entry) => entry.nodeId),
   );
 
@@ -124,7 +133,7 @@ function assertFullParity(
     expect(registry.presenceOf(nodeId)).toEqual(legacy.presenceOf(nodeId));
     expect(registry.serverFor(nodeId)).toEqual(legacy.serverFor(nodeId));
     expect(registry.connectionsOf(nodeId)).toEqual(legacy.connectionsOf(nodeId));
-    expect(fleetHealth.presenceOf(registry, stranded, nodeId)).toEqual(
+    expect(nodePresence(registry, stranded, nodeId)).toEqual(
       decoratedAll.find((entry) => entry.nodeId === nodeId),
     );
   }
@@ -152,7 +161,13 @@ function createMirrored(entries: ReadonlyArray<{ id: string; zone?: NodeZone }>)
   };
 }
 
-const OFFLINE_EMPTY = { online: false, serves: false, connections: 0, since: null, version: null };
+const OFFLINE_EMPTY = {
+  online: false,
+  serves: false,
+  connections: 0,
+  since: null,
+  version: null,
+};
 
 describe('registry and fleet health presence parity', () => {
   test('matches legacy O(N×M) scan across mixed offline, stranded, overlapping serving and CLI states', () => {
@@ -178,13 +193,29 @@ describe('registry and fleet health presence parity', () => {
     ]);
 
     depart('offline-lost', 'ping timeout', '2026-12-03T01:10:00.000Z');
-    depart('offline-announced', 'client namespace disconnect', '2026-12-03T01:15:00.000Z');
+    depart(
+      'offline-announced',
+      'client namespace disconnect',
+      '2026-12-03T01:15:00.000Z',
+    );
     depart('offline-restart', 'server shutting down', '2026-12-03T01:20:00.000Z');
     depart('offline-stranded', 'transport close', '2026-12-03T01:05:00.000Z');
 
     const connections: Connection[] = [
-      conn('s-recovered', 'online-stranded-recovered', true, RELEASE_VERSION, '2026-12-03T02:00:00.000Z'),
-      conn('s-single', 'single-serving', true, RELEASE_VERSION, '2026-12-03T02:01:00.000Z'),
+      conn(
+        's-recovered',
+        'online-stranded-recovered',
+        true,
+        RELEASE_VERSION,
+        '2026-12-03T02:00:00.000Z',
+      ),
+      conn(
+        's-single',
+        'single-serving',
+        true,
+        RELEASE_VERSION,
+        '2026-12-03T02:01:00.000Z',
+      ),
       // Overlapping serving sockets: ascending timestamps.
       conn('s-asc-1', 'serving-diff-asc', true, '0.11.0', '2026-12-03T02:02:00.000Z'),
       conn('s-asc-2', 'serving-diff-asc', true, '0.12.0', '2026-12-03T02:03:00.000Z'),
@@ -195,11 +226,35 @@ describe('registry and fleet health presence parity', () => {
       conn('s-eq-1', 'serving-equal-since', true, '0.15.0', '2026-12-03T02:06:00.000Z'),
       conn('s-eq-2', 'serving-equal-since', true, '0.16.0', '2026-12-03T02:06:00.000Z'),
       // Non-serving CLI earlier than serving socket.
-      conn('s-cli-early', 'cli-earlier-than-serving', false, '0.10.0', '2026-12-03T02:00:30.000Z'),
-      conn('s-srv-later', 'cli-earlier-than-serving', true, '0.17.0', '2026-12-03T02:07:00.000Z'),
+      conn(
+        's-cli-early',
+        'cli-earlier-than-serving',
+        false,
+        '0.10.0',
+        '2026-12-03T02:00:30.000Z',
+      ),
+      conn(
+        's-srv-later',
+        'cli-earlier-than-serving',
+        true,
+        '0.17.0',
+        '2026-12-03T02:07:00.000Z',
+      ),
       // Non-serving CLI later than serving socket.
-      conn('s-srv-early', 'cli-later-than-serving', true, '0.18.0', '2026-12-03T02:08:00.000Z'),
-      conn('s-cli-late', 'cli-later-than-serving', false, '0.19.0', '2026-12-03T02:09:00.000Z'),
+      conn(
+        's-srv-early',
+        'cli-later-than-serving',
+        true,
+        '0.18.0',
+        '2026-12-03T02:08:00.000Z',
+      ),
+      conn(
+        's-cli-late',
+        'cli-later-than-serving',
+        false,
+        '0.19.0',
+        '2026-12-03T02:09:00.000Z',
+      ),
       // Only non-serving CLI sockets inserted out of `since` order: `version` uses first inserted.
       conn('s-cli-only-1', 'cli-only', false, '0.20.1', '2026-12-03T02:11:00.000Z'),
       conn('s-cli-only-2', 'cli-only', false, '0.20.2', '2026-12-03T02:10:00.000Z'),
@@ -234,12 +289,12 @@ describe('registry and fleet health presence parity', () => {
     });
     expect(registry.serverFor('cli-only')).toBeUndefined();
 
-    expect(fleetHealth.presenceOf(registry, stranded, 'offline-stranded')).toMatchObject({
+    expect(nodePresence(registry, stranded, 'offline-stranded')).toMatchObject({
       online: false,
       version: '0.10.0',
       versionSeenAt: '2026-12-03T01:00:00.000Z',
     });
-    expect(fleetHealth.presenceOf(registry, stranded, 'online-stranded-recovered')).toMatchObject({
+    expect(nodePresence(registry, stranded, 'online-stranded-recovered')).toMatchObject({
       online: true,
       version: RELEASE_VERSION,
       behind: null,
@@ -250,15 +305,21 @@ describe('registry and fleet health presence parity', () => {
     expect(registry.presenceOf('unknown-node')).toBeUndefined();
     expect(registry.serverFor('unknown-node')).toBeUndefined();
     expect(registry.connectionsOf('unknown-node')).toEqual([]);
-    expect(fleetHealth.presenceOf(registry, stranded, 'unknown-node')).toBeUndefined();
+    expect(nodePresence(registry, stranded, 'unknown-node')).toBeUndefined();
   });
 
   test('duplicate attach cleans up prior node index entry and detach leaves no ghost buckets', () => {
     const registry = new Registry(makeConfig([{ id: 'alpha' }, { id: 'bravo' }]));
 
     // Re-attaching the same socketId on a different node detaches it from alpha first.
-    registry.attach('sock-1', conn('sock-1', 'alpha', true, '1.0.0', '2026-12-03T03:00:00.000Z'));
-    registry.attach('sock-1', conn('sock-1', 'bravo', true, '1.0.1', '2026-12-03T03:01:00.000Z'));
+    registry.attach(
+      'sock-1',
+      conn('sock-1', 'alpha', true, '1.0.0', '2026-12-03T03:00:00.000Z'),
+    );
+    registry.attach(
+      'sock-1',
+      conn('sock-1', 'bravo', true, '1.0.1', '2026-12-03T03:01:00.000Z'),
+    );
 
     expect(registry.connectionsOf('alpha')).toEqual([]);
     expect(registry.serverFor('alpha')).toBeUndefined();
@@ -267,7 +328,10 @@ describe('registry and fleet health presence parity', () => {
     expect(registry.serverFor('bravo')?.version).toBe('1.0.1');
 
     // Re-attaching the same socketId on the same node replaces rather than inflating connections.
-    registry.attach('sock-1', conn('sock-1', 'bravo', false, '1.0.2', '2026-12-03T03:02:00.000Z'));
+    registry.attach(
+      'sock-1',
+      conn('sock-1', 'bravo', false, '1.0.2', '2026-12-03T03:02:00.000Z'),
+    );
     expect(registry.presenceOf('bravo')).toMatchObject({
       online: true,
       serves: false,
@@ -284,7 +348,10 @@ describe('registry and fleet health presence parity', () => {
     expect(registry.presenceOf('bravo')).toMatchObject(OFFLINE_EMPTY);
 
     // Re-attaching after the empty node bucket was deleted works cleanly.
-    registry.attach('sock-2', conn('sock-2', 'bravo', true, '1.0.3', '2026-12-03T03:03:00.000Z'));
+    registry.attach(
+      'sock-2',
+      conn('sock-2', 'bravo', true, '1.0.3', '2026-12-03T03:03:00.000Z'),
+    );
     expect(registry.presenceOf('bravo')).toMatchObject({
       online: true,
       serves: true,
@@ -294,10 +361,13 @@ describe('registry and fleet health presence parity', () => {
   });
 
   test('stays in exact parity with legacy scan across churn bursts', () => {
-    const roster = Array.from({ length: 12 }, (_, index) => ({
-      id: `node-${index}`,
-      zone: (index % 4 === 0 ? 'outer' : 'inner') as NodeZone,
-    }));
+    const roster = Array.from(
+      { length: 12 },
+      (_, index): { id: string; zone: NodeZone } => ({
+        id: `node-${index}`,
+        zone: index % 4 === 0 ? 'outer' : 'inner',
+      }),
+    );
     const { registry, legacy, attach, detach, depart } = createMirrored(roster);
     const stranded = new Map<string, { version: string; at: string }>([
       ['node-11', { version: '0.8.0', at: '2026-12-03T00:00:00.000Z' }],
@@ -307,11 +377,21 @@ describe('registry and fleet health presence parity', () => {
     const steps: Array<() => void> = [
       () => {
         for (let i = 0; i < 8; i += 1) {
-          attach(conn(`srv-${i}`, `node-${i}`, true, RELEASE_VERSION, `2026-12-03T04:00:0${i}.000Z`));
+          attach(
+            conn(
+              `srv-${i}`,
+              `node-${i}`,
+              true,
+              RELEASE_VERSION,
+              `2026-12-03T04:00:0${i}.000Z`,
+            ),
+          );
         }
       },
       () => {
-        attach(conn('srv-0-overlap', 'node-0', true, '0.99.1', '2026-12-03T04:00:00.000Z'));
+        attach(
+          conn('srv-0-overlap', 'node-0', true, '0.99.1', '2026-12-03T04:00:00.000Z'),
+        );
         attach(conn('cli-0', 'node-0', false, '0.99.0', '2026-12-03T03:59:59.000Z'));
         attach(conn('cli-9-a', 'node-9', false, '0.98.1', '2026-12-03T04:01:02.000Z'));
         attach(conn('cli-9-b', 'node-9', false, '0.98.2', '2026-12-03T04:01:01.000Z'));

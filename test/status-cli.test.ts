@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
 
@@ -50,7 +50,10 @@ async function status(): Promise<{ code: number; lines: string[] }> {
     stderr: 'pipe',
     env: { ...process.env, STITCHWIRE_AGENT_SOCKET: socket },
   });
-  const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  const [stdout, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    child.exited,
+  ]);
   return { code, lines: stdout.split('\n') };
 }
 

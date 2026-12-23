@@ -79,7 +79,13 @@ function harness(argv: string[]) {
       slowConsumerTimeoutMs: 60_000,
     },
   };
-  return { manager, seen, invoke, streamId, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return {
+    manager,
+    seen,
+    invoke,
+    streamId,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
 }
 
 const WRITES_THEN_WAITS = [
@@ -105,7 +111,11 @@ test('a cancellation nobody asked to be reported stays silent — no invented te
   // to wait on, so this pause only lets the child start and fill its first window.
   await Bun.sleep(300);
   // Exactly the path by which a stream nobody is listening to any more is closed: report = false.
-  h.manager.cancel({ streamId: h.streamId, from: 'caller', reason: 'local consumer closed' });
+  h.manager.cancel({
+    streamId: h.streamId,
+    from: 'caller',
+    reason: 'local consumer closed',
+  });
   // Absence: no terminal frame may follow, so the clock is the instrument here.
   await Bun.sleep(700);
   h.cleanup();

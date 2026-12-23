@@ -1,5 +1,8 @@
 import type { LocalCall } from '../../../contracts/src/door/requests.ts';
-import { transportFailure, unclassifiedFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  transportFailure,
+  unclassifiedFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import {
   type Admission,
@@ -73,7 +76,10 @@ export class LaneRpc {
     client.on('rpc:cancel', (cancel) => this.running.get(cancel.id)?.withdrawal.abort());
   }
   private async invoke(invocation: Invocation): Promise<void> {
-    const command: RunningCommand = { withdrawal: new AbortController(), force: new AbortController() };
+    const command: RunningCommand = {
+      withdrawal: new AbortController(),
+      force: new AbortController(),
+    };
     this.running.set(invocation.id, command);
     try {
       const result = await execute(
@@ -95,7 +101,8 @@ export class LaneRpc {
       this.config,
       this.pending,
       {
-        dispatch: (invocation, acknowledge) => this.client.emit('rpc:call', invocation, acknowledge),
+        dispatch: (invocation, acknowledge) =>
+          this.client.emit('rpc:call', invocation, acknowledge),
         cancel: (cancel) => {
           this.client.emit('rpc:cancel', cancel);
         },
@@ -110,7 +117,10 @@ export class LaneRpc {
       call.settle(
         syntheticResult(
           id,
-          transportFailure('lane-lost-after-dispatch', 'lost the broker connection while waiting'),
+          transportFailure(
+            'lane-lost-after-dispatch',
+            'lost the broker connection while waiting',
+          ),
         ),
       );
     }
@@ -143,7 +153,12 @@ export async function drainLaneRpc(
 ): Promise<void> {
   for (const [id, call] of pending) {
     clearTimeout(call.timer);
-    call.settle(syntheticResult(id, unclassifiedFailure('cancelled', 'the local agent is shutting down')));
+    call.settle(
+      syntheticResult(
+        id,
+        unclassifiedFailure('cancelled', 'the local agent is shutting down'),
+      ),
+    );
   }
   pending.clear();
   for (const command of running.values()) command.withdrawal.abort();
@@ -154,7 +169,8 @@ export async function drainLaneRpc(
   });
   const first = await Promise.race([settled, graceOver]);
   clearTimeout(timer);
-  if (first === 'grace-over') for (const command of running.values()) command.force.abort();
+  if (first === 'grace-over')
+    for (const command of running.values()) command.force.abort();
   await settled;
 }
 
@@ -195,7 +211,10 @@ function callThroughLane(
       settle(
         syntheticResult(
           id,
-          unclassifiedFailure('timeout', `no answer from ${request.to} within ${timeoutMs}ms`),
+          unclassifiedFailure(
+            'timeout',
+            `no answer from ${request.to} within ${timeoutMs}ms`,
+          ),
         ),
       );
     }, timeoutMs + LOCAL_GRACE_MS);
@@ -206,9 +225,19 @@ function callThroughLane(
       clearTimeout(active.timer);
       pending.delete(id);
       transport.cancel(
-        CancelSchema.parse({ id, from: config.nodeId, to: request.to, reason: 'caller withdrew' }),
+        CancelSchema.parse({
+          id,
+          from: config.nodeId,
+          to: request.to,
+          reason: 'caller withdrew',
+        }),
       );
-      settle(syntheticResult(id, unclassifiedFailure('cancelled', 'the caller withdrew the call')));
+      settle(
+        syntheticResult(
+          id,
+          unclassifiedFailure('cancelled', 'the caller withdrew the call'),
+        ),
+      );
     };
     if (signal?.aborted === true) {
       withdraw();
@@ -234,7 +263,12 @@ function callThroughLane(
     if (!handed) {
       clearTimeout(timer);
       pending.delete(id);
-      settle(syntheticResult(id, transportFailure('no-connected-lane', `not connected to ${config.url}`)));
+      settle(
+        syntheticResult(
+          id,
+          transportFailure('no-connected-lane', `not connected to ${config.url}`),
+        ),
+      );
     }
   });
 }

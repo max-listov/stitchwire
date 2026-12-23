@@ -1,4 +1,7 @@
-import type { StreamInvoke, StreamTerminalReason } from '../../../contracts/src/protocol/stream.ts';
+import type {
+  StreamInvoke,
+  StreamTerminalReason,
+} from '../../../contracts/src/protocol/stream.ts';
 import { ProducerFailure } from './stream-failure.ts';
 
 /** Permission arrives from remote grants; local completion never replenishes it. */
@@ -30,7 +33,8 @@ export class RemoteStreamCredit {
     const started = performance.now();
     while (this.cancelled === undefined && this.available < bytes) {
       const remaining = this.limits.slowConsumerTimeoutMs - (performance.now() - started);
-      if (remaining <= 0) throw new ProducerFailure('slow-consumer', 'consumer credit timed out');
+      if (remaining <= 0)
+        throw new ProducerFailure('slow-consumer', 'consumer credit timed out');
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => this.notify(), remaining);
         this.wake = () => {
@@ -39,7 +43,8 @@ export class RemoteStreamCredit {
         };
       });
     }
-    if (this.cancelled !== undefined) throw new ProducerFailure(this.cancelled, 'stream was cancelled');
+    if (this.cancelled !== undefined)
+      throw new ProducerFailure(this.cancelled, 'stream was cancelled');
   }
 
   private notify(): void {

@@ -37,7 +37,15 @@ async function run(...args: string[]) {
 
 async function nodeConfig(services: object): Promise<string> {
   const path = join(root, `node-${Math.random().toString(36).slice(2)}.json`);
-  const made = await run('init', 'node', '--id', 'worker', '--broker', 'http://127.0.0.1:9', path);
+  const made = await run(
+    'init',
+    'node',
+    '--id',
+    'worker',
+    '--broker',
+    'http://127.0.0.1:9',
+    path,
+  );
   if (made.code !== 0) throw new Error(made.stderr);
   const config = JSON.parse(await Bun.file(path).text());
   writeFileSync(path, JSON.stringify({ ...config, services }));
@@ -52,7 +60,12 @@ function declarationFile(name: string, service: string, socketPath: string): str
 
 describe('config validate service --node', () => {
   test('a service inside a granted namespace passes', async () => {
-    const node = await nodeConfig({ bindings: [], grants: [], namespaces: ['owner.'], descriptors: [] });
+    const node = await nodeConfig({
+      bindings: [],
+      grants: [],
+      namespaces: ['owner.'],
+      descriptors: [],
+    });
     const file = declarationFile('inside', 'owner.catalog', '/run/owner/a.sock');
     const result = await run('config', 'validate', 'service', file, '--node', node);
     expect(result.stderr).toBe('');
@@ -60,11 +73,18 @@ describe('config validate service --node', () => {
     expect(result.stdout).toContain('accepted by the node configuration');
   });
   test('a service outside the namespaces is refused with the node reason', async () => {
-    const node = await nodeConfig({ bindings: [], grants: [], namespaces: ['other.'], descriptors: [] });
+    const node = await nodeConfig({
+      bindings: [],
+      grants: [],
+      namespaces: ['other.'],
+      descriptors: [],
+    });
     const file = declarationFile('outside', 'owner.catalog', '/run/owner/b.sock');
     const result = await run('config', 'validate', 'service', file, '--node', node);
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain('outside the service namespaces this node may serve (other.)');
+    expect(result.stderr).toContain(
+      'outside the service namespaces this node may serve (other.)',
+    );
     // Without --node the same file is a valid declaration: the schema alone does not know the node.
     expect((await run('config', 'validate', 'service', file)).code).toBe(0);
   });
@@ -78,6 +98,8 @@ describe('config validate service --node', () => {
     const file = declarationFile('collide', 'owner.catalog', '/run/owner/c.sock');
     const result = await run('config', 'validate', 'service', file, '--node', node);
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain('socket /run/owner/c.sock already serves another service');
+    expect(result.stderr).toContain(
+      'socket /run/owner/c.sock already serves another service',
+    );
   });
 });

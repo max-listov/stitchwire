@@ -15,7 +15,9 @@ export type StallAudit = z.infer<typeof StallAuditSchema>;
 
 /** O(1) aggregation of measured callback delays; a sample is not a diagnosed host incident. */
 export class StallAuditWindow {
-  private pending: { start: number; count: number; maxMs: number; first: string; last: string } | undefined;
+  private pending:
+    | { start: number; count: number; maxMs: number; first: string; last: string }
+    | undefined;
   constructor(
     private readonly broker: string,
     private readonly emit: (event: StallAudit) => void,
@@ -23,7 +25,14 @@ export class StallAuditWindow {
   observe(delayMs: number, now: number, sampledAt: string): void {
     if (this.pending && now - this.pending.start >= STALL_AUDIT_WINDOW_MS) this.flush();
     if (delayMs < EVENT_LOOP_DELAY_WARN_MS) return;
-    if (!this.pending) this.pending = { start: now, count: 0, maxMs: 0, first: sampledAt, last: sampledAt };
+    if (!this.pending)
+      this.pending = {
+        start: now,
+        count: 0,
+        maxMs: 0,
+        first: sampledAt,
+        last: sampledAt,
+      };
     this.pending.count++;
     this.pending.maxMs = Math.max(this.pending.maxMs, delayMs);
     this.pending.last = sampledAt;

@@ -11,12 +11,17 @@ let kept: { fixturePrivateProperty: ProbeRetained[] } | null = null;
 process.on('SIGUSR2', () => {
   const summary = probe.snapshot();
   console.log(
-    JSON.stringify({ snapshot: summary.snapshot, count: kept?.fixturePrivateProperty.length ?? 0 }),
+    JSON.stringify({
+      snapshot: summary.snapshot,
+      count: kept?.fixturePrivateProperty.length ?? 0,
+    }),
   );
 });
 createInterface({ input: process.stdin }).on('line', (line) => {
   if (line === 'retain')
-    kept = { fixturePrivateProperty: Array.from({ length: 4000 }, () => new ProbeRetained()) };
+    kept = {
+      fixturePrivateProperty: Array.from({ length: 4000 }, () => new ProbeRetained()),
+    };
   else if (line === 'release') kept = null;
   else throw new Error('unknown fixture command');
   console.log('ready');

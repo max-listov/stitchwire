@@ -37,12 +37,16 @@ export async function reconcile<T>(input: ReconcileInput<T>): Promise<Reconcilia
   if (path === undefined) {
     const projected = parse(project(asJson(running)));
     if (!projected.ok)
-      return { state: 'drifted', detail: `the projected configuration is invalid: ${projected.detail}` };
+      return {
+        state: 'drifted',
+        detail: `the projected configuration is invalid: ${projected.detail}`,
+      };
     return sameTables(runningTables, tablesOf(asJson(projected.value)))
       ? { state: 'aligned', wrote: false }
       : {
           state: 'drifted',
-          detail: 'this process was started without a configuration file, so there is nothing to rewrite',
+          detail:
+            'this process was started without a configuration file, so there is nothing to rewrite',
         };
   }
   const applied = await applyConfigFile(path, {
@@ -57,9 +61,11 @@ export async function reconcile<T>(input: ReconcileInput<T>): Promise<Reconcilia
   });
   if (applied.state === 'refused') return { state: 'drifted', detail: applied.detail };
   const confirmed = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
-  if (confirmed.state !== 'read') return { state: 'drifted', detail: `${path} could not be read back` };
+  if (confirmed.state !== 'read')
+    return { state: 'drifted', detail: `${path} could not be read back` };
   const onDisk = parse(confirmed.value);
-  if (!onDisk.ok) return { state: 'drifted', detail: `${path} does not load: ${onDisk.detail}` };
+  if (!onDisk.ok)
+    return { state: 'drifted', detail: `${path} does not load: ${onDisk.detail}` };
   const wrote = applied.state === 'written';
   return sameTables(runningTables, tablesOf(asJson(onDisk.value)))
     ? { state: 'aligned', wrote }
@@ -147,8 +153,11 @@ export class FleetConfigReconciler<T> {
    * and followed by a reload when the tables the process runs differ from the file. Callers that
    * arrive while a pass is already running join that pass instead of resolving before it settles.
    */
-  follow<Edition extends { serial: number }>(source: EditionSource<T, Edition>): Promise<void> {
-    if (!this.owner.configured || this.reloadRequested || this.stopRequested) return Promise.resolve();
+  follow<Edition extends { serial: number }>(
+    source: EditionSource<T, Edition>,
+  ): Promise<void> {
+    if (!this.owner.configured || this.reloadRequested || this.stopRequested)
+      return Promise.resolve();
     if (this.inflight !== null) return this.inflight;
     const run = this.reconcileLoop(source).finally(() => {
       if (this.inflight === run) this.inflight = null;
@@ -171,8 +180,18 @@ export class FleetConfigReconciler<T> {
       }
       const { process, reloadKey, rewritten, ...input } = projection;
       const verdict = await this.verdict(
-        { ...input, path: this.path, isCurrent: () => source.kept() === edition && !this.stopRequested },
-        { serial: edition.serial, process, reloadKey, canReload: this.owner.reload !== undefined, rewritten },
+        {
+          ...input,
+          path: this.path,
+          isCurrent: () => source.kept() === edition && !this.stopRequested,
+        },
+        {
+          serial: edition.serial,
+          process,
+          reloadKey,
+          canReload: this.owner.reload !== undefined,
+          rewritten,
+        },
       );
       if (this.stopRequested) return;
       if (source.kept() !== edition) continue;
@@ -217,9 +236,12 @@ export class FleetConfigReconciler<T> {
         detail: `could not apply edition ${edition.serial}: ${String(error).slice(0, 300)}`,
       };
     }
-    if (outcome.state === 'drifted') return { config: 'drifted', detail: outcome.detail, reloadNow: false };
-    if (outcome.wrote) wireLogger.info(edition.rewritten, { path: this.path, serial: edition.serial });
-    if (outcome.state === 'aligned') return { config: 'aligned', detail: null, reloadNow: false };
+    if (outcome.state === 'drifted')
+      return { config: 'drifted', detail: outcome.detail, reloadNow: false };
+    if (outcome.wrote)
+      wireLogger.info(edition.rewritten, { path: this.path, serial: edition.serial });
+    if (outcome.state === 'aligned')
+      return { config: 'aligned', detail: null, reloadNow: false };
     if (!edition.canReload)
       return {
         config: 'drifted',
@@ -232,7 +254,11 @@ export class FleetConfigReconciler<T> {
         detail: `edition ${edition.serial} is written; the reload waits out the interval between self-reloads`,
         reloadNow: false,
       };
-    return { config: 'drifted', detail: `reloading to run edition ${edition.serial}`, reloadNow: true };
+    return {
+      config: 'drifted',
+      detail: `reloading to run edition ${edition.serial}`,
+      reloadNow: true,
+    };
   }
 }
 
@@ -255,7 +281,9 @@ export function requestSelfReload(reload: SelfReload, settled: () => void): void
   setTimeout(() => {
     reload()
       .catch((error: unknown) => {
-        wireLogger.error('[wire] self-reload failed', { error: String(error).slice(0, 300) });
+        wireLogger.error('[wire] self-reload failed', {
+          error: String(error).slice(0, 300),
+        });
       })
       .finally(settled);
   }, 50);
@@ -280,7 +308,9 @@ const MAX_SELF_RELOADS_PER_WINDOW = 3;
 const selfReloads = new Map<string, number[]>();
 
 function mayReloadNow(key: string, now = Date.now()): boolean {
-  const recent = (selfReloads.get(key) ?? []).filter((at) => now - at < SELF_RELOAD_WINDOW_MS);
+  const recent = (selfReloads.get(key) ?? []).filter(
+    (at) => now - at < SELF_RELOAD_WINDOW_MS,
+  );
   if (recent.length >= MAX_SELF_RELOADS_PER_WINDOW) {
     selfReloads.set(key, recent);
     return false;

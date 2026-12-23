@@ -1,8 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { FLEET_BUNDLE_FORMAT, FleetBundleSchema } from '../packages/contracts/src/fleet/bundle.ts';
+import {
+  FLEET_BUNDLE_FORMAT,
+  FleetBundleSchema,
+} from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
-import { MAX_NODES, MAX_TOPIC_RETAINED_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
-import { DepartureSchema, PresenceSchema } from '../packages/contracts/src/protocol/presence.ts';
+import {
+  MAX_NODES,
+  MAX_TOPIC_RETAINED_BYTES,
+} from '../packages/contracts/src/protocol/bounds.ts';
+import {
+  DepartureSchema,
+  PresenceSchema,
+} from '../packages/contracts/src/protocol/presence.ts';
 import { MAX_DECLARED_TOPICS } from '../packages/contracts/src/protocol/topic.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 
@@ -14,7 +23,10 @@ import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 const nodeName = (index: number): string => `n${index}`;
 const members = (count: number) =>
   Object.fromEntries(
-    Array.from({ length: count }, (_, index) => [nodeName(index), { copy: 'own', zone: 'inner' }]),
+    Array.from({ length: count }, (_, index) => [
+      nodeName(index),
+      { copy: 'own', zone: 'inner' },
+    ]),
   );
 const refusal = (
   schema: { safeParse(value: unknown): { success: boolean; error?: unknown } },
@@ -25,12 +37,18 @@ const refusal = (
 };
 
 describe('a fleet names at most MAX_NODES nodes', () => {
-  const manifest = (count: number) => ({ version: 1, members: members(count), access: [] });
+  const manifest = (count: number) => ({
+    version: 1,
+    members: members(count),
+    access: [],
+  });
 
   test('a manifest of exactly the limit parses and one more member is refused', () => {
     expect(MAX_NODES).toBe(1024);
     expect(FleetManifestSchema.safeParse(manifest(MAX_NODES)).success).toBe(true);
-    expect(refusal(FleetManifestSchema, manifest(MAX_NODES + 1))).toContain('at most 1024 nodes');
+    expect(refusal(FleetManifestSchema, manifest(MAX_NODES + 1))).toContain(
+      'at most 1024 nodes',
+    );
   });
 
   test('a bundle carries at most MAX_NODES slices', () => {
@@ -39,10 +57,14 @@ describe('a fleet names at most MAX_NODES nodes', () => {
       format: FLEET_BUNDLE_FORMAT,
       serial: 1,
       full: null,
-      slices: Object.fromEntries(Array.from({ length: count }, (_, index) => [nodeName(index), signed])),
+      slices: Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [nodeName(index), signed]),
+      ),
     });
     expect(FleetBundleSchema.safeParse(bundle(MAX_NODES)).success).toBe(true);
-    expect(refusal(FleetBundleSchema, bundle(MAX_NODES + 1))).toContain('at most 1024 slices');
+    expect(refusal(FleetBundleSchema, bundle(MAX_NODES + 1))).toContain(
+      'at most 1024 slices',
+    );
   });
 });
 
@@ -66,9 +88,16 @@ describe('a presence row bounds the strings a broker reports', () => {
   test('`at` and `since` are accepted at 64 characters and refused at 65', () => {
     expect(DepartureSchema.safeParse(departure('x'.repeat(64))).success).toBe(true);
     expect(DepartureSchema.safeParse(departure('x'.repeat(65))).success).toBe(false);
-    expect(PresenceSchema.safeParse(presence({ since: 'x'.repeat(64) })).success).toBe(true);
-    expect(PresenceSchema.safeParse(presence({ since: 'x'.repeat(65) })).success).toBe(false);
-    expect(PresenceSchema.safeParse(presence({ departure: departure('x'.repeat(65)) })).success).toBe(false);
+    expect(PresenceSchema.safeParse(presence({ since: 'x'.repeat(64) })).success).toBe(
+      true,
+    );
+    expect(PresenceSchema.safeParse(presence({ since: 'x'.repeat(65) })).success).toBe(
+      false,
+    );
+    expect(
+      PresenceSchema.safeParse(presence({ departure: departure('x'.repeat(65)) }))
+        .success,
+    ).toBe(false);
   });
 });
 
@@ -82,7 +111,10 @@ describe('a fleet topic namespace carries the limits a broker configuration enfo
   const inFleet = (namespace: Record<string, unknown>) =>
     FleetManifestSchema.safeParse({
       version: 1,
-      members: { alpha: { copy: 'full', zone: 'inner' }, beta: { copy: 'own', zone: 'inner' } },
+      members: {
+        alpha: { copy: 'full', zone: 'inner' },
+        beta: { copy: 'own', zone: 'inner' },
+      },
       access: [],
       topicNamespaces: { 'owner.': namespace },
     }).success;
@@ -98,13 +130,22 @@ describe('a fleet topic namespace carries the limits a broker configuration enfo
     }).success;
   };
 
-  const subscribers = (count: number) => Array.from({ length: count }, (_, index) => `s${index}`);
+  const subscribers = (count: number) =>
+    Array.from({ length: count }, (_, index) => `s${index}`);
   const cases: Array<[string, Record<string, unknown>, boolean]> = [
     ['maxTopics at the limit', grant({ maxTopics: MAX_DECLARED_TOPICS }), true],
     ['maxTopics above the limit', grant({ maxTopics: MAX_DECLARED_TOPICS + 1 }), false],
     ['maxTopics zero', grant({ maxTopics: 0 }), false],
-    ['retained bytes at the limit', grant({ maxRetainedBytes: MAX_TOPIC_RETAINED_BYTES }), true],
-    ['retained bytes above the limit', grant({ maxRetainedBytes: MAX_TOPIC_RETAINED_BYTES + 1 }), false],
+    [
+      'retained bytes at the limit',
+      grant({ maxRetainedBytes: MAX_TOPIC_RETAINED_BYTES }),
+      true,
+    ],
+    [
+      'retained bytes above the limit',
+      grant({ maxRetainedBytes: MAX_TOPIC_RETAINED_BYTES + 1 }),
+      false,
+    ],
     ['no subscriber', grant({ subscribers: [] }), false],
     ['an unknown field', grant({ extra: true }), false],
   ];
@@ -120,7 +161,9 @@ describe('a fleet topic namespace carries the limits a broker configuration enfo
         version: 1,
         members: {
           alpha: { copy: 'full', zone: 'inner' },
-          ...Object.fromEntries(subscribers(count).map((id) => [id, { copy: 'own', zone: 'inner' }])),
+          ...Object.fromEntries(
+            subscribers(count).map((id) => [id, { copy: 'own', zone: 'inner' }]),
+          ),
         },
         access: [],
         topicNamespaces: { 'owner.': grant({ subscribers: subscribers(count) }) },

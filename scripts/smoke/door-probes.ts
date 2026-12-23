@@ -22,7 +22,12 @@ const FrameSchema = z.record(z.string(), z.unknown());
 
 export async function rpc(socket: string, target: string, marker: string): Promise<void> {
   const result = EitherDoorResultSchema.parse(
-    await localJson(socket, '/call', { to: target, argv: ['echo', marker], stdin: null, timeoutMs: 2_000 }),
+    await localJson(socket, '/call', {
+      to: target,
+      argv: ['echo', marker],
+      stdin: null,
+      timeoutMs: 2_000,
+    }),
   );
   if (result.failure !== 'none' || result.code !== 0 || result.stdout !== `${marker}\n`) {
     throw new Error('RPC probe failed');
@@ -31,7 +36,11 @@ export async function rpc(socket: string, target: string, marker: string): Promi
 
 /** The all-new path additionally proves the new envelope really is on the wire, rather than the
  *  call merely succeeding the way it did before this release. */
-export async function classifiedRpc(socket: string, target: string, marker: string): Promise<void> {
+export async function classifiedRpc(
+  socket: string,
+  target: string,
+  marker: string,
+): Promise<void> {
   await rpc(socket, target, marker);
   const refused = EitherDoorResultSchema.parse(
     await localJson(socket, '/call', {
@@ -42,15 +51,22 @@ export async function classifiedRpc(socket: string, target: string, marker: stri
     }),
   );
   if (refused.failure !== 'denied' || refused.refusal !== 'policy') {
-    throw new Error(`all-new refusal was not classified: ${refused.failure}/${refused.refusal}`);
+    throw new Error(
+      `all-new refusal was not classified: ${refused.failure}/${refused.refusal}`,
+    );
   }
   // The door answers with the LOCAL contract version, deliberately not the wire's: a neighbour on
   // the socket is not a participant on the wire and must not move when the protocol does.
   const result = LocalResultSchema.parse(refused);
-  if (result.v !== LOCAL_API_VERSION) throw new Error('the local door did not answer its own version');
+  if (result.v !== LOCAL_API_VERSION)
+    throw new Error('the local door did not answer its own version');
 }
 
-export async function waitRpc(socket: string, target: string, marker: string): Promise<void> {
+export async function waitRpc(
+  socket: string,
+  target: string,
+  marker: string,
+): Promise<void> {
   const recovered = await until(
     async () => {
       try {
@@ -71,21 +87,34 @@ export async function stream(socket: string, target: string): Promise<void> {
     unix: socket,
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ to: target, profile: 'fixed', args: [], stdin: null, cursor: null }),
+    body: JSON.stringify({
+      to: target,
+      profile: 'fixed',
+      args: [],
+      stdin: null,
+      cursor: null,
+    }),
   });
   if (!response.ok) throw new Error('stream conformance probe was refused');
   const lines = (await response.text()).trim().split('\n');
   const first = lines[0];
   const last = lines.at(-1);
-  if (first === undefined || last === undefined) throw new Error('stream probe returned no frames');
+  if (first === undefined || last === undefined)
+    throw new Error('stream probe returned no frames');
   const chunk = LocalStreamChunkSchema.parse(JSON.parse(first));
   const end = LocalStreamEndSchema.parse(JSON.parse(last));
-  if (Buffer.from(chunk.data, 'base64').toString() !== 'mixed-stream' || end.reason !== 'completed') {
+  if (
+    Buffer.from(chunk.data, 'base64').toString() !== 'mixed-stream' ||
+    end.reason !== 'completed'
+  ) {
     throw new Error('stream conformance payload or terminal was wrong');
   }
 }
 
-export async function event(publisherSocket: string, subscriberSocket: string): Promise<void> {
+export async function event(
+  publisherSocket: string,
+  subscriberSocket: string,
+): Promise<void> {
   const subscriptionResponse = fetch('http://localhost/wire/events/subscribe', {
     unix: subscriberSocket,
     method: 'POST',
@@ -148,7 +177,10 @@ export async function event(publisherSocket: string, subscriberSocket: string): 
   }
   if (line === undefined) throw new Error('event subscription returned no frame');
   const delivered = LocalEventFrameSchema.parse(JSON.parse(line));
-  if (delivered.bootId !== bootId || Buffer.from(delivered.data, 'base64').toString() !== 'mixed-event') {
+  if (
+    delivered.bootId !== bootId ||
+    Buffer.from(delivered.data, 'base64').toString() !== 'mixed-event'
+  ) {
     throw new Error('event conformance payload was wrong');
   }
 }
@@ -162,7 +194,10 @@ export async function event(publisherSocket: string, subscriberSocket: string): 
  * WITHOUT a further publish, since answering only when the topic next speaks is precisely the old
  * behaviour this release replaces.
  */
-export async function resumeAfterAbsence(publisherSocket: string, subscriberSocket: string): Promise<void> {
+export async function resumeAfterAbsence(
+  publisherSocket: string,
+  subscriberSocket: string,
+): Promise<void> {
   const bootId = crypto.randomUUID();
   for (const topic of ['generic.release', 'volatile.release']) {
     for (const seq of [0, 1, 2]) {
@@ -176,7 +211,8 @@ export async function resumeAfterAbsence(publisherSocket: string, subscriberSock
           data: `${topic}-${seq}`,
         }),
       );
-      if (!ack.ok) throw new Error(`resume probe could not publish ${topic} ${seq}: ${ack.detail}`);
+      if (!ack.ok)
+        throw new Error(`resume probe could not publish ${topic} ${seq}: ${ack.detail}`);
     }
   }
 
@@ -187,7 +223,8 @@ export async function resumeAfterAbsence(publisherSocket: string, subscriberSock
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ topic, resume: { bootId, afterSeq } }),
     });
-    if (!response.ok) throw new Error(`resume subscribe on ${topic} returned HTTP ${response.status}`);
+    if (!response.ok)
+      throw new Error(`resume subscribe on ${topic} returned HTTP ${response.status}`);
     const reader = response.body?.getReader();
     if (reader === undefined) throw new Error('resume subscription returned no body');
     const decoder = new TextDecoder();
@@ -196,7 +233,10 @@ export async function resumeAfterAbsence(publisherSocket: string, subscriberSock
     const deadline = Date.now() + 2_000;
     try {
       while (Date.now() < deadline && seen.length < 2) {
-        const chunk = await Promise.race([reader.read(), Bun.sleep(400).then(() => null)]);
+        const chunk = await Promise.race([
+          reader.read(),
+          Bun.sleep(400).then(() => null),
+        ]);
         if (chunk === null) break;
         if (chunk.done) break;
         buffered += decoder.decode(chunk.value, { stream: true });
@@ -208,10 +248,14 @@ export async function resumeAfterAbsence(publisherSocket: string, subscriberSock
           if (line === '') continue;
           const frame = FrameSchema.parse(JSON.parse(line));
           if (frame.failure !== undefined) {
-            throw new Error(`subscription on ${topic} was refused: ${String(frame.detail)}`);
+            throw new Error(
+              `subscription on ${topic} was refused: ${String(frame.detail)}`,
+            );
           }
           seen.push(
-            frame.reason === undefined ? `event:${String(frame.seq)}` : `gap:${String(frame.reason)}`,
+            frame.reason === undefined
+              ? `event:${String(frame.seq)}`
+              : `gap:${String(frame.reason)}`,
           );
         }
       }
@@ -223,11 +267,15 @@ export async function resumeAfterAbsence(publisherSocket: string, subscriberSock
 
   const retained = await answer('generic.release', 0);
   if (retained.join(',') !== 'event:1,event:2') {
-    throw new Error(`retaining topic did not replay the missed frames: ${retained.join(',') || 'nothing'}`);
+    throw new Error(
+      `retaining topic did not replay the missed frames: ${retained.join(',') || 'nothing'}`,
+    );
   }
   const volatileAnswer = await answer('volatile.release', 0);
   if (volatileAnswer[0] !== 'gap:resume') {
-    throw new Error(`volatile topic did not name the loss: ${volatileAnswer.join(',') || 'nothing'}`);
+    throw new Error(
+      `volatile topic did not name the loss: ${volatileAnswer.join(',') || 'nothing'}`,
+    );
   }
 }
 
@@ -239,8 +287,8 @@ export async function bootTransitionDoor(socket: string): Promise<void> {
     body: JSON.stringify({ topic: 'boot.release' }),
   });
   if (!response.ok || !response.body) throw new Error('boot subscription failed');
-  const reader = response.body.getReader(),
-    decoder = new TextDecoder();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
   let buffer = '';
   const read = async () => {
     for (;;) {
@@ -252,7 +300,8 @@ export async function bootTransitionDoor(socket: string): Promise<void> {
         continue;
       }
       const part = await Promise.race([reader.read(), Bun.sleep(2_000).then(() => null)]);
-      if (!part || part.done) throw new Error('boot transition wedged the existing Unix subscription');
+      if (!part || part.done)
+        throw new Error('boot transition wedged the existing Unix subscription');
       buffer += decoder.decode(part.value, { stream: true });
     }
   };
@@ -266,17 +315,24 @@ export async function bootTransitionDoor(socket: string): Promise<void> {
       }),
     );
   try {
-    const old = crypto.randomUUID(),
-      next = crypto.randomUUID();
+    const old = crypto.randomUUID();
+    const next = crypto.randomUUID();
     if (!(await publish(old, 9)).ok) throw new Error('boot baseline not accepted');
     const initial = await read();
-    if (!('bootId' in initial) || initial.bootId !== old) throw new Error('old boot missing');
-    if ((await publish(old, 10)).ok) throw new Error('local-ahead fixture did not refuse broker publish');
+    if (!('bootId' in initial) || initial.bootId !== old)
+      throw new Error('old boot missing');
+    if ((await publish(old, 10)).ok)
+      throw new Error('local-ahead fixture did not refuse broker publish');
     const ahead = await read();
-    if (!('seq' in ahead) || ahead.seq !== 10) throw new Error('local ahead frame missing');
+    if (!('seq' in ahead) || ahead.seq !== 10)
+      throw new Error('local ahead frame missing');
     if (!(await publish(next, 0)).ok) throw new Error('replacement boot refused');
     const boundary = await read();
-    if (!('reason' in boundary) || boundary.reason !== 'boot-change' || boundary.nextBootId !== next)
+    if (
+      !('reason' in boundary) ||
+      boundary.reason !== 'boot-change' ||
+      boundary.nextBootId !== next
+    )
       throw new Error('named boot boundary missing');
     const frame = await read();
     if (!('seq' in frame) || frame.bootId !== next || frame.seq !== 0)

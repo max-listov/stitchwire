@@ -8,14 +8,21 @@
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
-import { type AuditEvent, AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.ts';
+import {
+  type AuditEvent,
+  AuditRecordSchema,
+} from '../packages/runtime/src/broker/audit-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
+import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
+import { childEnv } from '../packages/runtime/src/node/exec.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
+import { instanceOf } from './narrow.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
 
@@ -32,7 +39,9 @@ function readAuditEvents(path: string): AuditEvent[] {
     .slice(0, text.lastIndexOf('\n') + 1)
     .split('\n')
     .filter(Boolean)
-    .map((line) => AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event));
+    .map((line) =>
+      AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event),
+    );
 }
 
 let broker: Awaited<ReturnType<typeof startBroker>>;
@@ -63,7 +72,9 @@ beforeAll(async () => {
     brokers: [{ id: 'primary', url: `http://127.0.0.1:${PORT}`, token }],
     defaultTimeoutMs: 10_000,
   });
-  alpha = createAgent(NodeConfigSchema.parse({ ...lane(TOKEN_A), nodeId: 'alpha', allow: {} }));
+  alpha = createAgent(
+    NodeConfigSchema.parse({ ...lane(TOKEN_A), nodeId: 'alpha', allow: {} }),
+  );
   bravo = createAgent(
     NodeConfigSchema.parse({
       ...lane(TOKEN_B),
@@ -107,7 +118,11 @@ afterAll(async () => {
 });
 
 test('a call crosses the broker and returns the command’s own output and exit code', async () => {
-  const r = await alpha.call({ to: 'bravo', argv: ['echo', 'across the wire'], stdin: null });
+  const r = await alpha.call({
+    to: 'bravo',
+    argv: ['echo', 'across the wire'],
+    stdin: null,
+  });
   expect(r.failure).toBe('none');
   expect(r.code).toBe(0);
   expect(r.stdout).toBe('across the wire\n');
@@ -121,7 +136,11 @@ test('stdin travels with the call instead of through argv', async () => {
 });
 
 test('a non-zero exit is the command’s verdict, not a transport failure', async () => {
-  const r = await alpha.call({ to: 'bravo', argv: ['cat', '/no/such/file'], stdin: null });
+  const r = await alpha.call({
+    to: 'bravo',
+    argv: ['cat', '/no/such/file'],
+    stdin: null,
+  });
   expect(r.failure).toBe('none'); // the call itself worked perfectly
   expect(r.code).not.toBe(0);
   expect(r.stderr).toContain('/no/such/file');
@@ -147,7 +166,12 @@ test('policy is default-deny: a node with no ACL entry reaches nobody', async ()
 test('a registered but absent node fails immediately, not at the deadline', async () => {
   // `timeoutMs` exceeds the 30-second suite hang ceiling, so waiting for the call deadline cannot pass;
   // immediate offline refusal before dispatch is proven by the returned classification and broker audit.
-  const r = await alpha.call({ to: 'ghost', argv: ['echo', 'hi'], stdin: null, timeoutMs: 60_000 });
+  const r = await alpha.call({
+    to: 'ghost',
+    argv: ['echo', 'hi'],
+    stdin: null,
+    timeoutMs: 60_000,
+  });
   // A pause after observing the answer must not alter the verdict: no wall-clock duration is asserted.
   await Bun.sleep(20);
   expect(r).toMatchObject({
@@ -180,7 +204,8 @@ test('a registered but absent node fails immediately, not at the deadline', asyn
   expect(
     await until(() => {
       const rows = readAuditEvents(auditPath).filter(
-        (event) => (event.kind === 'call' || event.kind === 'result') && event.id === online.id,
+        (event) =>
+          (event.kind === 'call' || event.kind === 'result') && event.id === online.id,
       );
       return (
         rows.some((event) => event.kind === 'call' && event.accepted === true) &&
@@ -209,7 +234,12 @@ test('a registered but absent node fails immediately, not at the deadline', asyn
 });
 
 test('a command that overruns its deadline is killed and reported as a timeout', async () => {
-  const r = await alpha.call({ to: 'bravo', argv: ['sleeper', '30'], stdin: null, timeoutMs: 1_500 });
+  const r = await alpha.call({
+    to: 'bravo',
+    argv: ['sleeper', '30'],
+    stdin: null,
+    timeoutMs: 1_500,
+  });
   expect(r.failure).toBe('timeout');
 });
 
@@ -224,15 +254,19 @@ test('the roster names every registered node, connected or not', async () => {
 test('a bad token never reaches the contract layer', async () => {
   const impostor = createAgent(
     NodeConfigSchema.parse({
-      brokers: [{ id: 'primary', url: `http://127.0.0.1:${PORT}`, token: 'z'.repeat(40) }],
+      brokers: [
+        { id: 'primary', url: `http://127.0.0.1:${PORT}`, token: 'z'.repeat(40) },
+      ],
       nodeId: 'alpha',
       allow: {},
     }),
   );
   // The broker answers the dial and refuses it: wait for that answer, not for a stretch of time.
-  expect(await until(async () => (await impostor.status()).lanes[0]?.lastFailure?.refused === true)).toBe(
-    true,
-  );
+  expect(
+    await until(
+      async () => (await impostor.status()).lanes[0]?.lastFailure?.refused === true,
+    ),
+  ).toBe(true);
   expect(impostor.connected).toBe(false);
   const r = await impostor.call({ to: 'bravo', argv: ['echo', 'hi'], stdin: null });
   expect(r.failure).toBe('transport');
@@ -242,7 +276,6 @@ test('a bad token never reaches the contract layer', async () => {
 test('a second agent refuses to steal a live agent’s socket', async () => {
   // The failure this pins: an unconditional unlink lets a hand-started second instance silently
   // take the path while the first keeps serving into a socket nobody can reach.
-  const { startAgent } = await import('../packages/runtime/src/node/agent-application.ts');
   const socketPath = temporaryFile('claim.sock');
   // A previous failed run may have left anything here — a regular file included, which the
   // framework rightly refuses to touch. The test owns this path; start from a clean one.
@@ -259,7 +292,7 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
     // silently robbing it — the split-brain my hand-rolled claim used to allow.
     const failure = await startAgent(cfg).then(
       () => undefined,
-      (error: unknown) => error as Error,
+      (error: unknown) => instanceOf(Error, error),
     );
     // The journal's exclusive lock now catches a second agent BEFORE the socket claim does, and
     // says so in this fleet's words rather than as a syscall. The property under test is unchanged:
@@ -312,11 +345,12 @@ test('an allowed command finds the runtime that the agent itself runs on', async
   // minimal PATH, and a script with the shebang `#!/usr/bin/env bun` failed before its first line of
   // code. We check through the whole wire with a real script with such a shebang, not on a mock of the
   // environment.
-  const { childEnv } = await import('../packages/runtime/src/node/exec.ts');
-  const { dirname } = await import('node:path');
 
   const runtimeDir = dirname(process.execPath);
-  const profile = CommandProfileSchema.parse({ bin: '/bin/echo', env: { inherit: ['PATH'] } });
+  const profile = CommandProfileSchema.parse({
+    bin: '/bin/echo',
+    env: { inherit: ['PATH'] },
+  });
 
   // Exactly the systemd case: PATH is minimal, the runtime is not in it — we prepend it.
   const bare = childEnv('alpha', profile, { PATH: '/usr/bin:/bin' });
@@ -363,8 +397,8 @@ test('large output arrives through a pipe in full, not just up to the pipe buffe
   await Bun.write(
     script,
     `const payload = 'x'.repeat(800_000)\n` +
-      `await Bun.write(Bun.stdout, payload)\n` +
-      `process.exitCode = 0\n`,
+      'await Bun.write(Bun.stdout, payload)\n' +
+      'process.exitCode = 0\n',
   );
   const proc = Bun.spawn(['bun', script], { stdout: 'pipe' });
   const text = await new Response(proc.stdout).text();

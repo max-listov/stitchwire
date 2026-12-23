@@ -36,9 +36,14 @@ import {
   verifyCandidate,
 } from './candidate-manifest.ts';
 import { SIGNATURE_FILE, signChecksums } from './release-signature.ts';
-import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from './runtime-assets.ts';
+import {
+  DARWIN_ARCHITECTURES,
+  macosAppArchive,
+  nativeSidecar,
+} from './runtime-assets.ts';
 
-const fileSha256 = async (path: string): Promise<string> => sha256(await Bun.file(path).bytes());
+const fileSha256 = async (path: string): Promise<string> =>
+  sha256(await Bun.file(path).bytes());
 
 /** Copy one input into a set read-only and describe it as a manifest entry. */
 async function seal<Role extends string>(
@@ -49,7 +54,12 @@ async function seal<Role extends string>(
 ): Promise<{ role: Role; file: string; bytes: number; sha256: string }> {
   copyFileSync(source, target);
   chmodSync(target, mode);
-  return { role, file: basename(target), bytes: statSync(target).size, sha256: await fileSha256(target) };
+  return {
+    role,
+    file: basename(target),
+    bytes: statSync(target).size,
+    sha256: await fileSha256(target),
+  };
 }
 
 /** Write a set's manifest and `SHA256SUMS`, both read-only, and return the manifest's digest. */
@@ -89,16 +99,24 @@ export type CandidateInputs = {
 };
 
 export async function createCandidate(inputs: CandidateInputs, publicKey?: string) {
-  if (!existsSync(inputs.candidate)) throw new Error('candidate binary is missing; run bun run build first');
+  if (!existsSync(inputs.candidate))
+    throw new Error('candidate binary is missing; run bun run build first');
   if (!existsSync(inputs.client.path))
     throw new Error('client archive is missing; run bun run check:client-package first');
   if (!existsSync(inputs.runtimePackage))
-    throw new Error('runtime archive is missing; run bun run check:runtime-package first');
-  if (!existsSync(inputs.baseline)) throw new Error('rollback baseline binary does not exist');
-  const installerSource = inputs.installer ?? resolve(import.meta.dir, '../contrib/install.sh');
-  if (!existsSync(installerSource)) throw new Error(`standalone installer is missing: ${installerSource}`);
+    throw new Error(
+      'runtime archive is missing; run bun run check:runtime-package first',
+    );
+  if (!existsSync(inputs.baseline))
+    throw new Error('rollback baseline binary does not exist');
+  const installerSource =
+    inputs.installer ?? resolve(import.meta.dir, '../contrib/install.sh');
+  if (!existsSync(installerSource))
+    throw new Error(`standalone installer is missing: ${installerSource}`);
   if (existsSync(inputs.target))
-    throw new Error(`candidate already exists at ${inputs.target}; immutable output is never overwritten`);
+    throw new Error(
+      `candidate already exists at ${inputs.target}; immutable output is never overwritten`,
+    );
 
   const candidateVersion = await probeArtifactVersion(inputs.candidate);
   const rollbackVersion = await probeArtifactVersion(inputs.baseline);
@@ -122,8 +140,18 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
     const rollbackFile = await seal(inputs.baseline, rollbackPath, 'rollback', 0o555);
     const releaseFiles: CandidateFile[] = [
       candidateFile,
-      await seal(inputs.runtimePackage, join(releaseDir, `${candidateName}.tgz`), 'runtime-package', 0o444),
-      await seal(inputs.client.path, join(releaseDir, basename(inputs.client.path)), 'client', 0o444),
+      await seal(
+        inputs.runtimePackage,
+        join(releaseDir, `${candidateName}.tgz`),
+        'runtime-package',
+        0o444,
+      ),
+      await seal(
+        inputs.client.path,
+        join(releaseDir, basename(inputs.client.path)),
+        'client',
+        0o444,
+      ),
     ];
     const rollbackFiles: RollbackFile[] = [rollbackFile];
     await assertArtifactPrivacy(candidatePath);
@@ -134,7 +162,8 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
 
     for (const arch of DARWIN_ARCHITECTURES) {
       const source = nativeSidecar(inputs.candidate, arch);
-      if (!existsSync(source)) throw new Error(`Missing native runtime asset: ${basename(source)}`);
+      if (!existsSync(source))
+        throw new Error(`Missing native runtime asset: ${basename(source)}`);
       const target = nativeSidecar(candidatePath, arch);
       releaseFiles.push(await seal(source, target, 'candidate-native', 0o444));
       await assertArtifactPrivacy(target);
@@ -148,7 +177,9 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
       await assertArtifactPrivacy(target);
     }
     for (const entry of CANDIDATE_NOTICES)
-      releaseFiles.push(await seal(inputs.notice(entry), join(releaseDir, entry.file), entry.role, 0o444));
+      releaseFiles.push(
+        await seal(inputs.notice(entry), join(releaseDir, entry.file), entry.role, 0o444),
+      );
     const sealedInstaller = join(releaseDir, INSTALLER_ASSET);
     releaseFiles.push(await seal(installerSource, sealedInstaller, 'installer', 0o555));
     await assertArtifactPrivacy(sealedInstaller);
@@ -156,7 +187,8 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
       for (const arch of DARWIN_ARCHITECTURES) {
         const archiveName = macosAppArchive(candidateVersion, arch);
         const source = join(inputs.macosAppDir, archiveName);
-        if (!existsSync(source)) throw new Error(`Missing macOS app archive: ${archiveName}`);
+        if (!existsSync(source))
+          throw new Error(`Missing macOS app archive: ${archiveName}`);
         const target = join(releaseDir, archiveName);
         releaseFiles.push(await seal(source, target, 'macos-app', 0o444));
         await assertArtifactPrivacy(target);
@@ -173,11 +205,18 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
       },
       files: releaseFiles,
     });
-    const releaseDigest = await writeSeal(releaseDir, manifestText(release), releaseFiles);
+    const releaseDigest = await writeSeal(
+      releaseDir,
+      manifestText(release),
+      releaseFiles,
+    );
     const signaturePath = join(releaseDir, SIGNATURE_FILE);
     await Bun.write(
       signaturePath,
-      signChecksums(await Bun.file(join(releaseDir, 'SHA256SUMS')).bytes(), inputs.signingKey),
+      signChecksums(
+        await Bun.file(join(releaseDir, 'SHA256SUMS')).bytes(),
+        inputs.signingKey,
+      ),
     );
     chmodSync(signaturePath, 0o444);
     const rollback = rollbackManifest({
@@ -185,7 +224,11 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
       candidate: { version: candidateVersion, manifestSha256: releaseDigest },
       files: rollbackFiles,
     });
-    const rollbackDigest = await writeSeal(rollbackDir, manifestText(rollback), rollback.files);
+    const rollbackDigest = await writeSeal(
+      rollbackDir,
+      manifestText(rollback),
+      rollback.files,
+    );
     verifyCandidate(staging, publicKey);
     chmodSync(releaseDir, 0o555);
     chmodSync(rollbackDir, 0o555);
@@ -203,7 +246,10 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
   } finally {
     if (existsSync(staging)) {
       // The sealed sets are read-only; the owner must be able to remove an unfinished staging tree.
-      for (const directory of [staging, ...Object.values(CANDIDATE_LAYOUT).map((set) => join(staging, set))])
+      for (const directory of [
+        staging,
+        ...Object.values(CANDIDATE_LAYOUT).map((set) => join(staging, set)),
+      ])
         if (existsSync(directory)) chmodSync(directory, 0o755);
       rmSync(staging, { recursive: true, force: true });
     }
@@ -227,7 +273,12 @@ if (import.meta.main) {
   const clientName = `stitchwire-client-${ArtifactVersionSchema.parse(clientManifest.version)}.tgz`;
   const result = await createCandidate({
     candidate: join(root, 'dist', 'stitchwire'),
-    runtimePackage: join(root, 'dist', 'runtime-package', `stitchwire-${RELEASE_VERSION}.tgz`),
+    runtimePackage: join(
+      root,
+      'dist',
+      'runtime-package',
+      `stitchwire-${RELEASE_VERSION}.tgz`,
+    ),
     baseline,
     client: {
       path: join(root, 'dist', 'client', clientName),
@@ -235,10 +286,13 @@ if (import.meta.main) {
       version: clientManifest.version,
       localDoor: LOCAL_API_VERSION,
     },
-    notice: (entry) => (entry.role === 'license' ? join(root, entry.file) : join(root, 'dist', entry.file)),
+    notice: (entry) =>
+      entry.role === 'license' ? join(root, entry.file) : join(root, 'dist', entry.file),
     installer: join(root, 'contrib', 'install.sh'),
     ...(macosAppDir === undefined ? {} : { macosAppDir: resolve(macosAppDir) }),
-    target: resolve(argument('--out') ?? join(root, 'dist', 'candidates', `v${RELEASE_VERSION}`)),
+    target: resolve(
+      argument('--out') ?? join(root, 'dist', 'candidates', `v${RELEASE_VERSION}`),
+    ),
     expectedVersion: RELEASE_VERSION,
     signingKey: readSigningKey(signingKey),
   });

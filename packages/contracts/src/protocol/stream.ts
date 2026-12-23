@@ -9,14 +9,19 @@ import {
   MAX_ARG_COUNT,
   MAX_STDIN_BYTES,
   MAX_STREAM_CHUNK_BYTES,
+  MAX_STREAM_TIMEOUT_MS,
   MAX_STREAM_TOTAL_BYTES,
   MAX_STREAM_WINDOW_BYTES,
-  MAX_STREAM_TIMEOUT_MS,
 } from './bounds.ts';
 import { FailureSchema, RefusalFields, refusalRefinement } from './failure.ts';
-import { addInputBoundIssues, base64PayloadRefinement, BoundedArgSchema } from './payload.ts';
 import { NodeIdSchema } from './identity.ts';
-export const StreamIdSchema = z.uuid();
+import {
+  addInputBoundIssues,
+  BoundedArgSchema,
+  base64PayloadRefinement,
+} from './payload.ts';
+
+const StreamIdSchema = z.uuid();
 export const StreamChannelSchema = z.enum(['stdout', 'stderr', 'data']);
 export const StreamTerminalReasonSchema = z.enum([
   'completed',
@@ -33,7 +38,7 @@ export type StreamTerminalReason = z.infer<typeof StreamTerminalReasonSchema>;
 /** A stream profile a node declares and a caller names. */
 export const StreamProfileNameSchema = z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,63}$/);
 
-export const StreamSourceSchema = z.discriminatedUnion('kind', [
+const StreamSourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('profile'),
     profile: StreamProfileNameSchema,
@@ -81,7 +86,9 @@ export const StreamLimitsSchema = z
   .strict();
 export type StreamLimits = z.infer<typeof StreamLimitsSchema>;
 
-export const StreamInvokeSchema = z.object({ open: StreamOpenSchema, limits: StreamLimitsSchema }).strict();
+export const StreamInvokeSchema = z
+  .object({ open: StreamOpenSchema, limits: StreamLimitsSchema })
+  .strict();
 export type StreamInvoke = z.infer<typeof StreamInvokeSchema>;
 
 export const StreamAdmissionSchema = z
@@ -106,7 +113,10 @@ export const StreamChunkFields = {
   bytes: z.number().int().min(1).max(MAX_STREAM_CHUNK_BYTES),
   cursor: z.string().min(1).max(512).nullable(),
 };
-export const StreamChunkSchema = z.object(StreamChunkFields).strict().superRefine(base64PayloadRefinement);
+export const StreamChunkSchema = z
+  .object(StreamChunkFields)
+  .strict()
+  .superRefine(base64PayloadRefinement);
 export type StreamChunk = z.infer<typeof StreamChunkSchema>;
 
 export const StreamWindowSchema = z
@@ -149,8 +159,13 @@ export const StreamErrorFields = {
   reason: StreamTerminalReasonSchema,
   detail: z.string().max(4_096),
 };
-export const StreamErrorSchema = z.object(StreamErrorFields).strict().superRefine(refusalRefinement);
+export const StreamErrorSchema = z
+  .object(StreamErrorFields)
+  .strict()
+  .superRefine(refusalRefinement);
 export type StreamError = z.infer<typeof StreamErrorSchema>;
 
-export const StreamAckSchema = z.object({ ok: z.boolean(), detail: z.string().max(4_096) }).strict();
+export const StreamAckSchema = z
+  .object({ ok: z.boolean(), detail: z.string().max(4_096) })
+  .strict();
 export type StreamAck = z.infer<typeof StreamAckSchema>;

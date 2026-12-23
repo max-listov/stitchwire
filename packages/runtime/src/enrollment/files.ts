@@ -21,7 +21,8 @@ export function readValue<T>(path: string, schema: z.ZodType<T>, maxBytes: numbe
   try {
     return readJsonFileSync(path, schema, { limit: maxBytes });
   } catch (cause) {
-    if (cause instanceof RegularFileError) throw new EnrollmentError('state-invalid', { cause });
+    if (cause instanceof RegularFileError)
+      throw new EnrollmentError('state-invalid', { cause });
     throw cause;
   }
 }
@@ -34,7 +35,11 @@ export function writePrivate(path: string, value: unknown): void {
  * Read a file enrollment installed or reuses: a regular file (never through a symlink) whose exact
  * permission and special bits match `mode`, within `maxBytes`.
  */
-export function readOwnedRegularFileSync(path: string, mode: number, maxBytes: number): Uint8Array {
+export function readOwnedRegularFileSync(
+  path: string,
+  mode: number,
+  maxBytes: number,
+): Uint8Array {
   const expectedMode = mode & 0o7777;
   return readRegularFileSync(path, {
     limit: maxBytes,

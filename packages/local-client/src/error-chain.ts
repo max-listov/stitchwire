@@ -16,7 +16,10 @@ function readCause(value: unknown): unknown {
 }
 
 /** A match that throws — `instanceof` on a Proxy whose `getPrototypeOf` trap throws — is no match. */
-function matchSafely<T>(match: (node: unknown) => T | undefined, node: unknown): T | undefined {
+function matchSafely<T>(
+  match: (node: unknown) => T | undefined,
+  node: unknown,
+): T | undefined {
   try {
     return match(node);
   } catch {
@@ -40,7 +43,11 @@ function findInCauseChain<T>(
     throw new RangeError(`maxDepth must be a positive integer (got ${maxDepth})`);
   const seen = new Set<unknown>();
   let current: unknown = error;
-  for (let depth = 0; depth < maxDepth && current !== undefined && current !== null; depth++) {
+  for (
+    let depth = 0;
+    depth < maxDepth && current !== undefined && current !== null;
+    depth++
+  ) {
     const matched = matchSafely(match, current);
     if (matched !== undefined) return matched;
     if (typeof current !== 'object' || seen.has(current)) return undefined;
@@ -55,7 +62,11 @@ export function extractWireServiceError(
   error: unknown,
   maxDepth = DEFAULT_MAX_DEPTH,
 ): WireServiceError | undefined {
-  return findInCauseChain(error, (node) => (node instanceof WireServiceError ? node : undefined), maxDepth);
+  return findInCauseChain(
+    error,
+    (node) => (node instanceof WireServiceError ? node : undefined),
+    maxDepth,
+  );
 }
 
 /** Locate the outermost `WireClientError` along the `.cause` chain. */
@@ -63,7 +74,11 @@ export function extractWireClientError(
   error: unknown,
   maxDepth = DEFAULT_MAX_DEPTH,
 ): WireClientError | undefined {
-  return findInCauseChain(error, (node) => (node instanceof WireClientError ? node : undefined), maxDepth);
+  return findInCauseChain(
+    error,
+    (node) => (node instanceof WireClientError ? node : undefined),
+    maxDepth,
+  );
 }
 
 /**
@@ -72,13 +87,17 @@ export function extractWireClientError(
  * refusal (`WireServiceError`), `client` is this process's local failure (`WireClientError`).
  */
 export type WireErrorCode =
-  { source: 'service'; code: ServiceFailureCode } | { source: 'client'; code: ClientErrorCode };
+  | { source: 'service'; code: ServiceFailureCode }
+  | { source: 'client'; code: ClientErrorCode };
 
 /**
  * The code and source of the nearest `WireServiceError` or `WireClientError` along the `.cause`
  * chain (outermost first), or `undefined` when the failure did not originate from Wire.
  */
-export function wireErrorCode(error: unknown, maxDepth = DEFAULT_MAX_DEPTH): WireErrorCode | undefined {
+export function wireErrorCode(
+  error: unknown,
+  maxDepth = DEFAULT_MAX_DEPTH,
+): WireErrorCode | undefined {
   return findInCauseChain<WireErrorCode>(
     error,
     (node) =>

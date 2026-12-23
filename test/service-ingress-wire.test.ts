@@ -53,9 +53,12 @@ async function owner(request: Request): Promise<Response> {
   if (pathname === '/deadline/wait') {
     await Bun.sleep(PAST_DEADLINE_MS);
     // A deadline that reached the handler would show here as an aborted request.
-    return new Response(request.signal.aborted ? '{"answered":"cut"}' : '{"answered":"late"}', {
-      headers: { 'content-type': 'application/json' },
-    });
+    return new Response(
+      request.signal.aborted ? '{"answered":"cut"}' : '{"answered":"late"}',
+      {
+        headers: { 'content-type': 'application/json' },
+      },
+    );
   }
   if (pathname === '/deadline/follow') {
     const encoder = new TextEncoder();
@@ -74,7 +77,9 @@ async function owner(request: Request): Promise<Response> {
     );
   }
   held.signal = request.signal;
-  await new Promise<void>((resolve) => request.signal.addEventListener('abort', () => resolve()));
+  await new Promise<void>((resolve) =>
+    request.signal.addEventListener('abort', () => resolve()),
+  );
   return new Response('{}', { headers: { 'content-type': 'application/json' } });
 }
 

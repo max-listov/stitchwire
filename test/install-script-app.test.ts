@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { LSREGISTER_PATH } from '../scripts/installer/macos-launchservices.ts';
+import { LSREGISTER_PATH } from 'stitchkit/service-host/macos';
 import { macosAppArchive } from '../scripts/runtime-assets.ts';
 import {
   appLeftovers,
@@ -16,7 +16,10 @@ import {
 } from './install-stand.ts';
 
 /** Extracts `path:` lines from `lsregister -dump Bundle` matching any of `needles`. */
-function findLaunchServicesBundleMatches(dumpText: string, needles: readonly string[]): string[] {
+function findLaunchServicesBundleMatches(
+  dumpText: string,
+  needles: readonly string[],
+): string[] {
   const matches: string[] = [];
   for (const line of dumpText.split('\n')) {
     const trimmed = line.trimStart();
@@ -61,19 +64,29 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
 
       // Missing archive from SHA256SUMS refuses before touching installed files.
       s.published = release('0.99.9');
-      const missingArchive = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
+      const missingArchive = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
+        '--with-macos-app',
+      ]);
       expect(missingArchive.exitCode).toBe(3);
       expect(missingArchive.stderr).toContain(`SHA256SUMS does not list ${archiveName}`);
       expect(existsSync(join(appDir, 'StitchWire.app'))).toBe(false);
 
       // Build a minimal signed StitchWire.app bundle (ad-hoc for CI without Developer ID) and pack it.
-      const { fakeApp, archiveBytes } = buildSignedAppArchive(s.work, 'fake-app', '0.99.9', 'test-fp-0999');
+      const { fakeApp, archiveBytes } = buildSignedAppArchive(
+        s.work,
+        'fake-app',
+        '0.99.9',
+        'test-fp-0999',
+      );
 
       // Seed a mismatched-case pre-existing bundle (`stitchwire.app`) with the same fingerprint so
       // the installer must still replace it and produce exact on-disk casing `StitchWire.app`.
       mkdirSync(appDir, { recursive: true });
       const wrongCaseApp = join(appDir, 'stitchwire.app');
-      const seeded = Bun.spawnSync(['ditto', fakeApp, wrongCaseApp], { stdout: 'pipe', stderr: 'pipe' });
+      const seeded = Bun.spawnSync(['ditto', fakeApp, wrongCaseApp], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
       expect(seeded.exitCode).toBe(0);
 
       const goodPem = join(s.work, 'macos-app.pub.pem');
@@ -88,7 +101,9 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
         goodPem,
         '--json',
       ]);
-      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({ exitCode: 0 });
+      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({
+        exitCode: 0,
+      });
       expect(JSON.parse(installed.stdout.trim())).toMatchObject({
         tool: 'stitchwire',
         action: 'installed',
@@ -96,7 +111,9 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
       });
       expect(readdirSync(appDir)).toContain('StitchWire.app');
       expect(readdirSync(appDir)).not.toContain('stitchwire.app');
-      expect(existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
+      expect(
+        existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher')),
+      ).toBe(true);
       const verified = Bun.spawnSync(
         ['codesign', '--verify', '--deep', '--strict', join(appDir, 'StitchWire.app')],
         { stdout: 'pipe', stderr: 'pipe' },
@@ -129,13 +146,30 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
       const scratch = join(s.work, 'app-postswap-ok-tmp');
       mkdirSync(scratch, { recursive: true });
 
-      const v1 = buildSignedAppArchive(s.work, 'app-postswap-ok-v1', '0.99.1', 'test-fp-old-postswap');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
-      expect((await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app'])).exitCode).toBe(0);
+      const v1 = buildSignedAppArchive(
+        s.work,
+        'app-postswap-ok-v1',
+        '0.99.1',
+        'test-fp-old-postswap',
+      );
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
+      expect(
+        (await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']))
+          .exitCode,
+      ).toBe(0);
       const before = s.installed(prefix);
 
-      const v2 = buildSignedAppArchive(s.work, 'app-postswap-ok-v2', '0.99.2', 'test-fp-new-postswap');
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      const v2 = buildSignedAppArchive(
+        s.work,
+        'app-postswap-ok-v2',
+        '0.99.2',
+        'test-fp-new-postswap',
+      );
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
 
       const shim = s.shim(
         'app-postswap-ok-codesign',
@@ -175,7 +209,9 @@ exec "${realCodesign}" "$@"
         stderr: 'pipe',
       });
       expect(verifyApp.exitCode).toBe(0);
-      expect(readFileSync(join(appDest, 'Contents/Info.plist'), 'utf8')).toContain('test-fp-old-postswap');
+      expect(readFileSync(join(appDest, 'Contents/Info.plist'), 'utf8')).toContain(
+        'test-fp-old-postswap',
+      );
       expect(leftovers(prefix)).toEqual([]);
       expect(appLeftovers(appDir)).toEqual([]);
       expect(readdirSync(scratch)).toEqual([]);
@@ -193,13 +229,30 @@ exec "${realCodesign}" "$@"
       const scratch = join(s.work, 'e2e-sigterm-tmp');
       mkdirSync(scratch, { recursive: true });
 
-      const v1 = buildSignedAppArchive(s.work, 'e2e-sigterm-v1', '0.99.1', 'test-fp-sigterm-old');
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
-      expect((await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app'])).exitCode).toBe(0);
+      const v1 = buildSignedAppArchive(
+        s.work,
+        'e2e-sigterm-v1',
+        '0.99.1',
+        'test-fp-sigterm-old',
+      );
+      s.published = resealed(release('0.99.1'), (text) => text, {
+        [v1.archiveName]: v1.archiveBytes,
+      });
+      expect(
+        (await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']))
+          .exitCode,
+      ).toBe(0);
       const before = s.installed(prefix);
 
-      const v2 = buildSignedAppArchive(s.work, 'e2e-sigterm-v2', '0.99.2', 'test-fp-sigterm-new');
-      s.published = resealed(release('0.99.2'), (text) => text, { [v2.archiveName]: v2.archiveBytes });
+      const v2 = buildSignedAppArchive(
+        s.work,
+        'e2e-sigterm-v2',
+        '0.99.2',
+        'test-fp-sigterm-new',
+      );
+      s.published = resealed(release('0.99.2'), (text) => text, {
+        [v2.archiveName]: v2.archiveBytes,
+      });
 
       const appDest = join(appDir, 'StitchWire.app');
       // Because the Bash shim uses `exec "$bun"`, $PPID of codesign is the Bun installer process.
@@ -231,7 +284,9 @@ exec "${realCodesign}" "$@"
       expect(interrupted.stdout).not.toContain('ready:');
       expect(interrupted.stderr).not.toContain('ready:');
       expect(s.installed(prefix)).toEqual(before);
-      expect(readFileSync(join(appDest, 'Contents/Info.plist'), 'utf8')).toContain('test-fp-sigterm-old');
+      expect(readFileSync(join(appDest, 'Contents/Info.plist'), 'utf8')).toContain(
+        'test-fp-sigterm-old',
+      );
       expect(
         Bun.spawnSync([realCodesign, '--verify', '--deep', '--strict', appDest], {
           stdout: 'pipe',
@@ -255,19 +310,27 @@ exec "${realCodesign}" "$@"
       'path:                       /System/Library/CoreServices/Finder.app (0x0002)',
       'identifier:                 com.apple.finder',
     ].join('\n');
-    expect(findLaunchServicesBundleMatches(syntheticDump, ['stitchwire-install-sh-abc123'])).toEqual([
+    expect(
+      findLaunchServicesBundleMatches(syntheticDump, ['stitchwire-install-sh-abc123']),
+    ).toEqual([
       '/private/var/folders/xx/T/stitchwire-install-sh-abc123/work.noindex/Applications/StitchWire.app (0x5678)',
     ]);
-    expect(findLaunchServicesBundleMatches(syntheticDump, ['stitchwire-install-sh-other'])).toEqual([]);
     expect(
-      findLaunchServicesBundleMatches(syntheticDump, ['/System/Library/CoreServices/Finder.app']),
+      findLaunchServicesBundleMatches(syntheticDump, ['stitchwire-install-sh-other']),
+    ).toEqual([]);
+    expect(
+      findLaunchServicesBundleMatches(syntheticDump, [
+        '/System/Library/CoreServices/Finder.app',
+      ]),
     ).toHaveLength(1);
 
     const badSkip = await s.run(join(s.work, 'bad-skip-prefix'), {
       STITCHWIRE_SKIP_LAUNCHSERVICES: 'yes',
     });
     expect(badSkip.exitCode).toBe(1);
-    expect(badSkip.stderr).toContain("STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got 'yes')");
+    expect(badSkip.stderr).toContain(
+      "STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got 'yes')",
+    );
     expect(s.requests).toEqual([]);
   });
 
@@ -282,13 +345,24 @@ exec "${realCodesign}" "$@"
       // randomized test ordering still exercises the real installer path before inspecting LaunchServices.
       const prefix = join(s.work, 'ls-clean-prefix');
       const appDir = join(s.work, 'ls-clean-apps');
-      const bundle = buildSignedAppArchive(s.work, 'ls-clean-v1', '0.99.8', 'test-fp-ls-clean');
+      const bundle = buildSignedAppArchive(
+        s.work,
+        'ls-clean-v1',
+        '0.99.8',
+        'test-fp-ls-clean',
+      );
       s.published = resealed(release('0.99.8'), (text) => text, {
         [bundle.archiveName]: bundle.archiveBytes,
       });
-      const installed = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
-      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({ exitCode: 0 });
-      expect(existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher'))).toBe(true);
+      const installed = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, [
+        '--with-macos-app',
+      ]);
+      expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({
+        exitCode: 0,
+      });
+      expect(
+        existsSync(join(appDir, 'StitchWire.app/Contents/MacOS/stitchwire-launcher')),
+      ).toBe(true);
 
       const child = Bun.spawn([LSREGISTER_PATH, '-dump', 'Bundle'], {
         stdout: 'pipe',
@@ -302,7 +376,9 @@ exec "${realCodesign}" "$@"
       expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
       // Positive control: prove the full Bundle table was read and contains a real macOS system bundle.
       expect(
-        findLaunchServicesBundleMatches(dumpText, ['/System/Library/CoreServices/Finder.app']).length,
+        findLaunchServicesBundleMatches(dumpText, [
+          '/System/Library/CoreServices/Finder.app',
+        ]).length,
       ).toBeGreaterThan(0);
       // Cleanliness assertion: zero LaunchServices records registered for this stand's stitchwire-install-sh-* tree.
       expect(findLaunchServicesBundleMatches(dumpText, [standTag, s.work])).toEqual([]);

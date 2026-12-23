@@ -1,8 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
 import { ZodError } from 'zod';
 import { createServiceIngress, serviceCaller } from '../packages/client/src/index.ts';
-import type { ServiceDescriptor } from '../packages/contracts/src/service/policy-schema.ts';
 import { jsonEnvelopeBytes } from '../packages/contracts/src/protocol/json-bounds.ts';
+import type { ServiceDescriptor } from '../packages/contracts/src/service/policy-schema.ts';
 
 const descriptor: ServiceDescriptor = {
   service: 'example.catalog',
@@ -26,7 +26,10 @@ const descriptor: ServiceDescriptor = {
   ],
 };
 
-function envelope(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+/** The standard asks for it on a streamed body; the Bun and undici typings differ on the field. */
+const STREAMED_BODY: object = { duplex: 'half' };
+
+function envelope(overrides: Record<string, unknown> = {}) {
   return {
     v: 1,
     id: crypto.randomUUID(),
@@ -39,7 +42,11 @@ function envelope(overrides: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
-function post(body: string, headers: Record<string, string> = {}, signal?: AbortSignal): Request {
+function post(
+  body: string,
+  headers: Record<string, string> = {},
+  signal?: AbortSignal,
+): Request {
   return new Request('http://owner.invalid/invoke', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
@@ -75,7 +82,9 @@ test('a valid envelope reaches the handler as the declared POST with the payload
   const { ingress, received, answer } = owner();
   const call = envelope();
   const traceId = crypto.randomUUID();
-  const response = await ingress(post(JSON.stringify(call), { 'x-stitchwire-trace-id': traceId }));
+  const response = await ingress(
+    post(JSON.stringify(call), { 'x-stitchwire-trace-id': traceId }),
+  );
   expect(response).toBe(answer);
   expect(received).toHaveLength(1);
   const request = reached(received);
@@ -86,7 +95,7 @@ test('a valid envelope reaches the handler as the declared POST with the payload
   expect(serviceCaller({ req: request })).toEqual({
     caller: 'reader',
     operation: 'lookup',
-    id: call.id as string,
+    id: call.id,
     traceId,
   });
 });
@@ -97,7 +106,7 @@ test('a missing or malformed trace header falls back to the call id', async () =
     const { ingress, received } = owner();
     const call = envelope();
     await ingress(post(JSON.stringify(call), headers));
-    expect(serviceCaller({ req: reached(received) })?.traceId).toBe(call.id as string);
+    expect(serviceCaller({ req: reached(received) })?.traceId).toBe(call.id);
   }
 });
 
@@ -117,7 +126,10 @@ test('what the descriptor does not declare is refused as invalid-request and nev
     ['version 2', JSON.stringify(envelope({ v: 2 }))],
     ['extra field', JSON.stringify(envelope({ extra: true }))],
     ['payload that is not JSON', JSON.stringify(envelope({ payload: 'not json' }))],
-    ['payload over the operation limit', JSON.stringify(envelope({ payload: oversizedPayload }))],
+    [
+      'payload over the operation limit',
+      JSON.stringify(envelope({ payload: oversizedPayload })),
+    ],
     ['not JSON', '{"v":'],
     ['not an object', '[]'],
     ['empty body', ''],
@@ -148,13 +160,15 @@ function counting(chunkBytes: number, chunks: number) {
   return { read, body };
 }
 
-function streamed(body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}): Request {
+function streamed(
+  body: ReadableStream<Uint8Array>,
+  headers: Record<string, string> = {},
+): Request {
   return new Request('http://owner.invalid/invoke', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
     body,
-    // The standard asks for it on a streamed body; the Bun and undici typings differ on the field.
-    ...({ duplex: 'half' } as object),
+    ...STREAMED_BODY,
   });
 }
 
@@ -177,9 +191,13 @@ test('a declared content-length past the ceiling is refused before any byte is r
   const { ingress, received } = owner();
   const ceiling = jsonEnvelopeBytes(256);
   const { read, body } = counting(1024, 4);
-  const response = await ingress(streamed(body, { 'content-length': String(ceiling + 1) }));
+  const response = await ingress(
+    streamed(body, { 'content-length': String(ceiling + 1) }),
+  );
   expect(response.status).toBe(400);
-  expect(await response.json()).toMatchObject({ detail: expect.stringContaining('exceeds') });
+  expect(await response.json()).toMatchObject({
+    detail: expect.stringContaining('exceeds'),
+  });
   expect(read.chunks).toBe(0);
   expect(received).toHaveLength(0);
 });
@@ -215,12 +233,15 @@ test('a caller header sent straight to the handler, or a copy of a delivered req
   expect(serviceCaller({ req: delivered })).toBeDefined();
   const forged = new Request('http://owner.invalid/catalog/lookup', {
     method: 'POST',
-    headers: { 'x-stitchwire-caller': 'operator', 'x-stitchwire-trace-id': crypto.randomUUID() },
+    headers: {
+      'x-stitchwire-caller': 'operator',
+      'x-stitchwire-trace-id': crypto.randomUUID(),
+    },
     body: '{}',
   });
   expect(serviceCaller({ req: forged })).toBeUndefined();
   // The Bun and undici Request types differ only in typings; both are the one global class.
-  const copies = [delivered.clone(), new Request(delivered as never)] as unknown as Request[];
+  const copies = [delivered.clone(), new Request(delivered)];
   for (const copy of copies) expect(serviceCaller({ req: copy })).toBeUndefined();
 });
 
@@ -236,9 +257,15 @@ test('the node dropping the connection aborts the request the handler holds', as
 
 test('a descriptor the node would refuse, or a handler that is not a function, is refused when the ingress is made', () => {
   expect(() =>
-    createServiceIngress({ descriptor: { ...descriptor, operations: [] }, handler: () => new Response() }),
+    createServiceIngress({
+      descriptor: { ...descriptor, operations: [] },
+      handler: () => new Response(),
+    }),
   ).toThrow(ZodError);
-  expect(() => createServiceIngress({ descriptor, handler: 'not a function' as never })).toThrow(TypeError);
+  expect(() =>
+    // @ts-expect-error a handler is a function, and the constructor says so at run time
+    createServiceIngress({ descriptor, handler: 'not a function' }),
+  ).toThrow(TypeError);
 });
 
 /** A body that never produces a byte; `cancelled` settles when the reader gives it up. */
@@ -247,11 +274,17 @@ function stuck() {
   const cancelled = new Promise<unknown>((resolve) => {
     cancel = resolve;
   });
-  const body = new ReadableStream<Uint8Array>({ pull: () => new Promise(() => {}), cancel });
+  const body = new ReadableStream<Uint8Array>({
+    pull: () => new Promise(() => {}),
+    cancel,
+  });
   return { body, cancelled };
 }
 
-function ownerWith(bodyTimeoutMs: number | undefined, source: ServiceDescriptor = descriptor) {
+function ownerWith(
+  bodyTimeoutMs: number | undefined,
+  source: ServiceDescriptor = descriptor,
+) {
   const received: Request[] = [];
   const ingress = createServiceIngress({
     descriptor: source,
@@ -271,7 +304,10 @@ test('a body that does not arrive within bodyTimeoutMs is cancelled and refused 
   const { body, cancelled } = stuck();
   const response = await ingress(streamed(body));
   expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: 'invalid-request', detail: DEADLINE_DETAIL });
+  expect(await response.json()).toEqual({
+    error: 'invalid-request',
+    detail: DEADLINE_DETAIL,
+  });
   // The source was released, not left to the garbage collector.
   await cancelled;
   expect(received).toHaveLength(0);
@@ -286,7 +322,7 @@ test('the node dropping the connection while the envelope is read is not reporte
       method: 'POST',
       body,
       signal: controller.signal,
-      ...({ duplex: 'half' } as object),
+      ...STREAMED_BODY,
     }),
   );
   controller.abort();
@@ -326,7 +362,10 @@ test('without the option the deadline is the longest budget the descriptor decla
   // The deadline armed for a read is observable as the delay handed to the timer.
   const timer = spyOn(globalThis, 'setTimeout');
   try {
-    expect((await ownerWith(undefined, living).ingress(post(JSON.stringify(envelope())))).status).toBe(200);
+    expect(
+      (await ownerWith(undefined, living).ingress(post(JSON.stringify(envelope()))))
+        .status,
+    ).toBe(200);
     expect(timer.mock.calls.map(([, delay]) => delay)).toContain(10_000);
   } finally {
     timer.mockRestore();

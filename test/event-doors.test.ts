@@ -4,6 +4,7 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, brokerHealth, freePort, until, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
 
@@ -34,7 +35,7 @@ async function nextLine(
       if (newline < 0) break;
       const line = pending.slice(0, newline).trim();
       pending = pending.slice(newline + 1);
-      if (line !== '') return JSON.parse(line) as Record<string, unknown>;
+      if (line !== '') return fieldsOf(JSON.parse(line));
     }
     const chunk = await reader.read();
     if (chunk.done) throw new Error('subscription ended before a frame arrived');
@@ -64,7 +65,8 @@ describe('Unix event producer and consumer doors', () => {
   const liveSubscriptions = async () => (await brokerHealth(port)).events.subscriptions;
 
   beforeAll(async () => {
-    for (const path of [publisherSocket, subscriberSocket, deniedSocket]) rmSync(path, { force: true });
+    for (const path of [publisherSocket, subscriberSocket, deniedSocket])
+      rmSync(path, { force: true });
     broker = await startBroker(
       brokerConfig(TOKENS, {
         port,
@@ -128,7 +130,8 @@ describe('Unix event producer and consumer doors', () => {
     await subscriber?.stop();
     await denied?.stop();
     await broker?.stop();
-    for (const path of [publisherSocket, subscriberSocket, deniedSocket]) rmSync(path, { force: true });
+    for (const path of [publisherSocket, subscriberSocket, deniedSocket])
+      rmSync(path, { force: true });
   });
 
   test('reconnect/subscription starts live and never replays a prior event or cursor', async () => {
@@ -144,9 +147,15 @@ describe('Unix event producer and consumer doors', () => {
         })
       ).ok,
     ).toBe(true);
-    const subscription = subscriber.subscribeEvents({ topic: 'generic.events', resume: null });
+    const subscription = subscriber.subscribeEvents({
+      topic: 'generic.events',
+      resume: null,
+    });
     const next = subscription.next();
-    const first = await Promise.race([next.then(() => 'event'), Bun.sleep(100).then(() => 'timeout')]);
+    const first = await Promise.race([
+      next.then(() => 'event'),
+      Bun.sleep(100).then(() => 'timeout'),
+    ]);
     expect(first).toBe('timeout');
     expect(
       (
@@ -181,7 +190,12 @@ describe('Unix event producer and consumer doors', () => {
       unix: publisherSocket,
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: 'generic.events', bootId: BOOT, seq: 2, data: 'unix-event' }),
+      body: JSON.stringify({
+        topic: 'generic.events',
+        bootId: BOOT,
+        seq: 2,
+        data: 'unix-event',
+      }),
     });
     const ack = await published.json();
     expect(ack).toMatchObject({ ok: true, failure: 'none' });
@@ -193,10 +207,15 @@ describe('Unix event producer and consumer doors', () => {
   });
 
   test('publish and subscribe capabilities are independent and retired ACL grants neither', async () => {
-    const subscription = denied.subscribeEvents({ topic: 'generic.events', resume: null });
+    const subscription = denied.subscribeEvents({
+      topic: 'generic.events',
+      resume: null,
+    });
     const denial = await subscription.next();
     expect(denial.done).toBe(false);
-    expect(!denial.done && 'failure' in denial.value && denial.value.failure).toBe('denied');
+    expect(!denial.done && 'failure' in denial.value && denial.value.failure).toBe(
+      'denied',
+    );
     await subscription.return?.();
     expect((await denied.status()).events.activeSubscriptions).toBe(0);
 
@@ -227,10 +246,17 @@ describe('Unix event producer and consumer doors', () => {
       unix: subscriberSocket,
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: 'generic.events', resume: { bootId: BOOT, afterSeq: 2 } }),
+      body: JSON.stringify({
+        topic: 'generic.events',
+        resume: { bootId: BOOT, afterSeq: 2 },
+      }),
     });
     // No further publish happens here on purpose: the answer must not depend on the topic speaking.
-    expect(await firstLine(response)).toMatchObject({ fromSeq: 3, toSeq: 4, reason: 'resume' });
+    expect(await firstLine(response)).toMatchObject({
+      fromSeq: 3,
+      toSeq: 4,
+      reason: 'resume',
+    });
   });
 
   test('a subscription with nothing to say answers at once and keeps itself alive', async () => {
@@ -245,7 +271,10 @@ describe('Unix event producer and consumer doors', () => {
       headers: { 'content-type': 'application/json' },
       // Caught up at seq 4 (the previous case's high-water): the broker has nothing to replay or
       // gap-report, and live seq 5 passes the consumer's `afterSeq` floor without an overflow gap.
-      body: JSON.stringify({ topic: 'generic.events', resume: { bootId: BOOT, afterSeq: 4 } }),
+      body: JSON.stringify({
+        topic: 'generic.events',
+        resume: { bootId: BOOT, afterSeq: 4 },
+      }),
     });
     expect(response.status).toBe(200);
     const reader = response.body?.getReader();
@@ -287,7 +316,9 @@ describe('Unix event producer and consumer doors', () => {
         seq: 5,
         encoding: 'base64',
       });
-      expect(Buffer.from(String(deliveredEvent.data), 'base64').toString('utf8')).toBe('after-keepalive');
+      expect(Buffer.from(String(deliveredEvent.data), 'base64').toString('utf8')).toBe(
+        'after-keepalive',
+      );
       await reader.cancel();
       cancelled = true;
       // Closing the door's stream unsubscribes asynchronously; the slot is free once the broker says so.

@@ -2,13 +2,23 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { ZodError } from 'zod';
 import { MAX_NODES } from '../packages/contracts/src/protocol/bounds.ts';
 import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
-import { readBrokerHealth, readBrokerLiveness } from '../packages/local-client/src/broker-health.ts';
+import {
+  readBrokerHealth,
+  readBrokerLiveness,
+} from '../packages/local-client/src/broker-health.ts';
 import { WireClientError } from '../packages/local-client/src/errors.ts';
 import { brokerChecks } from '../packages/runtime/src/cli/doctor-broker.ts';
-import { DiagnosticReadError, readBrokerObservation } from '../packages/runtime/src/cli/doctor-read.ts';
-import { brokerObservation, brokersObserved } from '../packages/runtime/src/enrollment/observe.ts';
+import {
+  DiagnosticReadError,
+  readBrokerObservation,
+} from '../packages/runtime/src/cli/doctor-read.ts';
+import {
+  brokerObservation,
+  brokersObserved,
+} from '../packages/runtime/src/enrollment/observe.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { brokerHealth } from './doctor-fixture.ts';
+import { fieldsOf } from './narrow.ts';
 
 /** What a broker of the next release could write: the same answer with fields this one does not know. */
 function fromNextRelease() {
@@ -58,7 +68,11 @@ test('tolerant broker health reader accepts both explicit brokerVersion and pre-
   expect(current.brokerVersion).toBe(RELEASE_VERSION);
   expect(current.protocol).toEqual(brokerHealth().protocol);
 
-  const { brokerVersion: _omitted, protocol: _omittedProtocol, ...olderBroker } = brokerHealth();
+  const {
+    brokerVersion: _omitted,
+    protocol: _omittedProtocol,
+    ...olderBroker
+  } = brokerHealth();
   answer = olderBroker;
   const legacy = await readBrokerHealth(lane);
   expect(legacy.brokerVersion).toBeUndefined();
@@ -74,7 +88,9 @@ test('tolerant broker health reader accepts both explicit brokerVersion and pre-
   answer = withExtraProtocol;
   const parsed = await readBrokerHealth(lane);
   expect(parsed.protocol).toEqual(brokerHealth().protocol);
-  expect(parsed.protocol !== undefined && Object.hasOwn(parsed.protocol, 'futureCap')).toBe(false);
+  expect(
+    parsed.protocol !== undefined && Object.hasOwn(parsed.protocol, 'futureCap'),
+  ).toBe(false);
 
   // Strict writer rejects missing `protocol`, and both writer and reader reject `min > current`.
   const { protocol: _missingProtocol, ...withoutProtocol } = brokerHealth();
@@ -82,7 +98,9 @@ test('tolerant broker health reader accepts both explicit brokerVersion and pre-
   const invertedProtocol = { ...brokerHealth(), protocol: { min: 3, current: 2 } };
   expect(BrokerHealthContractSchema.safeParse(invertedProtocol).success).toBe(false);
   answer = invertedProtocol;
-  await expectInvalidResponse('inverted protocol window', 'readBrokerHealth', () => readBrokerHealth(lane));
+  await expectInvalidResponse('inverted protocol window', 'readBrokerHealth', () =>
+    readBrokerHealth(lane),
+  );
 });
 
 test('doctor and enrollment read a broker of the next release without refusing it', async () => {
@@ -90,13 +108,17 @@ test('doctor and enrollment read a broker of the next release without refusing i
   const health = await readBrokerObservation(lane);
   expect(health.fleet.latest).toBe(RELEASE_VERSION);
   expect(Object.hasOwn(health, 'addedByNextRelease')).toBe(false);
-  expect((await brokerObservation(lane, RELEASE_VERSION)).fleet.latest).toBe(RELEASE_VERSION);
+  expect((await brokerObservation(lane, RELEASE_VERSION)).fleet.latest).toBe(
+    RELEASE_VERSION,
+  );
 });
 
 test('enrollment against a broker of another release answers version-mismatch, not unavailable', async () => {
   const health = fromNextRelease();
   answer = { ...health, fleet: { ...health.fleet, latest: '999.0.0' } };
-  await expect(brokerObservation(lane, RELEASE_VERSION)).rejects.toMatchObject({ code: 'version-mismatch' });
+  await expect(brokerObservation(lane, RELEASE_VERSION)).rejects.toMatchObject({
+    code: 'version-mismatch',
+  });
 });
 
 test('an answer without a required field is still refused, with its diagnostic code', async () => {
@@ -121,11 +143,15 @@ test('a withheld answer is a permission refusal to doctor; enrollment checks its
   const refusal = await readBrokerObservation(lane).catch((error: unknown) => error);
   expect(refusal).toMatchObject({ code: 'observation.permission' });
   await brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 7);
-  await expect(brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 6)).rejects.toMatchObject({
+  await expect(
+    brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 6),
+  ).rejects.toMatchObject({
     code: 'bundle-stale',
   });
-  answer = { ...(answer as object), fleet: { latest: '999.0.0' } };
-  await expect(brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 7)).rejects.toMatchObject({
+  answer = { ...fieldsOf(answer), fleet: { latest: '999.0.0' } };
+  await expect(
+    brokersObserved([{ id: 'primary', url: lane }], RELEASE_VERSION, 7),
+  ).rejects.toMatchObject({
     code: 'version-mismatch',
   });
 });
@@ -153,7 +179,11 @@ function populated() {
         version: RELEASE_VERSION,
         behind: 'minor',
         versionSeenAt: '2026-09-02T06:01:41.000Z',
-        departure: { at: '2026-09-02T06:01:45.000Z', reason: 'ping timeout', kind: 'lost' },
+        departure: {
+          at: '2026-09-02T06:01:45.000Z',
+          reason: 'ping timeout',
+          kind: 'lost',
+        },
         observingSince: '2026-09-02T06:01:40.000Z',
         zone: null,
       },
@@ -166,7 +196,9 @@ function populated() {
         skippedBytes: 3,
         firstAnomaly: anomaly(),
         lastAnomaly: anomaly(),
-        quarantined: [{ file: 'a.jsonl', quarantinedAs: 'a.jsonl.quarantined', reason: 'unreadable' }],
+        quarantined: [
+          { file: 'a.jsonl', quarantinedAs: 'a.jsonl.quarantined', reason: 'unreadable' },
+        ],
       },
     },
     fleet: {
@@ -175,7 +207,13 @@ function populated() {
         {
           nodeId: 'worker',
           online: true,
-          release: { current: RELEASE_VERSION, latest: null, latestAt: null, checkedAt: null, ok: false },
+          release: {
+            current: RELEASE_VERSION,
+            latest: null,
+            latestAt: null,
+            checkedAt: null,
+            ok: false,
+          },
           behind: 'patch',
         },
       ],
@@ -196,11 +234,16 @@ function anomaly() {
 }
 
 /** The value at `path` replaced by `next`, on a deep copy. */
-function replaced(value: unknown, path: readonly (string | number)[], next: unknown): unknown {
+function replaced(
+  value: unknown,
+  path: readonly (string | number)[],
+  next: unknown,
+): unknown {
   const copy = structuredClone(value);
   const last = path.at(-1);
   const parent = path.slice(0, -1).reduce<unknown>(step, copy);
-  if (last === undefined || typeof parent !== 'object' || parent === null) throw new Error('bad path');
+  if (last === undefined || typeof parent !== 'object' || parent === null)
+    throw new Error('bad path');
   Reflect.set(parent, last, next);
   return copy;
 }
@@ -234,7 +277,10 @@ test('a value this release does not know is refused by the writer and read as un
     });
     answer = next;
     const read = await readBrokerHealth(lane);
-    expect({ path, value: path.reduce<unknown>(step, read) }).toEqual({ path, value: 'unrecognized' });
+    expect({ path, value: path.reduce<unknown>(step, read) }).toEqual({
+      path,
+      value: 'unrecognized',
+    });
   }
   // Positive control: the same answer with this release's values reads back unchanged.
   const known = populated();
@@ -249,23 +295,43 @@ test('doctor never reads an unrecognized value as ok', async () => {
       .filter((check) => check.code === code)
       .map((check) => check.level);
   };
-  const aligned = replaced(replaced(populated(), ['bundle', 'config'], 'aligned'), ['bundle', 'serial'], 3);
+  const aligned = replaced(
+    replaced(populated(), ['bundle', 'config'], 'aligned'),
+    ['bundle', 'serial'],
+    3,
+  );
   answer = aligned;
-  expect(brokerChecks(await readBrokerObservation(lane)).find((c) => c.code === 'broker.bundle')?.level).toBe(
-    'ok',
-  );
-  answer = replaced(aligned, ['bundle', 'config'], 'quarantined');
-  expect(brokerChecks(await readBrokerObservation(lane)).find((c) => c.code === 'broker.bundle')?.level).toBe(
-    'unknown',
-  );
-  expect(await levels(['topics', 0, 'publicationMode'], 'burst', 'topic.publication')).toEqual(['unknown']);
   expect(
-    await levels(['transport', 'eventLoopDelay', 'state'], 'throttled', 'broker.event-loop-delay'),
+    brokerChecks(await readBrokerObservation(lane)).find(
+      (c) => c.code === 'broker.bundle',
+    )?.level,
+  ).toBe('ok');
+  answer = replaced(aligned, ['bundle', 'config'], 'quarantined');
+  expect(
+    brokerChecks(await readBrokerObservation(lane)).find(
+      (c) => c.code === 'broker.bundle',
+    )?.level,
+  ).toBe('unknown');
+  expect(
+    await levels(['topics', 0, 'publicationMode'], 'burst', 'topic.publication'),
+  ).toEqual(['unknown']);
+  expect(
+    await levels(
+      ['transport', 'eventLoopDelay', 'state'],
+      'throttled',
+      'broker.event-loop-delay',
+    ),
   ).toEqual(['unknown']);
 });
 
 test('a broker that writes no bundle, application, admission or transport block is still read', async () => {
-  const { bundle: _b, application: _a, admission: _d, transport: _t, ...older } = populated();
+  const {
+    bundle: _b,
+    application: _a,
+    admission: _d,
+    transport: _t,
+    ...older
+  } = populated();
   answer = older;
   const health = await readBrokerHealth(lane);
   expect(health.nodes.map((node) => node.nodeId)).toEqual(['worker']);
@@ -288,21 +354,32 @@ test('a reader takes more nodes than one broker admits: the bound is the body, n
   if (node === undefined) throw new Error('fixture has no node');
   answer = {
     ...populated(),
-    nodes: Array.from({ length: MAX_NODES + 1 }, (_, index) => ({ ...node, nodeId: `n${index}` })),
+    nodes: Array.from({ length: MAX_NODES + 1 }, (_, index) => ({
+      ...node,
+      nodeId: `n${index}`,
+    })),
   };
   expect((await readBrokerHealth(lane)).nodes).toHaveLength(MAX_NODES + 1);
 });
 
 test('a health body that is not strict UTF-8, or that declares more than the cap, is refused by the one JSON reader', async () => {
   const refusal = async (response: Response, maxResponseBytes?: number) => {
-    const error = await readBrokerHealth(lane, { fetch: async () => response, maxResponseBytes }).catch(
-      (caught: unknown) => caught,
-    );
-    return { code: Reflect.get(Object(error), 'code'), message: Reflect.get(Object(error), 'message') };
+    const error = await readBrokerHealth(lane, {
+      fetch: async () => response,
+      maxResponseBytes,
+    }).catch((caught: unknown) => caught);
+    return {
+      code: Reflect.get(Object(error), 'code'),
+      message: Reflect.get(Object(error), 'message'),
+    };
   };
   // A lossy decode would turn the bad byte into U+FFFD and the string into a value.
   const lossy = new Uint8Array([0x22, 0xff, 0x22]);
-  expect(await refusal(new Response(lossy, { headers: { 'content-type': 'application/json' } }))).toEqual({
+  expect(
+    await refusal(
+      new Response(lossy, { headers: { 'content-type': 'application/json' } }),
+    ),
+  ).toEqual({
     code: 'invalid-response',
     message: 'Broker health response is not valid UTF-8 JSON',
   });
@@ -320,13 +397,22 @@ async function expectInvalidResponse(
   read: () => Promise<unknown>,
 ): Promise<void> {
   const caught = await read().catch((error: unknown) => error);
-  expect({ label, reader: readerName, isWireClientError: caught instanceof WireClientError }).toEqual({
+  expect({
+    label,
+    reader: readerName,
+    isWireClientError: caught instanceof WireClientError,
+  }).toEqual({
     label,
     reader: readerName,
     isWireClientError: true,
   });
   if (!(caught instanceof WireClientError)) return;
-  expect({ label, reader: readerName, code: caught.code, delivery: caught.delivery }).toEqual({
+  expect({
+    label,
+    reader: readerName,
+    code: caught.code,
+    delivery: caught.delivery,
+  }).toEqual({
     label,
     reader: readerName,
     code: 'invalid-response',
@@ -384,7 +470,9 @@ test('valid withheld payloads (exact and additive) refuse readBrokerHealth as pe
     expect({ label, liveness }).toEqual({ label, liveness: expectedLiveness });
     expect(Object.hasOwn(liveness, 'extraRoot')).toBe(false);
     expect(Object.hasOwn(liveness.fleet, 'extraFleet')).toBe(false);
-    expect(liveness.bundle !== undefined && Object.hasOwn(liveness.bundle, 'extraBundle')).toBe(false);
+    expect(
+      liveness.bundle !== undefined && Object.hasOwn(liveness.bundle, 'extraBundle'),
+    ).toBe(false);
   }
 });
 
@@ -394,7 +482,12 @@ test('malformed withheld and non-withheld incomplete payloads fail schema valida
     { label: 'ok and withheld only', payload: { ok: true, withheld: true } },
     {
       label: 'missing bundle',
-      payload: { ok: true, withheld: true, brokerVersion: '1.0.0', fleet: { latest: '1.0.0' } },
+      payload: {
+        ok: true,
+        withheld: true,
+        brokerVersion: '1.0.0',
+        fleet: { latest: '1.0.0' },
+      },
     },
     {
       label: 'empty brokerVersion',
@@ -408,7 +501,13 @@ test('malformed withheld and non-withheld incomplete payloads fail schema valida
     },
     {
       label: 'missing fleet.latest',
-      payload: { ok: true, withheld: true, brokerVersion: '1.0.0', fleet: {}, bundle: { serial: 1 } },
+      payload: {
+        ok: true,
+        withheld: true,
+        brokerVersion: '1.0.0',
+        fleet: {},
+        bundle: { serial: 1 },
+      },
     },
     {
       label: 'bad bundle.serial type',
@@ -446,7 +545,9 @@ test('malformed withheld and non-withheld incomplete payloads fail schema valida
   for (const { label, payload } of malformedCases) {
     answer = payload;
     await expectInvalidResponse(label, 'readBrokerHealth', () => readBrokerHealth(lane));
-    await expectInvalidResponse(label, 'readBrokerLiveness', () => readBrokerLiveness(lane));
+    await expectInvalidResponse(label, 'readBrokerLiveness', () =>
+      readBrokerLiveness(lane),
+    );
   }
 });
 
@@ -495,6 +596,9 @@ test('doctor readBrokerObservation maps a malformed withheld payload to observat
   expect(refusal).not.toMatchObject({ code: 'observation.permission' });
   if (refusal instanceof DiagnosticReadError) {
     expect(refusal.cause).toBeInstanceOf(WireClientError);
-    expect(refusal.cause).toMatchObject({ code: 'invalid-response', delivery: 'unknown' });
+    expect(refusal.cause).toMatchObject({
+      code: 'invalid-response',
+      delivery: 'unknown',
+    });
   }
 });

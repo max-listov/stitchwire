@@ -54,7 +54,8 @@ await chmod(path, 0o755);
 // The plugin is only proven by what it left in the artifact: an unpackaged bundle starts, then
 // loses the process identity the first time a call needs the native module.
 const loader = inspectNativeArtifact(await Bun.file(path).bytes());
-if (loader !== 'packaged') throw new Error(`Runtime bundle is not natively packaged (${loader})`);
+if (loader !== 'packaged')
+  throw new Error(`Runtime bundle is not natively packaged (${loader})`);
 await assertArtifactPrivacy(path);
 for (const asset of native.assets) {
   // StitchKit has already compared these bytes with the digest its package published.

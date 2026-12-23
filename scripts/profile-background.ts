@@ -34,7 +34,12 @@ const options = z
     root: z.string().optional(),
     port: z.coerce.number().int().min(1).max(65535).optional(),
   })
-  .parse({ role: Bun.argv[2], seconds: Bun.argv[3] ?? 600, root: Bun.argv[4], port: Bun.argv[5] });
+  .parse({
+    role: Bun.argv[2],
+    seconds: Bun.argv[3] ?? 600,
+    root: Bun.argv[4],
+    port: Bun.argv[5],
+  });
 const counters: Record<string, number> = {};
 function count(prototype: object, method: string, name: string): void {
   const original: unknown = Reflect.get(prototype, method);
@@ -63,7 +68,10 @@ try {
     const manifest = FleetManifestSchema.parse({
       version: 1,
       members: Object.fromEntries(
-        Array.from({ length: 5 }, (_, n) => [`node${n}`, { copy: 'full', zone: 'inner' }]),
+        Array.from({ length: 5 }, (_, n) => [
+          `node${n}`,
+          { copy: 'full', zone: 'inner' },
+        ]),
       ),
       access: [],
       serviceNamespaces: { node0: ['example.'] },
@@ -104,17 +112,23 @@ try {
           }),
         ),
       );
-    await writeFile(join(root, 'topics.json'), JSON.stringify(TopicDescriptorSchema.parse({ topics: {} })));
+    await writeFile(
+      join(root, 'topics.json'),
+      JSON.stringify(TopicDescriptorSchema.parse({ topics: {} })),
+    );
   }
   const fleet = await Bun.file(manifestPath).json();
   if (options.role === 'broker' || options.role === 'peer-broker') {
     broker = await startBroker(
-      brokerConfig(Object.fromEntries(Array.from({ length: 5 }, (_, n) => [`node${n}`, token])), {
-        port: freePort(),
-        auditPath: join(root, 'audit.jsonl'),
-        serviceNamespaces: { node0: ['example.'] },
-        fleet,
-      }),
+      brokerConfig(
+        Object.fromEntries(Array.from({ length: 5 }, (_, n) => [`node${n}`, token])),
+        {
+          port: freePort(),
+          auditPath: join(root, 'audit.jsonl'),
+          serviceNamespaces: { node0: ['example.'] },
+          fleet,
+        },
+      ),
     );
     await writeFile(ready, JSON.stringify({ port: broker.port }));
   }
@@ -132,8 +146,11 @@ try {
     );
   }
   if (options.role === 'agent' || options.role === 'peer-agent') {
-    if (!(await until(() => Bun.file(ready).exists()))) throw new Error('stand broker did not start');
-    const endpoint = z.object({ port: z.number().int().positive() }).parse(await Bun.file(ready).json());
+    if (!(await until(() => Bun.file(ready).exists())))
+      throw new Error('stand broker did not start');
+    const endpoint = z
+      .object({ port: z.number().int().positive() })
+      .parse(await Bun.file(ready).json());
     agent = await startAgent(
       NodeConfigSchema.parse({
         nodeId: 'node0',
@@ -144,9 +161,14 @@ try {
           bindings: [],
           grants: [],
           namespaces: ['example.'],
-          descriptors: Array.from({ length: 6 }, (_, n) => join(root, `service${n}.json`)),
+          descriptors: Array.from({ length: 6 }, (_, n) =>
+            join(root, `service${n}.json`),
+          ),
         },
-        events: { namespaces: { publish: ['example.'] }, descriptors: [join(root, 'topics.json')] },
+        events: {
+          namespaces: { publish: ['example.'] },
+          descriptors: [join(root, 'topics.json')],
+        },
       }),
     );
     await waitConnected(agent);
@@ -171,17 +193,19 @@ try {
     if (!peerReady) throw new Error('stand peer did not start');
     // A warm-up the sample excludes: the clock is the instrument of a profile, not a stand-in for a state.
     await Bun.sleep(2000);
-    const startedAt = new Date().toISOString(),
-      started = performance.now(),
-      before = process.cpuUsage();
+    const startedAt = new Date().toISOString();
+    const started = performance.now();
+    const before = process.cpuUsage();
     const first = { ...counters };
     const deadline = started + options.seconds * 1000;
-    while (performance.now() < deadline) await Bun.sleep(Math.max(1, deadline - performance.now()));
-    const cpu = process.cpuUsage(before),
-      elapsedMs = performance.now() - started;
+    while (performance.now() < deadline)
+      await Bun.sleep(Math.max(1, deadline - performance.now()));
+    const cpu = process.cpuUsage(before);
+    const elapsedMs = performance.now() - started;
     const status = agent === undefined ? null : await agent.status();
     if (peer?.exitCode !== null) throw new Error('stand peer exited during sample');
-    if (status !== null && !agent?.connected) throw new Error('stand agent did not stay connected');
+    if (status !== null && !agent?.connected)
+      throw new Error('stand agent did not stay connected');
     console.log(
       JSON.stringify({
         role: options.role,
@@ -195,7 +219,10 @@ try {
         cpu,
         selfPercentOneCore: (cpu.user + cpu.system) / elapsedMs / 10,
         passes: Object.fromEntries(
-          Object.entries(counters).map(([key, value]) => [key, value - (first[key] ?? 0)]),
+          Object.entries(counters).map(([key, value]) => [
+            key,
+            value - (first[key] ?? 0),
+          ]),
         ),
         workload:
           'connected isolated stand, no owner calls; five roster members, six declarations, one topic file; one connected lane',

@@ -12,11 +12,19 @@ function copiedVersionOffsets(source: string): number[] {
 }
 
 test('Door fixture guard rejects copied current version but permits canonical imports and foreign-version controls', () => {
-  expect(copiedVersionOffsets(`const frame = { v: ${LOCAL_API_VERSION} };`)).toHaveLength(1);
-  expect(copiedVersionOffsets(`const frame = { 'v': ${LOCAL_API_VERSION} };`)).toHaveLength(1);
+  expect(copiedVersionOffsets(`const frame = { v: ${LOCAL_API_VERSION} };`)).toHaveLength(
+    1,
+  );
+  expect(
+    copiedVersionOffsets(`const frame = { 'v': ${LOCAL_API_VERSION} };`),
+  ).toHaveLength(1);
   expect(copiedVersionOffsets('const frame = { v: LOCAL_API_VERSION };')).toEqual([]);
-  expect(copiedVersionOffsets(`const frame = { v: ${LOCAL_API_VERSION - 1} };`)).toEqual([]);
-  expect(copiedVersionOffsets(`const unrelated = { calls: ${LOCAL_API_VERSION} };`)).toEqual([]);
+  expect(copiedVersionOffsets(`const frame = { v: ${LOCAL_API_VERSION - 1} };`)).toEqual(
+    [],
+  );
+  expect(
+    copiedVersionOffsets(`const unrelated = { calls: ${LOCAL_API_VERSION} };`),
+  ).toEqual([]);
 });
 
 test('unit and packed client fixtures use the canonical Door version, not a copied current literal', () => {

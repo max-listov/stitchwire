@@ -3,20 +3,23 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
+import { MAX_RETRY_AFTER_MS } from '../packages/contracts/src/protocol/failure.ts';
 import {
   ServiceFailureCodeSchema,
   ServiceFailureOutcomeSchema,
 } from '../packages/contracts/src/service/contracts.ts';
-import { MAX_RETRY_AFTER_MS } from '../packages/contracts/src/protocol/failure.ts';
-import { IntegerCallerOptionSchema } from '../packages/runtime/src/config/profiles.ts';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import { AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.ts';
-import { ServiceAuditBatcher, serviceAuditRecords } from '../packages/runtime/src/broker/service-audit.ts';
 import {
-  ServiceAuditBatchSchema,
-  ServiceAuditRecordSchema,
+  ServiceAuditBatcher,
+  serviceAuditRecords,
+} from '../packages/runtime/src/broker/service-audit.ts';
+import { IntegerCallerOptionSchema } from '../packages/runtime/src/config/profiles.ts';
+import {
   type ServiceAuditBatch,
+  ServiceAuditBatchSchema,
   type ServiceAuditRecord,
+  ServiceAuditRecordSchema,
 } from '../packages/runtime/src/service/audit-schema.ts';
 import { readGenerations } from './journal-files.ts';
 
@@ -42,13 +45,23 @@ function record(n: number, fields: Partial<ServiceAuditRecord> = {}): ServiceAud
   };
 }
 const expand = (output: (ServiceAuditRecord | ServiceAuditBatch)[]) =>
-  output.flatMap((item) => (item.kind === 'service-batch' ? serviceAuditRecords(item) : [item]));
+  output.flatMap((item) =>
+    item.kind === 'service-batch' ? serviceAuditRecords(item) : [item],
+  );
 
 test('audit admits canonical outcomes and delivery classes, not arbitrary strings', () => {
   for (const outcome of [...ServiceFailureCodeSchema.options, 'admitted', 'received'])
-    expect(ServiceAuditRecordSchema.safeParse({ ...record(0), outcome }).success).toBe(true);
-  for (const delivery of [...ServiceFailureOutcomeSchema.shape.delivery.options, 'delivered', null])
-    expect(ServiceAuditRecordSchema.safeParse({ ...record(0), delivery }).success).toBe(true);
+    expect(ServiceAuditRecordSchema.safeParse({ ...record(0), outcome }).success).toBe(
+      true,
+    );
+  for (const delivery of [
+    ...ServiceFailureOutcomeSchema.shape.delivery.options,
+    'delivered',
+    null,
+  ])
+    expect(ServiceAuditRecordSchema.safeParse({ ...record(0), delivery }).success).toBe(
+      true,
+    );
   for (const field of ['outcome', 'delivery']) {
     const invalid = { ...record(0), [field]: 'invented-state' };
     expect(ServiceAuditRecordSchema.safeParse(invalid).success).toBe(false);
@@ -68,12 +81,19 @@ test('a service refusal shares the transport retry ceiling; caller integers keep
   };
   expect(ServiceFailureOutcomeSchema.safeParse(failure).success).toBe(true);
   for (const invalid of [MAX_RETRY_AFTER_MS + 1, Infinity, 0.5, -1])
-    expect(ServiceFailureOutcomeSchema.safeParse({ ...failure, retryAfterMs: invalid }).success).toBe(false);
+    expect(
+      ServiceFailureOutcomeSchema.safeParse({ ...failure, retryAfterMs: invalid })
+        .success,
+    ).toBe(false);
   const option = { type: 'integer', min: 0, max: Number.MAX_SAFE_INTEGER };
   expect(IntegerCallerOptionSchema.safeParse(option).success).toBe(true);
   for (const invalid of [Number.MAX_SAFE_INTEGER + 1, Infinity, 0.5, -1]) {
-    expect(IntegerCallerOptionSchema.safeParse({ ...option, max: invalid }).success).toBe(false);
-    expect(IntegerCallerOptionSchema.safeParse({ ...option, min: invalid }).success).toBe(false);
+    expect(IntegerCallerOptionSchema.safeParse({ ...option, max: invalid }).success).toBe(
+      false,
+    );
+    expect(IntegerCallerOptionSchema.safeParse({ ...option, min: invalid }).success).toBe(
+      false,
+    );
   }
 });
 
@@ -91,7 +111,8 @@ test('compaction preserves exact per-request facts, including successful side ef
   for (const item of records) batcher.record(item);
   batcher.flush();
   expect(output).toHaveLength(2);
-  for (const item of output) expect(ServiceAuditBatchSchema.safeParse(item).success).toBe(true);
+  for (const item of output)
+    expect(ServiceAuditBatchSchema.safeParse(item).success).toBe(true);
   expect(expand(output)).toEqual(records);
   expect(batcher.pendingRows).toBe(0);
 });
@@ -116,7 +137,9 @@ test('failures and cancellations flush previous successes and remain individual;
 test('high cardinality and large rows cannot create an unbounded buffer or lose facts', () => {
   const output: (ServiceAuditRecord | ServiceAuditBatch)[] = [];
   const batcher = new ServiceAuditBatcher((item) => output.push(item));
-  const records = Array.from({ length: 1200 }, (_, n) => record(n, { operation: `operation${n}` }));
+  const records = Array.from({ length: 1200 }, (_, n) =>
+    record(n, { operation: `operation${n}` }),
+  );
   for (const item of records) {
     batcher.record(item);
     expect(batcher.pendingRows).toBeLessThanOrEqual(128);
@@ -137,12 +160,14 @@ test('batch schema rejects empty, oversized and malformed logical rows', () => {
   batcher.flush();
   const batch = ServiceAuditBatchSchema.parse(output[0]);
   expect(ServiceAuditBatchSchema.safeParse({ ...batch, rows: [] }).success).toBe(false);
-  expect(ServiceAuditBatchSchema.safeParse({ ...batch, rows: Array(65).fill(batch.rows[0]) }).success).toBe(
-    false,
-  );
-  expect(ServiceAuditBatchSchema.safeParse({ ...batch, rows: [{ ...batch.rows[0], ms: -1 }] }).success).toBe(
-    false,
-  );
+  expect(
+    ServiceAuditBatchSchema.safeParse({ ...batch, rows: Array(65).fill(batch.rows[0]) })
+      .success,
+  ).toBe(false);
+  expect(
+    ServiceAuditBatchSchema.safeParse({ ...batch, rows: [{ ...batch.rows[0], ms: -1 }] })
+      .success,
+  ).toBe(false);
 });
 
 test('unsafe ordinals and unknown call pointers are rejected', () => {
@@ -153,11 +178,16 @@ test('unsafe ordinals and unknown call pointers are rejected', () => {
   batcher.flush();
   const batch = ServiceAuditBatchSchema.parse(output[0]);
   expect(
-    ServiceAuditBatchSchema.safeParse({ ...batch, rows: [{ ...batch.rows[0], call: batch.calls.length }] })
-      .success,
+    ServiceAuditBatchSchema.safeParse({
+      ...batch,
+      rows: [{ ...batch.rows[0], call: batch.calls.length }],
+    }).success,
   ).toBe(false);
   expect(
-    ServiceAuditRecordSchema.safeParse({ ...record(1), ordinal: Number.MAX_SAFE_INTEGER + 1 }).success,
+    ServiceAuditRecordSchema.safeParse({
+      ...record(1),
+      ordinal: Number.MAX_SAFE_INTEGER + 1,
+    }).success,
   ).toBe(false);
 });
 
@@ -188,14 +218,20 @@ test('actual writer drains lossless service facts on close and refuses post-clos
     const rows = (await readFile(path, 'utf8'))
       .trim()
       .split('\n')
-      .map((line) => AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event));
+      .map((line) =>
+        AuditRecordSchema.parse(
+          DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event,
+        ),
+      );
     expect(rows).toHaveLength(1);
     const decoded = ServiceAuditBatchSchema.parse(rows[0]);
-    expect(serviceAuditRecords(decoded).map(({ ts: _ts, ordinal: _ordinal, ...item }) => item)).toEqual(
-      input.map(({ ts: _ts, ordinal: _ordinal, ...item }) => item),
-    );
     expect(
-      serviceAuditRecords(decoded).every((item) => ServiceAuditRecordSchema.safeParse(item).success),
+      serviceAuditRecords(decoded).map(({ ts: _ts, ordinal: _ordinal, ...item }) => item),
+    ).toEqual(input.map(({ ts: _ts, ordinal: _ordinal, ...item }) => item));
+    expect(
+      serviceAuditRecords(decoded).every(
+        (item) => ServiceAuditRecordSchema.safeParse(item).success,
+      ),
     ).toBe(true);
     audit.write(record(3));
     expect(audit.status().queued).toBe(0);
@@ -234,12 +270,18 @@ test('records of other kinds between service facts do not break their batch', as
     const rows = (await readFile(path, 'utf8'))
       .trim()
       .split('\n')
-      .map((line) => AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event));
+      .map((line) =>
+        AuditRecordSchema.parse(
+          DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event,
+        ),
+      );
     const batches = rows.filter((row) => row.kind === 'service-batch');
     expect(batches).toHaveLength(1);
     expect(rows.filter((row) => row.kind === 'event-publish')).toHaveLength(10);
     const facts = serviceAuditRecords(ServiceAuditBatchSchema.parse(batches[0]));
-    expect(facts.map((fact) => fact.id)).toEqual(Array.from({ length: 10 }, (_, n) => `call${n}`));
+    expect(facts.map((fact) => fact.id)).toEqual(
+      Array.from({ length: 10 }, (_, n) => `call${n}`),
+    );
     expect(facts.map((fact) => fact.ordinal)).toEqual(
       [...facts.map((fact) => fact.ordinal)].sort((a, b) => (a ?? 0) - (b ?? 0)),
     );
@@ -273,9 +315,13 @@ test('active NUL tail is isolated without rewriting its evidence', async () => {
   try {
     audit.write({ kind: 'connect', nodeId: 'owner', serves: true, version: '0.0.0' });
     await audit.flush();
-    expect((await readGenerations(path)).map(({ content }) => content)).toEqual([damaged]);
+    expect((await readGenerations(path)).map(({ content }) => content)).toEqual([
+      damaged,
+    ]);
     expect(() => JSON.parse(damaged.toString())).toThrow();
-    const current = DiagnosticJournalFrameSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+    const current = DiagnosticJournalFrameSchema.parse(
+      JSON.parse(await readFile(path, 'utf8')),
+    );
     expect(AuditRecordSchema.parse(current.event).kind).toBe('connect');
     expect(audit.status().writeFailures).toBe(0);
   } finally {

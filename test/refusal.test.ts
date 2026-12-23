@@ -20,13 +20,22 @@ import {
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { CommandProfileSchema, StreamProfileSchema } from '../packages/runtime/src/config/profiles.ts';
-import { ExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
+import {
+  CommandProfileSchema,
+  StreamProfileSchema,
+} from '../packages/runtime/src/config/profiles.ts';
+import {
+  ExecutionAdmission,
+  streamExecutionAdmission,
+} from '../packages/runtime/src/node/admission.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { EventConsumer } from '../packages/runtime/src/node/event-consumer.ts';
 import { execute } from '../packages/runtime/src/node/exec.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { StreamConsumer, type StreamConsumerEvent } from '../packages/runtime/src/node/stream-consumer.ts';
+import {
+  StreamConsumer,
+  type StreamConsumerEvent,
+} from '../packages/runtime/src/node/stream-consumer.ts';
 import { brokerConfig, brokerHealth, freePort, until, waitConnected } from './support.ts';
 
 const PORT = freePort();
@@ -37,7 +46,11 @@ let broker: Awaited<ReturnType<typeof startBroker>>;
 let caller: Agent;
 let executor: Agent;
 
-function invocation(input: { argv: string[]; stdin?: string | null; timeoutMs?: number }) {
+function invocation(input: {
+  argv: string[];
+  stdin?: string | null;
+  timeoutMs?: number;
+}) {
   return InvocationSchema.parse({
     id: crypto.randomUUID(),
     ts: new Date().toISOString(),
@@ -69,7 +82,9 @@ beforeAll(async () => {
     brokers: [{ id: 'primary', url: `http://127.0.0.1:${PORT}`, token }],
     defaultTimeoutMs: 10_000,
   });
-  caller = createAgent(NodeConfigSchema.parse({ ...lane(TOKEN_A), nodeId: 'caller', allow: {} }));
+  caller = createAgent(
+    NodeConfigSchema.parse({ ...lane(TOKEN_A), nodeId: 'caller', allow: {} }),
+  );
   executor = createAgent(
     NodeConfigSchema.parse({
       ...lane(TOKEN_B),
@@ -104,7 +119,11 @@ test('a command outside the allowlist is a policy refusal, not a capacity one', 
 });
 
 test('a request outside profile bounds is classified apart from both policy and capacity', async () => {
-  const stdinRefused = await caller.call({ to: 'executor', argv: ['strict'], stdin: 'body' });
+  const stdinRefused = await caller.call({
+    to: 'executor',
+    argv: ['strict'],
+    stdin: 'body',
+  });
   expect(stdinRefused.failure).toBe('denied');
   expect(stdinRefused.refusal).toBe('request');
 
@@ -129,14 +148,14 @@ test('a broker capability refusal for a whole operation stays policy', async () 
   });
   const first = await events.next();
   const event = first.value;
-  if (event === undefined || !('failure' in event)) throw new Error('expected a stream failure event');
+  if (event === undefined || !('failure' in event))
+    throw new Error('expected a stream failure event');
   expect(event.failure).toBe('denied');
   expect(event.refusal).toBe('policy');
 });
 
 test('node stream admission refuses over capacity with a class the caller can act on', async () => {
   const profile = StreamProfileSchema.parse({ bin: '/bin/cat', concurrency: 1 });
-  const { streamExecutionAdmission } = await import('../packages/runtime/src/node/admission.ts');
   const gate = streamExecutionAdmission({
     admission: NodeConfigSchema.shape.admission.parse(undefined),
     streams: { tail: profile },
@@ -145,7 +164,8 @@ test('node stream admission refuses over capacity with a class the caller can ac
   const first = gate.acquire('tail');
   expect(first.accepted).toBe(true);
   const second = gate.acquire('tail');
-  if (second.accepted) throw new Error('a second lease must not be granted at concurrency 1');
+  if (second.accepted)
+    throw new Error('a second lease must not be granted at concurrency 1');
   expect(second.refused.failure).toBe('denied');
   expect(second.refused.refusal).toBe('capacity');
   expect(second.refused.retryAfterMs).toBeNull();
@@ -183,7 +203,10 @@ test('a rate ceiling reports how long the caller must wait; a count ceiling repo
   expect(rated.retryAfterMs ?? 0).toBeGreaterThan(0);
   expect(rated.retryAfterMs ?? 0).toBeLessThanOrEqual(60_000);
 
-  const inflightGate = new ExecutionAdmission({ maxInflight: 1, maxCallsPerMinute: 600 }, { echo: profile });
+  const inflightGate = new ExecutionAdmission(
+    { maxInflight: 1, maxCallsPerMinute: 600 },
+    { echo: profile },
+  );
   const held = inflightGate.acquire('echo');
   expect(held.accepted).toBe(true);
   const blocked = inflightGate.acquire('echo');
@@ -194,7 +217,8 @@ test('a rate ceiling reports how long the caller must wait; a count ceiling repo
 
 test('event refusals separate an allowlist from a full broker', () => {
   const sink: EventSink = {
-    deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+    deliver: (_socket, _delivery, ack) =>
+      ack({ accepted: true, refusal: 'none', detail: '' }),
   };
   const config = brokerConfig(
     { publisher: 'p'.repeat(40), subscriber: 'q'.repeat(40), observer: 'r'.repeat(40) },
@@ -274,7 +298,12 @@ test('the wire refuses envelopes whose two dimensions contradict each other', ()
   expect(ResultSchema.safeParse({ ...valid, refusal: 'policy' }).success).toBe(false);
   // A classified refusal on a successful call would make `failure: 'none'` unreadable.
   expect(
-    ResultSchema.safeParse({ ...valid, failure: 'none', refusal: 'capacity', retryAfterMs: null }).success,
+    ResultSchema.safeParse({
+      ...valid,
+      failure: 'none',
+      refusal: 'capacity',
+      retryAfterMs: null,
+    }).success,
   ).toBe(false);
   expect(
     AdmissionSchema.safeParse({
@@ -323,13 +352,16 @@ test('an envelope missing a classified field is refused, not silently completed'
     transportCause: null,
   });
   expect(classified.refusal).toBe('policy');
-  expect(ResultSchema.safeParse({ ...classified, transportCause: undefined }).success).toBe(false);
+  expect(
+    ResultSchema.safeParse({ ...classified, transportCause: undefined }).success,
+  ).toBe(false);
 });
 
 test('a node publishes the ceilings a caller can hit instead of only enforcing them', async () => {
   const status = await executor.status();
   const admission = status.admission;
-  if (admission === undefined) throw new Error('a current agent must publish its admission ceilings');
+  if (admission === undefined)
+    throw new Error('a current agent must publish its admission ceilings');
   expect(admission.maxInflight).toBeGreaterThan(0);
   expect(admission.maxCallsPerMinute).toBeGreaterThan(0);
   expect(admission.maxStreamBufferedBytes).toBeGreaterThan(0);
@@ -380,7 +412,9 @@ test('a stream refused by a broker ceiling ends at a LIMIT, not at an error', as
     });
     const first = held.next();
     // The ceiling is one stream: the second open is refused only once the broker holds the first.
-    expect(await until(async () => (await brokerHealth(port)).streams.active === 1)).toBe(true);
+    expect(await until(async () => (await brokerHealth(port)).streams.active === 1)).toBe(
+      true,
+    );
     const second = streamCaller.openStream({
       to: 'executor',
       profile: 'slow',
@@ -435,7 +469,8 @@ test('a consumer buffer overflow keeps its own failure code and gains a class', 
     break;
   }
   const failure = events[0];
-  if (failure === undefined || !('failure' in failure)) throw new Error('expected a failure event');
+  if (failure === undefined || !('failure' in failure))
+    throw new Error('expected a failure event');
   expect(failure.failure).toBe('rejected');
   expect(failure.refusal).toBe('capacity');
   expect(failure.reason).toBe('limit');
@@ -471,7 +506,8 @@ test('a subscriber tells the broker which kind of no its delivery refusal is', (
 
 test('a topic rate ceiling names its own window, which is a second, not a minute', () => {
   const sink: EventSink = {
-    deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+    deliver: (_socket, _delivery, ack) =>
+      ack({ accepted: true, refusal: 'none', detail: '' }),
   };
   const config = brokerConfig(
     { publisher: 'p'.repeat(40), subscriber: 'q'.repeat(40) },
@@ -516,25 +552,35 @@ test('a protocol mismatch is refused at the handshake instead of being dropped m
     version: '0.8.0',
   };
   expect(HandshakeSchema.safeParse({ ...handshake }).success).toBe(true);
-  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 1 }).success).toBe(true);
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 1 }).success).toBe(
+    true,
+  );
   // Invalid protocolVersion shapes are rejected by the schema before reaching admitNode.
-  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 0 }).success).toBe(false);
-  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: -1 }).success).toBe(false);
-  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 1.5 }).success).toBe(false);
-  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: '1' }).success).toBe(false);
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 0 }).success).toBe(
+    false,
+  );
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: -1 }).success).toBe(
+    false,
+  );
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: 1.5 }).success).toBe(
+    false,
+  );
+  expect(HandshakeSchema.safeParse({ ...handshake, protocolVersion: '1' }).success).toBe(
+    false,
+  );
   // Unknown top-level fields remain refused by `.strict()`.
   expect(HandshakeSchema.safeParse({ v: 1, ...handshake }).success).toBe(false);
 });
 
 test('a withdrawn call stops the work, not just the waiting', async () => {
-  const { execute } = await import('../packages/runtime/src/node/exec.ts');
-  const { ExecutionAdmission } = await import('../packages/runtime/src/node/admission.ts');
-  const { CommandProfileSchema } = await import('../packages/runtime/src/config/profiles.ts');
   // A duration nothing else on this machine is likely to be sleeping for, so `pgrep` is answering
   // about our child and not about somebody else's.
   const marker = '2971';
   const alive = async (): Promise<boolean> => {
-    const probe = Bun.spawn(['pgrep', '-f', `sleep ${marker}`], { stdout: 'pipe', stderr: 'ignore' });
+    const probe = Bun.spawn(['pgrep', '-f', `sleep ${marker}`], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+    });
     const text = await new Response(probe.stdout).text();
     await probe.exited;
     return text.trim() !== '';
@@ -554,7 +600,13 @@ test('a withdrawn call stops the work, not just the waiting', async () => {
       // caller who walked away, which is the leak this test exists for.
       timeoutMs: 900_000,
     },
-    { wait: CommandProfileSchema.parse({ bin: '/bin/sleep', argv: [marker], timeoutMs: 900_000 }) },
+    {
+      wait: CommandProfileSchema.parse({
+        bin: '/bin/sleep',
+        argv: [marker],
+        timeoutMs: 900_000,
+      }),
+    },
     new ExecutionAdmission({ maxInflight: 2 }),
     withdrawal.signal,
   );

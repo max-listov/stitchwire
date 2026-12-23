@@ -22,6 +22,7 @@ import { CANDIDATE_LAYOUT, verifyCandidate } from '../scripts/candidate-manifest
 import { createCandidate } from '../scripts/create-candidate.ts';
 import { DARWIN_ARCHITECTURES, nativeSidecar } from '../scripts/runtime-assets.ts';
 import { version } from '../scripts/smoke/harness.ts';
+import { instanceOf } from './narrow.ts';
 import { until } from './support.ts';
 
 function writeExecutable(path: string, body: string, mode = 0o755): void {
@@ -37,7 +38,11 @@ function writeValidRuntime(path: string, reportedVersion: string): void {
 }
 
 function createStand(
-  options: { candidateVersion?: string; baselineVersion?: string; expectedVersion?: string } = {},
+  options: {
+    candidateVersion?: string;
+    baselineVersion?: string;
+    expectedVersion?: string;
+  } = {},
 ) {
   const candidateVersion = options.candidateVersion ?? '0.60.1';
   const baselineVersion = options.baselineVersion ?? '0.60.0';
@@ -50,9 +55,16 @@ function createStand(
   const baseline = join(inputs, 'stitchwire-baseline');
   writeValidRuntime(candidate, candidateVersion);
   writeValidRuntime(baseline, baselineVersion);
-  writeFileSync(join(inputs, `stitchwire-client-${expectedVersion}.tgz`), 'client archive');
+  writeFileSync(
+    join(inputs, `stitchwire-client-${expectedVersion}.tgz`),
+    'client archive',
+  );
   writeFileSync(join(inputs, `stitchwire-${expectedVersion}.tgz`), 'runtime archive');
-  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.txt', 'dependency-inventory.json']) {
+  for (const name of [
+    'LICENSE',
+    'THIRD_PARTY_NOTICES.txt',
+    'dependency-inventory.json',
+  ]) {
     writeFileSync(join(inputs, name), `${name} text`);
   }
 
@@ -79,7 +91,10 @@ function createStand(
     );
 
   const cleanup = () => {
-    for (const directory of [target, ...Object.values(CANDIDATE_LAYOUT).map((set) => join(target, set))]) {
+    for (const directory of [
+      target,
+      ...Object.values(CANDIDATE_LAYOUT).map((set) => join(target, set)),
+    ]) {
       if (existsSync(directory)) chmodSync(directory, 0o755);
     }
     rmSync(work, { recursive: true, force: true });
@@ -102,7 +117,9 @@ function readRecordedPid(pidFile: string): number {
   const raw = readFileSync(pidFile, 'utf8').trim();
   const pid = Number.parseInt(raw, 10);
   if (!Number.isInteger(pid) || pid <= 0) {
-    throw new Error(`expected positive integer PID in ${pidFile}, got ${JSON.stringify(raw)}`);
+    throw new Error(
+      `expected positive integer PID in ${pidFile}, got ${JSON.stringify(raw)}`,
+    );
   }
   return pid;
 }
@@ -155,7 +172,9 @@ test('valid semver binary succeeds through probeArtifactVersion, smoke harness v
     const packed = await stand.pack();
     expect(packed.candidateVersion).toBe('0.60.1');
     expect(packed.rollbackVersion).toBe('0.60.0');
-    expect(verifyCandidate(stand.target, stand.signer.publicKey).release.manifest.version).toBe('0.60.1');
+    expect(
+      verifyCandidate(stand.target, stand.signer.publicKey).release.manifest.version,
+    ).toBe('0.60.1');
   } finally {
     stand.cleanup();
   }
@@ -180,7 +199,10 @@ test('invalid version output fails with bounded diagnostic detail across both en
     // Large invalid stdout stays under the 8 KiB output budget so the parser rejects it with a
     // capped tail excerpt rather than dumping kilobytes into operator errors.
     const body = `INVALID_HEAD_${'x'.repeat(4_800)}_INVALID_TAIL`;
-    writeExecutable(stand.candidate, `#!/bin/sh\nprintf '%s\\n' '${body}'\nprintf 'stderr-note\\n' >&2\n`);
+    writeExecutable(
+      stand.candidate,
+      `#!/bin/sh\nprintf '%s\\n' '${body}'\nprintf 'stderr-note\\n' >&2\n`,
+    );
 
     for (const run of [
       () => probeArtifactVersion(stand.candidate),
@@ -193,11 +215,16 @@ test('invalid version output fails with bounded diagnostic detail across both en
       expect(error.message).toContain('_INVALID_TAIL');
       expect(error.message).toContain('stderr-note');
       expect(error.message).not.toContain('INVALID_HEAD_');
-      expect(error.message.length).toBeLessThanOrEqual(DIAGNOSTIC_EXCERPT_CHARS * 2 + 128);
+      expect(error.message.length).toBeLessThanOrEqual(
+        DIAGNOSTIC_EXCERPT_CHARS * 2 + 128,
+      );
     }
 
     // Empty stdout with stderr detail still names `<empty>` and preserves the stderr excerpt.
-    writeExecutable(stand.candidate, '#!/bin/sh\nprintf "silent-stdout-warning\\n" >&2\n');
+    writeExecutable(
+      stand.candidate,
+      '#!/bin/sh\nprintf "silent-stdout-warning\\n" >&2\n',
+    );
     const emptyError = await captureRejection(() => version(stand.candidate));
     expect(emptyError.message).toContain('stitchwire-candidate');
     expect(emptyError.message).toContain('<empty>');
@@ -216,7 +243,10 @@ test('non-zero exit surfaces exit code and bounded tail stderr across both entry
     // 6,000 bytes stays inside the 8,192-byte output cap while vastly exceeding the 400-char
     // diagnostic excerpt cap so truncation and tail preservation are directly verified.
     const largeStderr = `STDERR_HEAD_${'e'.repeat(5_960)}_STDERR_TAIL`;
-    writeExecutable(stand.candidate, `#!/bin/sh\nprintf '%s\\n' '${largeStderr}' >&2\nexit 7\n`);
+    writeExecutable(
+      stand.candidate,
+      `#!/bin/sh\nprintf '%s\\n' '${largeStderr}' >&2\nexit 7\n`,
+    );
 
     for (const run of [
       () => probeArtifactVersion(stand.candidate),
@@ -234,7 +264,10 @@ test('non-zero exit surfaces exit code and bounded tail stderr across both entry
     // When stderr is empty, non-zero exit falls back to bounded stdout detail (also exercising
     // createCandidate's baseline version probe).
     writeValidRuntime(stand.candidate, '0.60.1');
-    writeExecutable(stand.baseline, '#!/bin/sh\nprintf "stdout-failure-detail\\n"\nexit 9\n');
+    writeExecutable(
+      stand.baseline,
+      '#!/bin/sh\nprintf "stdout-failure-detail\\n"\nexit 9\n',
+    );
 
     for (const run of [
       () => probeArtifactVersion(stand.baseline),
@@ -249,8 +282,12 @@ test('non-zero exit surfaces exit code and bounded tail stderr across both entry
 
     // Non-zero exit with neither stderr nor stdout reports status cleanly without a dangling colon.
     writeExecutable(stand.baseline, '#!/bin/sh\nexit 12\n');
-    const silentError = await captureRejection(() => probeArtifactVersion(stand.baseline));
-    expect(silentError.message).toBe('version probe for stitchwire-baseline failed (exited 12)');
+    const silentError = await captureRejection(() =>
+      probeArtifactVersion(stand.baseline),
+    );
+    expect(silentError.message).toBe(
+      'version probe for stitchwire-baseline failed (exited 12)',
+    );
   } finally {
     stand.cleanup();
   }
@@ -265,7 +302,9 @@ test('unavailable or non-executable binary fails with COMMAND_UNAVAILABLE and pr
       expect(error.message).toContain('stitchwire-missing');
       expect(error.message).toContain('COMMAND_UNAVAILABLE');
       expect(error.cause).toBeInstanceOf(NativeCommandError);
-      expect((error.cause as NativeCommandError).code).toBe('COMMAND_UNAVAILABLE');
+      expect(instanceOf(NativeCommandError, error.cause).code).toBe(
+        'COMMAND_UNAVAILABLE',
+      );
     }
 
     // Non-executable file passes `existsSync` in `createCandidate` and fails cleanly in the probe.
@@ -274,7 +313,7 @@ test('unavailable or non-executable binary fails with COMMAND_UNAVAILABLE and pr
     expect(error.message).toContain('stitchwire-candidate');
     expect(error.message).toContain('COMMAND_UNAVAILABLE');
     expect(error.cause).toBeInstanceOf(NativeCommandError);
-    expect((error.cause as NativeCommandError).code).toBe('COMMAND_UNAVAILABLE');
+    expect(instanceOf(NativeCommandError, error.cause).code).toBe('COMMAND_UNAVAILABLE');
   } finally {
     stand.cleanup();
   }
@@ -318,7 +357,7 @@ test('output-budget overflow terminates the child process and fails with output-
       expect(error.message).toContain('output-budget');
       expect(error.message).toContain(`${entry.expectedLimit}-byte`);
       expect(error.cause).toBeInstanceOf(NativeCommandError);
-      const cause = error.cause as NativeCommandError;
+      const cause = instanceOf(NativeCommandError, error.cause);
       expect(cause.code).toBe('COMMAND_LIMIT');
       expect(cause.reason).toBe('output-budget');
 
@@ -366,7 +405,7 @@ test('hanging binary trapping SIGTERM hits deadline and its child PID terminates
         expect(error.message).toContain('deadline');
         expect(error.message).toContain('timed out');
         expect(error.cause).toBeInstanceOf(NativeCommandError);
-        const cause = error.cause as NativeCommandError;
+        const cause = instanceOf(NativeCommandError, error.cause);
         expect(cause.code).toBe('COMMAND_LIMIT');
         expect(cause.reason).toBe('deadline');
         if (existsSync(entry.pidFile)) break;

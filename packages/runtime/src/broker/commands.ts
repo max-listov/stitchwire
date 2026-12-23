@@ -1,5 +1,8 @@
 import type { BoundedOperationLease } from 'stitchkit/application';
-import { transportFailure, unclassifiedFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  transportFailure,
+  unclassifiedFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
   type Cancel,
@@ -61,7 +64,10 @@ export class CommandRouter {
       () =>
         this.settle(
           id,
-          syntheticResult(id, unclassifiedFailure('timeout', `${to} did not answer within ${timeoutMs}ms`)),
+          syntheticResult(
+            id,
+            unclassifiedFailure('timeout', `${to} did not answer within ${timeoutMs}ms`),
+          ),
         ),
       timeoutMs + this.graceMs,
     );
@@ -75,7 +81,10 @@ export class CommandRouter {
     this.sink.cancel(entry.targetSocketId, cancel);
     this.settle(
       cancel.id,
-      syntheticResult(cancel.id, unclassifiedFailure('cancelled', 'the caller withdrew the call')),
+      syntheticResult(
+        cancel.id,
+        unclassifiedFailure('cancelled', 'the caller withdrew the call'),
+      ),
     );
   }
 
@@ -86,7 +95,11 @@ export class CommandRouter {
    */
   answer(targetSocketId: string, nodeId: NodeId, result: Result): boolean {
     const entry = this.pending.get(result.id);
-    if (entry === undefined || entry.targetSocketId !== targetSocketId || entry.invocation.to !== nodeId) {
+    if (
+      entry === undefined ||
+      entry.targetSocketId !== targetSocketId ||
+      entry.invocation.to !== nodeId
+    ) {
       return false;
     }
     this.settle(result.id, { ...result, from: nodeId });
@@ -118,7 +131,13 @@ export class CommandRouter {
           to: invocation.to,
           reason: 'the caller disconnected',
         });
-        this.settle(id, syntheticResult(id, unclassifiedFailure('cancelled', 'the caller disconnected')));
+        this.settle(
+          id,
+          syntheticResult(
+            id,
+            unclassifiedFailure('cancelled', 'the caller disconnected'),
+          ),
+        );
       }
     }
   }

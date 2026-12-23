@@ -6,7 +6,10 @@ import {
   projectApplicationStatus,
 } from 'stitchkit/application';
 import { createServer, implement } from 'stitchkit/server';
-import { localContract, toLocalResult } from '../../../contracts/src/door/local-contract.ts';
+import {
+  localContract,
+  toLocalResult,
+} from '../../../contracts/src/door/local-contract.ts';
 import { applicationStatus } from '../application-status.ts';
 import { type Audit, createAudit } from '../broker/audit.ts';
 import { ensureStateDir } from '../config/io.ts';
@@ -18,7 +21,10 @@ import { ServiceTraceJournalEventSchema, serviceTrace } from '../service/trace.t
 import type { Agent, AgentHandle, ConfigOrigin, LaneHealth } from './agent-contract.ts';
 import { createEventDoorService } from './event-local.ts';
 import { createAgent } from './multi-home-agent.ts';
-import { PublicationTraceJournalEventSchema, publicationTrace } from './publication-trace.ts';
+import {
+  PublicationTraceJournalEventSchema,
+  publicationTrace,
+} from './publication-trace.ts';
 import { createStreamDoorService } from './stream-local.ts';
 export async function startAgent(
   config: NodeConfig,
@@ -49,7 +55,8 @@ export async function startAgent(
         },
         PublicationTraceJournalEventSchema,
       );
-      reportAuditHealth = (healthy) => context.reportHealth(healthy ? 'healthy' : 'unhealthy');
+      reportAuditHealth = (healthy) =>
+        context.reportHealth(healthy ? 'healthy' : 'unhealthy');
       return {
         value: {
           audit: publicationAudit,
@@ -76,7 +83,8 @@ export async function startAgent(
         },
         ServiceTraceJournalEventSchema,
       );
-      reportServiceAuditHealth = (healthy) => context.reportHealth(healthy ? 'healthy' : 'unhealthy');
+      reportServiceAuditHealth = (healthy) =>
+        context.reportHealth(healthy ? 'healthy' : 'unhealthy');
       return {
         value: {
           audit: serviceAudit,
@@ -95,7 +103,9 @@ export async function startAgent(
     dependsOn: [publicationAuditResource, serviceAuditResource],
     start: (context) => {
       reportLaneHealth = ({ connected, total }) => {
-        context.reportHealth(connected === 0 ? 'unhealthy' : connected < total ? 'degraded' : 'healthy');
+        context.reportHealth(
+          connected === 0 ? 'unhealthy' : connected < total ? 'degraded' : 'healthy',
+        );
       };
       const publication = context.use(publicationAuditResource);
       const service = context.use(serviceAuditResource);
@@ -119,7 +129,8 @@ export async function startAgent(
     },
   });
 
-  const projection = () => applicationStatus(projectApplicationStatus(application.getSnapshot()));
+  const projection = () =>
+    applicationStatus(projectApplicationStatus(application.getSnapshot()));
 
   const doorResource = defineManagedResource({
     id: 'door',
@@ -135,9 +146,18 @@ export async function startAgent(
         status: async () => {
           const publicationAudit = publication.audit.status();
           const serviceAudit = serviceAuditState.audit.status();
-          reportServiceAuditHealth(serviceAudit.dropped === 0 && serviceAudit.writeFailures === 0);
-          reportAuditHealth(publicationAudit.dropped === 0 && publicationAudit.writeFailures === 0);
-          return { ...(await node.status()), application: projection(), publicationAudit, serviceAudit };
+          reportServiceAuditHealth(
+            serviceAudit.dropped === 0 && serviceAudit.writeFailures === 0,
+          );
+          reportAuditHealth(
+            publicationAudit.dropped === 0 && publicationAudit.writeFailures === 0,
+          );
+          return {
+            ...(await node.status()),
+            application: projection(),
+            publicationAudit,
+            serviceAudit,
+          };
         },
       });
       return {
@@ -163,7 +183,11 @@ export async function startAgent(
       const { node, service, trace, serviceTrace } = context.use(doorResource);
       ensureStateDir(config.agentSocket);
       return createServer({
-        services: [service, createStreamDoorService(node), createEventDoorService(node, trace)],
+        services: [
+          service,
+          createStreamDoorService(node),
+          createEventDoorService(node, trace),
+        ],
         rawRoutes: [createLocalServiceRoute(node, serviceTrace)],
         unix: { path: config.agentSocket, mode: 0o600 },
       });
@@ -173,7 +197,13 @@ export async function startAgent(
   const application = createApplication({
     id: 'stitchwire-agent',
     shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 2_000 },
-    resources: [publicationAuditResource, serviceAuditResource, lanesResource, doorResource, doorServer],
+    resources: [
+      publicationAuditResource,
+      serviceAuditResource,
+      lanesResource,
+      doorResource,
+      doorServer,
+    ],
     onResourceFailure: (failure) => {
       wireLogger.error('[wire] resource failed', {
         resource: failure.resourceId,
@@ -186,7 +216,8 @@ export async function startAgent(
   await application.start();
   startupComplete = true;
   reportLaneHealth?.(laneHealth);
-  if (agent === undefined) throw new Error('stitchwire agent: lanes did not publish a handle');
+  if (agent === undefined)
+    throw new Error('stitchwire agent: lanes did not publish a handle');
   const startedAgent = agent;
 
   return {

@@ -6,7 +6,9 @@ import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import { createDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
 import { z } from 'zod';
 
-const eventSchema = z.object({ phase: z.literal('settled'), seq: z.number().int().nonnegative() }).strict();
+const eventSchema = z
+  .object({ phase: z.literal('settled'), seq: z.number().int().nonnegative() })
+  .strict();
 
 test('published journal bounds ordered envelopes, reports losses, and requires exclusive lock ownership', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wire-kit-journal-'));
@@ -45,7 +47,9 @@ test('published journal bounds ordered envelopes, reports losses, and requires e
         const metadata = await stat(file);
         expect(metadata.size).toBeLessThanOrEqual(160);
         expect(metadata.mode & 0o777).toBe(0o600);
-        return DiagnosticJournalFrameSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+        return DiagnosticJournalFrameSchema.parse(
+          JSON.parse(await readFile(file, 'utf8')),
+        );
       }),
     );
     expect(frames.map((frame) => frame.sequence)).toEqual([1, 2]);

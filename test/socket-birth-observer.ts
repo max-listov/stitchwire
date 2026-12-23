@@ -11,7 +11,8 @@ const [directory, socket] = process.argv.slice(2);
 if (directory === undefined || socket === undefined)
   throw new Error('usage: socket-birth-observer <directory> <socket>');
 const octal = (mode: number) => (mode & 0o777).toString(8);
-let directoryMode = lstatSync(directory, { throwIfNoEntry: false }) === undefined ? undefined : '-';
+let directoryMode =
+  lstatSync(directory, { throwIfNoEntry: false }) === undefined ? undefined : '-';
 writeSync(1, 'ready\n');
 for (;;) {
   if (directoryMode === undefined) {

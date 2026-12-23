@@ -1,11 +1,17 @@
 import { expect, test } from 'bun:test';
-import { laneParser } from '../packages/runtime/src/transport/lane-parser.ts';
 import { laneFrameFacts } from '../packages/runtime/src/transport/lane-codec.ts';
+import { laneParser } from '../packages/runtime/src/transport/lane-parser.ts';
 
 test('standard Socket.IO identities stay visible and payload arrives once as a binary attachment', () => {
-  const packet = { type: 2, nsp: '/', id: 7, data: ['service:call', { payload: 'opaque'.repeat(1000) }] };
+  const packet = {
+    type: 2,
+    nsp: '/',
+    id: 7,
+    data: ['service:call', { payload: 'opaque'.repeat(1000) }],
+  };
   const [header, body] = new laneParser.Encoder().encode(packet);
-  if (typeof header !== 'string' || !Buffer.isBuffer(body)) throw new Error('expected binary packet');
+  if (typeof header !== 'string' || !Buffer.isBuffer(body))
+    throw new Error('expected binary packet');
   expect(header.startsWith('51-7[')).toBe(true);
   expect(header).not.toContain('opaque');
   expect(Buffer.byteLength(header)).toBeLessThan(128);
@@ -16,7 +22,9 @@ test('standard Socket.IO identities stay visible and payload arrives once as a b
   expect(seen).toHaveLength(0);
   decoder.add(body);
   expect(seen).toEqual([packet]);
-  expect(laneFrameFacts(body)?.encodedBytes).toBe(Buffer.byteLength(header) + body.length);
+  expect(laneFrameFacts(body)?.encodedBytes).toBe(
+    Buffer.byteLength(header) + body.length,
+  );
   const [ackHeader, ackBody] = new laneParser.Encoder().encode({
     type: 3,
     nsp: '/',
@@ -30,7 +38,12 @@ test('standard Socket.IO identities stay visible and payload arrives once as a b
 });
 
 test('identity mismatch, extra attachments, legacy payload and oversized header fail closed', () => {
-  const [header, body] = new laneParser.Encoder().encode({ type: 2, nsp: '/', id: 7, data: ['event', {}] });
+  const [header, body] = new laneParser.Encoder().encode({
+    type: 2,
+    nsp: '/',
+    id: 7,
+    data: ['event', {}],
+  });
   if (typeof header !== 'string') throw new Error('expected header');
   const mismatched = new laneParser.Decoder();
   mismatched.add(header.replace('51-7', '51-8'));

@@ -2,6 +2,7 @@ import { copyFile, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
+import { processEnv } from '../packages/local-client/src/env.ts';
 import { errnoOf } from '../packages/local-client/src/errno.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { parseBunTestReceipt } from './clean-build-receipt.ts';
@@ -36,17 +37,23 @@ async function run(argv: string[], cwd = scratch): Promise<string> {
     throw new Error(
       `Clean gate ${argv.join(' ')} exceeded its ${STEP_HANG_GUARD_MS / 1000}s hang guard\n${stdout}\n${stderr}`,
     );
-  if (code !== 0) throw new Error(`Clean gate ${argv.join(' ')} failed (${code})\n${stdout}\n${stderr}`);
+  if (code !== 0)
+    throw new Error(
+      `Clean gate ${argv.join(' ')} failed (${code})\n${stdout}\n${stderr}`,
+    );
   return `${stdout}\n${stderr}`;
 }
 try {
   // Compare two current builds, never a stale artifact left by an earlier review checkpoint.
   await run(['bun', 'run', 'build'], root);
-  const listing = Bun.spawn(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-    cwd: root,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const listing = Bun.spawn(
+    ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const [output, , code] = await Promise.all([
     new Response(listing.stdout).text(),
     new Response(listing.stderr).text(),
@@ -59,26 +66,30 @@ try {
   const COPY_CONCURRENCY = 32;
   let inspectCursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(COPY_CONCURRENCY, candidateFiles.length) }, async () => {
-      while (inspectCursor < candidateFiles.length) {
-        const file = candidateFiles[inspectCursor];
-        inspectCursor += 1;
-        if (file === undefined) return;
-        const source = resolve(root, file);
-        if (!source.startsWith(`${root}/`)) throw new Error('Invalid candidate path');
-        let info: Awaited<ReturnType<typeof lstat>>;
-        try {
-          info = await lstat(source);
-        } catch (error) {
-          if (errnoOf(error) === 'ENOENT') continue;
-          throw error;
+    Array.from(
+      { length: Math.min(COPY_CONCURRENCY, candidateFiles.length) },
+      async () => {
+        while (inspectCursor < candidateFiles.length) {
+          const file = candidateFiles[inspectCursor];
+          inspectCursor += 1;
+          if (file === undefined) return;
+          const source = resolve(root, file);
+          if (!source.startsWith(`${root}/`)) throw new Error('Invalid candidate path');
+          let info: Awaited<ReturnType<typeof lstat>>;
+          try {
+            info = await lstat(source);
+          } catch (error) {
+            if (errnoOf(error) === 'ENOENT') continue;
+            throw error;
+          }
+          if (!info.isFile())
+            throw new Error('Candidate contains an unreviewed non-file');
+          const destination = join(scratch, file);
+          directories.add(dirname(destination));
+          toCopy.push({ source, destination });
         }
-        if (!info.isFile()) throw new Error('Candidate contains an unreviewed non-file');
-        const destination = join(scratch, file);
-        directories.add(dirname(destination));
-        toCopy.push({ source, destination });
-      }
-    }),
+      },
+    ),
   );
   await Promise.all([...directories].map((dir) => mkdir(dir, { recursive: true })));
   let copyCursor = 0;
@@ -97,7 +108,7 @@ try {
   const tests = parseBunTestReceipt(verification);
   // Only the operator has the private inventory. Inspect the isolated build before its outputs
   // are removed, including the entries inside the exact packages users install.
-  const inventory = process.env.STITCHWIRE_CONTENT_INVENTORY;
+  const inventory = processEnv.STITCHWIRE_CONTENT_INVENTORY;
   const packedAudit = inventory
     ? z
         .object({
@@ -147,7 +158,10 @@ try {
     assertions: tests.assertions,
   };
   await mkdir(join(root, 'dist/checks'), { recursive: true });
-  await Bun.write(join(root, 'dist/checks/clean-build.json'), `${JSON.stringify(receipt, null, 2)}\n`);
+  await Bun.write(
+    join(root, 'dist/checks/clean-build.json'),
+    `${JSON.stringify(receipt, null, 2)}\n`,
+  );
   console.log(JSON.stringify(receipt));
   if (cleanHash !== sourceHash) throw new Error('Independent runtime builds differ');
 } finally {

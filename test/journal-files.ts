@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { listDiagnosticJournalFiles } from 'stitchkit/application/diagnostic-journal';
+import { errnoOf } from '../packages/local-client/src/errno.ts';
 
 /** One file of a journal: where it is, what it takes on the disk and what was written to it. */
 export interface JournalFile {
@@ -23,7 +24,9 @@ const LISTINGS = 100;
 export async function readJournalFiles(path: string): Promise<JournalFile[]> {
   for (let attempt = 1; ; attempt += 1) {
     // The listing resolves symlinks in the directory; a test compares with the path it chose.
-    const files = (await listDiagnosticJournalFiles(path)).map((file) => join(dirname(path), basename(file)));
+    const files = (await listDiagnosticJournalFiles(path)).map((file) =>
+      join(dirname(path), basename(file)),
+    );
     try {
       return await Promise.all(
         files.map(async (file) => {
@@ -33,7 +36,7 @@ export async function readJournalFiles(path: string): Promise<JournalFile[]> {
         }),
       );
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || attempt === LISTINGS) throw error;
+      if (errnoOf(error) !== 'ENOENT' || attempt === LISTINGS) throw error;
     }
   }
 }

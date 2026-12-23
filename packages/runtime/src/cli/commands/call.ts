@@ -7,7 +7,8 @@ import { reportResult } from '../render.ts';
 export async function runCall(argv: string[], json: boolean): Promise<number> {
   const rest = argv.slice(1);
   const sep = rest.indexOf('--');
-  if (sep < 0) fail('usage: stitchwire call <node> [--timeout ms] [--stdin] -- <argv...>');
+  if (sep < 0)
+    fail('usage: stitchwire call <node> [--timeout ms] [--stdin] -- <argv...>');
   const target = rest[0];
   const command = rest.slice(sep + 1);
   if (target === undefined || target.startsWith('--')) fail('missing target node');

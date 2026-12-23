@@ -1,6 +1,6 @@
 import {
-  ServiceCancellationOriginSchema,
   type ServiceCancellationOrigin,
+  ServiceCancellationOriginSchema,
 } from '../../../contracts/src/service/diagnostics.ts';
 
 export function serviceAbortOrigin(signal?: AbortSignal): ServiceCancellationOrigin {

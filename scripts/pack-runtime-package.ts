@@ -1,4 +1,14 @@
 #!/usr/bin/env bun
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
 /**
  * Pack the standalone `stitchwire` runtime (broker, agent & CLI) as a publishable npm tarball.
  *
@@ -7,8 +17,7 @@
  * `bunx stitchwire` resolve `../native/darwin-<arch>.node` out of the box with zero external
  * runtime dependencies.
  */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { z } from 'zod';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 import {
@@ -21,23 +30,28 @@ import {
 /** The oldest Bun the runtime is supported on; the npm package and the release manifest both state it. */
 export const RUNTIME_BUN_FLOOR = '1.4.4';
 
-type RootManifest = {
-  version: string;
-  description: string;
-  license: string;
-  author?: unknown;
-  repository?: unknown;
-  homepage?: string;
-  bugs?: unknown;
-  keywords?: string[];
-};
+/** The fields of the root manifest the published runtime repeats. */
+export const RootManifestSchema = z.object({
+  version: z.string(),
+  description: z.string(),
+  license: z.string(),
+  author: z.unknown(),
+  repository: z.unknown(),
+  homepage: z.string().optional(),
+  bugs: z.unknown(),
+  keywords: z.array(z.string()).optional(),
+});
+type RootManifest = z.infer<typeof RootManifestSchema>;
+const RepositoryUrlSchema = z.object({ url: z.string() });
 
 /** `owner/name` of the GitHub repository a manifest declares; the one place a link target is read from. */
 export function githubRepository(manifest: { repository?: unknown }): string {
-  const url = (manifest.repository as { url?: unknown } | undefined)?.url;
-  const slug =
-    typeof url === 'string' ? /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/.exec(url)?.[1] : undefined;
-  if (slug === undefined) throw new Error('package.json repository must name a GitHub repository');
+  const declared = RepositoryUrlSchema.safeParse(manifest.repository);
+  const slug = declared.success
+    ? /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/.exec(declared.data.url)?.[1]
+    : undefined;
+  if (slug === undefined)
+    throw new Error('package.json repository must name a GitHub repository');
   return slug;
 }
 
@@ -47,7 +61,11 @@ export function githubRepository(manifest: { repository?: unknown }): string {
  * They point at the release tag, not at a branch: the README of a published version stays on
  * npmjs.org for good, and a link into `main` breaks the day an asset or a document moves there.
  */
-export function rewriteReadmeForNpm(markdown: string, repository: string, version: string): string {
+export function rewriteReadmeForNpm(
+  markdown: string,
+  repository: string,
+  version: string,
+): string {
   const raw = `https://raw.githubusercontent.com/${repository}/v${version}/`;
   const blob = `https://github.com/${repository}/blob/v${version}/`;
   const tree = `https://github.com/${repository}/tree/v${version}/`;
@@ -56,18 +74,28 @@ export function rewriteReadmeForNpm(markdown: string, repository: string, versio
   const target = (path: string) => `${path.endsWith('/') ? tree : blob}${path}`;
   return markdown
     .replace(/src="(?:\.\/)?(docs\/assets\/[^"]+)"/g, `src="${raw}$1"`)
-    .replace(new RegExp(`href="${local.source}"`, 'g'), (_match, path: string) => `href="${target(path)}"`)
-    .replace(new RegExp(`\\]\\(${local.source}\\)`, 'g'), (_match, path: string) => `](${target(path)})`);
+    .replace(
+      new RegExp(`href="${local.source}"`, 'g'),
+      (_match, path: string) => `href="${target(path)}"`,
+    )
+    .replace(
+      new RegExp(`\\]\\(${local.source}\\)`, 'g'),
+      (_match, path: string) => `](${target(path)})`,
+    );
 }
 
-export function buildRuntimePackageManifest(rootManifest: RootManifest): Record<string, unknown> {
+export function buildRuntimePackageManifest(
+  rootManifest: RootManifest,
+): Record<string, unknown> {
   return {
     name: 'stitchwire',
     version: rootManifest.version,
     description: rootManifest.description,
     license: rootManifest.license,
     ...(rootManifest.author === undefined ? {} : { author: rootManifest.author }),
-    ...(rootManifest.repository === undefined ? {} : { repository: rootManifest.repository }),
+    ...(rootManifest.repository === undefined
+      ? {}
+      : { repository: rootManifest.repository }),
     ...(rootManifest.homepage === undefined ? {} : { homepage: rootManifest.homepage }),
     ...(rootManifest.bugs === undefined ? {} : { bugs: rootManifest.bugs }),
     ...(rootManifest.keywords === undefined ? {} : { keywords: rootManifest.keywords }),
@@ -89,7 +117,9 @@ export function buildRuntimePackageManifest(rootManifest: RootManifest): Record<
 export async function packRuntimePackage(
   root = resolve(import.meta.dir, '..'),
 ): Promise<{ archive: string; sha256: string; version: string }> {
-  const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as RootManifest;
+  const rootManifest = RootManifestSchema.parse(
+    JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')),
+  );
   const sourceBinary = join(root, 'dist/stitchwire');
   const noticesPath = join(root, 'dist/THIRD_PARTY_NOTICES.txt');
   if (!existsSync(sourceBinary)) {
@@ -139,11 +169,14 @@ export async function packRuntimePackage(
 
   const archiveName = `stitchwire-${rootManifest.version}.tgz`;
   const archive = join(outDir, archiveName);
-  const packed = Bun.spawnSync(['bun', 'pm', 'pack', '--ignore-scripts', '--filename', archive], {
-    cwd: stageDir,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const packed = Bun.spawnSync(
+    ['bun', 'pm', 'pack', '--ignore-scripts', '--filename', archive],
+    {
+      cwd: stageDir,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   if (packed.exitCode !== 0) {
     throw new Error(
       `bun pm pack failed (${packed.exitCode}): ${packed.stderr.toString().trim() || packed.stdout.toString().trim()}`,

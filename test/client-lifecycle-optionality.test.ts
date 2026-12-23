@@ -14,11 +14,12 @@
  */
 
 import { expect, test } from 'bun:test';
-import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
-import { createWireClient } from '../packages/client/src/index.ts';
 import type { SubscribeRequest } from '../packages/client/src/index.ts';
+import { createWireClient } from '../packages/client/src/index.ts';
+import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import { WireClientError } from '../packages/local-client/src/errors.ts';
 import { withDoor } from './client-fixture.ts';
+import { instanceOf } from './narrow.ts';
 
 const subscriptionId = crypto.randomUUID();
 const topic = 'generic.events';
@@ -73,7 +74,9 @@ test('the feed item type follows the option that produces the frames — narrow 
  * is assignable to anything, so a check through `Extract<…> = null as never` would pass even
  * when the narrowing is broken. Here a wrong answer is a compile error.
  */
-type Carries<F> = [Extract<WireFeedItem<F>, { kind: 'subscription' }>] extends [never] ? false : true;
+type Carries<F> = [Extract<WireFeedItem<F>, { kind: 'subscription' }>] extends [never]
+  ? false
+  : true;
 
 type WireFeedItem<F> = F extends AsyncIterableIterator<infer T> ? T : never;
 
@@ -91,8 +94,10 @@ test('a lifecycle frame nobody asked for is refused, not delivered into code tha
         (error: unknown) => error,
       );
       expect(failure).toBeInstanceOf(WireClientError);
-      expect((failure as WireClientError).code).toBe('invalid-response');
-      expect((failure as WireClientError).message).toContain('did not request one');
+      expect(instanceOf(WireClientError, failure).code).toBe('invalid-response');
+      expect(instanceOf(WireClientError, failure).message).toContain(
+        'did not request one',
+      );
     },
   );
 });
@@ -110,7 +115,8 @@ test('the same frame is delivered normally to a feed that did ask — the refusa
       expect(first.done).toBe(false);
       if (!first.done) {
         expect(first.value.kind).toBe('subscription');
-        if (first.value.kind === 'subscription') expect(first.value.frame.subscriptionState).toBe('ready');
+        if (first.value.kind === 'subscription')
+          expect(first.value.frame.subscriptionState).toBe('ready');
       }
     },
   );

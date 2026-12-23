@@ -1,4 +1,10 @@
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+  verify,
+} from 'node:crypto';
 import { readRegularFileSync } from 'stitchkit/files';
 import type { FleetSigned, FleetTrust } from '../../../contracts/src/fleet/bundle.ts';
 import { sortedDeep } from '../json.ts';
@@ -16,8 +22,12 @@ function canonicalJson(value: unknown): string {
 export function generateSigningKey(): { privateKeyPem: string; publicKey: string } {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const x = publicKey.export({ format: 'jwk' }).x;
-  if (x === undefined) throw new Error('the runtime produced an Ed25519 key without its public half');
-  return { privateKeyPem: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(), publicKey: x };
+  if (x === undefined)
+    throw new Error('the runtime produced an Ed25519 key without its public half');
+  return {
+    privateKeyPem: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+    publicKey: x,
+  };
 }
 
 export function publicKeyOf(privateKeyPem: string): string {
@@ -48,21 +58,31 @@ export function readSigningKey(path: string): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(key);
 }
 
-export function signDocument(document: unknown, keyId: string, privateKeyPem: string): FleetSigned {
+export function signDocument(
+  document: unknown,
+  keyId: string,
+  privateKeyPem: string,
+): FleetSigned {
   const payload = canonicalJson(document);
-  const signature = sign(null, Buffer.from(payload, 'utf8'), createPrivateKey(privateKeyPem)).toString(
-    'base64url',
-  );
+  const signature = sign(
+    null,
+    Buffer.from(payload, 'utf8'),
+    createPrivateKey(privateKeyPem),
+  ).toString('base64url');
   return { keyId, payload, signature };
 }
 
-type OpenedDocument = { ok: true; document: unknown; keyId: string } | { ok: false; detail: string };
+type OpenedDocument =
+  { ok: true; document: unknown; keyId: string } | { ok: false; detail: string };
 
 /** The document inside, only when a trusted key signed exactly these bytes. */
 export function openDocument(signed: FleetSigned, trust: FleetTrust): OpenedDocument {
   const key = trust.find((entry) => entry.id === signed.keyId);
   if (key === undefined)
-    return { ok: false, detail: `signed by '${signed.keyId}', which is not a trusted key here` };
+    return {
+      ok: false,
+      detail: `signed by '${signed.keyId}', which is not a trusted key here`,
+    };
   let valid = false;
   try {
     const publicKey = createPublicKey({
@@ -76,9 +96,16 @@ export function openDocument(signed: FleetSigned, trust: FleetTrust): OpenedDocu
       Buffer.from(signed.signature, 'base64url'),
     );
   } catch (error) {
-    return { ok: false, detail: `signature could not be checked: ${String(error).slice(0, 200)}` };
+    return {
+      ok: false,
+      detail: `signature could not be checked: ${String(error).slice(0, 200)}`,
+    };
   }
-  if (!valid) return { ok: false, detail: `the signature by '${signed.keyId}' does not match its payload` };
+  if (!valid)
+    return {
+      ok: false,
+      detail: `the signature by '${signed.keyId}' does not match its payload`,
+    };
   try {
     return { ok: true, document: JSON.parse(signed.payload), keyId: signed.keyId };
   } catch {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync, readdirSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
 function sources(path: string): string[] {
@@ -19,7 +19,9 @@ test('contracts and local client are shared leaves while client/runtime never im
     // npm receives the client from its generated copy in dist/, never from this manifest.
     expect(manifest.private).toBe(true);
     expect(manifest.publishConfig).toBeUndefined();
-    expect(JSON.parse(readFileSync(resolve(directory, 'tsconfig.json'), 'utf8')).include).toContain('src');
+    expect(
+      JSON.parse(readFileSync(resolve(directory, 'tsconfig.json'), 'utf8')).include,
+    ).toContain('src');
     for (const file of sources(resolve(directory, 'src'))) {
       // Every specifier form: `import … from`, `export … from`, a bare side-effect `import '…'` and `import('…')`.
       for (const match of readFileSync(file, 'utf8').matchAll(
@@ -59,7 +61,8 @@ test('workspace value-import graph is acyclic', () => {
   const active = new Set<string>();
   function visit(file: string): void {
     if (!graph.has(file) || finished.has(file)) return;
-    if (active.has(file)) throw new Error(`Circular workspace value import: ${file.slice(root.length + 1)}`);
+    if (active.has(file))
+      throw new Error(`Circular workspace value import: ${file.slice(root.length + 1)}`);
     active.add(file);
     for (const target of graph.get(file) ?? []) visit(target);
     active.delete(file);

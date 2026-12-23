@@ -9,7 +9,10 @@ import { EnrollmentNodeRequestSchema } from '../packages/contracts/src/enrollmen
 import { MAX_NODES } from '../packages/contracts/src/protocol/bounds.ts';
 import { EventLoopDelaySnapshotSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
-import { BrokerHealthSchema, StatusResultSchema } from '../packages/local-client/src/contracts.ts';
+import {
+  BrokerHealthSchema,
+  StatusResultSchema,
+} from '../packages/local-client/src/contracts.ts';
 import { nodeChecks } from '../packages/runtime/src/cli/doctor-node.ts';
 import { nodeObservation } from '../packages/runtime/src/enrollment/observe.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
@@ -45,9 +48,18 @@ const recovery = {
   skippedBytes: 3,
   firstAnomaly: anomaly,
   lastAnomaly: anomaly,
-  quarantined: [{ file: 'a.jsonl', quarantinedAs: 'a.jsonl.quarantined', reason: 'unreadable' }],
+  quarantined: [
+    { file: 'a.jsonl', quarantinedAs: 'a.jsonl.quarantined', reason: 'unreadable' },
+  ],
 };
-const profile = { name: 'job', path: '/bin/true', present: true, cwd: null, cwdPresent: true, timeoutMs: 1 };
+const profile = {
+  name: 'job',
+  path: '/bin/true',
+  present: true,
+  cwd: null,
+  cwdPresent: true,
+  timeoutMs: 1,
+};
 
 /** A `/status` answer with every enumerated field populated, as this release writes it. */
 function populated() {
@@ -56,13 +68,19 @@ function populated() {
     ...base,
     publicationAudit: { ...base.publicationAudit, recovery },
     serviceAudit: { ...base.publicationAudit, recovery },
-    allow: [{ ...profile, callerArgs: 'none', stdin: 'none', outputBytes: 1, concurrency: 1 }],
-    streams: [{ ...profile, format: 'raw', stableCursor: false, maxBytes: 1, concurrency: 1 }],
+    allow: [
+      { ...profile, callerArgs: 'none', stdin: 'none', outputBytes: 1, concurrency: 1 },
+    ],
+    streams: [
+      { ...profile, format: 'raw', stableCursor: false, maxBytes: 1, concurrency: 1 },
+    ],
     events: {
       ...base.events,
       declarations: {
         ...base.events.declarations,
-        descriptors: [{ path: '/d/topics.json', state: 'loaded', topics: 1, detail: null }],
+        descriptors: [
+          { path: '/d/topics.json', state: 'loaded', topics: 1, detail: null },
+        ],
       },
     },
     services: {
@@ -70,11 +88,24 @@ function populated() {
       declarations: {
         ...base.services.declarations,
         descriptors: [
-          { path: '/d/svc.json', state: 'loaded', service: 'owner.svc', callers: 1, detail: null },
+          {
+            path: '/d/svc.json',
+            state: 'loaded',
+            service: 'owner.svc',
+            callers: 1,
+            detail: null,
+          },
         ],
       },
     },
-    bundle: { ...base.bundle, config: 'aligned', copy: 'own', serial: 3, signer: 'fleet-key', issuedAt: now },
+    bundle: {
+      ...base.bundle,
+      config: 'aligned',
+      copy: 'own',
+      serial: 3,
+      signer: 'fleet-key',
+      issuedAt: now,
+    },
     nodes: [
       {
         nodeId: 'worker',
@@ -93,11 +124,16 @@ function populated() {
   });
 }
 
-function replaced(value: unknown, path: readonly (string | number)[], next: unknown): unknown {
+function replaced(
+  value: unknown,
+  path: readonly (string | number)[],
+  next: unknown,
+): unknown {
   const copy = structuredClone(value);
   const last = path.at(-1);
   const parent = path.slice(0, -1).reduce<unknown>(step, copy);
-  if (last === undefined || typeof parent !== 'object' || parent === null) throw new Error('bad path');
+  if (last === undefined || typeof parent !== 'object' || parent === null)
+    throw new Error('bad path');
   Reflect.set(parent, last, next);
   return copy;
 }
@@ -131,10 +167,16 @@ test('the SDK reads a value this release does not know as unrecognized; the writ
   try {
     for (const path of nextReleaseValues) {
       const next = replaced(populated(), path, 'from-the-next-release');
-      expect({ path, writer: LocalStatusSchema.safeParse(next).success }).toEqual({ path, writer: false });
+      expect({ path, writer: LocalStatusSchema.safeParse(next).success }).toEqual({
+        path,
+        writer: false,
+      });
       answer = next;
       const read = await client.status();
-      expect({ path, value: path.reduce<unknown>(step, read) }).toEqual({ path, value: 'unrecognized' });
+      expect({ path, value: path.reduce<unknown>(step, read) }).toEqual({
+        path,
+        value: 'unrecognized',
+      });
     }
     // Positive control: this release's values read back as written.
     const known = populated();
@@ -179,16 +221,25 @@ test('doctor never reads an unrecognized value as ok', async () => {
     answer = populated();
     const known = nodeChecks(await client.status(), '/selected/node.json');
     for (const code of ['bundle.config', 'topics.descriptor', 'services.descriptor'])
-      expect({ code, levels: known.filter((c) => c.code === code).map((c) => c.level) }).toEqual({
+      expect({
+        code,
+        levels: known.filter((c) => c.code === code).map((c) => c.level),
+      }).toEqual({
         code,
         levels: ['ok'],
       });
     expect(await levels(['bundle', 'config'], 'bundle.config')).toEqual(['unknown']);
-    expect(await levels(['events', 'declarations', 'descriptors', 0, 'state'], 'topics.descriptor')).toEqual([
-      'unknown',
-    ]);
     expect(
-      await levels(['services', 'declarations', 'descriptors', 0, 'state'], 'services.descriptor'),
+      await levels(
+        ['events', 'declarations', 'descriptors', 0, 'state'],
+        'topics.descriptor',
+      ),
+    ).toEqual(['unknown']);
+    expect(
+      await levels(
+        ['services', 'declarations', 'descriptors', 0, 'state'],
+        'services.descriptor',
+      ),
     ).toEqual(['unknown']);
   } finally {
     client.close();
@@ -202,7 +253,10 @@ test('the SDK reads more nodes than one broker admits: the bound is the body, no
     if (node === undefined) throw new Error('fixture has no node');
     answer = {
       ...populated(),
-      nodes: Array.from({ length: MAX_NODES + 1 }, (_, index) => ({ ...node, nodeId: `n${index}` })),
+      nodes: Array.from({ length: MAX_NODES + 1 }, (_, index) => ({
+        ...node,
+        nodeId: `n${index}`,
+      })),
     };
     expect((await client.status()).nodes).toHaveLength(MAX_NODES + 1);
   } finally {
@@ -233,7 +287,10 @@ function closedSets(schema: z.ZodType): string[] {
     tolerated: boolean,
     openProperties: ReadonlySet<string>,
   ): void => {
-    if (!tolerated && (field(node, 'enum') !== undefined || field(node, 'const') !== undefined))
+    if (
+      !tolerated &&
+      (field(node, 'enum') !== undefined || field(node, 'const') !== undefined)
+    )
       found.push(path);
     for (const [key, child] of entries(field(node, 'properties')))
       walk(child, `${path}.${key}`, openProperties.has(key), new Set());
@@ -251,7 +308,12 @@ function closedSets(schema: z.ZodType): string[] {
     );
     for (const option of options) walk(option, path, direct, open);
   };
-  walk(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }), '', false, new Set());
+  walk(
+    z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }),
+    '',
+    false,
+    new Set(),
+  );
   return found;
 }
 
@@ -264,12 +326,26 @@ test('no reader of /status or /health keeps a closed set the writer could grow',
 
 /** One answer per event-loop delay state the broker writes; a state the writer adds needs its own here. */
 const delaySamples: Record<string, unknown> = {
-  unknown: { state: 'unknown', sampledAt: null, lastMs: null, maxMs: null, windowMs: 60_000 },
-  measured: { state: 'measured', sampledAt: now, lastMs: 1.5, maxMs: 9, windowMs: 60_000 },
+  unknown: {
+    state: 'unknown',
+    sampledAt: null,
+    lastMs: null,
+    maxMs: null,
+    windowMs: 60_000,
+  },
+  measured: {
+    state: 'measured',
+    sampledAt: now,
+    lastMs: 1.5,
+    maxMs: 9,
+    windowMs: 60_000,
+  },
 };
 
 test('every event-loop delay state the broker writes is read as itself, never as unrecognized', () => {
-  const writerStates = EventLoopDelaySnapshotSchema.options.map((option) => option.shape.state.value);
+  const writerStates = EventLoopDelaySnapshotSchema.options.map(
+    (option) => option.shape.state.value,
+  );
   expect(Object.keys(delaySamples).sort()).toEqual([...writerStates].sort());
   const transport = BrokerHealthSchema.shape.transport.unwrap();
   for (const state of writerStates) {

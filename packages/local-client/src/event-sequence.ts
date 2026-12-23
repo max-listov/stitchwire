@@ -1,9 +1,12 @@
 import type { EventResume } from '../../contracts/src/protocol/event.ts';
-import type { EventItem } from './readers.ts';
 import { WireClientError } from './errors.ts';
+import type { EventItem } from './readers.ts';
 
 /** One declared producer per topic. Constant state, no payload interpretation or recovery. */
-export function eventSequence(topic: string, resume?: EventResume | null): (item: EventItem) => EventItem {
+export function eventSequence(
+  topic: string,
+  resume?: EventResume | null,
+): (item: EventItem) => EventItem {
   let subscriptionId: string | undefined;
   let producer: string | undefined;
   let bootId = resume?.bootId;
@@ -11,7 +14,11 @@ export function eventSequence(topic: string, resume?: EventResume | null): (item
   let nextSeq = resume ? resume.afterSeq + 1 : undefined;
   let initial = true;
   const invalid = (): never => {
-    throw new WireClientError('invalid-response', 'Inconsistent Wire event sequence or identity', 'unknown');
+    throw new WireClientError(
+      'invalid-response',
+      'Inconsistent Wire event sequence or identity',
+      'unknown',
+    );
   };
   return (item) => {
     const frame = item.frame;
@@ -45,7 +52,11 @@ export function eventSequence(topic: string, resume?: EventResume | null): (item
       // The successor may already be mid-epoch when this volatile lane attaches.
       if (successor !== undefined) invalid();
       successor = item.frame.nextBootId;
-    } else if (item.frame.reason === 'resume' && nextSeq !== undefined && item.frame.toSeq < nextSeq) {
+    } else if (
+      item.frame.reason === 'resume' &&
+      nextSeq !== undefined &&
+      item.frame.toSeq < nextSeq
+    ) {
       // A reconnecting empty/behind lane cannot vouch for continuity. Do not advance or rewind.
     } else {
       if (nextSeq !== undefined && item.frame.fromSeq !== nextSeq) invalid();

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import * as nodeFs from 'node:fs';
+import nodeFs from 'node:fs';
+import { errnoCode, tryLstat, tryStat } from './app-files.ts';
 import { InstallerError } from './cli.ts';
-import { checkAncestorDirs, errnoCode, tryLstat, tryStat } from './macos-app.ts';
+import { checkAncestorDirs } from './macos-app.ts';
 
 const fsConstants = nodeFs.constants;
 
@@ -90,13 +91,21 @@ function hashOpenFd(fd: number, fsOps: FsOps): string {
   return hash.digest('hex');
 }
 
-function copyOpenFdExclusive(inFd: number, dstPath: string, mode: number, fsOps: FsOps): void {
+function copyOpenFdExclusive(
+  inFd: number,
+  dstPath: string,
+  mode: number,
+  fsOps: FsOps,
+): void {
   let outFd: number | null = null;
   let created = false;
   try {
     outFd = fsOps.openSync(
       dstPath,
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+      fsConstants.O_WRONLY |
+        fsConstants.O_CREAT |
+        fsConstants.O_EXCL |
+        fsConstants.O_NOFOLLOW,
       0o600,
     );
     created = true;
@@ -130,7 +139,12 @@ function copyOpenFdExclusive(inFd: number, dstPath: string, mode: number, fsOps:
   }
 }
 
-export function writeExclusiveCopy(srcPath: string, dstPath: string, mode: number, fsOps: FsOps): void {
+export function writeExclusiveCopy(
+  srcPath: string,
+  dstPath: string,
+  mode: number,
+  fsOps: FsOps,
+): void {
   const inFd = fsOps.openSync(srcPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
   try {
     copyOpenFdExclusive(inFd, dstPath, mode, fsOps);
@@ -139,7 +153,11 @@ export function writeExclusiveCopy(srcPath: string, dstPath: string, mode: numbe
   }
 }
 
-export function backupExistingDestination(dest: string, prevPath: string, fsOps: FsOps): boolean {
+export function backupExistingDestination(
+  dest: string,
+  prevPath: string,
+  fsOps: FsOps,
+): boolean {
   const info = tryLstat(fsOps, dest);
   if (info === null) return false;
   if (info.isSymbolicLink()) {
@@ -161,7 +179,9 @@ export function backupExistingDestination(dest: string, prevPath: string, fsOps:
         fsOps.linkSync(dest, prevPath);
         return true;
       } catch (linkErr) {
-        throw new InstallerError(`cannot back up unreadable destination ${dest}`, { cause: linkErr });
+        throw new InstallerError(`cannot back up unreadable destination ${dest}`, {
+          cause: linkErr,
+        });
       }
     }
     throw err;
@@ -175,7 +195,10 @@ export function backupExistingDestination(dest: string, prevPath: string, fsOps:
   }
 }
 
-export function inspectRegularFile(path: string, fsOps: FsOps): { mode: number; sha256: string } | null {
+export function inspectRegularFile(
+  path: string,
+  fsOps: FsOps,
+): { mode: number; sha256: string } | null {
   const info = tryLstat(fsOps, path);
   if (info === null || !info.isFile()) return null;
   let fd: number;
@@ -183,7 +206,8 @@ export function inspectRegularFile(path: string, fsOps: FsOps): { mode: number; 
     fd = fsOps.openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
   } catch (err) {
     const code = errnoCode(err);
-    if (code === 'ENOENT' || code === 'EACCES' || code === 'ELOOP' || code === 'ENOTDIR') return null;
+    if (code === 'ENOENT' || code === 'EACCES' || code === 'ELOOP' || code === 'ENOTDIR')
+      return null;
     throw err;
   }
   try {
@@ -201,23 +225,34 @@ export function checkDestSlots(dests: readonly string[], fsOps: FsOps): void {
     const info = tryLstat(fsOps, dest);
     if (info === null) continue;
     if (info.isDirectory()) {
-      throw new InstallerError(`destination ${dest} is a directory; refusing to overwrite`);
+      throw new InstallerError(
+        `destination ${dest} is a directory; refusing to overwrite`,
+      );
     }
     if (info.isSymbolicLink()) {
       if (tryStat(fsOps, dest)?.isDirectory() === true) {
-        throw new InstallerError(`destination ${dest} is a directory; refusing to overwrite`);
+        throw new InstallerError(
+          `destination ${dest} is a directory; refusing to overwrite`,
+        );
       }
     } else if (!info.isFile()) {
-      throw new InstallerError(`destination ${dest} is not a regular file; refusing to overwrite`);
+      throw new InstallerError(
+        `destination ${dest} is not a regular file; refusing to overwrite`,
+      );
     }
   }
 }
 
-export function verifyInstalledFiles(targets: readonly InstallTarget[], fsOps: FsOps): void {
+export function verifyInstalledFiles(
+  targets: readonly InstallTarget[],
+  fsOps: FsOps,
+): void {
   for (const target of targets) {
     const info = tryLstat(fsOps, target.dest);
     if (info === null || !info.isFile()) {
-      throw new InstallerError(`installed file ${target.dest} is missing or not a regular file`);
+      throw new InstallerError(
+        `installed file ${target.dest} is missing or not a regular file`,
+      );
     }
     const gotMode = info.mode & 0o7777;
     if (gotMode !== target.mode) {
@@ -243,13 +278,18 @@ export function verifyInstalledFiles(targets: readonly InstallTarget[], fsOps: F
     try {
       fd = fsOps.openSync(target.dest, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     } catch (cause) {
-      throw new InstallerError(`installed file ${target.dest} is missing or not a regular file`, { cause });
+      throw new InstallerError(
+        `installed file ${target.dest} is missing or not a regular file`,
+        { cause },
+      );
     }
     let gotSha: string;
     try {
       const finfo = fsOps.fstatSync(fd);
       if (!finfo.isFile()) {
-        throw new InstallerError(`installed file ${target.dest} is missing or not a regular file`);
+        throw new InstallerError(
+          `installed file ${target.dest} is missing or not a regular file`,
+        );
       }
       const fdMode = finfo.mode & 0o7777;
       if (fdMode !== target.mode) {

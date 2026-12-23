@@ -1,14 +1,20 @@
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { updateConfig } from '../packages/runtime/src/config/update.ts';
 import { until } from './support.ts';
+
+const ObservationsSchema = z.array(z.object({ staging: z.boolean(), mode: z.number() }));
 
 const observerPath = join(import.meta.dir, 'config-birth-observer.ts');
 
 test('a separate observer sees unsafe control and only private staging for credential-bearing transactions', async () => {
   const root = mkdtempSync('/tmp/wire-config-birth-');
-  const observer = Bun.spawn([process.execPath, observerPath, root], { stdout: 'pipe', stderr: 'pipe' });
+  const observer = Bun.spawn([process.execPath, observerPath, root], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   try {
     const reader = observer.stdout.getReader();
     let output = '';
@@ -51,10 +57,9 @@ test('a separate observer sees unsafe control and only private staging for crede
     writeFileSync(join(root, 'finished'), '');
     expect(await until(() => observer.exitCode !== null, 3000)).toBe(true);
     await pending;
-    const observations = JSON.parse(output.replace('ready\n', '')) as Array<{
-      staging: boolean;
-      mode: number;
-    }>;
+    const observations = ObservationsSchema.parse(
+      JSON.parse(output.replace('ready\n', '')),
+    );
     expect(observations).toContainEqual({ staging: false, mode: 0o644 });
     const stages = observations.filter((observation) => observation.staging);
     expect(stages.length).toBeGreaterThan(0);

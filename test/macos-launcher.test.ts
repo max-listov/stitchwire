@@ -2,8 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_LAUNCHER_SOURCE } from '../scripts/macos/bundle-plan.ts';
-import { runStrict } from '../scripts/macos/codesign.ts';
+import {
+  CLANG_PATH,
+  createDefaultMacosCommandRunner,
+} from 'stitchkit/service-host/macos';
+import { LAUNCHER_SOURCE, planBundle } from '../scripts/macos/bundle-plan.ts';
+import { runCommand } from '../scripts/macos/command.ts';
 
 const isDarwin = process.platform === 'darwin';
 
@@ -13,7 +17,9 @@ async function until(condition: () => boolean): Promise<void> {
 }
 
 function lines(path: string): string[] {
-  return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').filter(Boolean) : [];
+  return existsSync(path)
+    ? readFileSync(path, 'utf8').trim().split('\n').filter(Boolean)
+    : [];
 }
 
 describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
@@ -21,23 +27,25 @@ describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
   let strictLauncher = '';
   let testLauncher = '';
 
-  beforeAll(() => {
+  beforeAll(async () => {
     work = mkdtempSync(join(tmpdir(), 'stitchwire-launcher-test-'));
     strictLauncher = join(work, 'stitchwire-launcher-strict');
     testLauncher = join(work, 'stitchwire-launcher-test');
-    const flags = ['-O2', '-Wall', '-Wextra', '-Werror'];
-    runStrict(['clang', ...flags, DEFAULT_LAUNCHER_SOURCE, '-o', strictLauncher], 'compile strict launcher');
-    runStrict(
-      [
-        'clang',
-        ...flags,
-        '-DSTITCHWIRE_LAUNCHER_ALLOW_NON_LAUNCHD=1',
-        DEFAULT_LAUNCHER_SOURCE,
-        '-o',
-        testLauncher,
-      ],
-      'compile test launcher',
-    );
+    const runner = createDefaultMacosCommandRunner();
+    const { compilerFlags } = planBundle();
+    await runCommand(runner, CLANG_PATH, [
+      ...compilerFlags,
+      LAUNCHER_SOURCE,
+      '-o',
+      strictLauncher,
+    ]);
+    await runCommand(runner, CLANG_PATH, [
+      ...compilerFlags,
+      '-DSTITCHWIRE_LAUNCHER_ALLOW_NON_LAUNCHD=1',
+      LAUNCHER_SOURCE,
+      '-o',
+      testLauncher,
+    ]);
   });
 
   afterAll(() => {
@@ -46,7 +54,9 @@ describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
 
   test('strict build refuses direct shell invocation when ppid != 1 (fail-closed negative control)', () => {
     const marker = join(work, 'should-not-exist');
-    const proc = Bun.spawnSync([strictLauncher, '/usr/bin/touch', marker], { stderr: 'pipe' });
+    const proc = Bun.spawnSync([strictLauncher, '/usr/bin/touch', marker], {
+      stderr: 'pipe',
+    });
     expect(proc.exitCode).toBe(125);
     expect(proc.stderr.toString()).toContain('must be launched directly by launchd');
     expect(existsSync(marker)).toBe(false);
@@ -59,7 +69,14 @@ describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
 
   test('preserves arguments, environment and child exit code', () => {
     const proc = Bun.spawnSync(
-      [testLauncher, '/bin/sh', '-c', 'printf "%s:%s" "$SW_PROBE" "$1"; exit 7', '--', 'ok-arg'],
+      [
+        testLauncher,
+        '/bin/sh',
+        '-c',
+        'printf "%s:%s" "$SW_PROBE" "$1"; exit 7',
+        '--',
+        'ok-arg',
+      ],
       { env: { ...process.env, SW_PROBE: 'hello' }, stdout: 'pipe', stderr: 'pipe' },
     );
     expect(proc.exitCode).toBe(7);
@@ -67,7 +84,10 @@ describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
   });
 
   test('returns 127 when target executable does not exist', () => {
-    const proc = Bun.spawnSync([testLauncher, '/nonexistent/stitchwire-launcher-target'], { stderr: 'pipe' });
+    const proc = Bun.spawnSync(
+      [testLauncher, '/nonexistent/stitchwire-launcher-target'],
+      { stderr: 'pipe' },
+    );
     expect(proc.exitCode).toBe(127);
     expect(proc.stderr.toString()).toContain('cannot start');
   });
@@ -107,7 +127,11 @@ describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
     await child.stdout.getReader().read();
     for (const [index, name] of names.entries()) {
       // Bun's kill() does not name SIGINFO; /bin/kill sends every signal the same way.
-      runStrict(['/bin/kill', '-s', name, String(child.pid)], `kill -${name}`);
+      await runCommand(createDefaultMacosCommandRunner(), '/bin/kill', [
+        '-s',
+        name,
+        String(child.pid),
+      ]);
       await until(() => lines(received).length === index + 1);
     }
     expect(lines(received)).toEqual([...names]);
@@ -121,19 +145,25 @@ describe.if(isDarwin)('stitchwire-launcher C supervisor (macOS)', () => {
     for (const signal of ['KILL', 'SEGV', 'USR2'] as const) {
       const proc = Bun.spawnSync([testLauncher, '/bin/sh', '-c', `kill -${signal} $$`]);
       // A process ended by a signal has no exit code at all.
-      expect({ signal, signalCode: proc.signalCode, hasExitCode: typeof proc.exitCode === 'number' }).toEqual(
-        {
-          signal,
-          signalCode: `SIG${signal}`,
-          hasExitCode: false,
-        },
-      );
+      expect({
+        signal,
+        signalCode: proc.signalCode,
+        hasExitCode: typeof proc.exitCode === 'number',
+      }).toEqual({
+        signal,
+        signalCode: `SIG${signal}`,
+        hasExitCode: false,
+      });
     }
   });
 
   test('a signal ignored by whoever started the launcher stays ignored for the child', () => {
     const proc = Bun.spawnSync(
-      ['/bin/sh', '-c', `trap '' USR1; exec "${testLauncher}" /bin/sh -c 'kill -USR1 $$; echo survived'`],
+      [
+        '/bin/sh',
+        '-c',
+        `trap '' USR1; exec "${testLauncher}" /bin/sh -c 'kill -USR1 $$; echo survived'`,
+      ],
       { stdout: 'pipe' },
     );
     expect(proc.exitCode).toBe(0);

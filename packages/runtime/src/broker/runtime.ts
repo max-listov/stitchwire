@@ -12,7 +12,7 @@ import type { Audit } from './audit.ts';
 import { startBrokerApplication } from './broker-application.ts';
 import type { BrokerHandle } from './contracts.ts';
 import type { StrandedNodes } from './handshake.ts';
-import * as fleetHealth from './health.ts';
+import { fleetPresence, nodePresence } from './health.ts';
 import { Registry } from './registry.ts';
 import type { BrokerTransportObservation } from './transport-observation.ts';
 import { bindConnections } from './wire-connection.ts';
@@ -94,7 +94,12 @@ export async function startBroker(
       protocolWindow,
     });
     return {
-      serverOptions: { services: [health.service], socket, port: config.port, hostname: config.host },
+      serverOptions: {
+        services: [health.service],
+        socket,
+        port: config.port,
+        hostname: config.host,
+      },
       stopAdmission: parts.stopAdmission,
     };
   };
@@ -107,8 +112,9 @@ export async function startBroker(
    * brought. Putting it back here means `nodes:list`, `/health.nodes` and the fleet aggregate all
    * answer the same thing, instead of three views that agree until they do not.
    */
-  const presence = () => fleetHealth.presence(registry, stranded, brokerVersion);
-  const presenceOf = (nodeId: NodeId) => fleetHealth.presenceOf(registry, stranded, nodeId, brokerVersion);
+  const presence = () => fleetPresence(registry, stranded, brokerVersion);
+  const presenceOf = (nodeId: NodeId) =>
+    nodePresence(registry, stranded, nodeId, brokerVersion);
 
   return startBrokerApplication(config, buildWire);
 }

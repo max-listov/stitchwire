@@ -19,8 +19,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import { fieldsOf, present } from './narrow.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const PORT = freePort();
@@ -84,12 +85,12 @@ async function terminalFrame(name: string): Promise<Record<string, unknown>> {
     args: [],
     stdin: null,
     cursor: null,
-  } as never)) {
-    frames.push(frame as Record<string, unknown>);
+  })) {
+    frames.push(fieldsOf(frame));
   }
   const failed = frames.filter((f) => 'failure' in f && f.failure !== 'none');
   expect(failed.length).toBeGreaterThan(0);
-  return failed[0] as Record<string, unknown>;
+  return present(failed[0]);
 }
 
 test('a line past the parser bound is unrecoverable: the consumer is told not to retry it', async () => {

@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import type { WireClient } from '../../packages/local-client/src/client.ts';
 import { serviceAuditRecords } from '../../packages/runtime/src/broker/service-audit.ts';
-import { withFixtureConfigLock } from '../enrollment-lock.ts';
 import { brokerObservation } from '../../packages/runtime/src/enrollment/observe.ts';
 import {
   ServiceAuditBatchSchema,
   ServiceAuditRecordSchema,
 } from '../../packages/runtime/src/service/audit-schema.ts';
+import { withFixtureConfigLock } from '../enrollment-lock.ts';
 import type { enrollmentStand, ProvenRequest } from '../enrollment-stand.ts';
 import { until } from '../support.ts';
 
@@ -39,12 +39,20 @@ export async function remoteProofControls(
   const positive = {
     ...request,
     requestId: crypto.randomUUID(),
-    proof: { ...request.proof, call: { ...request.proof.call, traceId: crypto.randomUUID() } },
+    proof: {
+      ...request.proof,
+      call: { ...request.proof.call, traceId: crypto.randomUUID() },
+    },
   };
-  check((await stand.cli(positive, 'status')).result.status === 'ready', 'remote enrollment proof succeeds');
+  check(
+    (await stand.cli(positive, 'status')).result.status === 'ready',
+    'remote enrollment proof succeeds',
+  );
   check(
     await until(() => {
-      const rows = auditRecords(audit).filter((row) => row.traceId === positive.proof.call.traceId);
+      const rows = auditRecords(audit).filter(
+        (row) => row.traceId === positive.proof.call.traceId,
+      );
       return (
         rows.some(
           (row) =>
@@ -54,7 +62,10 @@ export async function remoteProofControls(
             row.outcome === 'admitted',
         ) &&
         rows.some(
-          (row) => row.phase === 'result' && row.outcome === 'received' && row.delivery === 'delivered',
+          (row) =>
+            row.phase === 'result' &&
+            row.outcome === 'received' &&
+            row.delivery === 'delivered',
         )
       );
     }, 5000),
@@ -66,20 +77,28 @@ export async function remoteProofControls(
   );
   const original = readFileSync(stand.brokerConfig);
   const target = readFileSync(stand.observer.config);
-  const before = (await brokerObservation(stand.url, request.expectedVersion)).observingSince;
+  const before = (await brokerObservation(stand.url, request.expectedVersion))
+    .observingSince;
   await withFixtureConfigLock(stand.brokerConfig, async () => {
     try {
       // Deliberately drift only this disposable broker. The held shared lock prevents its signed
       // fleet reconciler repairing the negative control before the real CLI proof observes it.
-      stand.write(stand.brokerConfig, { ...JSON.parse(original.toString()), serviceGrants: [] });
+      stand.write(stand.brokerConfig, {
+        ...JSON.parse(original.toString()),
+        serviceGrants: [],
+      });
       check(
         await until(async () => {
           try {
             const health = await brokerObservation(stand.url, request.expectedVersion);
             return (
               health.observingSince !== before &&
-              health.nodes.some((node) => node.nodeId === request.nodeId && node.online) &&
-              health.nodes.some((node) => node.nodeId === request.proof.call.to && node.online) &&
+              health.nodes.some(
+                (node) => node.nodeId === request.nodeId && node.online,
+              ) &&
+              health.nodes.some(
+                (node) => node.nodeId === request.proof.call.to && node.online,
+              ) &&
               (await client.status()).connected
             );
           } catch {
@@ -91,7 +110,10 @@ export async function remoteProofControls(
       const negative = {
         ...request,
         requestId: crypto.randomUUID(),
-        proof: { ...request.proof, call: { ...request.proof.call, traceId: crypto.randomUUID() } },
+        proof: {
+          ...request.proof,
+          call: { ...request.proof.call, traceId: crypto.randomUUID() },
+        },
       };
       const reached = stand.reached.length;
       const failure = (await stand.cli(negative, 'status')).result;
@@ -101,11 +123,15 @@ export async function remoteProofControls(
       );
       check(
         await until(() => {
-          const rows = auditRecords(audit).filter((row) => row.traceId === negative.proof.call.traceId);
+          const rows = auditRecords(audit).filter(
+            (row) => row.traceId === negative.proof.call.traceId,
+          );
           return (
             rows.some(
               (row) =>
-                row.phase === 'result' && row.outcome === 'denied' && row.delivery === 'not-dispatched',
+                row.phase === 'result' &&
+                row.outcome === 'denied' &&
+                row.delivery === 'not-dispatched',
             ) && !rows.some((row) => row.phase === 'dispatch')
           );
         }, 5000),
@@ -124,7 +150,8 @@ export async function remoteProofControls(
   check(
     await until(
       async () =>
-        (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'status')).result.status === 'ready',
+        (await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'status')).result
+          .status === 'ready',
       15_000,
     ),
     'remote proof succeeds again after broker grant restoration',

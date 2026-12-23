@@ -1,5 +1,6 @@
 import { fstatSync } from 'node:fs';
 import { createBoundedLogger, repeatLimited } from 'stitchkit/observability';
+import { processEnv } from '../../local-client/src/env.ts';
 
 export interface StderrTarget {
   isTTY: boolean;
@@ -26,7 +27,7 @@ export function stampsLines(target: StderrTarget): boolean {
 
 const stamped = stampsLines({
   isTTY: process.stderr.isTTY === true,
-  journalStream: process.env.JOURNAL_STREAM,
+  journalStream: processEnv.JOURNAL_STREAM,
   device: () => fstatSync(2),
 });
 

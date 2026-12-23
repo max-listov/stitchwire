@@ -3,11 +3,18 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FleetBundleSchema, FleetSlicePayloadSchema } from '../packages/contracts/src/fleet/bundle.ts';
+import {
+  FleetBundleSchema,
+  FleetSlicePayloadSchema,
+} from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { supervise } from '../packages/runtime/src/cli/supervise.ts';
-import { parseBrokerConfigBytes, parseNodeConfigBytes, sha256 } from '../packages/runtime/src/config/io.ts';
+import {
+  parseBrokerConfigBytes,
+  parseNodeConfigBytes,
+  sha256,
+} from '../packages/runtime/src/config/io.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { fleetSigner } from './signed-fleet.ts';
@@ -39,13 +46,22 @@ const manifest = FleetManifestSchema.parse({
     { from: 'holder', to: 'client', commands: ['echo'] },
     { from: 'bystander', to: 'holder', commands: ['echo'] },
   ],
-  topics: { 'fleet.lifecycle': { producer: 'client', subscribers: ['holder'], delivery: 'ordered' } },
+  topics: {
+    'fleet.lifecycle': {
+      producer: 'client',
+      subscribers: ['holder'],
+      delivery: 'ordered',
+    },
+  },
 });
 
 describe('a signed bundle installed on one node configures the fleet and repairs it', () => {
   const stops: Array<() => Promise<void>> = [];
   afterAll(async () => {
-    for (const stop of stops.reverse()) await stop().catch(() => {});
+    for (const stop of stops.reverse()) {
+      // tolerates: a part the test already stopped or broke must not keep the others running
+      await stop().catch(() => {});
+    }
     await rm(root, { recursive: true, force: true });
   });
 
@@ -70,7 +86,8 @@ describe('a signed bundle installed on one node configures the fleet and repairs
         what: 'broker',
         path: brokerPath,
         load: parseBrokerConfigBytes,
-        start: (config, reload) => startBroker(config, { configPath: brokerPath, reload }),
+        start: (config, reload) =>
+          startBroker(config, { configPath: brokerPath, reload }),
         watchMs: 300,
       });
     const broker = await brokerProcess();
@@ -99,14 +116,20 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     };
     const holderPath = node('holder', TOKEN_HOLDER, {});
     const clientPath = node('client', TOKEN_CLIENT, {
-      allow: { echo: { bin: '/bin/echo', callerArgs: { mode: 'append', maxCount: 2, maxBytes: 64 } } },
+      allow: {
+        echo: {
+          bin: '/bin/echo',
+          callerArgs: { mode: 'append', maxCount: 2, maxBytes: 64 },
+        },
+      },
     });
     const agent = (path: string) =>
       supervise({
         what: 'agent',
         path,
         load: parseNodeConfigBytes,
-        start: (config, reload): Agent => createAgent(config, { path }, undefined, undefined, reload),
+        start: (config, reload): Agent =>
+          createAgent(config, { path }, undefined, undefined, reload),
         watchMs: 300,
       });
     const holder = await agent(holderPath);
@@ -131,7 +154,9 @@ describe('a signed bundle installed on one node configures the fleet and repairs
 
     // The signer's whole act: install one bundle into one node's copy.
     const edition = key.edition(manifest, 1);
-    writeFileSync(join(root, 'holder-bundle.json'), JSON.stringify(edition), { mode: 0o600 });
+    writeFileSync(join(root, 'holder-bundle.json'), JSON.stringify(edition), {
+      mode: 0o600,
+    });
 
     if (!(await until(echo, 20_000, CALL_POLL_MS)))
       throw new Error(
@@ -142,11 +167,18 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     expect(
       await until(async () => {
         const status = await client.current.status();
-        return status.bundle.config === 'aligned' && status.events.publish.includes('fleet.lifecycle');
+        return (
+          status.bundle.config === 'aligned' &&
+          status.events.publish.includes('fleet.lifecycle')
+        );
       }, 10_000),
     ).toBe(true);
     const clientStatus = await client.current.status();
-    expect(clientStatus.bundle).toMatchObject({ copy: 'own', serial: 1, signer: 'signer' });
+    expect(clientStatus.bundle).toMatchObject({
+      copy: 'own',
+      serial: 1,
+      signer: 'signer',
+    });
     expect(client.reloads).toBeGreaterThanOrEqual(1);
     expect((await holder.current.status()).bundle).toMatchObject({
       copy: 'full',
@@ -155,7 +187,9 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     });
 
     // The client keeps its own slice and nothing else of the fleet.
-    const kept = FleetBundleSchema.parse(JSON.parse(readFileSync(join(root, 'client-bundle.json'), 'utf8')));
+    const kept = FleetBundleSchema.parse(
+      JSON.parse(readFileSync(join(root, 'client-bundle.json'), 'utf8')),
+    );
     expect(kept.full).toBeNull();
     expect(Object.keys(kept.slices)).toEqual(['client']);
     const said = JSON.stringify(
@@ -180,7 +214,10 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     expect(
       await until(() => {
         try {
-          return FleetBundleSchema.parse(JSON.parse(readFileSync(clientCopy, 'utf8'))).serial === 1;
+          return (
+            FleetBundleSchema.parse(JSON.parse(readFileSync(clientCopy, 'utf8')))
+              .serial === 1
+          );
         } catch {
           return false;
         }
@@ -189,12 +226,19 @@ describe('a signed bundle installed on one node configures the fleet and repairs
 
     // A hand edit of the client's fleet tables is undone on disk.
     const edited = JSON.parse(readFileSync(clientPath, 'utf8'));
-    writeFileSync(clientPath, JSON.stringify({ ...edited, events: { ...edited.events, publish: [] } }), {
-      mode: 0o600,
-    });
+    writeFileSync(
+      clientPath,
+      JSON.stringify({ ...edited, events: { ...edited.events, publish: [] } }),
+      {
+        mode: 0o600,
+      },
+    );
     expect(
       await until(
-        () => JSON.parse(readFileSync(clientPath, 'utf8')).events.publish.includes('fleet.lifecycle'),
+        () =>
+          JSON.parse(readFileSync(clientPath, 'utf8')).events.publish.includes(
+            'fleet.lifecycle',
+          ),
         10_000,
       ),
     ).toBe(true);

@@ -37,12 +37,23 @@ export function admitNode(
   protocolWindow: ProtocolWindow = DEFAULT_WIRE_PROTOCOL_WINDOW,
   /** Effective broker release version; defaults to `RELEASE_VERSION` (injectable for mixed-release tests). */
   brokerVersion: string = RELEASE_VERSION,
-): (parsed: z.infer<typeof HandshakeSchema>, context: { handshake: PeerHandshake }) => WireIdentity | null {
+): (
+  parsed: z.infer<typeof HandshakeSchema>,
+  context: { handshake: PeerHandshake },
+) => WireIdentity | null {
   return (parsed, { handshake }) => {
-    const address = peerAddress(handshake.address, handshake.headers['x-forwarded-for'], listensOnLoopback);
+    const address = peerAddress(
+      handshake.address,
+      handshake.headers['x-forwarded-for'],
+      listensOnLoopback,
+    );
     const authentication = registry.authenticate(parsed.nodeId, parsed.token, address);
     if (!authentication.ok) {
-      audit.write({ kind: 'connect-refused', nodeId: parsed.nodeId, detail: authentication.detail });
+      audit.write({
+        kind: 'connect-refused',
+        nodeId: parsed.nodeId,
+        detail: authentication.detail,
+      });
       return null;
     }
     // Protocol version governs wire admission (`N` / `N-1` rolling window); release version is
@@ -81,7 +92,11 @@ export interface PeerHandshake {
 /** An address or listen host that only this machine can reach. */
 export function isLoopbackHost(host: string): boolean {
   const value = canonicalAddress(host);
-  return value === 'localhost' || value === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value);
+  return (
+    value === 'localhost' ||
+    value === '::1' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value)
+  );
 }
 
 /**
@@ -102,10 +117,14 @@ export function peerAddress(
   listensOnLoopback: boolean,
 ): string | null {
   const known =
-    socketAddress === undefined || socketAddress.trim() === '' ? null : canonicalAddress(socketAddress);
+    socketAddress === undefined || socketAddress.trim() === ''
+      ? null
+      : canonicalAddress(socketAddress);
   const local = known === null ? listensOnLoopback : isLoopbackHost(known);
   if (!local) return known;
-  const header = Array.isArray(forwardedFor) ? forwardedFor.join(',') : (forwardedFor ?? '');
+  const header = Array.isArray(forwardedFor)
+    ? forwardedFor.join(',')
+    : (forwardedFor ?? '');
   const last = header
     .split(',')
     .map((entry) => entry.trim())

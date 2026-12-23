@@ -1,12 +1,13 @@
 import { test } from 'bun:test';
 import { join } from 'node:path';
-import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
+import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { DEFAULT_WIRE_PROTOCOL_WINDOW } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 
 const CLI =
-  process.env.WIRE_DOCTOR_TEST_ARTIFACT ?? join(import.meta.dir, '../packages/runtime/src/cli/main.ts');
+  process.env.WIRE_DOCTOR_TEST_ARTIFACT ??
+  join(import.meta.dir, '../packages/runtime/src/cli/main.ts');
 export function status() {
   return LocalStatusSchema.parse({
     v: LOCAL_API_VERSION,
@@ -18,7 +19,10 @@ export function status() {
         id: 'primary',
         url: 'https://broker.invalid',
         connected: true,
-        eventSubscriptions: { observedAt: new Date().toISOString(), activeSubscriptions: 0 },
+        eventSubscriptions: {
+          observedAt: new Date().toISOString(),
+          activeSubscriptions: 0,
+        },
         serves: false,
         nodesVisible: 1,
         presence: 'ready',
@@ -41,7 +45,10 @@ export function status() {
       subscriptions: [],
       topics: [],
     },
-    services: { namespaces: [], declarations: { descriptors: [], refused: [], lanes: [] } },
+    services: {
+      namespaces: [],
+      declarations: { descriptors: [], refused: [], lanes: [] },
+    },
     bundle: {
       copy: 'none',
       serial: null,
@@ -111,7 +118,12 @@ export const SPAWN_GUARD_MS = 8000;
  * A doctor test whose ceiling follows from what it spawns: every spawn may use its whole guard, plus
  * any wait a spawn makes by design, plus the test's own setup.
  */
-export function doctorTest(name: string, spawns: number, run: () => Promise<void>, waitMs = 0): void {
+export function doctorTest(
+  name: string,
+  spawns: number,
+  run: () => Promise<void>,
+  waitMs = 0,
+): void {
   test(name, run, spawns * SPAWN_GUARD_MS + waitMs + 5000);
 }
 
@@ -205,7 +217,12 @@ export function brokerHealth() {
         compressionFailures: 0,
       },
     },
-    events: { accepted: 1000, subscriptions: 2, topics: 1, recent: { count: 5, windowMs: 12345 } },
+    events: {
+      accepted: 1000,
+      subscriptions: 2,
+      topics: 1,
+      recent: { count: 5, windowMs: 12345 },
+    },
     topics: [
       {
         topic: 'example.changed',

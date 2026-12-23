@@ -17,7 +17,10 @@
  * standing. Ending the source resolves the parked `next()` with `done`, and the generator then
  * unwinds on its own.
  */
-export function endOnDeparture(signal: AbortSignal, source: { return?: () => unknown }): void {
+export function endOnDeparture(
+  signal: AbortSignal,
+  source: { return?: () => unknown },
+): void {
   const end = (): void => {
     void Promise.resolve(source.return?.()).catch(() => {
       /* the consumer is already gone; there is nobody left to tell */

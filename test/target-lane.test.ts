@@ -3,17 +3,20 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
-import { AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.ts';
-import { LocalCallSchema, LocalStreamRequestSchema } from '../packages/contracts/src/door/requests.ts';
+import { bindUnixSocket } from 'stitchkit/files';
+import {
+  LocalCallSchema,
+  LocalStreamRequestSchema,
+} from '../packages/contracts/src/door/requests.ts';
 import { ServiceIngressSchema } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
+import { AuditRecordSchema } from '../packages/runtime/src/broker/audit-schema.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
 import { brokerConfig, freePort, until } from './support.ts';
-import { bindUnixSocket } from 'stitchkit/files';
 
 const root = mkdtempSync(join(tmpdir(), 'wire-target-lane-'));
 const callerToken = 'c'.repeat(40);
@@ -90,7 +93,9 @@ beforeAll(async () => {
       fetch: async (request) => {
         const call = ServiceIngressSchema.parse(await request.json());
         serviceDispatches += 1;
-        return new Response(call.payload, { headers: { 'content-type': 'application/json' } });
+        return new Response(call.payload, {
+          headers: { 'content-type': 'application/json' },
+        });
       },
     }),
   );
@@ -164,8 +169,12 @@ beforeAll(async () => {
     await until(
       async () =>
         (await caller.status()).lanes.every((lane) => lane.connected) &&
-        (await caller.status()).nodes.some((node) => node.nodeId === 'target' && node.serves) &&
-        (await caller.status()).nodes.some((node) => node.nodeId === 'service-target' && node.serves),
+        (await caller.status()).nodes.some(
+          (node) => node.nodeId === 'target' && node.serves,
+        ) &&
+        (await caller.status()).nodes.some(
+          (node) => node.nodeId === 'service-target' && node.serves,
+        ),
     ),
   ).toBe(true);
 });
@@ -178,7 +187,8 @@ afterAll(async () => {
   owner?.stop(true);
 });
 
-const call = () => caller.call({ to: 'target', argv: ['echo', 'single-home'], stdin: null });
+const call = () =>
+  caller.call({ to: 'target', argv: ['echo', 'single-home'], stdin: null });
 async function stream() {
   const frames = [];
   for await (const frame of caller.openStream({
@@ -205,7 +215,8 @@ const service = () =>
 test('healthy multi-home caller always uses the single serving target lane for RPC and streams', async () => {
   for (let i = 0; i < 8; i += 1)
     expect(await call()).toMatchObject({ failure: 'none', stdout: 'single-home\n' });
-  for (let i = 0; i < 4; i += 1) expect((await stream()).at(-1)).toMatchObject({ reason: 'completed' });
+  for (let i = 0; i < 4; i += 1)
+    expect((await stream()).at(-1)).toMatchObject({ reason: 'completed' });
 });
 
 test('service dispatch is node-level across two serving target lanes', async () => {
@@ -224,10 +235,16 @@ test('loss, non-serving presence and target reconnect on the other broker change
   await target.stop();
   expect(
     await until(
-      async () => !(await caller.status()).nodes.some((node) => node.nodeId === 'target' && node.serves),
+      async () =>
+        !(await caller.status()).nodes.some(
+          (node) => node.nodeId === 'target' && node.serves,
+        ),
     ),
   ).toBe(true);
-  expect(await call()).toMatchObject({ failure: 'offline', transportCause: 'target-offline' });
+  expect(await call()).toMatchObject({
+    failure: 'offline',
+    transportCause: 'target-offline',
+  });
   expect((await stream()).at(-1)).toMatchObject({
     failure: 'offline',
     transportCause: 'target-offline',
@@ -235,15 +252,22 @@ test('loss, non-serving presence and target reconnect on the other broker change
   target = startTarget(1, false);
   expect(
     await until(async () =>
-      (await caller.status()).nodes.some((node) => node.nodeId === 'target' && node.online && !node.serves),
+      (await caller.status()).nodes.some(
+        (node) => node.nodeId === 'target' && node.online && !node.serves,
+      ),
     ),
   ).toBe(true);
-  expect(await call()).toMatchObject({ failure: 'offline', transportCause: 'target-offline' });
+  expect(await call()).toMatchObject({
+    failure: 'offline',
+    transportCause: 'target-offline',
+  });
   await target.stop();
   target = startTarget(0);
   expect(
     await until(async () =>
-      (await caller.status()).nodes.some((node) => node.nodeId === 'target' && node.serves),
+      (await caller.status()).nodes.some(
+        (node) => node.nodeId === 'target' && node.serves,
+      ),
     ),
   ).toBe(true);
   for (let i = 0; i < 4; i += 1) expect(await call()).toMatchObject({ failure: 'none' });
@@ -270,13 +294,18 @@ test('a settled RPC removes its caller abort listener', async () => {
     },
   });
   expect(
-    await caller.call({ to: 'target', argv: ['echo', 'listener'], stdin: null }, controller.signal),
+    await caller.call(
+      { to: 'target', argv: ['echo', 'listener'], stdin: null },
+      controller.signal,
+    ),
   ).toMatchObject({ failure: 'none' });
   expect(active).toBe(0);
 });
 
 test('routing does not weaken node policy, broker default-deny or caller-selector rejection', async () => {
-  expect(await caller.call({ to: 'target', argv: ['undeclared'], stdin: null })).toMatchObject({
+  expect(
+    await caller.call({ to: 'target', argv: ['undeclared'], stdin: null }),
+  ).toMatchObject({
     failure: 'denied',
     refusal: 'policy',
   });
@@ -285,11 +314,16 @@ test('routing does not weaken node policy, broker default-deny or caller-selecto
     refusal: 'policy',
   });
   for (const field of ['lane', 'broker', 'url', 'path', 'shell']) {
-    expect(LocalCallSchema.safeParse({ to: 'target', argv: ['echo'], [field]: 'arbitrary' }).success).toBe(
-      false,
-    );
     expect(
-      LocalStreamRequestSchema.safeParse({ to: 'target', profile: 'echo', [field]: 'arbitrary' }).success,
+      LocalCallSchema.safeParse({ to: 'target', argv: ['echo'], [field]: 'arbitrary' })
+        .success,
+    ).toBe(false);
+    expect(
+      LocalStreamRequestSchema.safeParse({
+        to: 'target',
+        profile: 'echo',
+        [field]: 'arbitrary',
+      }).success,
     ).toBe(false);
   }
 });
@@ -299,7 +333,9 @@ async function audit(id: string) {
     .trim()
     .split('\n')
     .filter(Boolean)
-    .map((line) => AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event));
+    .map((line) =>
+      AuditRecordSchema.parse(DiagnosticJournalFrameSchema.parse(JSON.parse(line)).event),
+    );
 }
 
 test('policy denial never tries an alternative broker with a wider grant', async () => {
@@ -318,7 +354,9 @@ test('policy denial never tries an alternative broker with a wider grant', async
           (await extraTarget.status()).connected,
       ),
     ).toBe(true);
-    expect(await policyCaller.call({ to: 'target', argv: ['echo'], stdin: null })).toMatchObject({
+    expect(
+      await policyCaller.call({ to: 'target', argv: ['echo'], stdin: null }),
+    ).toMatchObject({
       failure: 'denied',
       refusal: 'policy',
     });
@@ -348,18 +386,24 @@ test('policy denial never tries an alternative broker with a wider grant', async
         (await audit('left')).some((row) => row.kind === 'call' && row.from === 'policy'),
       ),
     ).toBe(true);
-    expect((await audit('right')).filter((row) => row.kind === 'call' && row.from === 'policy')).toHaveLength(
-      0,
-    );
     expect(
-      (await audit('right')).filter((row) => row.kind === 'stream-open' && row.from === 'policy'),
+      (await audit('right')).filter(
+        (row) => row.kind === 'call' && row.from === 'policy',
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await audit('right')).filter(
+        (row) => row.kind === 'stream-open' && row.from === 'policy',
+      ),
     ).toHaveLength(1);
   } finally {
     await policyCaller.stop();
     await extraTarget.stop();
     expect(
       await until(async () =>
-        (await caller.status()).nodes.some((node) => node.nodeId === 'target' && node.connections === 1),
+        (await caller.status()).nodes.some(
+          (node) => node.nodeId === 'target' && node.connections === 1,
+        ),
       ),
     ).toBe(true);
   }
@@ -367,13 +411,25 @@ test('policy denial never tries an alternative broker with a wider grant', async
 
 test('an executed timeout and an uncertain result after broker loss are never replayed', async () => {
   expect(
-    await caller.call({ to: 'target', argv: ['sleep', '30'], stdin: null, timeoutMs: 1_000 }),
+    await caller.call({
+      to: 'target',
+      argv: ['sleep', '30'],
+      stdin: null,
+      timeoutMs: 1_000,
+    }),
   ).toMatchObject({ failure: 'timeout' });
-  const result = caller.call({ to: 'target', argv: ['sleep', '30'], stdin: null, timeoutMs: 3_000 });
+  const result = caller.call({
+    to: 'target',
+    argv: ['sleep', '30'],
+    stdin: null,
+    timeoutMs: 3_000,
+  });
   expect(
     await until(
       async () =>
-        (await audit('left')).filter((row) => row.kind === 'call' && row.command === 'sleep').length === 2,
+        (await audit('left')).filter(
+          (row) => row.kind === 'call' && row.command === 'sleep',
+        ).length === 2,
     ),
   ).toBe(true);
   const left = brokers[0];
@@ -386,15 +442,19 @@ test('an executed timeout and an uncertain result after broker loss are never re
   const before = serviceDispatches;
   expect(await service()).toMatchObject({ status: 'response', delivery: 'received' });
   expect(serviceDispatches - before).toBe(1);
-  expect((await audit('right')).filter((row) => row.kind === 'call' && row.command === 'sleep')).toHaveLength(
-    0,
-  );
+  expect(
+    (await audit('right')).filter(
+      (row) => row.kind === 'call' && row.command === 'sleep',
+    ),
+  ).toHaveLength(0);
   await serviceTarget.stop();
   serviceTargetStopped = true;
   expect(
     await until(
       async () =>
-        !(await caller.status()).nodes.some((node) => node.nodeId === 'service-target' && node.serves),
+        !(await caller.status()).nodes.some(
+          (node) => node.nodeId === 'service-target' && node.serves,
+        ),
     ),
   ).toBe(true);
   expect(await service()).toMatchObject({
@@ -405,7 +465,9 @@ test('an executed timeout and an uncertain result after broker loss are never re
   });
   expect(
     await until(async () =>
-      (await audit('right')).some((row) => row.kind === 'service' && row.transportCause === 'target-offline'),
+      (await audit('right')).some(
+        (row) => row.kind === 'service' && row.transportCause === 'target-offline',
+      ),
     ),
   ).toBe(true);
 });

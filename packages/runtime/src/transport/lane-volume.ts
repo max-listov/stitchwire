@@ -1,7 +1,7 @@
-import { z } from 'zod';
 import type { Socket } from 'socket.io';
+import { z } from 'zod';
 import { MAX_STREAM_TIMEOUT_MS } from '../../../contracts/src/protocol/bounds.ts';
-import { laneFrameFacts, type LaneFrameFacts } from './lane-codec.ts';
+import { type LaneFrameFacts, laneFrameFacts } from './lane-codec.ts';
 
 const LaneVolumeRowSchema = z.object({
   connection: z.string(),
@@ -30,9 +30,16 @@ export const LaneVolumeSchema = z.object({
 });
 export type LaneVolume = z.infer<typeof LaneVolumeSchema>;
 export function laneVolumeRows(volume: LaneVolume): LaneVolumeRow[] {
-  return volume.rows.map((row) => ({ connection: volume.connection, nodeId: volume.nodeId, ...row }));
+  return volume.rows.map((row) => ({
+    connection: volume.connection,
+    nodeId: volume.nodeId,
+    ...row,
+  }));
 }
-type PendingRow = Omit<LaneVolumeRow, 'startedAt' | 'endedAt'> & { startedAt: number; endedAt: number };
+type PendingRow = Omit<LaneVolumeRow, 'startedAt' | 'endedAt'> & {
+  startedAt: number;
+  endedAt: number;
+};
 type Route = { service: string; expires: number };
 const MAX_GROUPS = 1024;
 const MAX_ROUTES = 4096;
@@ -43,7 +50,9 @@ const LANE_VOLUME_FLUSH_MS = 60_000;
 const ROUTE_TTL_MS = MAX_STREAM_TIMEOUT_MS + LANE_VOLUME_FLUSH_MS;
 
 function field(value: unknown, key: string): unknown {
-  return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
+  return typeof value === 'object' && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
 }
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.length <= 128 ? value : null;
@@ -74,7 +83,12 @@ export class LaneVolumeMeter {
     if (Date.now() - this.flushedAt >= LANE_VOLUME_FLUSH_MS) this.flush();
   }
 
-  record(connection: string, nodeId: string, direction: 'in' | 'out', frame: unknown): void {
+  record(
+    connection: string,
+    nodeId: string,
+    direction: 'in' | 'out',
+    frame: unknown,
+  ): void {
     const facts = laneFrameFacts(frame);
     if (facts !== undefined) this.recordFacts(connection, nodeId, direction, facts);
   }
@@ -84,7 +98,12 @@ export class LaneVolumeMeter {
     return route !== undefined && route.expires > now ? route.service : null;
   }
 
-  private rememberRoute(connection: string, id: string, service: string, expires: number): void {
+  private rememberRoute(
+    connection: string,
+    id: string,
+    service: string,
+    expires: number,
+  ): void {
     let byId = this.routes.get(connection);
     const exists = byId?.has(id) ?? false;
     if (!exists && this.routeCount >= MAX_ROUTES) {
@@ -116,10 +135,19 @@ export class LaneVolumeMeter {
     serviceKey: NullableKey,
     topicKey: NullableKey,
   ): PendingRow | undefined {
-    return this.groups.get(connection)?.get(nodeId)?.[direction]?.get(event)?.get(serviceKey)?.get(topicKey);
+    return this.groups
+      .get(connection)
+      ?.get(nodeId)
+      ?.[direction]?.get(event)
+      ?.get(serviceKey)
+      ?.get(topicKey);
   }
 
-  private insertGroup(row: PendingRow, serviceKey: NullableKey, topicKey: NullableKey): void {
+  private insertGroup(
+    row: PendingRow,
+    serviceKey: NullableKey,
+    topicKey: NullableKey,
+  ): void {
     let byNode = this.groups.get(row.connection);
     if (byNode === undefined) {
       byNode = new Map();
@@ -159,19 +187,29 @@ export class LaneVolumeMeter {
     if (now - this.flushedAt >= LANE_VOLUME_FLUSH_MS) this.flush();
     const data = facts.packet.data;
     const event =
-      facts.packet.type === 2 && Array.isArray(data) ? text(data[0]) : `socket:${facts.packet.type}`;
+      facts.packet.type === 2 && Array.isArray(data)
+        ? text(data[0])
+        : `socket:${facts.packet.type}`;
     if (event === null) return;
     const payload: unknown = Array.isArray(data) ? data[1] : undefined;
     const routePayload: unknown = field(payload, 'open') ?? payload;
     const id = text(field(routePayload, 'id')) ?? text(field(routePayload, 'streamId'));
     let service = text(field(routePayload, 'service'));
     if (service === null) service = text(field(field(routePayload, 'source'), 'service'));
-    if (id !== null && service !== null) this.rememberRoute(connection, id, service, now + ROUTE_TTL_MS);
+    if (id !== null && service !== null)
+      this.rememberRoute(connection, id, service, now + ROUTE_TTL_MS);
     if (id !== null && service === null) service = this.lookupRoute(connection, id, now);
     const topic = text(field(payload, 'topic'));
     const serviceKey: NullableKey = service ?? NULL_KEY;
     const topicKey: NullableKey = topic ?? NULL_KEY;
-    let row = this.lookupGroup(connection, nodeId, direction, event, serviceKey, topicKey);
+    let row = this.lookupGroup(
+      connection,
+      nodeId,
+      direction,
+      event,
+      serviceKey,
+      topicKey,
+    );
     if (row === undefined) {
       if (this.groupList.length >= MAX_GROUPS) this.flush();
       row = {
@@ -207,10 +245,21 @@ export class LaneVolumeMeter {
       }
       let batch = byNode.get(row.nodeId);
       if (batch === undefined) {
-        batch = { kind: 'lane-volume', connection: row.connection, nodeId: row.nodeId, rows: [] };
+        batch = {
+          kind: 'lane-volume',
+          connection: row.connection,
+          nodeId: row.nodeId,
+          rows: [],
+        };
         byNode.set(row.nodeId, batch);
       }
-      const { connection: _connection, nodeId: _nodeId, startedAt, endedAt, ...counts } = row;
+      const {
+        connection: _connection,
+        nodeId: _nodeId,
+        startedAt,
+        endedAt,
+        ...counts
+      } = row;
       batch.rows.push({
         ...counts,
         startedAt: new Date(startedAt).toISOString(),

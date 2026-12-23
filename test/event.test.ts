@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_EVENT_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
-import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
+import {
+  EventPublishSchema,
+  type EventSubscribe,
+} from '../packages/contracts/src/protocol/event.ts';
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
 import { brokerConfig, delivered, until } from './support.ts';
 
@@ -11,7 +14,10 @@ const BOOT = crypto.randomUUID();
 
 const TOKENS = { publisher: TOKEN_P, subscriber: TOKEN_S, observer: TOKEN_D };
 
-function topicBroker(delivery: 'latest-wins' | 'ordered', overrides: Record<string, unknown> = {}) {
+function topicBroker(
+  delivery: 'latest-wins' | 'ordered',
+  overrides: Record<string, unknown> = {},
+) {
   return brokerConfig(TOKENS, {
     topics: {
       'generic.events': {
@@ -55,7 +61,8 @@ function subscription(
 describe('bounded event router', () => {
   test('rejects producer spoof, replayed sequence and invalid boot continuation', () => {
     const sink: EventSink = {
-      deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socket, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     };
     const router = new EventRouter(topicBroker('ordered'), sink);
     expect(router.publish('observer', publish(0), 'observer-socket').ok).toBe(false);
@@ -68,10 +75,13 @@ describe('bounded event router', () => {
     // and never rewound. A gap is a loss, which the transport announces as a gap; the violation remains
     // only a repeat of an already accepted number, checked above.
     expect(router.publish('publisher', publish(2), 'publisher-socket').ok).toBe(true);
-    expect(router.publish('publisher', publish(1, crypto.randomUUID()), 'publisher-socket').detail).toContain(
-      'sequence 0',
-    );
-    expect(router.publish('publisher', publish(0, crypto.randomUUID()), 'publisher-socket').ok).toBe(true);
+    expect(
+      router.publish('publisher', publish(1, crypto.randomUUID()), 'publisher-socket')
+        .detail,
+    ).toContain('sequence 0');
+    expect(
+      router.publish('publisher', publish(0, crypto.randomUUID()), 'publisher-socket').ok,
+    ).toBe(true);
   });
 
   test('latest-wins coalesces a synchronous burst and emits the exact skipped range', async () => {
@@ -140,7 +150,10 @@ describe('bounded event router', () => {
     const gap = deliveries[1];
     const event = deliveries[2];
     expect(gap?.kind === 'gap' && gap.value.reason).toBe('boot-change');
-    expect(event?.kind === 'event' && [event.value.bootId, event.value.seq]).toEqual([nextBoot, 0]);
+    expect(event?.kind === 'event' && [event.value.bootId, event.value.seq]).toEqual([
+      nextBoot,
+      0,
+    ]);
   });
 
   test('a slow subscriber times out without delaying or deleting a fast subscriber', async () => {
@@ -156,25 +169,35 @@ describe('bounded event router', () => {
         ack({ accepted: true, refusal: 'none', detail: '' });
       },
     };
-    const router = new EventRouter(topicBroker('ordered', { subscriberIdleMs: 1_000 }), sink);
+    const router = new EventRouter(
+      topicBroker('ordered', { subscriberIdleMs: 1_000 }),
+      sink,
+    );
     router.subscribe(subscription('subscriber'), 'fast');
     router.subscribe(subscription('observer'), 'slow');
     router.publish('publisher', publish(0), 'publisher-socket');
     expect(
       await until(
-        () => fast.some((item) => item.kind === 'event') && slow.some((item) => item.kind === 'event'),
+        () =>
+          fast.some((item) => item.kind === 'event') &&
+          slow.some((item) => item.kind === 'event'),
       ),
     ).toBe(true);
     // The slow subscriber never acknowledges; its idle bound ends it and only it.
     expect(
-      await until(() => slow.some((item) => item.kind === 'error') && router.status().subscriptions === 1),
+      await until(
+        () =>
+          slow.some((item) => item.kind === 'error') &&
+          router.status().subscriptions === 1,
+      ),
     ).toBe(true);
     expect(fast.some((item) => item.kind === 'error')).toBe(false);
   });
 
   test('rate, bytes, subscriber count and disconnect state are bounded', () => {
     const sink: EventSink = {
-      deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socket, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     };
     const router = new EventRouter(
       topicBroker('ordered', { maxEventsPerSecond: 1, maxSubscribers: 1 }),
@@ -183,9 +206,15 @@ describe('bounded event router', () => {
     expect(router.subscribe(subscription(), 'one').ok).toBe(true);
     expect(router.subscribe(subscription('observer'), 'two').ok).toBe(false);
     expect(router.publish('publisher', publish(0), 'publisher-socket').ok).toBe(true);
-    expect(router.publish('publisher', publish(1), 'publisher-socket').failure).toBe('denied');
+    expect(router.publish('publisher', publish(1), 'publisher-socket').failure).toBe(
+      'denied',
+    );
     expect(
-      router.publish('publisher', publish(1, BOOT, 'x'.repeat(64 * 1024 + 1)), 'publisher-socket').failure,
+      router.publish(
+        'publisher',
+        publish(1, BOOT, 'x'.repeat(64 * 1024 + 1)),
+        'publisher-socket',
+      ).failure,
     ).toBe('denied');
     router.disconnect('one', 'subscriber');
     expect(router.status().subscriptions).toBe(0);
@@ -243,8 +272,16 @@ describe('bounded event router', () => {
         {
           admission: { maxTopics: 1 },
           topics: {
-            one: { producer: 'publisher', subscribers: ['subscriber'], delivery: 'ordered' },
-            two: { producer: 'publisher', subscribers: ['subscriber'], delivery: 'latest-wins' },
+            one: {
+              producer: 'publisher',
+              subscribers: ['subscriber'],
+              delivery: 'ordered',
+            },
+            two: {
+              producer: 'publisher',
+              subscribers: ['subscriber'],
+              delivery: 'latest-wins',
+            },
           },
         },
       ),
@@ -255,21 +292,24 @@ describe('bounded event router', () => {
 describe('topic flow observability', () => {
   test('health preserves declared publication obligation and marks absent policy unknown', () => {
     const sink: EventSink = {
-      deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socket, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     };
     const modes: Array<'periodic' | 'on-change'> = ['periodic', 'on-change'];
     for (const publicationMode of modes) {
       const router = new EventRouter(topicBroker('ordered', { publicationMode }), sink);
       expect(router.topics(Date.now())[0]?.publicationMode).toBe(publicationMode);
     }
-    expect(new EventRouter(topicBroker('latest-wins'), sink).topics(Date.now())[0]?.publicationMode).toBe(
-      'unknown',
-    );
+    expect(
+      new EventRouter(topicBroker('latest-wins'), sink).topics(Date.now())[0]
+        ?.publicationMode,
+    ).toBe('unknown');
   });
 
   test('a topic that has never published is distinguishable from one that fell silent', () => {
     const sink: EventSink = {
-      deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socket, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     };
     const router = new EventRouter(topicBroker('ordered'), sink);
 
@@ -294,22 +334,32 @@ describe('topic flow observability', () => {
     const ageAtPublish = after[0]?.sinceLastPublishMs;
     expect(ageAtPublish).not.toBeNull();
     expect(ageAtPublish ?? -1).toBeGreaterThanOrEqual(0);
-    expect(ageAtPublish ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(afterPublish - beforePublish);
-    expect(router.topics(afterPublish + 5_000)[0]?.sinceLastPublishMs).toBe((ageAtPublish ?? -1) + 5_000);
+    expect(ageAtPublish ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
+      afterPublish - beforePublish,
+    );
+    expect(router.topics(afterPublish + 5_000)[0]?.sinceLastPublishMs).toBe(
+      (ageAtPublish ?? -1) + 5_000,
+    );
   });
 
   test('a refused publish does not pretend the topic is still flowing', () => {
     const sink: EventSink = {
-      deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socket, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     };
-    const router = new EventRouter(topicBroker('ordered', { maxEventsPerSecond: 1 }), sink);
+    const router = new EventRouter(
+      topicBroker('ordered', { maxEventsPerSecond: 1 }),
+      sink,
+    );
     const beforePublish = Date.now();
     expect(router.publish('publisher', publish(0), 'socket-p').ok).toBe(true);
     const afterPublish = Date.now();
     const acceptedAtPublish = router.topics(afterPublish)[0]?.sinceLastPublishMs;
     expect(acceptedAtPublish).not.toBeNull();
     expect(acceptedAtPublish ?? -1).toBeGreaterThanOrEqual(0);
-    expect(acceptedAtPublish ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(afterPublish - beforePublish);
+    expect(acceptedAtPublish ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
+      afterPublish - beforePublish,
+    );
 
     // Rate-refused: the broker said no, so nothing arrived and the topic's publish clock must keep running.
     const beforeRefusal = Date.now();
@@ -320,7 +370,8 @@ describe('topic flow observability', () => {
     // Bracket the refusal timestamp and derive `observedAt` from it rather than a wall-clock window,
     // so the publish age and rejection age obey exact arithmetic even across a process pause.
     const atRefusal = router.topics(afterRefusalCall)[0];
-    const expectedPublishAgeAtRefusal = (acceptedAtPublish ?? -1) + (afterRefusalCall - afterPublish);
+    const expectedPublishAgeAtRefusal =
+      (acceptedAtPublish ?? -1) + (afterRefusalCall - afterPublish);
     expect(atRefusal?.sinceLastPublishMs).toBe(expectedPublishAgeAtRefusal);
     const rejectionAgeAtRefusal = atRefusal?.sinceLastRejectionMs;
     expect(rejectionAgeAtRefusal).not.toBeNull();
@@ -334,15 +385,22 @@ describe('topic flow observability', () => {
     expect(afterRefusal?.sinceLastPublishMs).toBe(expectedPublishAgeAtRefusal + 5_000);
     expect(afterRefusal?.rejectedPublishes).toBe(1);
     expect(afterRefusal?.cadence.count).toBe(1);
-    expect(afterRefusal?.sinceLastRejectionMs).toBe((rejectionAgeAtRefusal ?? -1) + 5_000);
+    expect(afterRefusal?.sinceLastRejectionMs).toBe(
+      (rejectionAgeAtRefusal ?? -1) + 5_000,
+    );
   });
 
   test('declared ceilings are published, so a client need not discover them by being refused', () => {
     const sink: EventSink = {
-      deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+      deliver: (_socket, _delivery, ack) =>
+        ack({ accepted: true, refusal: 'none', detail: '' }),
     };
     const router = new EventRouter(
-      topicBroker('ordered', { maxSubscribers: 2, maxEventsPerSecond: 7, maxEventBytes: 4_096 }),
+      topicBroker('ordered', {
+        maxSubscribers: 2,
+        maxEventsPerSecond: 7,
+        maxEventBytes: 4_096,
+      }),
       sink,
     );
     const limits = router.topics(Date.now())[0]?.limits;
@@ -357,7 +415,8 @@ describe('topic flow observability', () => {
 
 describe('subscription rate ceiling', () => {
   const sink: EventSink = {
-    deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+    deliver: (_socket, _delivery, ack) =>
+      ack({ accepted: true, refusal: 'none', detail: '' }),
   };
 
   function rateLimitedConfig(maxEventSubscribesPerMinute: number) {
@@ -401,8 +460,8 @@ describe('subscription rate ceiling', () => {
     // a permission problem.
     const router = new EventRouter(rateLimitedConfig(2), sink);
     const outsider = { ...subscription('subscriber'), subscriber: 'publisher' as const };
-    expect(router.subscribe(outsider as never, 'a').refusal).toBe('policy');
-    expect(router.subscribe(outsider as never, 'b').refusal).toBe('policy');
+    expect(router.subscribe(outsider, 'a').refusal).toBe('policy');
+    expect(router.subscribe(outsider, 'b').refusal).toBe('policy');
     expect(router.subscribe(subscription('subscriber'), 'c').ok).toBe(true);
   });
 
@@ -426,7 +485,8 @@ describe('subscription rate ceiling', () => {
 
 describe('a subscriber slot belongs to the node, not to the session', () => {
   const sink: EventSink = {
-    deliver: (_socket, _delivery, ack) => ack({ accepted: true, refusal: 'none', detail: '' }),
+    deliver: (_socket, _delivery, ack) =>
+      ack({ accepted: true, refusal: 'none', detail: '' }),
   };
 
   test('a node reconnecting is not refused by its own previous session', () => {

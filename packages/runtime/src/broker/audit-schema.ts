@@ -4,11 +4,14 @@ import {
   RefusalSchema,
   TransportCauseSchema,
 } from '../../../contracts/src/protocol/failure.ts';
-import { PublicationPhaseBatchSchema, PublicationTraceSchema } from '../node/publication-trace.ts';
-import { LaneVolumeSchema } from '../transport/lane-volume.ts';
+import {
+  PublicationPhaseBatchSchema,
+  PublicationTraceSchema,
+} from '../node/publication-trace.ts';
+import { ServiceAuditBatchSchema, ServiceAuditSchema } from '../service/audit-schema.ts';
 import { ServicePhaseBatchSchema, ServiceTraceSchema } from '../service/trace.ts';
+import { LaneVolumeSchema } from '../transport/lane-volume.ts';
 import { StallAuditSchema } from './stall-audit.ts';
-import { ServiceAuditSchema, ServiceAuditBatchSchema } from '../service/audit-schema.ts';
 
 const refusalFields = { refusal: RefusalSchema, detail: z.string() };
 
@@ -28,9 +31,22 @@ const AuditEventSchema = z.discriminatedUnion('kind', [
     version: z.string(),
     protocolVersion: z.number().int().min(1).optional(),
   }),
-  z.object({ kind: z.literal('connect-refused'), nodeId: z.string(), detail: z.string() }),
-  z.object({ kind: z.literal('protocol-rejected'), direction: z.string(), event: z.string() }),
-  z.object({ kind: z.literal('disconnect'), nodeId: z.string(), broker: z.string(), reason: z.string() }),
+  z.object({
+    kind: z.literal('connect-refused'),
+    nodeId: z.string(),
+    detail: z.string(),
+  }),
+  z.object({
+    kind: z.literal('protocol-rejected'),
+    direction: z.string(),
+    event: z.string(),
+  }),
+  z.object({
+    kind: z.literal('disconnect'),
+    nodeId: z.string(),
+    broker: z.string(),
+    reason: z.string(),
+  }),
   StallAuditSchema,
   z.object({
     kind: z.literal('stream-open'),
@@ -124,9 +140,13 @@ const AuditEventSchema = z.discriminatedUnion('kind', [
 export type AuditEvent = z.infer<typeof AuditEventSchema>;
 
 /** Each record is dated by the writer; service ordinals order facts within one journal epoch. */
-export const AuditRecordSchema = AuditEventSchema.and(z.object({ ts: z.iso.datetime() })).superRefine(
-  (record, ctx) => {
-    if (record.kind === 'service' && record.ordinal === undefined)
-      ctx.addIssue({ code: 'custom', path: ['ordinal'], message: 'service record requires writer order' });
-  },
-);
+export const AuditRecordSchema = AuditEventSchema.and(
+  z.object({ ts: z.iso.datetime() }),
+).superRefine((record, ctx) => {
+  if (record.kind === 'service' && record.ordinal === undefined)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ordinal'],
+      message: 'service record requires writer order',
+    });
+});

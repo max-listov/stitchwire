@@ -22,7 +22,12 @@ const config = BrokerConfigSchema.parse({
     { id: 'reader', tokenSha256s: [sha256('r'.repeat(40))] },
   ],
   topics: {
-    'test.rate': { producer: 'worker', subscribers: ['reader'], delivery: 'ordered', maxEventsPerSecond: 5 },
+    'test.rate': {
+      producer: 'worker',
+      subscribers: ['reader'],
+      delivery: 'ordered',
+      maxEventsPerSecond: 5,
+    },
   },
 });
 
@@ -64,7 +69,8 @@ test('a restart inside a used-up second is admitted, and a refused first event i
   const state = new EventTopicState(new TopicRegistry(config));
   const first = crypto.randomUUID();
   let oldBoot = 0;
-  for (let seq = 0; seq < 20; seq++) if (state.accept(publish(first, seq), 'socket-a').accepted) oldBoot += 1;
+  for (let seq = 0; seq < 20; seq++)
+    if (state.accept(publish(first, seq), 'socket-a').accepted) oldBoot += 1;
   expect(oldBoot).toBe(5);
 
   // The old boot has used up its second; the restarted producer's first event takes the opening.
@@ -90,7 +96,10 @@ test('a restart inside a used-up second is admitted, and a refused first event i
       return retry.accepted;
     }),
   ).toBe(true);
-  expect(retry).toMatchObject({ accepted: true, previousBoot: { bootId: second, nextSeq: 1 } });
+  expect(retry).toMatchObject({
+    accepted: true,
+    previousBoot: { bootId: second, nextSeq: 1 },
+  });
   expect(state.accept(publish(third, 1), 'socket-a').accepted).toBe(true);
   expect(state.sequence('test.rate')).toMatchObject({ bootId: third, nextSeq: 2 });
 });
@@ -104,7 +113,12 @@ test('subscribers hear a boot boundary with the new boot’s first accepted even
     },
   });
   const subscribed = router.subscribe(
-    { subscriptionId: crypto.randomUUID(), topic: 'test.rate', subscriber: 'reader', resume: null },
+    {
+      subscriptionId: crypto.randomUUID(),
+      topic: 'test.rate',
+      subscriber: 'reader',
+      resume: null,
+    },
     'socket-reader',
   );
   expect(subscribed.ok).toBe(true);
@@ -125,10 +139,14 @@ test('subscribers hear a boot boundary with the new boot’s first accepted even
   await settle();
   expect(heard).toHaveLength(7);
 
-  expect(await until(() => router.publish('worker', publish(third, 0), 'socket-worker').ok)).toBe(true);
-  expect(await until(() => heard.some((item) => item.kind === 'event' && item.value.bootId === third))).toBe(
-    true,
-  );
+  expect(
+    await until(() => router.publish('worker', publish(third, 0), 'socket-worker').ok),
+  ).toBe(true);
+  expect(
+    await until(() =>
+      heard.some((item) => item.kind === 'event' && item.value.bootId === third),
+    ),
+  ).toBe(true);
   const order = heard.map((item) =>
     item.kind === 'event'
       ? `event:${item.value.bootId === third ? 'third' : item.value.bootId === second ? 'second' : 'first'}:${item.value.seq}`
@@ -156,7 +174,9 @@ test('a topic redeclared with a higher rate is held to the new rate from then on
       { id: 'worker', tokenSha256s: [sha256('w'.repeat(40))] },
       { id: 'reader', tokenSha256s: [sha256('r'.repeat(40))] },
     ],
-    topicNamespaces: { 'owner.': { producer: 'worker', subscribers: ['reader'], maxTopics: 2 } },
+    topicNamespaces: {
+      'owner.': { producer: 'worker', subscribers: ['reader'], maxTopics: 2 },
+    },
   });
   const registry = new TopicRegistry(owned);
   const declare = (maxEventsPerSecond: number) =>
@@ -175,11 +195,13 @@ test('a topic redeclared with a higher rate is held to the new rate from then on
 
   declare(5);
   const first = crypto.randomUUID();
-  for (let seq = 0; seq < 5; seq++) expect(state.accept(event(first, seq), 'socket-a').accepted).toBe(true);
+  for (let seq = 0; seq < 5; seq++)
+    expect(state.accept(event(first, seq), 'socket-a').accepted).toBe(true);
 
   declare(100);
   const second = crypto.randomUUID();
   let accepted = 0;
-  for (let seq = 0; seq < 50; seq++) if (state.accept(event(second, seq), 'socket-a').accepted) accepted += 1;
+  for (let seq = 0; seq < 50; seq++)
+    if (state.accept(event(second, seq), 'socket-a').accepted) accepted += 1;
   expect(accepted).toBe(50);
 });

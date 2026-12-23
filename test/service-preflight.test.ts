@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { bindUnixSocket } from 'stitchkit/files';
 import {
   ServiceDescriptorSchema,
   ServicePolicySchema,
@@ -9,7 +10,6 @@ import {
   ServiceDescriptorStore,
 } from '../packages/runtime/src/service/descriptor-store.ts';
 import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
-import { bindUnixSocket } from 'stitchkit/files';
 
 class HeldDescriptor extends ServiceDescriptorStore {
   readonly entered = Promise.withResolvers<void>();
@@ -48,7 +48,8 @@ async function fixture(
         path: '/write',
         effect: 'write',
         limits: { ...limits, timeoutMs: operationTimeoutMs },
-        response: kind === 'unary' ? { kind: 'unary' } : { kind: 'stream', lifetimeMs: 30000 },
+        response:
+          kind === 'unary' ? { kind: 'unary' } : { kind: 'stream', lifetimeMs: 30000 },
       },
     ],
   });
@@ -104,7 +105,10 @@ test('executor shutdown drains self-target unary preflight and forbids late owne
     const pending = f.executor.execute(f.call, new AbortController().signal);
     await f.store.entered.promise;
     await f.executor.drain();
-    expect(await pending).toMatchObject({ cancellationOrigin: 'agent-shutdown', delivery: 'not-dispatched' });
+    expect(await pending).toMatchObject({
+      cancellationOrigin: 'agent-shutdown',
+      delivery: 'not-dispatched',
+    });
     f.release();
     expect(await f.executor.execute(f.call, new AbortController().signal)).toMatchObject({
       cancellationOrigin: 'agent-shutdown',
@@ -133,7 +137,10 @@ test('executor shutdown drains owner body and retains terminal evidence', async 
     await entered.promise;
     await f.executor.drain();
     const result = await pending;
-    expect(result).toMatchObject({ cancellationOrigin: 'agent-shutdown', delivery: 'unknown' });
+    expect(result).toMatchObject({
+      cancellationOrigin: 'agent-shutdown',
+      delivery: 'unknown',
+    });
     expect(result.diagnostics?.phases.at(-1)?.phase).toBe('terminal');
   } finally {
     await f.close();
@@ -225,7 +232,9 @@ test('abort during descriptor load never dispatches an owner write after load co
     f.release();
     const cancelled = await pending;
     expect(cancelled).toMatchObject({ code: 'cancelled', delivery: 'not-dispatched' });
-    expect(cancelled.diagnostics?.phases.map((entry) => entry.phase)).not.toContain('http-start');
+    expect(cancelled.diagnostics?.phases.map((entry) => entry.phase)).not.toContain(
+      'http-start',
+    );
     expect(f.dispatches()).toBe(0);
     expect(await f.executor.execute(f.call, new AbortController().signal)).toMatchObject({
       status: 'response',
@@ -253,7 +262,10 @@ test('slow owner body records an unfinished read and executor deadline without s
   );
   try {
     f.release();
-    const result = await f.executor.execute({ ...f.call, timeoutMs: 50 }, new AbortController().signal);
+    const result = await f.executor.execute(
+      { ...f.call, timeoutMs: 50 },
+      new AbortController().signal,
+    );
     expect(result).toMatchObject({
       code: 'timeout',
       delivery: 'unknown',
@@ -292,7 +304,9 @@ for (const reason of ['cancelled', 'timeout']) {
       expect(result).toMatchObject({ code: reason, delivery: 'not-dispatched' });
       f.release();
       await pending;
-      expect(await f.executor.execute(f.call, new AbortController().signal)).toMatchObject({
+      expect(
+        await f.executor.execute(f.call, new AbortController().signal),
+      ).toMatchObject({
         status: 'response',
       });
       expect(f.dispatches()).toBe(1);
@@ -308,7 +322,7 @@ test('a policy replacement during descriptor I/O cannot dispatch its new binding
   try {
     const pending = f.executor.execute(f.call, new AbortController().signal);
     await f.store.entered.promise;
-    f.executor.usePolicy({
+    f.executor.replacePolicy({
       ...f.policy,
       bindings: f.policy.bindings.map((binding) => ({
         ...binding,
@@ -317,9 +331,12 @@ test('a policy replacement during descriptor I/O cannot dispatch its new binding
       })),
     });
     f.release();
-    expect(await pending).toMatchObject({ code: 'unavailable', delivery: 'not-dispatched' });
+    expect(await pending).toMatchObject({
+      code: 'unavailable',
+      delivery: 'not-dispatched',
+    });
     expect(f.dispatches()).toBe(0);
-    f.executor.usePolicy(f.policy);
+    f.executor.replacePolicy(f.policy);
     expect(await f.executor.execute(f.call, new AbortController().signal)).toMatchObject({
       status: 'response',
     });
@@ -335,7 +352,7 @@ test('an equivalent policy refresh during descriptor I/O preserves the first adm
   try {
     const pending = f.executor.execute(f.call, new AbortController().signal);
     await f.store.entered.promise;
-    f.executor.usePolicy({
+    f.executor.replacePolicy({
       grants: f.policy.grants.map((grant) => ({ ...grant })),
       bindings: f.policy.bindings.map((binding) => ({ ...binding })),
     });

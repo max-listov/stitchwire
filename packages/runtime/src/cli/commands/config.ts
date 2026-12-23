@@ -25,7 +25,9 @@ export function runKeygen(): number {
   const token = freshToken();
   console.log(`token       ${token}`);
   console.log(`tokenSha256s[0] ${sha256(token)}`);
-  console.log("\nput the token in the node's node.json, the digest in the broker's broker.json");
+  console.log(
+    "\nput the token in the node's node.json, the digest in the broker's broker.json",
+  );
   return 0;
 }
 
@@ -39,7 +41,8 @@ function serviceDropInDir(node: NodeConfig, nodePath: string): string | undefine
   const spelled = dropInDirs(node, nodePath).services;
   const canonical = configIdentity(nodePath);
   const beside = dropInDirs(node, canonical).services;
-  const identity = (dir: string | undefined) => (dir === undefined ? undefined : declarationIdentity(dir));
+  const identity = (dir: string | undefined) =>
+    dir === undefined ? undefined : declarationIdentity(dir);
   if (identity(beside) !== identity(spelled))
     fail(
       `cannot tell which drop-in directory the node reads: ${nodePath} is ${canonical}, and only a file named node.json has one beside it; set services.dropInDir in the configuration`,
@@ -65,7 +68,8 @@ function validateServiceDeclaration(path: string, nodePath: string | undefined):
     limit: SERVICE_MAX_DECLARATION_BYTES,
   });
   if (reading.state === 'missing') fail(`no declaration at ${path}`);
-  if (reading.state !== 'read') fail(`invalid service declaration: ${declarationReadingDetail(reading)}`);
+  if (reading.state !== 'read')
+    fail(`invalid service declaration: ${declarationReadingDetail(reading)}`);
   const { binding, callers } = reading.value;
   if (nodePath !== undefined) {
     const node = loadNodeConfig(nodePath);
@@ -84,7 +88,9 @@ function validateServiceDeclaration(path: string, nodePath: string | undefined):
         `the node would not load this service declaration: ${own.reading.state === 'missing' ? 'no file at this path' : declarationReadingDetail(own.reading)}`,
       );
     if (own === undefined && set.issue !== null)
-      fail(`the node would not read this service declaration: ${set.issue.detail} (${set.issue.path})`);
+      fail(
+        `the node would not read this service declaration: ${set.issue.detail} (${set.issue.path})`,
+      );
     if (own === undefined && set.files.length >= MAX_DECLARED_SERVICES)
       fail(
         `the node would refuse this service declaration: it already reads ${MAX_DECLARED_SERVICES} declarations`,
@@ -98,8 +104,11 @@ function validateServiceDeclaration(path: string, nodePath: string | undefined):
       node.services.namespaces,
       node.services.bindings,
     );
-    const refusal = plan.refused.find((refused) => declarationIdentity(refused.path) === identity);
-    if (refusal !== undefined) fail(`the node would refuse this service declaration: ${refusal.detail}`);
+    const refusal = plan.refused.find(
+      (refused) => declarationIdentity(refused.path) === identity,
+    );
+    if (refusal !== undefined)
+      fail(`the node would refuse this service declaration: ${refusal.detail}`);
   }
   console.log(
     `valid service declaration: ${binding.service}, ${callers.length} caller scope(s)${nodePath === undefined ? '' : ', accepted by the node configuration'}`,
@@ -117,7 +126,11 @@ export function runConfigValidate(argv: string[]): number {
     validateServiceDeclaration(argv[3] ?? '', nodeFlag ? argv[5] : undefined);
     return 0;
   }
-  if (argv[1] !== 'validate' || (kind !== 'node' && kind !== 'broker') || argv.length > 4) {
+  if (
+    argv[1] !== 'validate' ||
+    (kind !== 'node' && kind !== 'broker') ||
+    argv.length > 4
+  ) {
     fail(`usage: stitchwire config validate <node|broker> [path] | ${SERVICE_USAGE}`);
   }
   const path = argv[3];

@@ -1,9 +1,18 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import type { EventDeliveryAck, EventPublish } from '../packages/contracts/src/protocol/event.ts';
+import type {
+  EventDeliveryAck,
+  EventPublish,
+} from '../packages/contracts/src/protocol/event.ts';
 import { EventDeclareSchema } from '../packages/contracts/src/protocol/topic.ts';
-import type { EventDelivery as BrokerDelivery } from '../packages/runtime/src/broker/event-subscriptions.ts';
+import type { EventDelivery } from '../packages/runtime/src/broker/event-subscriptions.ts';
 import { EventRouter } from '../packages/runtime/src/broker/events.ts';
-import { assertDeliveredEvent, type EventStand, nextFrame, startEventStand, TOPIC } from './event-stand.ts';
+import {
+  assertDeliveredEvent,
+  type EventStand,
+  nextFrame,
+  startEventStand,
+  TOPIC,
+} from './event-stand.ts';
 import {
   acknowledgeEach,
   brokerConfig,
@@ -36,7 +45,9 @@ describe('through a broker and its agents', () => {
     await waitConnected(kept, dropped);
     const keptFeed = kept.subscribeEvents({ topic: TOPIC, resume: null });
     const droppedFeed = dropped.subscribeEvents({ topic: TOPIC, resume: null });
-    expect(await until(async () => (await brokerHealth(port)).events.subscriptions === 2)).toBe(true);
+    expect(
+      await until(async () => (await brokerHealth(port)).events.subscriptions === 2),
+    ).toBe(true);
 
     const boot = crypto.randomUUID();
     let seq = 0;
@@ -51,7 +62,8 @@ describe('through a broker and its agents', () => {
       });
     }
 
-    const before = (await producer.status()).events.declarations.lanes[0]?.declaredAt ?? '';
+    const before =
+      (await producer.status()).events.declarations.lanes[0]?.declaredAt ?? '';
     activeStand.describe(['reader']);
     expect(await activeStand.declared(before)).toBe(true);
 
@@ -82,10 +94,18 @@ describe('through a broker and its agents', () => {
 describe('through the event router', () => {
   const NODES = { worker: 'w'.repeat(40), a: 'a'.repeat(40), b: 'b'.repeat(40) };
   const config = brokerConfig(NODES, {
-    topicNamespaces: { 'owner.': { producer: 'worker', subscribers: ['a', 'b'], maxTopics: 2 } },
+    topicNamespaces: {
+      'owner.': { producer: 'worker', subscribers: ['a', 'b'], maxTopics: 2 },
+    },
   });
-  const declare = (router: EventRouter, topic: Record<string, unknown>): ReturnType<EventRouter['declare']> =>
-    router.declare('worker', EventDeclareSchema.parse({ producer: 'worker', topics: { 'owner.t': topic } }));
+  const declare = (
+    router: EventRouter,
+    topic: Record<string, unknown>,
+  ): ReturnType<EventRouter['declare']> =>
+    router.declare(
+      'worker',
+      EventDeclareSchema.parse({ producer: 'worker', topics: { 'owner.t': topic } }),
+    );
   const event = (bootId: string, seq: number): EventPublish => ({
     topic: 'owner.t',
     producer: 'worker',
@@ -104,7 +124,10 @@ describe('through the event router', () => {
     );
 
   test('a smaller queue depth applies to a subscription that already exists', async () => {
-    const held: Array<{ delivery: BrokerDelivery; acknowledge: (ack: EventDeliveryAck) => void }> = [];
+    const held: Array<{
+      delivery: EventDelivery;
+      acknowledge: (ack: EventDeliveryAck) => void;
+    }> = [];
     const router = new EventRouter(config, {
       deliver: (_socket, delivery, acknowledge) => held.push({ delivery, acknowledge }),
     });
@@ -116,7 +139,8 @@ describe('through the event router', () => {
     expect(await until(() => held.length === 1)).toBe(true);
 
     declare(router, { delivery: 'ordered', queueDepth: 2, subscribers: ['a'] });
-    for (let seq = 1; seq <= 5; seq++) router.publish('worker', event(boot, seq), 'worker-socket');
+    for (let seq = 1; seq <= 5; seq++)
+      router.publish('worker', event(boot, seq), 'worker-socket');
 
     await acknowledgeEach(held, 4);
     const heard = held.map(({ delivery }) =>
@@ -131,8 +155,10 @@ describe('through the event router', () => {
   });
 
   test('a subscription whose queue the new declaration outgrows is told to subscribe again', async () => {
-    const delivered: BrokerDelivery[] = [];
-    const router = new EventRouter(config, { deliver: (_socket, delivery) => delivered.push(delivery) });
+    const delivered: EventDelivery[] = [];
+    const router = new EventRouter(config, {
+      deliver: (_socket, delivery) => delivered.push(delivery),
+    });
     declare(router, { delivery: 'ordered', queueDepth: 2, subscribers: ['a', 'b'] });
     expect(subscribe(router, 'a').ok).toBe(true);
     expect(router.status().subscriptions).toBe(1);

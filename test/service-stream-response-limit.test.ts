@@ -8,7 +8,10 @@ import {
   WireServiceError,
 } from '../packages/client/src/index.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
-import type { ServiceDescriptor, ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
+import type {
+  ServiceDescriptor,
+  ServiceGrant,
+} from '../packages/contracts/src/service/policy-schema.ts';
 import type { WireFeed } from '../packages/local-client/src/feed.ts';
 import type { StreamItem } from '../packages/local-client/src/readers.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -77,10 +80,14 @@ beforeAll(async () => {
           ownerCalls += 1;
           const { pathname } = new URL(request.url);
           if (pathname === '/stream/exact') {
-            return new Response('abcd', { headers: { 'content-type': 'application/x-ndjson' } });
+            return new Response('abcd', {
+              headers: { 'content-type': 'application/x-ndjson' },
+            });
           }
           if (pathname === '/stream/single-over') {
-            return new Response('abcde', { headers: { 'content-type': 'application/x-ndjson' } });
+            return new Response('abcde', {
+              headers: { 'content-type': 'application/x-ndjson' },
+            });
           }
           if (pathname === '/stream/split-over') {
             const gate = releaseSecondChunk.promise;
@@ -100,7 +107,9 @@ beforeAll(async () => {
               { headers: { 'content-type': 'application/x-ndjson' } },
             );
           }
-          return new Response('ok', { headers: { 'content-type': 'application/x-ndjson' } });
+          return new Response('ok', {
+            headers: { 'content-type': 'application/x-ndjson' },
+          });
         },
       }),
     }),
@@ -218,7 +227,8 @@ function scriptedFeed(items: readonly StreamItem[]): WireFeed<StreamItem> {
 
 function expectOversizeOutcome(failure: unknown): void {
   expect(failure).toBeInstanceOf(WireServiceError);
-  if (!(failure instanceof WireServiceError)) throw new Error('expected WireServiceError');
+  if (!(failure instanceof WireServiceError))
+    throw new Error('expected WireServiceError');
   expect(failure.outcome).toMatchObject({
     status: 'failure',
     code: 'invalid-response',
@@ -233,7 +243,10 @@ function expectOversizeOutcome(failure: unknown): void {
 
 test('service stream at the exact responseBytes limit succeeds and reads all bytes', async () => {
   ownerCalls = 0;
-  const response = await readerFetch('http://owner.invalid/stream/exact', { method: 'POST', body: '{}' });
+  const response = await readerFetch('http://owner.invalid/stream/exact', {
+    method: 'POST',
+    body: '{}',
+  });
   expect(response.status).toBe(200);
   expect(await response.text()).toBe('abcd');
   expect(ownerCalls).toBe(1);
@@ -270,7 +283,8 @@ test('multi-chunk response exceeding responseBytes after the first fragment repo
   try {
     while (received.length < 3) {
       const next = await bodyReader.read();
-      if (next.done) throw new Error('stream closed before delivering the first fragment');
+      if (next.done)
+        throw new Error('stream closed before delivering the first fragment');
       received += decoder.decode(next.value, { stream: true });
     }
     expect(received).toBe('abc');
@@ -308,11 +322,20 @@ test('pre-dispatch refusals keep delivery not-dispatched and never reach the own
         });
         return response.text();
       },
-      expected: { status: 'failure', code: 'denied', delivery: 'not-dispatched', refusal: 'policy' },
+      expected: {
+        status: 'failure',
+        code: 'denied',
+        delivery: 'not-dispatched',
+        refusal: 'policy',
+      },
     },
     // 2. Invalid JSON request body (refused by createServiceFetch before opening a stream).
     {
-      run: () => readerFetch('http://owner.invalid/stream/exact', { method: 'POST', body: 'not json' }),
+      run: () =>
+        readerFetch('http://owner.invalid/stream/exact', {
+          method: 'POST',
+          body: 'not json',
+        }),
       expected: {
         status: 'failure',
         code: 'invalid-request',
@@ -329,7 +352,12 @@ test('pre-dispatch refusals keep delivery not-dispatched and never reach the own
         });
         return response.text();
       },
-      expected: { status: 'failure', code: 'denied', delivery: 'not-dispatched', refusal: 'policy' },
+      expected: {
+        status: 'failure',
+        code: 'denied',
+        delivery: 'not-dispatched',
+        refusal: 'policy',
+      },
     },
   ];
   for (const { run, expected } of cases) {
@@ -353,7 +381,13 @@ test('service stream adapter distinguishes mid-flight limits and post-chunk erro
     >,
   ): StreamItem => ({
     kind: 'error',
-    frame: { v: LOCAL_API_VERSION, streamId, from: 'broker', transportCause: null, ...fields },
+    frame: {
+      v: LOCAL_API_VERSION,
+      streamId,
+      from: 'broker',
+      transportCause: null,
+      ...fields,
+    },
   });
   const chunkItem = (text: string): StreamItem => ({
     kind: 'chunk',
@@ -467,13 +501,17 @@ test('service stream adapter distinguishes mid-flight limits and post-chunk erro
       },
       { to: 'worker', baseUrl: 'http://owner.invalid', descriptor },
     );
-    const response = await fetch('http://owner.invalid/stream/exact', { method: 'POST', body: '{}' });
+    const response = await fetch('http://owner.invalid/stream/exact', {
+      method: 'POST',
+      body: '{}',
+    });
     const failure = await response.text().then(
       () => undefined,
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(WireServiceError);
-    if (!(failure instanceof WireServiceError)) throw new Error('expected WireServiceError');
+    if (!(failure instanceof WireServiceError))
+      throw new Error('expected WireServiceError');
     expect(failure.outcome).toEqual(expected);
   }
 });

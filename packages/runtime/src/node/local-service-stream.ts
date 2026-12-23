@@ -6,9 +6,15 @@ import {
   MAX_STREAM_TOTAL_BYTES,
   MAX_STREAM_WINDOW_BYTES,
 } from '../../../contracts/src/protocol/bounds.ts';
-import { capacityRefusal, transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  capacityRefusal,
+  transportFailure,
+} from '../../../contracts/src/protocol/failure.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
-import type { StreamInvoke, StreamLimits } from '../../../contracts/src/protocol/stream.ts';
+import type {
+  StreamInvoke,
+  StreamLimits,
+} from '../../../contracts/src/protocol/stream.ts';
 import type { NodeConfig } from '../config/node.ts';
 import type { ServiceExecutor } from '../service/executor.ts';
 import type { ExecutionAdmission } from './admission.ts';
@@ -83,7 +89,8 @@ export class LocalServiceStreamCoordinator {
       this.config.admission.maxStreamBufferedBytes,
       {
         window: async (window) => {
-          if (producerDone || active === null) return { ok: false, detail: 'stream is no longer active' };
+          if (producerDone || active === null)
+            return { ok: false, detail: 'stream is no longer active' };
           active.producer.addCredit(window.creditBytes);
           return { ok: true, detail: '' };
         },
@@ -107,7 +114,9 @@ export class LocalServiceStreamCoordinator {
       return consumer;
     }
 
-    const producerLease = this.streamAdmission.acquire(serviceStreamAdmissionKey(request.source.service));
+    const producerLease = this.streamAdmission.acquire(
+      serviceStreamAdmissionKey(request.source.service),
+    );
     if (!producerLease.accepted) {
       // Pushing failure triggers `releaseConsumerSlot` through `StreamConsumer`'s `onDone`.
       consumer.pushFailure({
@@ -119,7 +128,10 @@ export class LocalServiceStreamCoordinator {
       return consumer;
     }
 
-    const maxWindowBytes = Math.min(this.config.admission.maxStreamBufferedBytes, MAX_STREAM_WINDOW_BYTES);
+    const maxWindowBytes = Math.min(
+      this.config.admission.maxStreamBufferedBytes,
+      MAX_STREAM_WINDOW_BYTES,
+    );
     const limits: StreamLimits = {
       maxChunkBytes: MAX_STREAM_CHUNK_BYTES,
       maxWindowBytes,
@@ -165,7 +177,8 @@ export class LocalServiceStreamCoordinator {
       producerLease.release,
       () => {
         producerDone = true;
-        if (this.sessions.get(streamId)?.producer === producer) this.sessions.delete(streamId);
+        if (this.sessions.get(streamId)?.producer === producer)
+          this.sessions.delete(streamId);
       },
     );
 
@@ -196,6 +209,8 @@ export class LocalServiceStreamCoordinator {
       });
       cancels.push(entry.producer.cancel('cancelled', false));
     }
-    return Promise.allSettled([...cancels, ...entries.map((entry) => entry.done)]).then(() => {});
+    return Promise.allSettled([...cancels, ...entries.map((entry) => entry.done)]).then(
+      () => {},
+    );
   }
 }

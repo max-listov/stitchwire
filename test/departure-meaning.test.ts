@@ -58,34 +58,58 @@ function presence(nodeId: string, departure: Departure | null, online = false): 
 }
 
 test("a broker's own restart never buries the node's real departure, however much newer it is", () => {
-  const lost: Departure = { at: '2026-09-02T03:03:00.000Z', reason: 'transport close', kind: 'lost' };
+  const lost: Departure = {
+    at: '2026-09-02T03:03:00.000Z',
+    reason: 'transport close',
+    kind: 'lost',
+  };
   const restart: Departure = {
     at: '2026-09-02T05:03:31.000Z',
     reason: 'server shutting down',
     kind: 'broker-restart',
   };
   // Two hours newer, and still the wrong answer: it is not about this node at all.
-  expect(mergePresence(presence('laptop', lost), presence('laptop', restart)).departure).toEqual(lost);
+  expect(
+    mergePresence(presence('laptop', lost), presence('laptop', restart)).departure,
+  ).toEqual(lost);
   // And the same in the other order, so the result does not depend on which broker answered first.
-  expect(mergePresence(presence('laptop', restart), presence('laptop', lost)).departure).toEqual(lost);
+  expect(
+    mergePresence(presence('laptop', restart), presence('laptop', lost)).departure,
+  ).toEqual(lost);
 });
 
 test('between two records that are both about the node, the clock decides', () => {
-  const older: Departure = { at: '2026-09-02T01:40:53.855Z', reason: 'ping timeout', kind: 'lost' };
+  const older: Departure = {
+    at: '2026-09-02T01:40:53.855Z',
+    reason: 'ping timeout',
+    kind: 'lost',
+  };
   const newer: Departure = {
     at: '2026-09-02T02:31:27.706Z',
     reason: 'client namespace disconnect',
     kind: 'announced',
   };
-  expect(mergePresence(presence('laptop', older), presence('laptop', newer)).departure).toEqual(newer);
-  expect(mergePresence(presence('laptop', newer), presence('laptop', older)).departure).toEqual(newer);
+  expect(
+    mergePresence(presence('laptop', older), presence('laptop', newer)).departure,
+  ).toEqual(newer);
+  expect(
+    mergePresence(presence('laptop', newer), presence('laptop', older)).departure,
+  ).toEqual(newer);
 });
 
 test('a node this broker has never seen leave carries no departure at all', () => {
   // Null is "nothing to say", and it must not be manufactured into a reassuring value.
-  expect(mergePresence(presence('laptop', null), presence('laptop', null)).departure).toBeNull();
-  const lost: Departure = { at: '2026-09-02T03:03:00.000Z', reason: 'ping timeout', kind: 'lost' };
-  expect(mergePresence(presence('laptop', null), presence('laptop', lost)).departure).toEqual(lost);
+  expect(
+    mergePresence(presence('laptop', null), presence('laptop', null)).departure,
+  ).toBeNull();
+  const lost: Departure = {
+    at: '2026-09-02T03:03:00.000Z',
+    reason: 'ping timeout',
+    kind: 'lost',
+  };
+  expect(
+    mergePresence(presence('laptop', null), presence('laptop', lost)).departure,
+  ).toEqual(lost);
 });
 
 test('the registry records a departure and the presence row carries it', () => {
@@ -118,7 +142,11 @@ test('the registry records a departure and the presence row carries it', () => {
   });
 
   // A later departure replaces the earlier one: this is the LAST departure, not a history.
-  registry.recordDeparture('alpha', 'client namespace disconnect', '2026-09-02T04:00:00.000Z');
+  registry.recordDeparture(
+    'alpha',
+    'client namespace disconnect',
+    '2026-09-02T04:00:00.000Z',
+  );
   expect(registry.presence()[0]?.departure?.kind).toBe('announced');
 });
 
@@ -169,7 +197,12 @@ test('the broker states how far back a missing departure is worth anything', () 
         compressionFailures: 0,
       },
     },
-    events: { accepted: 0, subscriptions: 0, topics: 0, recent: { count: 0, windowMs: 1000 } },
+    events: {
+      accepted: 0,
+      subscriptions: 0,
+      topics: 0,
+      recent: { count: 0, windowMs: 1000 },
+    },
     topics: [],
     admission: {
       maxInflightPerNode: 32,
@@ -214,8 +247,14 @@ test('merging two brokers keeps the horizon they BOTH vouch for, not the longer 
   // for that span; one that started at 10:00 vouches for nothing before it. Taking the earlier
   // horizon would spread one broker's silence over two hours the other cannot speak for, and that
   // silence would then be read as evidence the node stayed.
-  const early = { ...presence('laptop', null), observingSince: '2026-09-02T08:00:00.000Z' };
-  const late = { ...presence('laptop', null), observingSince: '2026-09-02T10:00:00.000Z' };
+  const early = {
+    ...presence('laptop', null),
+    observingSince: '2026-09-02T08:00:00.000Z',
+  };
+  const late = {
+    ...presence('laptop', null),
+    observingSince: '2026-09-02T10:00:00.000Z',
+  };
   expect(mergePresence(early, late).observingSince).toBe('2026-09-02T10:00:00.000Z');
   // Argument order is not allowed to decide it.
   expect(mergePresence(late, early).observingSince).toBe('2026-09-02T10:00:00.000Z');
@@ -226,9 +265,19 @@ test('merging two brokers keeps the horizon they BOTH vouch for, not the longer 
 test('the horizon survives a merge that carries a real departure from the other broker', () => {
   // The two fields are merged by different rules and must not borrow each other's winner: the
   // departure comes from whichever broker saw it, the horizon from whichever saw least.
-  const lost: Departure = { at: '2026-09-02T09:00:00.000Z', reason: 'ping timeout', kind: 'lost' };
-  const knowing = { ...presence('laptop', lost), observingSince: '2026-09-02T08:00:00.000Z' };
-  const blank = { ...presence('laptop', null), observingSince: '2026-09-02T10:00:00.000Z' };
+  const lost: Departure = {
+    at: '2026-09-02T09:00:00.000Z',
+    reason: 'ping timeout',
+    kind: 'lost',
+  };
+  const knowing = {
+    ...presence('laptop', lost),
+    observingSince: '2026-09-02T08:00:00.000Z',
+  };
+  const blank = {
+    ...presence('laptop', null),
+    observingSince: '2026-09-02T10:00:00.000Z',
+  };
   const merged = mergePresence(knowing, blank);
   expect(merged.departure).toEqual(lost);
   expect(merged.observingSince).toBe('2026-09-02T10:00:00.000Z');
@@ -242,7 +291,9 @@ test('an offline node with no recorded departure prints why there is none', () =
   const original = console.log;
   console.log = (...args: unknown[]) => void lines.push(args.join(' '));
   try {
-    renderNodes([{ ...presence('laptop', null), observingSince: '2026-09-02T06:01:40.000Z' }]);
+    renderNodes([
+      { ...presence('laptop', null), observingSince: '2026-09-02T06:01:40.000Z' },
+    ]);
   } finally {
     console.log = original;
   }
@@ -256,7 +307,11 @@ test('an offline node with no recorded departure prints why there is none', () =
   console.log = (...args: unknown[]) => void knowing.push(args.join(' '));
   try {
     renderNodes([
-      presence('laptop', { at: '2026-09-02T03:03:00.000Z', reason: 'ping timeout', kind: 'lost' }),
+      presence('laptop', {
+        at: '2026-09-02T03:03:00.000Z',
+        reason: 'ping timeout',
+        kind: 'lost',
+      }),
     ]);
   } finally {
     console.log = original;
@@ -281,9 +336,13 @@ test('two horizons are compared as moments, in either order', () => {
     // As text the offset spelling sorts later; as a moment it is one hour EARLIER, so it is the
     // earliest connection — and its horizon, one hour later, is the one both brokers vouch for.
     expect(Date.parse(merged.since ?? '')).toBe(Date.parse('2026-09-02T04:00:00.000Z'));
-    expect(Date.parse(merged.observingSince)).toBe(Date.parse('2026-09-02T06:00:00.000Z'));
+    expect(Date.parse(merged.observingSince)).toBe(
+      Date.parse('2026-09-02T06:00:00.000Z'),
+    );
   }
   // Text that is no instant does not make the answer depend on which lane is listed first.
   const unreadable = { ...utc, observingSince: 'not a time' };
-  expect(mergePresence(utc, unreadable).observingSince).toBe(mergePresence(unreadable, utc).observingSince);
+  expect(mergePresence(utc, unreadable).observingSince).toBe(
+    mergePresence(unreadable, utc).observingSince,
+  );
 });

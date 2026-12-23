@@ -1,12 +1,12 @@
+import { type RealtimeRequestPhaseHook, RealtimeRequestPhaseSchema } from 'stitchkit';
 import { z } from 'zod';
-import { RealtimeRequestPhaseSchema, type RealtimeRequestPhaseHook } from 'stitchkit';
 import type { LocalEventPublish } from '../../../contracts/src/door/requests.ts';
-import { NodeIdSchema, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
+import { NodeIdSchema, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { Audit } from '../broker/audit.ts';
 
 /** Maximum phase entries packed into one `publication-phase-batch` journal frame. */
-export const MAX_PUBLICATION_PHASE_BATCH_ROWS = 32;
+const MAX_PUBLICATION_PHASE_BATCH_ROWS = 32;
 
 /**
  * Maximum time an incomplete publication trace batch stays buffered before flushing on its own.
@@ -68,10 +68,12 @@ export const PublicationPhaseBatchSchema = z
     topic: TopicNameSchema,
     bootId: z.uuid(),
     seq: z.number().int().nonnegative(),
-    phases: z.array(PublicationPhaseBatchRowSchema).min(1).max(MAX_PUBLICATION_PHASE_BATCH_ROWS),
+    phases: z
+      .array(PublicationPhaseBatchRowSchema)
+      .min(1)
+      .max(MAX_PUBLICATION_PHASE_BATCH_ROWS),
   })
   .strict();
-export type PublicationPhaseBatch = z.infer<typeof PublicationPhaseBatchSchema>;
 
 export const PublicationTraceRecordSchema = PublicationTraceSchema.extend({
   ts: z.iso.datetime(),
@@ -81,7 +83,6 @@ export type PublicationTraceRecord = z.infer<typeof PublicationTraceRecordSchema
 export const PublicationPhaseBatchRecordSchema = PublicationPhaseBatchSchema.extend({
   ts: z.iso.datetime(),
 });
-export type PublicationPhaseBatchRecord = z.infer<typeof PublicationPhaseBatchRecordSchema>;
 
 export const PublicationTraceJournalEventSchema = z.discriminatedUnion('kind', [
   PublicationTraceRecordSchema,
@@ -89,7 +90,9 @@ export const PublicationTraceJournalEventSchema = z.discriminatedUnion('kind', [
 ]);
 
 /** Normalize both single `publication-phase` and batched `publication-phase-batch` journal records into flat per-phase entries. */
-export function publicationTraceRecords(records: readonly unknown[]): PublicationTraceRecord[] {
+export function publicationTraceRecords(
+  records: readonly unknown[],
+): PublicationTraceRecord[] {
   const expanded: PublicationTraceRecord[] = [];
   for (const raw of records) {
     const entry = PublicationTraceJournalEventSchema.parse(raw);
@@ -228,7 +231,9 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
         else if (batch.startedAt < oldestRemaining) oldestRemaining = batch.startedAt;
       }
       if (pending.size > 0 && Number.isFinite(oldestRemaining)) {
-        scheduleSweep(Math.max(1, Math.ceil(PUBLICATION_PHASE_FLUSH_MS - (now - oldestRemaining))));
+        scheduleSweep(
+          Math.max(1, Math.ceil(PUBLICATION_PHASE_FLUSH_MS - (now - oldestRemaining))),
+        );
       }
     }, delayMs);
     timer.unref();
@@ -311,7 +316,12 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
         seq: request.seq,
         hasDoorReceived: phase === 'door-received',
         startedAt: performance.now(),
-        estimatedBytes: estimatePublicationHeaderBytes(producer, request.topic, request.bootId, request.seq),
+        estimatedBytes: estimatePublicationHeaderBytes(
+          producer,
+          request.topic,
+          request.bootId,
+          request.seq,
+        ),
         phases: [],
       };
       pending.set(key, batch);

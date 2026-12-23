@@ -6,8 +6,15 @@ import { LANE_ACK_TIMEOUT_MS, type LaneClient } from './lane-contract.ts';
 
 /** Declarations and signed fleet exchange share one bounded, nullable acknowledgement policy.
  * The realtime contract validates input and acknowledgements at the transport boundary. */
-export function createLaneControl(client: LaneClient, lane: string, ackTimeoutMs = LANE_ACK_TIMEOUT_MS) {
-  const request = async <Value>(send: () => Promise<Value>, subject: string): Promise<Value | null> => {
+export function createLaneControl(
+  client: LaneClient,
+  lane: string,
+  ackTimeoutMs = LANE_ACK_TIMEOUT_MS,
+) {
+  const request = async <Value>(
+    send: () => Promise<Value>,
+    subject: string,
+  ): Promise<Value | null> => {
     if (!client.connected) return null;
     try {
       return await send();
@@ -20,7 +27,10 @@ export function createLaneControl(client: LaneClient, lane: string, ackTimeoutMs
   client.on('fleet:offer', (offer) => fleetOffer(offer.serial));
   return {
     declareTopics: (value: EventDeclare) =>
-      request(() => client.request('event:declare', value, { timeoutMs: ackTimeoutMs }), 'topic declaration'),
+      request(
+        () => client.request('event:declare', value, { timeoutMs: ackTimeoutMs }),
+        'topic declaration',
+      ),
     declareServices: (value: ServiceDeclare) =>
       request(
         () => client.request('service:declare', value, { timeoutMs: ackTimeoutMs }),
@@ -37,7 +47,10 @@ export function createLaneControl(client: LaneClient, lane: string, ackTimeoutMs
         'fleet bundle publication',
       ),
     readBrokerHealth: () =>
-      request(() => client.request('broker:health', { timeoutMs: ackTimeoutMs }), 'broker health read'),
+      request(
+        () => client.request('broker:health', { timeoutMs: ackTimeoutMs }),
+        'broker health read',
+      ),
     onFleetOffer: (listener: (serial: number) => void): void => {
       fleetOffer = listener;
     },

@@ -1,6 +1,9 @@
 import { parseJsonBytes, readJsonOnce, readRegularFileSync } from 'stitchkit/files';
 import { z } from 'zod';
-import { FleetTrustSchema, MAX_FLEET_BUNDLE_BYTES } from '../../../contracts/src/fleet/bundle.ts';
+import {
+  FleetTrustSchema,
+  MAX_FLEET_BUNDLE_BYTES,
+} from '../../../contracts/src/fleet/bundle.ts';
 import { Sha256Schema } from '../../../contracts/src/protocol/paths.ts';
 import { openBundle, tablesFor } from '../fleet/bundle.ts';
 import { sameTables } from '../fleet/projection.ts';
@@ -12,6 +15,7 @@ import { NodeConfigSchema } from './node.ts';
 import { writePrivateText } from './private-file.ts';
 import { withConfigLock } from './transaction.ts';
 
+// unused-export: read by release and operations tooling kept outside this repository
 export const ConfigUpdateResultSchema = z.strictObject({
   state: z.enum(['checked', 'written', 'unchanged']),
   beforeSha256: Sha256Schema,
@@ -20,9 +24,17 @@ export const ConfigUpdateResultSchema = z.strictObject({
 const NodesSchema = BrokerConfigSchema.in.shape.nodes;
 const RevokedSchema = BrokerConfigSchema.in.shape.revokedTokenSha256s.unwrap();
 export const ConfigUpdateSchema = z.discriminatedUnion('operation', [
-  z.strictObject({ operation: z.literal('replace'), expectedSha256: Sha256Schema, value: z.unknown() }),
+  z.strictObject({
+    operation: z.literal('replace'),
+    expectedSha256: Sha256Schema,
+    value: z.unknown(),
+  }),
   z.strictObject({ operation: z.literal('trust'), trust: FleetTrustSchema }),
-  z.strictObject({ operation: z.literal('roster'), expectedNodes: NodesSchema, nodes: NodesSchema }),
+  z.strictObject({
+    operation: z.literal('roster'),
+    expectedNodes: NodesSchema,
+    nodes: NodesSchema,
+  }),
   /** Adds token digests to the broker's revocation list; a digest already there is kept once. */
   z.strictObject({ operation: z.literal('revoke'), tokenSha256s: RevokedSchema.min(1) }),
 ]);
@@ -33,10 +45,10 @@ export type ConfigUpdate = z.infer<typeof ConfigUpdateSchema>;
 export async function updateConfig(
   kind: 'node' | 'broker',
   path: string,
-  request: ConfigUpdate,
+  input: ConfigUpdate,
   check = false,
 ) {
-  request = ConfigUpdateSchema.parse(request);
+  const request = ConfigUpdateSchema.parse(input);
   const target = configIdentity(path);
   return withConfigLock(target, () => {
     const before = readRegularFileSync(target, { limit: MAX_CONFIG_FILE_BYTES });
@@ -58,14 +70,28 @@ export async function updateConfig(
     } else if (request.operation === 'revoke') {
       if (kind !== 'broker') throw new Error('revocation requires a broker');
       const revoked = BrokerConfigSchema.parse(raw).revokedTokenSha256s;
-      next = { ...value, revokedTokenSha256s: [...new Set([...revoked, ...request.tokenSha256s])] };
+      next = {
+        ...value,
+        revokedTokenSha256s: [...new Set([...revoked, ...request.tokenSha256s])],
+      };
     } else {
       if (config.fleet === undefined) throw new Error('configuration has no fleet trust');
-      const kept = readJsonOnce(config.fleet.copy, anyJson, { limit: MAX_FLEET_BUNDLE_BYTES });
-      if (kept.state !== 'read') throw new Error(`retained fleet bundle is ${kept.state}`);
-      const opening = openBundle(kept.value, request.trust, { requireFull: kind === 'broker' });
-      if (!opening.ok) throw new Error(`proposed trust rejects retained fleet bundle: ${opening.detail}`);
-      if (kind === 'node' && tablesFor(opening.opened, NodeConfigSchema.parse(raw).nodeId) === null)
+      const kept = readJsonOnce(config.fleet.copy, anyJson, {
+        limit: MAX_FLEET_BUNDLE_BYTES,
+      });
+      if (kept.state !== 'read')
+        throw new Error(`retained fleet bundle is ${kept.state}`);
+      const opening = openBundle(kept.value, request.trust, {
+        requireFull: kind === 'broker',
+      });
+      if (!opening.ok)
+        throw new Error(
+          `proposed trust rejects retained fleet bundle: ${opening.detail}`,
+        );
+      if (
+        kind === 'node' &&
+        tablesFor(opening.opened, NodeConfigSchema.parse(raw).nodeId) === null
+      )
         throw new Error('retained fleet bundle has no tables for this node');
       next = { ...value, fleet: { ...asJson(value.fleet), trust: request.trust } };
     }

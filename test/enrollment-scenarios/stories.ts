@@ -74,14 +74,24 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
     const check: Check = env.check;
     const { systemd } = env;
     await selfProofRefusals(stand, request, check);
-    const before = existsSync(stand.worker.config) ? readFileSync(stand.worker.config) : null;
-    check((await stand.cli(request, 'plan')).result.status === 'planned', 'read-only plan');
+    const before = existsSync(stand.worker.config)
+      ? readFileSync(stand.worker.config)
+      : null;
     check(
-      before === null ? !existsSync(stand.worker.config) : before.equals(readFileSync(stand.worker.config)),
+      (await stand.cli(request, 'plan')).result.status === 'planned',
+      'read-only plan',
+    );
+    check(
+      before === null
+        ? !existsSync(stand.worker.config)
+        : before.equals(readFileSync(stand.worker.config)),
       'plan leaves credentials unchanged',
     );
     const prepared = (await stand.cli(request, 'prepare')).result;
-    check(prepared.status === 'prepared' && prepared.credentials.length === 1, 'prepare credential once');
+    check(
+      prepared.status === 'prepared' && prepared.credentials.length === 1,
+      'prepare credential once',
+    );
     const credential = stand.config().brokers[0]?.token;
     const tokenSha256 = prepared.credentials[0]?.sha256;
     check(tokenSha256 !== undefined, 'credential digest available');
@@ -120,7 +130,10 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
         (node) => node.nodeId === workerId,
       )?.since;
     const connectedSince = await connection();
-    check(typeof connectedSince === 'string', 'broker observes the actual worker connection');
+    check(
+      typeof connectedSince === 'string',
+      'broker observes the actual worker connection',
+    );
     check(
       (await stand.cli(request, 'status')).result.status === 'ready' &&
         snapshot.equals(readFileSync(request.config)) &&
@@ -142,7 +155,8 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
       check(Number(initialPid) > 0, 'systemd child is running');
       const argv = readFileSync(`/proc/${initialPid}/cmdline`, 'utf8').split('\0');
       check(
-        argv.includes(systemdOf(request).artifact.destination) && argv.includes(request.config),
+        argv.includes(systemdOf(request).artifact.destination) &&
+          argv.includes(request.config),
         'supervisor starts exact artifact and config',
       );
       const environment = readFileSync(`/proc/${initialPid}/environ`, 'utf8').split('\0');
@@ -165,11 +179,19 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
       'apply converges after lost response',
     );
     check(
-      snapshot.equals(readFileSync(request.config)) && (await connection()) === connectedSince,
+      snapshot.equals(readFileSync(request.config)) &&
+        (await connection()) === connectedSince,
       'repeat preserves config bytes and the broker connection without in-process reload',
     );
-    if (systemd) check((await mainPidOf(serviceUnit)) === initialPid, 'repeat keeps the same MainPID');
-    check(stand.config().brokers[0]?.token === credential, 'repeat keeps original credential');
+    if (systemd)
+      check(
+        (await mainPidOf(serviceUnit)) === initialPid,
+        'repeat keeps the same MainPID',
+      );
+    check(
+      stand.config().brokers[0]?.token === credential,
+      'repeat keeps original credential',
+    );
     await credentialStaysPrivate(context, credential, serviceUnit, env);
   });
 }
@@ -214,7 +236,9 @@ export function owners(env: ScenarioEnv): Promise<void> {
     };
     for (const [what, outcome] of Object.entries(refusals))
       check(
-        outcome.status === 'failure' && outcome.code === 'denied' && outcome.delivery === 'not-dispatched',
+        outcome.status === 'failure' &&
+          outcome.code === 'denied' &&
+          outcome.delivery === 'not-dispatched',
         `a refused ${what} is denied and not dispatched`,
       );
     check(stand.reached.length === dispatches, 'refusals never reach the owner');
@@ -269,12 +293,18 @@ export function detach(env: ScenarioEnv): Promise<void> {
     const initialPid = systemd ? await mainPidOf(serviceUnit) : null;
     const { second, events } = await secondOwner(context, env);
     const detached = { ...request, requestId: crypto.randomUUID() };
-    check((await stand.cli(detached, 'detach')).result.status === 'detached', 'consumer detaches');
+    check(
+      (await stand.cli(detached, 'detach')).result.status === 'detached',
+      'consumer detaches',
+    );
     check(
       (await stand.cli(detached, 'detach')).result.status === 'detached',
       'detach converges after lost response',
     );
-    check((await invoke('owner.second')).outcome.status === 'response', 'independent owner survives detach');
+    check(
+      (await invoke('owner.second')).outcome.status === 'response',
+      'independent owner survives detach',
+    );
     await events.deliver();
     check(true, 'the existing subscriber feed continues after another consumer detaches');
     const afterDetach = stand.reached.length;
@@ -286,16 +316,22 @@ export function detach(env: ScenarioEnv): Promise<void> {
         stand.reached.length === afterDetach,
       'detached service cannot dispatch',
     );
-    if (systemd) check((await mainPidOf(serviceUnit)) === initialPid, 'detach preserves agent MainPID');
+    if (systemd)
+      check(
+        (await mainPidOf(serviceUnit)) === initialPid,
+        'detach preserves agent MainPID',
+      );
     check(stand.config().brokers[0]?.token === credential, 'detach preserves credential');
     await removeBrokenOwnerControl(stand, request, events.deliver, check);
     events.feed.close();
     check(
-      (await stand.cli({ ...second, requestId: crypto.randomUUID() }, 'detach')).result.status === 'detached',
+      (await stand.cli({ ...second, requestId: crypto.randomUUID() }, 'detach')).result
+        .status === 'detached',
       'the last consumer detaches',
     );
     check(
-      (await stand.cli({ ...second, requestId: crypto.randomUUID() }, 'status')).result.status === 'detached',
+      (await stand.cli({ ...second, requestId: crypto.randomUUID() }, 'status')).result
+        .status === 'detached',
       'a detached owner reads back as detached',
     );
     const withdrawn = await worker.status();
@@ -326,10 +362,15 @@ export function bindingCrashes(env: ScenarioEnv): Promise<void> {
   return story(env, async (context) => {
     const { stand, request } = context;
     const { ready, credential } = await madeReady(context, env);
-    const recovered = await bindingCrashControls(stand, request, env.crashRunner, env.check);
+    const recovered = await bindingCrashControls(
+      stand,
+      request,
+      env.crashRunner,
+      env.check,
+    );
     env.check(
-      (await stand.cli({ ...recovered, requestId: crypto.randomUUID() }, 'detach')).result.status ===
-        'detached',
+      (await stand.cli({ ...recovered, requestId: crypto.randomUUID() }, 'detach')).result
+        .status === 'detached',
       'recovered owner releases both binding kinds',
     );
     await credentialStaysPrivate(context, credential, serviceUnitOf(ready), env);
@@ -343,16 +384,32 @@ export function conflicts(env: ScenarioEnv): Promise<void> {
     const check: Check = env.check;
     const { admission } = await madeReady(context, env);
     const wrong = (
-      await stand.cli({ ...admission, requestId: crypto.randomUUID(), tokenSha256: 'f'.repeat(64) }, 'plan')
+      await stand.cli(
+        { ...admission, requestId: crypto.randomUUID(), tokenSha256: 'f'.repeat(64) },
+        'plan',
+      )
     ).result;
-    check(refusalOf(wrong)?.code === 'credential-conflict', 'wrong credential is distinct');
+    check(
+      refusalOf(wrong)?.code === 'credential-conflict',
+      'wrong credential is distinct',
+    );
     const mismatch = (
-      await stand.cli({ ...request, requestId: crypto.randomUUID(), expectedVersion: '999.0.0' }, 'plan')
+      await stand.cli(
+        { ...request, requestId: crypto.randomUUID(), expectedVersion: '999.0.0' },
+        'plan',
+      )
     ).result;
-    check(refusalOf(mismatch)?.code === 'version-mismatch', 'runtime mismatch is distinct');
-    const reused = (await stand.cli({ ...request, owner: { id: 'changed', descriptors: [] } }, 'apply'))
-      .result;
-    check(refusalOf(reused)?.code === 'request-conflict', 'request identity cannot be repurposed');
+    check(
+      refusalOf(mismatch)?.code === 'version-mismatch',
+      'runtime mismatch is distinct',
+    );
+    const reused = (
+      await stand.cli({ ...request, owner: { id: 'changed', descriptors: [] } }, 'apply')
+    ).result;
+    check(
+      refusalOf(reused)?.code === 'request-conflict',
+      'request identity cannot be repurposed',
+    );
   });
 }
 
@@ -367,7 +424,10 @@ export function systemdRefusals(env: ScenarioEnv): Promise<void> {
     const corruptSource = join(stand.root, 'corrupt-runtime');
     await Bun.write(
       corruptSource,
-      Buffer.concat([readFileSync(binary), Buffer.from('\n// corrupt artifact control\n')]),
+      Buffer.concat([
+        readFileSync(binary),
+        Buffer.from('\n// corrupt artifact control\n'),
+      ]),
     );
     const badArtifact = (
       await stand.cli(
@@ -389,7 +449,8 @@ export function systemdRefusals(env: ScenarioEnv): Promise<void> {
       )
     ).result;
     check(
-      refusalOf(badArtifact)?.code === 'artifact-mismatch' && refusalOf(badArtifact)?.phase === 'preflight',
+      refusalOf(badArtifact)?.code === 'artifact-mismatch' &&
+        refusalOf(badArtifact)?.phase === 'preflight',
       'artifact digest refusal',
     );
     check(
@@ -401,10 +462,19 @@ export function systemdRefusals(env: ScenarioEnv): Promise<void> {
       ].every((path) => !existsSync(join(stand.root, path))),
       'artifact digest refusal has no enrollment effects',
     );
-    check(await permissionControl(binary, admission), 'missing admission authority is distinct');
+    check(
+      await permissionControl(binary, admission),
+      'missing admission authority is distinct',
+    );
     check(await supervisorControl(binary), 'supervisor refusal is distinct');
-    check(await externalSupervisorControl(binary), 'external supervisor cannot be replaced or duplicated');
-    check(await foreignUnitControl(binary), 'a unit enrollment did not write is neither overwritten nor run');
+    check(
+      await externalSupervisorControl(binary),
+      'external supervisor cannot be replaced or duplicated',
+    );
+    check(
+      await foreignUnitControl(binary),
+      'a unit enrollment did not write is neither overwritten nor run',
+    );
     await crashControls(binary, env.crashRunner, check);
   });
 }

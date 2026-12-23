@@ -31,15 +31,31 @@ export type TransportCause = z.infer<typeof TransportCauseSchema>;
  * A cause that appears with any other pairing is a contradiction, and the refinements reject it.
  */
 export const TRANSPORT_CAUSES = {
-  'no-connected-lane': { failure: 'transport', serviceCode: 'unavailable', delivery: 'not-dispatched' },
+  'no-connected-lane': {
+    failure: 'transport',
+    serviceCode: 'unavailable',
+    delivery: 'not-dispatched',
+  },
   'presence-pending-timeout': {
     failure: 'transport',
     serviceCode: 'unavailable',
     delivery: 'not-dispatched',
   },
-  'target-offline': { failure: 'offline', serviceCode: 'offline', delivery: 'not-dispatched' },
-  'lane-lost-after-dispatch': { failure: 'transport', serviceCode: 'unavailable', delivery: 'unknown' },
-  'acknowledgement-timeout': { failure: 'timeout', serviceCode: 'timeout', delivery: 'unknown' },
+  'target-offline': {
+    failure: 'offline',
+    serviceCode: 'offline',
+    delivery: 'not-dispatched',
+  },
+  'lane-lost-after-dispatch': {
+    failure: 'transport',
+    serviceCode: 'unavailable',
+    delivery: 'unknown',
+  },
+  'acknowledgement-timeout': {
+    failure: 'timeout',
+    serviceCode: 'timeout',
+    delivery: 'unknown',
+  },
 } as const satisfies Record<
   TransportCause,
   {
@@ -70,7 +86,12 @@ export type Refusal = z.infer<typeof RefusalSchema>;
  *  client for a day by writing one large number. */
 export const MAX_RETRY_AFTER_MS = 3_600_000;
 
-export const RetryAfterSchema = z.number().int().min(0).max(MAX_RETRY_AFTER_MS).nullable();
+export const RetryAfterSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_RETRY_AFTER_MS)
+  .nullable();
 
 /** The classification of an answer that is not a refusal: every field says "nothing went wrong". */
 export const NOT_REFUSED = {
@@ -117,7 +138,10 @@ export function refusalRefinement(
       message: 'retryAfterMs belongs to a capacity refusal',
     });
   }
-  if (value.transportCause != null && !['offline', 'timeout', 'transport'].includes(value.failure)) {
+  if (
+    value.transportCause != null &&
+    !['offline', 'timeout', 'transport'].includes(value.failure)
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['transportCause'],
@@ -148,7 +172,13 @@ export interface Refused {
 /** An ACL, a capability grant, an allowlist or a topic declaration says no. Retrying is pointless;
  *  a human has to change configuration. */
 export function policyRefusal(detail: string): Refused {
-  return { failure: 'denied', refusal: 'policy', detail, retryAfterMs: null, transportCause: null };
+  return {
+    failure: 'denied',
+    refusal: 'policy',
+    detail,
+    retryAfterMs: null,
+    transportCause: null,
+  };
 }
 
 /**
@@ -172,7 +202,10 @@ export function capacityRefusal(
     failure,
     refusal: 'capacity',
     detail,
-    retryAfterMs: retryAfterMs === null ? null : Math.min(MAX_RETRY_AFTER_MS, Math.max(0, retryAfterMs)),
+    retryAfterMs:
+      retryAfterMs === null
+        ? null
+        : Math.min(MAX_RETRY_AFTER_MS, Math.max(0, retryAfterMs)),
     transportCause: null,
   };
 }
@@ -184,7 +217,13 @@ export function capacityRefusal(
  *  oversized call (`denied`), while the broker REJECTS a frame that breaks the ceilings it enforces
  *  (`rejected`). Which layer said no and what kind of no it is are separate questions. */
 export function requestRefusal(detail: string, failure: Failure = 'denied'): Refused {
-  return { failure, refusal: 'request', detail, retryAfterMs: null, transportCause: null };
+  return {
+    failure,
+    refusal: 'request',
+    detail,
+    retryAfterMs: null,
+    transportCause: null,
+  };
 }
 
 /** A failure that is not a classified refusal: nobody said no, something else went wrong. */
@@ -193,7 +232,10 @@ export function unclassifiedFailure(failure: Failure, detail: string): Refused {
 }
 
 /** A transport failure classified at the layer that observed the route transition. */
-export function transportFailure(transportCause: TransportCause, detail: string): Refused {
+export function transportFailure(
+  transportCause: TransportCause,
+  detail: string,
+): Refused {
   const { failure } = TRANSPORT_CAUSES[transportCause];
   return { failure, refusal: 'none', detail, retryAfterMs: null, transportCause };
 }

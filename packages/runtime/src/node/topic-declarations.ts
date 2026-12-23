@@ -19,7 +19,11 @@ import {
 } from '../../../contracts/src/protocol/topic.ts';
 import { DeclarationFileSet, declarationReadingDetail } from '../config/drop-in.ts';
 import { wireLogger } from '../logger.ts';
-import { DECLARATION_POLL_MS, type DeclaringLane, PolledDeclarer } from './polled-declarer.ts';
+import {
+  DECLARATION_POLL_MS,
+  type DeclaringLane,
+  PolledDeclarer,
+} from './polled-declarer.ts';
 
 type DescriptorReading = z.infer<typeof TopicDescriptorReadingSchema>;
 type LaneDeclaration = z.infer<typeof TopicLaneDeclarationSchema>;
@@ -47,7 +51,9 @@ export function planTopicDeclarations(
 } {
   const topics: Record<string, TopicProfile> = {};
   const owner = new Map<string, string>();
-  const claimed = new Map<string, string>(fleetTopics.map((name) => [name, "this node's configuration"]));
+  const claimed = new Map<string, string>(
+    fleetTopics.map((name) => [name, "this node's configuration"]),
+  );
   const refused: EventDeclareRefusal[] = [];
   let accepted = 0;
   for (const { path, topics: declared } of files) {
@@ -80,7 +86,12 @@ function descriptorReading(
 ): { reading: DescriptorReading; topics: Record<string, TopicProfile> } {
   if (file.state === 'read')
     return {
-      reading: { path, state: 'loaded', topics: Object.keys(file.value.topics).length, detail: null },
+      reading: {
+        path,
+        state: 'loaded',
+        topics: Object.keys(file.value.topics).length,
+        detail: null,
+      },
       topics: file.value.topics,
     };
   if (file.state === 'missing')
@@ -98,7 +109,10 @@ function descriptorReading(
       path,
       state: 'invalid',
       topics: Object.keys(lastValid ?? {}).length,
-      detail: lastValid === undefined ? detail : `${detail}; the last valid version stays declared`,
+      detail:
+        lastValid === undefined
+          ? detail
+          : `${detail}; the last valid version stays declared`,
     },
     topics: lastValid ?? {},
   };
@@ -111,12 +125,19 @@ function descriptorReading(
  * `events.d/` drop-in directory, keeps only names inside the namespaces the fleet granted it, and
  * announces every change to all connected broker lanes without restarting the agent.
  */
-export class TopicDeclarer extends PolledDeclarer<TopicDeclaringLane, EventDeclare, LaneDeclaration> {
+export class TopicDeclarer extends PolledDeclarer<
+  TopicDeclaringLane,
+  EventDeclare,
+  LaneDeclaration
+> {
   private descriptors: DescriptorReading[] = [];
   private local: EventDeclareRefusal[] = [];
   /** What each descriptor declared the last time it parsed, by path; removed paths are pruned. */
   private readonly lastValid = new Map<string, Record<string, TopicProfile>>();
-  private readonly files = new DeclarationFileSet(parseTopicDescriptor, TOPIC_MAX_DESCRIPTOR_BYTES);
+  private readonly files = new DeclarationFileSet(
+    parseTopicDescriptor,
+    TOPIC_MAX_DESCRIPTOR_BYTES,
+  );
 
   constructor(
     private readonly nodeId: string,
@@ -135,7 +156,8 @@ export class TopicDeclarer extends PolledDeclarer<TopicDeclaringLane, EventDecla
 
   async refresh(): Promise<void> {
     const scan = this.scanSources(MAX_TOPIC_DESCRIPTOR_FILES);
-    const issueSignature = scan.issue === null ? '' : `${scan.issue.path}:${scan.issue.detail}`;
+    const issueSignature =
+      scan.issue === null ? '' : `${scan.issue.path}:${scan.issue.detail}`;
     const files = await this.files.readChanged(scan.entries, issueSignature);
     if (files === null) return;
     const activePaths = new Set(scan.entries.map((entry) => entry.path));
@@ -171,7 +193,9 @@ export class TopicDeclarer extends PolledDeclarer<TopicDeclaringLane, EventDecla
     const request: EventDeclare = {
       producer: this.nodeId,
       topics: Object.fromEntries(
-        Object.entries(topics).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+        Object.entries(topics).sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
       ),
     };
     const fingerprint = JSON.stringify(request);
@@ -182,13 +206,26 @@ export class TopicDeclarer extends PolledDeclarer<TopicDeclaringLane, EventDecla
   }
 
   snapshot(): DeclarationSnapshot {
-    return { descriptors: this.descriptors, refused: this.local, lanes: this.laneResults() };
+    return {
+      descriptors: this.descriptors,
+      refused: this.local,
+      lanes: this.laneResults(),
+    };
   }
 
-  protected async ask(lane: string, connection: TopicDeclaringLane, request: EventDeclare) {
+  protected async ask(
+    lane: string,
+    connection: TopicDeclaringLane,
+    request: EventDeclare,
+  ) {
     const ack = await connection.declareTopics(request);
     if (ack === null) return null;
-    return { lane, declaredAt: nowIso(), accepted: ack.accepted.length, refused: ack.refused };
+    return {
+      lane,
+      declaredAt: nowIso(),
+      accepted: ack.accepted.length,
+      refused: ack.refused,
+    };
   }
 
   protected report(result: LaneDeclaration): void {

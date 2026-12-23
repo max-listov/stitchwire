@@ -15,7 +15,7 @@ export const WIRE_PROTOCOL_VERSION = 1;
  * When a breaking wire change bumps `WIRE_PROTOCOL_VERSION` from `N-1` to `N`, a transition
  * broker may hold `MIN_SUPPORTED_WIRE_PROTOCOL_VERSION = N-1` for one rolling release window.
  */
-export const MIN_SUPPORTED_WIRE_PROTOCOL_VERSION = 1;
+const MIN_SUPPORTED_WIRE_PROTOCOL_VERSION = 1;
 
 export const ProtocolWindowSchema = z
   .strictObject({
@@ -76,7 +76,10 @@ export function formatProtocolMismatchDetail(
   window: ProtocolWindow = DEFAULT_WIRE_PROTOCOL_WINDOW,
 ): string {
   const peerProtocol = nodeProtocol === undefined ? 'unversioned' : String(nodeProtocol);
-  const range = window.min === window.current ? `${window.current}` : `${window.min}..${window.current}`;
+  const range =
+    window.min === window.current
+      ? `${window.current}`
+      : `${window.min}..${window.current}`;
   return `node runs ${nodeVersion} (protocol ${peerProtocol}), this broker runs ${brokerVersion} (protocol ${range})`;
 }
 

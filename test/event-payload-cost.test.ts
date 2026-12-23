@@ -1,21 +1,26 @@
 import { expect, test } from 'bun:test';
+import { LocalEventPublishSchema } from '../packages/contracts/src/door/requests.ts';
 import { MAX_EVENT_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
 import {
   EventFrameSchema,
-  EventPublishSchema,
   type EventPublish,
+  EventPublishSchema,
 } from '../packages/contracts/src/protocol/event.ts';
-import { LocalEventPublishSchema } from '../packages/contracts/src/door/requests.ts';
-import { eventDeliverySize } from '../packages/runtime/src/event-delivery-size.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
+import { eventDeliverySize } from '../packages/runtime/src/event-delivery-size.ts';
+import { LocalEventBus } from '../packages/runtime/src/node/local-events.ts';
 import {
   MultiHomePublisher,
   prepareEventPublish,
 } from '../packages/runtime/src/node/multi-home-publisher.ts';
-import { LocalEventBus } from '../packages/runtime/src/node/local-events.ts';
 
 const request = (data: string) =>
-  LocalEventPublishSchema.parse({ topic: 'test.cost', bootId: crypto.randomUUID(), seq: 0, data });
+  LocalEventPublishSchema.parse({
+    topic: 'test.cost',
+    bootId: crypto.randomUUID(),
+    seq: 0,
+    data,
+  });
 
 test('prepared publication is shared by both lanes, byte-exact locally and cancelled before any work', async () => {
   const received: EventPublish[] = [];
@@ -64,7 +69,9 @@ test('prepared publication is shared by both lanes, byte-exact locally and cance
     expect(Buffer.from(prepared.data, 'base64').toString('utf8')).toBe(input.data);
     expect(prepared.bytes).toBe(Buffer.byteLength(input.data));
     controller.abort();
-    expect(await publisher.publish(input, controller.signal)).toMatchObject({ failure: 'cancelled' });
+    expect(await publisher.publish(input, controller.signal)).toMatchObject({
+      failure: 'cancelled',
+    });
     expect(received).toHaveLength(2);
   } finally {
     await reader.return();
@@ -87,7 +94,9 @@ test('queue accounting is exact at base64 boundaries and escaped Unicode metadat
       for (const kind of ['event', 'gap', 'error']) {
         const envelope = { kind, value: event };
         const counted =
-          Buffer.byteLength(JSON.stringify({ kind, value: null })) - 4 + eventDeliverySize(event);
+          Buffer.byteLength(JSON.stringify({ kind, value: null })) -
+          4 +
+          eventDeliverySize(event);
         expect(counted).toBe(Buffer.byteLength(JSON.stringify(envelope)));
       }
     }
@@ -95,7 +104,11 @@ test('queue accounting is exact at base64 boundaries and escaped Unicode metadat
   expect(() => request('x'.repeat(MAX_EVENT_BYTES + 1))).toThrow();
   expect(() => request('🦎'.repeat(MAX_EVENT_BYTES / 4 + 1))).toThrow();
   const valid = prepareEventPublish('publisher', request('x'));
-  expect(EventPublishSchema.safeParse({ ...valid, data: 'not base64' }).success).toBe(false);
+  expect(EventPublishSchema.safeParse({ ...valid, data: 'not base64' }).success).toBe(
+    false,
+  );
   expect(EventPublishSchema.safeParse({ ...valid, bytes: 2 }).success).toBe(false);
-  expect(EventPublishSchema.safeParse({ ...valid, unexpected: true }).success).toBe(false);
+  expect(EventPublishSchema.safeParse({ ...valid, unexpected: true }).success).toBe(
+    false,
+  );
 });

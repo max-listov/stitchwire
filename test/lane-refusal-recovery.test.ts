@@ -67,7 +67,10 @@ test('a lane refused at the handshake keeps asking, and returns without a restar
   // Now the broker accepts it — exactly what an upgrade does mid-rollout.
   config.nodes[0]?.tokenSha256s.push(sha256(known));
 
-  const recovered = await until(async () => (await agent.status()).lanes[0]?.connected === true, 15_000);
+  const recovered = await until(
+    async () => (await agent.status()).lanes[0]?.connected === true,
+    15_000,
+  );
   expect(recovered).toBe(true);
 
   const after = await agent.status();

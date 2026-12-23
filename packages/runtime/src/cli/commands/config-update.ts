@@ -14,7 +14,8 @@ export async function runConfigInspect(argv: string[]): Promise<number> {
 
 async function stdinJson(): Promise<unknown> {
   const bytes = await readStdinBytes(MAX_CONFIG_FILE_BYTES).catch((error: unknown) => {
-    if (error instanceof StdinLimitError) fail('config update request exceeds byte limit');
+    if (error instanceof StdinLimitError)
+      fail('config update request exceeds byte limit');
     throw error;
   });
   return parseJsonBytes(bytes);
@@ -33,9 +34,16 @@ export async function runConfigUpdate(argv: string[]): Promise<number> {
   )
     fail('usage: config update <node|broker> <path> --request <json|-> [--check]');
   const reading =
-    requestPath === '-' ? null : readJsonOnce(requestPath, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
-  if (reading !== null && reading.state !== 'read') fail(`config update request is ${reading.state}`);
-  const request = ConfigUpdateSchema.parse(reading === null ? await stdinJson() : reading.value);
-  await out(`${JSON.stringify(await updateConfig(kind, path, request, check === '--check'))}\n`);
+    requestPath === '-'
+      ? null
+      : readJsonOnce(requestPath, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
+  if (reading !== null && reading.state !== 'read')
+    fail(`config update request is ${reading.state}`);
+  const request = ConfigUpdateSchema.parse(
+    reading === null ? await stdinJson() : reading.value,
+  );
+  await out(
+    `${JSON.stringify(await updateConfig(kind, path, request, check === '--check'))}\n`,
+  );
   return 0;
 }

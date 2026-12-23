@@ -7,6 +7,7 @@ import {
   sha512Integrity,
   type TrustedNpmPackageSubject,
 } from 'stitchdevkit/release/npm';
+import { z } from 'zod';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { auditContent } from '../scripts/content-audit.ts';
 import {
@@ -23,7 +24,9 @@ const body = 'sample archive';
 const integrity = sha512Integrity(new TextEncoder().encode(body));
 const tarball = 'https://registry.npmjs.org/@stitchwire/client/-/client-1.2.3.tgz';
 
-async function withSampleArchive(run: (subject: TrustedNpmPackageSubject) => Promise<void>): Promise<void> {
+async function withSampleArchive(
+  run: (subject: TrustedNpmPackageSubject) => Promise<void>,
+): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'wire-npm-subject-'));
   try {
     const archivePath = join(directory, 'stitchwire-client-1.2.3.tgz');
@@ -49,11 +52,15 @@ test('anonymous registry checks distinguish absence, failed reads and occupied m
           : Response.json({ name, version, dist: { tarball: url, integrity } });
     }
     expect(await registryHasArchive(pkg, registry(body))).toBe(true);
-    expect(await registryHasArchive(pkg, async () => new Response(null, { status: 404 }))).toBe(false);
-    await expect(registryHasArchive(pkg, async () => new Response(null, { status: 503 }))).rejects.toThrow(
-      '503',
-    );
-    await expect(registryHasArchive(pkg, registry('changed bytes'))).rejects.toMatchObject({
+    expect(
+      await registryHasArchive(pkg, async () => new Response(null, { status: 404 })),
+    ).toBe(false);
+    await expect(
+      registryHasArchive(pkg, async () => new Response(null, { status: 503 })),
+    ).rejects.toThrow('503');
+    await expect(
+      registryHasArchive(pkg, registry('changed bytes')),
+    ).rejects.toMatchObject({
       code: 'registry-tarball-mismatch',
     });
     await expect(
@@ -77,13 +84,7 @@ test('anonymous registry checks distinguish absence, failed reads and occupied m
 test('buildReleasePublishSource enforces a signed manifest and GitHub OIDC context', () => {
   const digest = 'a'.repeat(64);
   const sha = '1'.repeat(40);
-  const release = {
-    directory: '/tmp/release',
-    digest,
-    listed: new Map(),
-    signed: true,
-    manifest: { version: '0.60.0' },
-  } as unknown as Parameters<typeof buildReleasePublishSource>[0];
+  const release = { digest, signed: true, manifest: { version: '0.60.0' } };
   const validEnv = {
     EXPECTED_MANIFEST: digest,
     GITHUB_ACTIONS: 'true',
@@ -103,29 +104,35 @@ test('buildReleasePublishSource enforces a signed manifest and GitHub OIDC conte
   });
 
   expect(() =>
-    buildReleasePublishSource(release, { ...validEnv, EXPECTED_MANIFEST: 'b'.repeat(64) }),
+    buildReleasePublishSource(release, {
+      ...validEnv,
+      EXPECTED_MANIFEST: 'b'.repeat(64),
+    }),
   ).toThrow('signed, smoke-approved manifest');
-  expect(() => buildReleasePublishSource(release, { ...validEnv, GITHUB_ACTIONS: 'false' })).toThrow(
-    NpmPublicationError,
-  );
-  expect(() => buildReleasePublishSource(release, { ...validEnv, NPM_TOKEN: 'npm_ambient_secret' })).toThrow(
-    NpmPublicationError,
-  );
+  expect(() =>
+    buildReleasePublishSource(release, { ...validEnv, GITHUB_ACTIONS: 'false' }),
+  ).toThrow(NpmPublicationError);
+  expect(() =>
+    buildReleasePublishSource(release, { ...validEnv, NPM_TOKEN: 'npm_ambient_secret' }),
+  ).toThrow(NpmPublicationError);
   expect(() =>
     buildReleasePublishSource(release, {
       ...validEnv,
-      GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/other.yml@refs/tags/v0.60.0',
+      GITHUB_WORKFLOW_REF:
+        'example/project/.github/workflows/other.yml@refs/tags/v0.60.0',
     }),
   ).toThrow(NpmPublicationError);
 });
 
 test('stitchdevkit stays in root devDependencies only and passes publication boundaries', async () => {
   const root = resolve(import.meta.dir, '..');
-  const rootManifest = (await Bun.file(join(root, 'package.json')).json()) as {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-  };
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.327.0');
+  const rootManifest = z
+    .object({
+      dependencies: z.record(z.string(), z.string()).optional(),
+      devDependencies: z.record(z.string(), z.string()).optional(),
+    })
+    .parse(await Bun.file(join(root, 'package.json')).json());
+  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.328.0');
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
 });
@@ -145,7 +152,13 @@ test('the release audit inspects package entries inside nested dist directories'
       label: 'control',
       offset: 0,
     });
-    expect(await auditContent(directory, [{ label: 'control', literal: 'absent-marker' }], true)).toEqual([]);
+    expect(
+      await auditContent(
+        directory,
+        [{ label: 'control', literal: 'absent-marker' }],
+        true,
+      ),
+    ).toEqual([]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

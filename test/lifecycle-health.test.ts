@@ -15,11 +15,13 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
+import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
+import { fieldsOf } from './narrow.ts';
 import { brokerConfig, freePort, waitConnected } from './support.ts';
 
 const LIVE_PORT = freePort();
@@ -50,7 +52,9 @@ function nodeConfig(port: number, socket: string) {
 }
 
 async function status(socket: string): Promise<unknown> {
-  const response = await fetch('http://localhost/wire/status', { unix: join(root, socket) });
+  const response = await fetch('http://localhost/wire/status', {
+    unix: join(root, socket),
+  });
   return await response.json();
 }
 
@@ -84,7 +88,8 @@ test('an agent that reached no broker still answers its door, and says so', asyn
 test('and its lifecycle separates "finished starting" from "everything is well"', async () => {
   const answer = LocalStatusSchema.parse(await status('orphan.sock'));
   const application = answer.application;
-  if (application === undefined) throw new Error('the door published no lifecycle projection');
+  if (application === undefined)
+    throw new Error('the door published no lifecycle projection');
   expect(application.id).toBe('stitchwire-agent');
   // The process finished starting and is serving — this very answer proves it.
   expect(application.lifecycle).toBe('ready');
@@ -105,10 +110,16 @@ test('a connected agent reports healthy through the same field', async () => {
 
 test('the projection carries the verdict and never the topology', async () => {
   const answer = LocalStatusSchema.parse(await status('live.sock'));
-  const application = answer.application as unknown as Record<string, unknown>;
+  const application = fieldsOf(answer.application);
   // Resource ids, dependency edges and admission counters stay inside the process, where
   // `getSnapshot()` keeps them. A status route that published them would be a map of the machine.
-  for (const forbidden of ['resourceIds', 'dependsOn', 'epoch', 'admission', 'snapshot']) {
+  for (const forbidden of [
+    'resourceIds',
+    'dependsOn',
+    'epoch',
+    'admission',
+    'snapshot',
+  ]) {
     expect(forbidden in application).toBe(false);
   }
   expect(Object.keys(application).sort()).toEqual([
@@ -123,11 +134,13 @@ test('the projection carries the verdict and never the topology', async () => {
 
 test('the broker publishes the same verdict beside `ok`, which stays an audit fact', async () => {
   const response = await fetch(`http://127.0.0.1:${LIVE_PORT}/health`);
-  const body = (await response.json()) as {
-    ok: boolean;
-    application: { id: string; ready: boolean; health: string };
-    audit: { dropped: number; writeFailures: number };
-  };
+  const body = z
+    .looseObject({
+      ok: z.boolean(),
+      application: z.looseObject({ id: z.string(), ready: z.boolean() }),
+      audit: z.looseObject({ dropped: z.number(), writeFailures: z.number() }),
+    })
+    .parse(await response.json());
   expect(body.application.id).toBe('stitchwire-broker');
   expect(body.application.ready).toBe(true);
   // `ok` never meant lifecycle: it is "the journal is losing nothing", and it keeps that meaning.

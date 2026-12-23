@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRealtimeClient } from 'stitchkit';
+import { z } from 'zod';
 import { createWireClient } from '../packages/client/src/index.ts';
 import { BrokerHealthContractSchema } from '../packages/contracts/src/protocol/broker-health.ts';
 import type { EventFrame } from '../packages/contracts/src/protocol/event.ts';
@@ -33,6 +34,14 @@ import { ReleaseWelcomeTracker } from '../packages/runtime/src/node/release-welc
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
 import { loadLanePeer } from '../packages/runtime/src/transport/lane-peer.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+
+const ConnectionEventSchema = z.looseObject({
+  kind: z.string(),
+  nodeId: z.string().optional(),
+  version: z.string().optional(),
+  protocolVersion: z.number().optional(),
+  detail: z.string().optional(),
+});
 
 const PORT = freePort();
 const TOKEN = 'q'.repeat(40);
@@ -95,7 +104,9 @@ function dial(options: {
       token: options.token ?? TOKEN,
       serves: true,
       version: options.version,
-      ...(options.protocolVersion === undefined ? {} : { protocolVersion: options.protocolVersion }),
+      ...(options.protocolVersion === undefined
+        ? {}
+        : { protocolVersion: options.protocolVersion }),
     }),
     withCredentials: false,
     transports: options.transports ?? ['websocket'],
@@ -210,20 +221,14 @@ function readAuditEvents(path: string) {
     .trim()
     .split('\n')
     .filter((line) => line.trim().length > 0)
-    .map(
-      (line) =>
-        JSON.parse(line).event as {
-          kind: string;
-          nodeId?: string;
-          version?: string;
-          protocolVersion?: number;
-          detail?: string;
-        },
-    );
+    .map((line) => ConnectionEventSchema.parse(JSON.parse(line).event));
 }
 
 test('a node on this exact release and wire protocol is admitted and receives broker:welcome', async () => {
-  const { client, welcomes } = dial({ version: RELEASE_VERSION, protocolVersion: WIRE_PROTOCOL_VERSION });
+  const { client, welcomes } = dial({
+    version: RELEASE_VERSION,
+    protocolVersion: WIRE_PROTOCOL_VERSION,
+  });
   try {
     expect(await until(() => client.connected && welcomes.length > 0, 4_000)).toBe(true);
     expect(welcomes[0]).toEqual({
@@ -231,7 +236,10 @@ test('a node on this exact release and wire protocol is admitted and receives br
       protocolVersion: WIRE_PROTOCOL_VERSION,
     });
     const health = await readBrokerHealth();
-    expect(health.protocol).toEqual({ min: WIRE_PROTOCOL_VERSION, current: WIRE_PROTOCOL_VERSION });
+    expect(health.protocol).toEqual({
+      min: WIRE_PROTOCOL_VERSION,
+      current: WIRE_PROTOCOL_VERSION,
+    });
   } finally {
     client.disconnect();
   }
@@ -253,7 +261,10 @@ test('polling carries the same binary codec, protocol handshake and acknowledgem
 });
 
 test('a different release speaking a compatible wire protocol is admitted, exchanges RPC/events and records behind + audit', async () => {
-  const { client, welcomes } = dial({ version: LAGGING_VERSION, protocolVersion: WIRE_PROTOCOL_VERSION });
+  const { client, welcomes } = dial({
+    version: LAGGING_VERSION,
+    protocolVersion: WIRE_PROTOCOL_VERSION,
+  });
   const caller = dial({
     nodeId: 'caller',
     token: CALLER_TOKEN,
@@ -262,13 +273,19 @@ test('a different release speaking a compatible wire protocol is admitted, excha
   });
   try {
     expect(await until(() => client.connected && welcomes.length > 0, 4_000)).toBe(true);
-    expect(await until(() => caller.client.connected && caller.welcomes.length > 0, 4_000)).toBe(true);
+    expect(
+      await until(() => caller.client.connected && caller.welcomes.length > 0, 4_000),
+    ).toBe(true);
     expect(welcomes[0]).toEqual({
       brokerVersion: RELEASE_VERSION,
       protocolVersion: WIRE_PROTOCOL_VERSION,
     });
     const nodes = await client.request('nodes:list', { timeoutMs: 2_000 });
-    expect(nodes.some((n) => n.nodeId === 'worker' && n.online && n.version === LAGGING_VERSION)).toBe(true);
+    expect(
+      nodes.some(
+        (n) => n.nodeId === 'worker' && n.online && n.version === LAGGING_VERSION,
+      ),
+    ).toBe(true);
 
     await verifyMixedPeerTraffic(caller.client, client, 'default-window-n-minus-1');
 
@@ -301,7 +318,9 @@ test('a different release speaking a compatible wire protocol is admitted, excha
   // Canary build ahead of broker is also admitted with `behind: null`.
   const ahead = dial({ version: AHEAD_VERSION, protocolVersion: WIRE_PROTOCOL_VERSION });
   try {
-    expect(await until(() => ahead.client.connected && ahead.welcomes.length > 0, 4_000)).toBe(true);
+    expect(
+      await until(() => ahead.client.connected && ahead.welcomes.length > 0, 4_000),
+    ).toBe(true);
     const health = await readBrokerHealth();
     expect(health.nodes.find((n) => n.nodeId === 'worker')).toMatchObject({
       online: true,
@@ -320,9 +339,14 @@ test('an outer node receives point-to-point broker:welcome and zero foreign node
     version: LAGGING_VERSION,
     protocolVersion: WIRE_PROTOCOL_VERSION,
   });
-  const inner = dial({ version: RELEASE_VERSION, protocolVersion: WIRE_PROTOCOL_VERSION });
+  const inner = dial({
+    version: RELEASE_VERSION,
+    protocolVersion: WIRE_PROTOCOL_VERSION,
+  });
   try {
-    expect(await until(() => edge.client.connected && edge.welcomes.length > 0, 4_000)).toBe(true);
+    expect(
+      await until(() => edge.client.connected && edge.welcomes.length > 0, 4_000),
+    ).toBe(true);
     expect(await until(() => inner.client.connected, 4_000)).toBe(true);
     expect(edge.welcomes[0]).toEqual({
       brokerVersion: RELEASE_VERSION,
@@ -367,7 +391,10 @@ test('unversioned and N+1 protocol handshakes are refused with audit and strande
     await until(
       () =>
         readAuditEvents(auditPath).some(
-          (e) => e.kind === 'connect-refused' && e.nodeId === 'edge' && e.detail === 'bad token',
+          (e) =>
+            e.kind === 'connect-refused' &&
+            e.nodeId === 'edge' &&
+            e.detail === 'bad token',
         ),
       2_000,
     ),
@@ -382,34 +409,53 @@ test('unversioned and N+1 protocol handshakes are refused with audit and strande
   } finally {
     unversioned.client.disconnect();
   }
-  const expectedUnversioned = formatProtocolMismatchDetail('0.0.1', undefined, RELEASE_VERSION);
+  const expectedUnversioned = formatProtocolMismatchDetail(
+    '0.0.1',
+    undefined,
+    RELEASE_VERSION,
+  );
   expect(
     await until(
       () =>
         readAuditEvents(auditPath).some(
-          (e) => e.kind === 'connect-refused' && e.nodeId === 'worker' && e.detail === expectedUnversioned,
+          (e) =>
+            e.kind === 'connect-refused' &&
+            e.nodeId === 'worker' &&
+            e.detail === expectedUnversioned,
         ),
       2_000,
     ),
   ).toBe(true);
-  expect((await readBrokerHealth()).nodes.find((n) => n.nodeId === 'worker')).toMatchObject({
+  expect(
+    (await readBrokerHealth()).nodes.find((n) => n.nodeId === 'worker'),
+  ).toMatchObject({
     online: false,
     version: '0.0.1',
   });
 
   // 3. Incompatible N+1 protocol is also refused and stranded.
-  const futureProto = dial({ version: '0.99.0', protocolVersion: WIRE_PROTOCOL_VERSION + 1 });
+  const futureProto = dial({
+    version: '0.99.0',
+    protocolVersion: WIRE_PROTOCOL_VERSION + 1,
+  });
   try {
     expect(await until(() => futureProto.client.connected, 600)).toBe(false);
   } finally {
     futureProto.client.disconnect();
   }
-  const expectedFuture = formatProtocolMismatchDetail('0.99.0', WIRE_PROTOCOL_VERSION + 1, RELEASE_VERSION);
+  const expectedFuture = formatProtocolMismatchDetail(
+    '0.99.0',
+    WIRE_PROTOCOL_VERSION + 1,
+    RELEASE_VERSION,
+  );
   expect(
     await until(
       () =>
         readAuditEvents(auditPath).some(
-          (e) => e.kind === 'connect-refused' && e.nodeId === 'worker' && e.detail === expectedFuture,
+          (e) =>
+            e.kind === 'connect-refused' &&
+            e.nodeId === 'worker' &&
+            e.detail === expectedFuture,
         ),
       2_000,
     ),
@@ -463,10 +509,17 @@ test('injected rolling window [2..3] admits N and N-1 end-to-end (RPC + events) 
     });
     const nMinus1 = dial({ port: rollingPort, version: '0.69.0', protocolVersion: 2 });
     try {
-      expect(await until(() => nPeer.client.connected && nPeer.welcomes.length > 0, 4_000)).toBe(true);
-      expect(await until(() => nMinus1.client.connected && nMinus1.welcomes.length > 0, 4_000)).toBe(true);
+      expect(
+        await until(() => nPeer.client.connected && nPeer.welcomes.length > 0, 4_000),
+      ).toBe(true);
+      expect(
+        await until(() => nMinus1.client.connected && nMinus1.welcomes.length > 0, 4_000),
+      ).toBe(true);
       expect(nPeer.welcomes[0]).toEqual({ brokerVersion: '0.70.0', protocolVersion: 3 });
-      expect(nMinus1.welcomes[0]).toEqual({ brokerVersion: '0.70.0', protocolVersion: 3 });
+      expect(nMinus1.welcomes[0]).toEqual({
+        brokerVersion: '0.70.0',
+        protocolVersion: 3,
+      });
       const list = await nMinus1.client.request('nodes:list', { timeoutMs: 2_000 });
       expect(list.find((n) => n.nodeId === 'worker')).toMatchObject({
         online: true,
@@ -491,12 +544,17 @@ test('injected rolling window [2..3] admits N and N-1 end-to-end (RPC + events) 
       await until(
         () =>
           readAuditEvents(rollingAudit).some(
-            (e) => e.kind === 'connect-refused' && e.nodeId === 'worker' && e.detail === expectedNMinus2,
+            (e) =>
+              e.kind === 'connect-refused' &&
+              e.nodeId === 'worker' &&
+              e.detail === expectedNMinus2,
           ),
         2_000,
       ),
     ).toBe(true);
-    const nMinus2Row = (await readBrokerHealth(rollingPort)).nodes.find((n) => n.nodeId === 'worker');
+    const nMinus2Row = (await readBrokerHealth(rollingPort)).nodes.find(
+      (n) => n.nodeId === 'worker',
+    );
     expect(nMinus2Row).toMatchObject({
       online: false,
       version: '0.68.0',
@@ -515,12 +573,17 @@ test('injected rolling window [2..3] admits N and N-1 end-to-end (RPC + events) 
       await until(
         () =>
           readAuditEvents(rollingAudit).some(
-            (e) => e.kind === 'connect-refused' && e.nodeId === 'worker' && e.detail === expectedNPlus1,
+            (e) =>
+              e.kind === 'connect-refused' &&
+              e.nodeId === 'worker' &&
+              e.detail === expectedNPlus1,
           ),
         2_000,
       ),
     ).toBe(true);
-    const nPlus1Row = (await readBrokerHealth(rollingPort)).nodes.find((n) => n.nodeId === 'worker');
+    const nPlus1Row = (await readBrokerHealth(rollingPort)).nodes.find(
+      (n) => n.nodeId === 'worker',
+    );
     expect(nPlus1Row).toMatchObject({
       online: false,
       version: '0.71.0',
@@ -536,11 +599,17 @@ test('multi-home agent across N and N-1 brokers stays connected while doctor sti
   const portNew = freePort();
   const doorSocket = join(rootDir, 'mh-agent.sock');
   const brokerOld = await startBroker(
-    brokerConfig({ worker: TOKEN }, { port: portOld, auditPath: join(rootDir, 'mh-old.jsonl') }),
+    brokerConfig(
+      { worker: TOKEN },
+      { port: portOld, auditPath: join(rootDir, 'mh-old.jsonl') },
+    ),
     { brokerVersion: RELEASE_VERSION },
   );
   const brokerNew = await startBroker(
-    brokerConfig({ worker: TOKEN }, { port: portNew, auditPath: join(rootDir, 'mh-new.jsonl') }),
+    brokerConfig(
+      { worker: TOKEN },
+      { port: portNew, auditPath: join(rootDir, 'mh-new.jsonl') },
+    ),
     { brokerVersion: '0.99.0' },
   );
   const agent = await startAgent(
@@ -617,41 +686,79 @@ test('ReleaseWelcomeTracker handles every connect / welcome / disconnect orderin
   normal.onConnectionChange(true);
   expect(normal.current).toBeNull();
   normal.onWelcome({ brokerVersion: '0.64.0', protocolVersion: 1 }, true);
-  expect(normal.current).toEqual({ at: '2026-12-05T00:00:00.000Z', ok: true, latest: '0.64.0' });
+  expect(normal.current).toEqual({
+    at: '2026-12-05T00:00:00.000Z',
+    ok: true,
+    latest: '0.64.0',
+  });
 
   // 2. Early welcome arriving ahead of `onConnectionChange(true)` is preserved and applied on connect.
   const earlyWelcome = new ReleaseWelcomeTracker(clock);
   earlyWelcome.onWelcome({ brokerVersion: '0.65.0', protocolVersion: 1 }, false);
   expect(earlyWelcome.current).toBeNull();
   earlyWelcome.onConnectionChange(true);
-  expect(earlyWelcome.current).toEqual({ at: '2026-12-05T00:00:01.000Z', ok: true, latest: '0.65.0' });
+  expect(earlyWelcome.current).toEqual({
+    at: '2026-12-05T00:00:01.000Z',
+    ok: true,
+    latest: '0.65.0',
+  });
 
   // 3. Welcome while connected followed by duplicate connect keeps the confirmed welcome.
   const dupConnect = new ReleaseWelcomeTracker(clock);
   dupConnect.onWelcome({ brokerVersion: '0.66.0', protocolVersion: 1 }, true);
   dupConnect.onConnectionChange(true);
-  expect(dupConnect.current).toEqual({ at: '2026-12-05T00:00:02.000Z', ok: true, latest: '0.66.0' });
+  expect(dupConnect.current).toEqual({
+    at: '2026-12-05T00:00:02.000Z',
+    ok: true,
+    latest: '0.66.0',
+  });
 
   // 4. Disconnect clears previous broker version; reconnect stays unconfirmed until fresh welcome.
   normal.onConnectionChange(false);
-  expect(normal.current).toEqual({ at: '2026-12-05T00:00:03.000Z', ok: false, latest: null });
+  expect(normal.current).toEqual({
+    at: '2026-12-05T00:00:03.000Z',
+    ok: false,
+    latest: null,
+  });
   normal.onConnectionChange(true);
-  expect(normal.current).toEqual({ at: '2026-12-05T00:00:03.000Z', ok: false, latest: null });
+  expect(normal.current).toEqual({
+    at: '2026-12-05T00:00:03.000Z',
+    ok: false,
+    latest: null,
+  });
   normal.onWelcome({ brokerVersion: '0.67.0', protocolVersion: 1 }, true);
-  expect(normal.current).toEqual({ at: '2026-12-05T00:00:04.000Z', ok: true, latest: '0.67.0' });
+  expect(normal.current).toEqual({
+    at: '2026-12-05T00:00:04.000Z',
+    ok: true,
+    latest: '0.67.0',
+  });
 
   // Connect error clears pending welcome and marks unconfirmed.
   const errored = new ReleaseWelcomeTracker(clock);
   errored.onWelcome({ brokerVersion: '0.67.0', protocolVersion: 1 }, false);
   errored.onConnectError();
-  expect(errored.current).toEqual({ at: '2026-12-05T00:00:05.000Z', ok: false, latest: null });
+  expect(errored.current).toEqual({
+    at: '2026-12-05T00:00:05.000Z',
+    ok: false,
+    latest: null,
+  });
   errored.onConnectionChange(true);
-  expect(errored.current).toEqual({ at: '2026-12-05T00:00:05.000Z', ok: false, latest: null });
+  expect(errored.current).toEqual({
+    at: '2026-12-05T00:00:05.000Z',
+    ok: false,
+    latest: null,
+  });
 });
 
 test('formatReleaseStanding reports all six release states explicitly including ahead and uncomparable builds', () => {
   expect(
-    formatReleaseStanding({ current: '0.64.0', latest: null, latestAt: null, checkedAt: null, ok: false }),
+    formatReleaseStanding({
+      current: '0.64.0',
+      latest: null,
+      latestAt: null,
+      checkedAt: null,
+      ok: false,
+    }),
   ).toBe('nothing has tried to confirm the fleet release yet');
   expect(
     formatReleaseStanding({

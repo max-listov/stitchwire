@@ -1,10 +1,13 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises';
-import { tmpdir, cpus } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { z } from 'zod';
 import { readDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
+import { z } from 'zod';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
-import { AuditRecordSchema, type AuditEvent } from '../packages/runtime/src/broker/audit-schema.ts';
+import {
+  type AuditEvent,
+  AuditRecordSchema,
+} from '../packages/runtime/src/broker/audit-schema.ts';
 import { median } from './bench-stats.ts';
 
 const calls = z.coerce
@@ -58,7 +61,15 @@ let serviceFacts = 0;
 for (let n = 0; n < calls; n++) {
   const common: Pick<
     Extract<AuditEvent, { kind: 'service' }>,
-    'kind' | 'id' | 'traceId' | 'from' | 'to' | 'service' | 'operation' | 'requestBytes' | 'transportCause'
+    | 'kind'
+    | 'id'
+    | 'traceId'
+    | 'from'
+    | 'to'
+    | 'service'
+    | 'operation'
+    | 'requestBytes'
+    | 'transportCause'
   > = {
     kind: 'service',
     id: `call${n}`,
@@ -71,9 +82,23 @@ for (let n = 0; n < calls; n++) {
     transportCause: null,
   };
   input.push(
-    { ...common, phase: 'dispatch', outcome: 'admitted', ms: 0.02, responseBytes: null, delivery: null },
+    {
+      ...common,
+      phase: 'dispatch',
+      outcome: 'admitted',
+      ms: 0.02,
+      responseBytes: null,
+      delivery: null,
+    },
     ...interleaved(n),
-    { ...common, phase: 'result', outcome: 'received', ms: 2.5, responseBytes: 2400, delivery: 'delivered' },
+    {
+      ...common,
+      phase: 'result',
+      outcome: 'received',
+      ms: 2.5,
+      responseBytes: 2400,
+      delivery: 'delivered',
+    },
   );
   serviceFacts += 2;
 }
@@ -83,27 +108,29 @@ try {
     const path = join(root, `audit${round}.jsonl`);
     const audit = await createAudit(path, 4096, { maxBytes: 64 * 1024 * 1024, keep: 1 });
     try {
-      const before = process.cpuUsage(),
-        started = performance.now();
+      const before = process.cpuUsage();
+      const started = performance.now();
       for (const event of input) audit.write(event);
       await audit.flush();
-      const elapsed = performance.now() - started,
-        cpu = process.cpuUsage(before);
+      const elapsed = performance.now() - started;
+      const cpu = process.cpuUsage(before);
       const status = audit.status();
       await audit.close();
       if (status.dropped !== 0 || status.writeFailures !== 0 || status.queued !== 0)
         throw new Error('journal lost records');
-      let records = 0,
-        frames = 0,
-        batches = 0,
-        batchedRows = 0;
+      let records = 0;
+      let frames = 0;
+      let batches = 0;
+      let batchedRows = 0;
       for await (const row of readDiagnosticJournal({
         paths: [path],
         eventSchema: AuditRecordSchema,
         maxLineBytes: 256 * 1024,
       })) {
         if (row.type === 'anomaly')
-          throw new Error(`benchmark journal ${row.anomaly.reason} at ${row.anomaly.offset}`);
+          throw new Error(
+            `benchmark journal ${row.anomaly.reason} at ${row.anomaly.offset}`,
+          );
         frames++;
         if (row.frame.event.kind === 'service-batch') {
           batches++;

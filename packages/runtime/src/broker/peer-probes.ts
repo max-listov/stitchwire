@@ -1,3 +1,4 @@
+import { type BoundedAdmission, createBoundedAdmission } from 'stitchkit/application';
 import {
   PEER_MAX_INFLIGHT,
   PEER_MAX_PER_MINUTE,
@@ -7,7 +8,6 @@ import {
   type PeerOutcome,
   type PeerReply,
 } from '../../../contracts/src/peer-contract.ts';
-import { createBoundedAdmission, type BoundedAdmission } from 'stitchkit/application';
 
 interface Probe {
   caller: string;
@@ -25,11 +25,21 @@ export class PeerProbes {
     },
   });
   constructor(
-    private readonly send: (socket: string, event: 'echo' | 'result', reply: PeerReply) => void,
+    private readonly send: (
+      socket: string,
+      event: 'echo' | 'result',
+      reply: PeerReply,
+    ) => void,
     private readonly timeoutMs = PEER_TIMEOUT_MS,
   ) {}
 
-  open(caller: string, identity: string, target: string | undefined, allowed: boolean, id: string): void {
+  open(
+    caller: string,
+    identity: string,
+    target: string | undefined,
+    allowed: boolean,
+    id: string,
+  ): void {
     const reply = (outcome: PeerOutcome) => this.send(caller, 'result', { id, outcome });
     if (!allowed) {
       reply('denied');
@@ -52,7 +62,10 @@ export class PeerProbes {
       this.rates.get(identity) ??
       createBoundedAdmission({
         policy: {
-          global: { maxConcurrent: 1, rate: { limit: PEER_MAX_PER_MINUTE, intervalMs: PEER_WINDOW_MS } },
+          global: {
+            maxConcurrent: 1,
+            rate: { limit: PEER_MAX_PER_MINUTE, intervalMs: PEER_WINDOW_MS },
+          },
         },
       });
     this.rates.set(identity, rate);

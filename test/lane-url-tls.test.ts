@@ -14,7 +14,10 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const main = join(import.meta.dir, '../packages/runtime/src/cli/main.ts');
 const token = 'x'.repeat(40);
 const node = (url: string) =>
-  NodeConfigSchema.safeParse({ nodeId: 'worker', brokers: [{ id: 'primary', url, token }] });
+  NodeConfigSchema.safeParse({
+    nodeId: 'worker',
+    brokers: [{ id: 'primary', url, token }],
+  });
 
 const accepted = [
   'https://broker.example.test:8443',
@@ -60,18 +63,26 @@ async function run(...args: string[]) {
 
 describe('a broker lane is TLS except to this machine', () => {
   test('https:/wss: anywhere, http:/ws: only to 127.0.0.0/8, ::1 and localhost', () => {
-    for (const url of accepted) expect({ url, ok: node(url).success }).toEqual({ url, ok: true });
-    for (const url of refused) expect({ url, ok: node(url).success }).toEqual({ url, ok: false });
-    expect(laneUrlRefusal('http://broker.example.test:8443')).toContain('requires https: or wss:');
+    for (const url of accepted)
+      expect({ url, ok: node(url).success }).toEqual({ url, ok: true });
+    for (const url of refused)
+      expect({ url, ok: node(url).success }).toEqual({ url, ok: false });
+    expect(laneUrlRefusal('http://broker.example.test:8443')).toContain(
+      'requires https: or wss:',
+    );
     // The reason never repeats the URL: a lane URL may carry credentials.
-    expect(laneUrlRefusal('http://user:secret@broker.example.test')).not.toContain('secret');
+    expect(laneUrlRefusal('http://user:secret@broker.example.test')).not.toContain(
+      'secret',
+    );
   });
 
   test('node.json, enrollment and readBrokerHealth reach one verdict on every lane, and parsing never throws', async () => {
     const health = brokerHealth();
     for (const url of [...accepted, ...refused]) {
       const expected = accepted.includes(url);
-      const enrollment = EnrollmentBrokersSchema.safeParse([{ id: 'primary', url }]).success;
+      const enrollment = EnrollmentBrokersSchema.safeParse([
+        { id: 'primary', url },
+      ]).success;
       let fetched = false;
       const sdk = await readBrokerHealth(url, {
         fetch: async () => {
@@ -81,7 +92,10 @@ describe('a broker lane is TLS except to this machine', () => {
       }).then(
         () => true,
         (error: unknown) => {
-          expect({ url, code: Reflect.get(Object(error), 'code') }).toEqual({ url, code: 'invalid-request' });
+          expect({ url, code: Reflect.get(Object(error), 'code') }).toEqual({
+            url,
+            code: 'invalid-request',
+          });
           return false;
         },
       );
@@ -98,12 +112,21 @@ describe('a broker lane is TLS except to this machine', () => {
       expect({ url, reason: laneUrlRefusal(url) }).not.toMatchObject({
         reason: expect.stringContaining('secret'),
       });
-    expect(() => brokerHealthUrl('wss://user:secret@broker.example.test')).toThrow('carries no credentials');
-    expect(() => brokerHealthUrl('wss://user:secret@broker.example.test')).not.toThrow('secret');
+    expect(() => brokerHealthUrl('wss://user:secret@broker.example.test')).toThrow(
+      'carries no credentials',
+    );
+    expect(() => brokerHealthUrl('wss://user:secret@broker.example.test')).not.toThrow(
+      'secret',
+    );
   });
 
   test('doctor --broker refuses by the same rule and says why, without the URL', async () => {
-    const refusal = await run('doctor', '--json', '--broker', 'wss://user:secret@broker.example.test');
+    const refusal = await run(
+      'doctor',
+      '--json',
+      '--broker',
+      'wss://user:secret@broker.example.test',
+    );
     expect(refusal.code).toBe(3);
     expect(refusal.stdout).toContain('carries no credentials');
     expect(refusal.stdout).not.toContain('secret');
@@ -116,7 +139,9 @@ describe('a broker lane is TLS except to this machine', () => {
       invalid,
       JSON.stringify({
         nodeId: 'worker',
-        brokers: [{ id: 'primary', url: 'http://urlmarker.example.test:8443', token: marker }],
+        brokers: [
+          { id: 'primary', url: 'http://urlmarker.example.test:8443', token: marker },
+        ],
       }),
       { mode: 0o600 },
     );

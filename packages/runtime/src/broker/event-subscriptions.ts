@@ -1,4 +1,7 @@
-import { type BoundedOperationLease, createBoundedAdmission } from 'stitchkit/application';
+import {
+  type BoundedOperationLease,
+  createBoundedAdmission,
+} from 'stitchkit/application';
 import type {
   EventAck,
   EventDeliveryAck,
@@ -9,7 +12,10 @@ import type {
   EventSubscribe,
   EventUnsubscribe,
 } from '../../../contracts/src/protocol/event.ts';
-import { acceptedEventAck, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
+import {
+  acceptedEventAck,
+  rejectedEventAck,
+} from '../../../contracts/src/protocol/event.ts';
 import {
   capacityRefusal,
   policyRefusal,
@@ -22,6 +28,7 @@ import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type { TopicDeclaration } from '../../../contracts/src/protocol/topic.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import { wireLogger } from '../logger.ts';
+import { AdmissionMinutes } from './admission-minutes.ts';
 import {
   buildEventGap,
   canDispatchDelivery,
@@ -39,7 +46,11 @@ import type { AnnouncedBoot, ResumePoint } from './event-topic-state.ts';
 export type { EventDelivery } from './event-delivery-queue.ts';
 
 export interface EventSink {
-  deliver(socketId: string, delivery: EventDelivery, acknowledge: (ack: EventDeliveryAck) => void): void;
+  deliver(
+    socketId: string,
+    delivery: EventDelivery,
+    acknowledge: (ack: EventDeliveryAck) => void,
+  ): void;
 }
 
 interface InFlightDelivery {
@@ -76,7 +87,7 @@ export class EventSubscriptions {
   /** Topic-keyed index of live subscriptions for O(1) lookup on publish, boot change, and policy updates. */
   private readonly byTopic = new Map<string, Set<SubscriptionState>>();
   private readonly admission;
-  private readonly admissionsByMinute = new Map<number, number>();
+  private readonly recentAdmissions = new AdmissionMinutes();
   private accepted = 0;
 
   constructor(
@@ -96,15 +107,24 @@ export class EventSubscriptions {
         perKey: {
           maxConcurrent: config.admission.maxEventSubscriptionsTotal,
           maxKeys: Math.max(1, identities.size),
-          rate: { limit: config.admission.maxEventSubscribesPerMinute, intervalMs: 60_000 },
+          rate: {
+            limit: config.admission.maxEventSubscribesPerMinute,
+            intervalMs: 60_000,
+          },
         },
       },
     });
   }
 
-  subscribe(request: EventSubscribe, socketId: string, topic: TopicDeclaration): EventAck {
+  subscribe(
+    request: EventSubscribe,
+    socketId: string,
+    topic: TopicDeclaration,
+  ): EventAck {
     if (this.states.has(request.subscriptionId))
-      return rejectedEventAck(requestRefusal('subscription id is already active', 'rejected'));
+      return rejectedEventAck(
+        requestRefusal('subscription id is already active', 'rejected'),
+      );
     const holders = this.subscribersOf(request.topic);
     if (!holders.has(request.subscriber) && holders.size >= topic.maxSubscribers)
       return rejectedEventAck(
@@ -150,11 +170,15 @@ export class EventSubscriptions {
     }
     bucket.add(state);
     this.accepted += 1;
-    this.recordAdmission(Date.now());
+    this.recentAdmissions.record(Date.now());
     return acceptedEventAck();
   }
 
-  seedResume(subscriptionId: string, resume: EventResume | null, sequence: ResumePoint | undefined): void {
+  seedResume(
+    subscriptionId: string,
+    resume: EventResume | null,
+    sequence: ResumePoint | undefined,
+  ): void {
     const state = this.states.get(subscriptionId);
     if (state === undefined) return;
     if (seedSubscriptionResume(state, resume, sequence)) this.schedule(state);
@@ -164,13 +188,28 @@ export class EventSubscriptions {
     const subscribers = this.byTopic.get(event.topic);
     if (subscribers === undefined) return;
     for (const state of subscribers) {
-      const frame: EventFrame = { ...event, subscriptionId: state.request.subscriptionId };
+      const frame: EventFrame = {
+        ...event,
+        subscriptionId: state.request.subscriptionId,
+      };
       if (state.announcedBoot !== null && state.announcedBoot !== event.bootId) {
-        transitionBoot(state, event.producer, state.announcedBoot, state.announcedSeq, event.bootId);
+        transitionBoot(
+          state,
+          event.producer,
+          state.announcedBoot,
+          state.announcedSeq,
+          event.bootId,
+        );
       } else if (skipped !== null && state.topic.delivery !== 'latest-wins') {
         pushDelivery(state, {
           kind: 'gap',
-          value: buildEventGap(state, event.bootId, skipped.fromSeq, skipped.toSeq, 'overflow'),
+          value: buildEventGap(
+            state,
+            event.bootId,
+            skipped.fromSeq,
+            skipped.toSeq,
+            'overflow',
+          ),
         });
       }
       state.announcedBoot = event.bootId;
@@ -180,11 +219,22 @@ export class EventSubscriptions {
     }
   }
 
-  onBootChange(topicName: string, producer: NodeId, previous: AnnouncedBoot, nextBootId: string): void {
+  onBootChange(
+    topicName: string,
+    producer: NodeId,
+    previous: AnnouncedBoot,
+    nextBootId: string,
+  ): void {
     const subscribers = this.byTopic.get(topicName);
     if (subscribers === undefined) return;
     for (const state of subscribers) {
-      transitionBoot(state, producer, previous.bootId, Math.max(0, previous.nextSeq - 1), nextBootId);
+      transitionBoot(
+        state,
+        producer,
+        previous.bootId,
+        Math.max(0, previous.nextSeq - 1),
+        nextBootId,
+      );
       this.schedule(state);
     }
   }
@@ -202,7 +252,10 @@ export class EventSubscriptions {
       for (const state of [...subscribers]) {
         this.terminate(
           state,
-          transportFailure('target-offline', `topic '${state.request.topic}' was withdrawn by its producer`),
+          transportFailure(
+            'target-offline',
+            `topic '${state.request.topic}' was withdrawn by its producer`,
+          ),
         );
       }
     }
@@ -236,14 +289,18 @@ export class EventSubscriptions {
       )
         this.terminate(
           state,
-          transportFailure('target-offline', `topic '${topicName}' was redeclared with another queue shape`),
+          transportFailure(
+            'target-offline',
+            `topic '${topicName}' was redeclared with another queue shape`,
+          ),
         );
     }
   }
 
   unsubscribe(socketId: string, nodeId: NodeId, request: EventUnsubscribe): EventAck {
     const state = this.states.get(request.subscriptionId);
-    if (state === undefined) return rejectedEventAck(unclassifiedFailure('rejected', 'unknown subscription'));
+    if (state === undefined)
+      return rejectedEventAck(unclassifiedFailure('rejected', 'unknown subscription'));
     if (
       state.socketId !== socketId ||
       state.request.subscriber !== nodeId ||
@@ -281,18 +338,7 @@ export class EventSubscriptions {
   }
 
   admissions(minutes: number, now: number): { count: number; windowMs: number } {
-    const minute = Math.floor(now / 60_000);
-    const oldest = minute - (minutes - 1);
-    let count = 0;
-    for (const [key, value] of this.admissionsByMinute) if (key >= oldest) count += value;
-    return { count, windowMs: now - oldest * 60_000 };
-  }
-
-  private recordAdmission(now: number): void {
-    const minute = Math.floor(now / 60_000);
-    this.admissionsByMinute.set(minute, (this.admissionsByMinute.get(minute) ?? 0) + 1);
-    for (const key of this.admissionsByMinute.keys())
-      if (key <= minute - 60) this.admissionsByMinute.delete(key);
+    return this.recentAdmissions.within(minutes, now);
   }
 
   /** A state that was removed, or replaced under its id, must not act any more. */
@@ -346,7 +392,8 @@ export class EventSubscriptions {
             if (taken.kind === 'stopped') return;
             if (taken.kind === 'replaced') continue;
             delivery = taken.value;
-            if (delivery?.kind === 'gap' && delivery.value === state.queuedGap) state.queuedGap = null;
+            if (delivery?.kind === 'gap' && delivery.value === state.queuedGap)
+              state.queuedGap = null;
             if (delivery?.kind === 'gap' && state.inFlight.size > 0) {
               // Stash the dequeued gap so it waits for all prior in-flight frames without being lost.
               state.deferredGap = delivery.value;
@@ -368,7 +415,10 @@ export class EventSubscriptions {
         topic: state.request.topic,
         error: String(error),
       });
-      this.terminate(state, unclassifiedFailure('transport', 'event delivery dispatch failed'));
+      this.terminate(
+        state,
+        unclassifiedFailure('transport', 'event delivery dispatch failed'),
+      );
     } finally {
       state.draining = false;
       if (this.live(state) && canDispatchDelivery(state)) this.schedule(state);
@@ -394,7 +444,10 @@ export class EventSubscriptions {
           state,
           ack.refusal === 'capacity'
             ? capacityRefusal(`subscriber rejected delivery: ${ack.detail}`)
-            : unclassifiedFailure('denied', `subscriber rejected delivery: ${ack.detail}`),
+            : unclassifiedFailure(
+                'denied',
+                `subscriber rejected delivery: ${ack.detail}`,
+              ),
         );
         return;
       }
@@ -423,14 +476,19 @@ export class EventSubscriptions {
     state.timer = setTimeout(() => {
       state.timer = null;
       if (!this.live(state) || state.inFlight.size === 0) return;
-      this.terminate(state, unclassifiedFailure('timeout', 'subscriber delivery acknowledgement timed out'));
+      this.terminate(
+        state,
+        unclassifiedFailure('timeout', 'subscriber delivery acknowledgement timed out'),
+      );
     }, remainingMs);
   }
 
   private async takeCurrent(
     state: SubscriptionState,
   ): Promise<
-    { kind: 'stopped' } | { kind: 'replaced' } | { kind: 'item'; value: EventDelivery | undefined }
+    | { kind: 'stopped' }
+    | { kind: 'replaced' }
+    | { kind: 'item'; value: EventDelivery | undefined }
   > {
     const channel = state.delivery;
     const next = await channel.next();

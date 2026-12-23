@@ -2,9 +2,15 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  LocalStreamChunkSchema,
+  LocalStreamEndSchema,
+} from '../packages/contracts/src/door/results.ts';
+import {
   StreamChunkSchema,
   type StreamEnd,
+  StreamEndSchema,
   type StreamError,
+  StreamErrorSchema,
   type StreamOpen,
 } from '../packages/contracts/src/protocol/stream.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -14,14 +20,14 @@ import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
+import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
+import { fieldsOf } from './narrow.ts';
+import { freePort, until, waitConnected } from './support.ts';
+import { temporaryFile } from './temporary.ts';
 
 const TOKEN_A = 's'.repeat(40);
 const TOKEN_B = 'p'.repeat(40);
 const PORT = freePort();
-
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
-import { freePort, until, waitConnected } from './support.ts';
-import { temporaryFile } from './temporary.ts';
 
 const SOCKET = temporaryFile('stream-test.sock');
 
@@ -81,17 +87,31 @@ describe('bounded broker stream state', () => {
         creditBytes: 8,
       }).ok,
     ).toBe(true);
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(false);
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok,
+    ).toBe(true);
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok,
+    ).toBe(false);
     expect(router.status().active).toBe(0);
-    expect(events.map((event) => event.kind)).toEqual(['invoke', 'window', 'chunk', 'error', 'cancel']);
+    expect(events.map((event) => event.kind)).toEqual([
+      'invoke',
+      'window',
+      'chunk',
+      'error',
+      'cancel',
+    ]);
   });
 
   test('a non-participant node or sibling socket cannot fail a stream, and the stream goes on', () => {
     const { router, events } = routerFixture();
     const request = open();
     router.open(request, 'caller-socket', 'producer-socket');
-    router.window('caller-socket', 'caller', { streamId: request.streamId, from: 'caller', creditBytes: 8 });
+    router.window('caller-socket', 'caller', {
+      streamId: request.streamId,
+      from: 'caller',
+      creditBytes: 8,
+    });
     const end: StreamEnd = {
       streamId: request.streamId,
       from: 'stranger',
@@ -111,7 +131,10 @@ describe('bounded broker stream state', () => {
       detail: 'not mine to fail',
     };
     expect(
-      router.chunk('stranger-socket', 'stranger', { ...chunk(request.streamId, 0), from: 'stranger' }).ok,
+      router.chunk('stranger-socket', 'stranger', {
+        ...chunk(request.streamId, 0),
+        from: 'stranger',
+      }).ok,
     ).toBe(false);
     expect(router.end('stranger-socket', 'stranger', end).ok).toBe(false);
     expect(router.error('stranger-socket', 'stranger', failure).ok).toBe(false);
@@ -123,11 +146,16 @@ describe('bounded broker stream state', () => {
         creditBytes: 8,
       }).ok,
     ).toBe(false);
-    expect(router.chunk('other-producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(false);
-    expect(router.end('other-producer-socket', 'producer', { ...end, from: 'producer' }).ok).toBe(false);
-    expect(router.error('other-producer-socket', 'producer', { ...failure, from: 'producer' }).ok).toBe(
-      false,
-    );
+    expect(
+      router.chunk('other-producer-socket', 'producer', chunk(request.streamId, 0)).ok,
+    ).toBe(false);
+    expect(
+      router.end('other-producer-socket', 'producer', { ...end, from: 'producer' }).ok,
+    ).toBe(false);
+    expect(
+      router.error('other-producer-socket', 'producer', { ...failure, from: 'producer' })
+        .ok,
+    ).toBe(false);
     expect(
       router.cancel('other-caller-socket', 'caller', {
         streamId: request.streamId,
@@ -138,7 +166,9 @@ describe('bounded broker stream state', () => {
     expect(router.status().active).toBe(1);
     expect(events.map((event) => event.kind)).toEqual(['invoke', 'window']);
     // The bound producer socket is unaffected and still delivers.
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok,
+    ).toBe(true);
   });
 
   test('credit exhaustion is fail-closed and never buffers an uncredited chunk', () => {
@@ -150,10 +180,12 @@ describe('bounded broker stream state', () => {
       from: 'caller',
       creditBytes: 4,
     });
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 1)).detail).toContain(
-      'credit',
-    );
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok,
+    ).toBe(true);
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 1)).detail,
+    ).toContain('credit');
     expect(events.filter((event) => event.kind === 'chunk')).toHaveLength(1);
   });
 
@@ -168,9 +200,13 @@ describe('bounded broker stream state', () => {
         creditBytes: 4,
       });
     expect(grant().ok).toBe(true);
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok).toBe(true);
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 0)).ok,
+    ).toBe(true);
     expect(grant().ok).toBe(true);
-    expect(router.chunk('producer-socket', 'producer', chunk(request.streamId, 1)).ok).toBe(true);
+    expect(
+      router.chunk('producer-socket', 'producer', chunk(request.streamId, 1)).ok,
+    ).toBe(true);
     expect(events.filter((event) => event.kind === 'chunk')).toHaveLength(2);
   });
 
@@ -194,13 +230,17 @@ describe('bounded broker stream state', () => {
     router.open(open(), 'caller-socket', 'producer-socket');
     await Bun.sleep(1_050);
     expect(router.status().active).toBe(0);
-    const error = events.find((event) => event.kind === 'error')?.payload as StreamError;
+    const error = StreamErrorSchema.parse(
+      events.find((event) => event.kind === 'error')?.payload,
+    );
     expect(error.reason).toBe('slow-consumer');
   });
 
   test('frame schema rejects a forged decoded byte count and oversized payload', () => {
     const request = open();
-    expect(() => StreamChunkSchema.parse({ ...chunk(request.streamId, 0), bytes: 99 })).toThrow();
+    expect(() =>
+      StreamChunkSchema.parse({ ...chunk(request.streamId, 0), bytes: 99 }),
+    ).toThrow();
     expect(() =>
       StreamChunkSchema.parse({
         ...chunk(request.streamId, 0),
@@ -320,9 +360,9 @@ describe('end-to-end stream transport', () => {
     const lines = (await response.text())
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as unknown);
-    const payload = lines[0] as { seq: number; data: string };
-    const terminal = lines.at(-1) as StreamEnd;
+      .map((line) => fieldsOf(JSON.parse(line)));
+    const payload = LocalStreamChunkSchema.parse(lines[0]);
+    const terminal = LocalStreamEndSchema.parse(lines.at(-1));
     expect(payload.seq).toBe(0);
     expect(Buffer.from(payload.data, 'base64').toString()).toBe('hello-stream');
     expect(terminal.reason).toBe('completed');
@@ -339,7 +379,7 @@ describe('end-to-end stream transport', () => {
     });
     const event = await opened.next();
     expect(event.done).toBe(false);
-    const error = event.value as StreamError;
+    const error = StreamErrorSchema.parse(event.value);
     expect(error.failure).toBe('exec');
     expect(error.detail).toContain('/nonexistent/stream-binary');
     expect(error.detail).toContain('ENOENT');
@@ -355,7 +395,7 @@ describe('end-to-end stream transport', () => {
     });
     const deniedEvent = await denied.next();
     expect(deniedEvent.done).toBe(false);
-    expect((deniedEvent.value as StreamError).reason).toBe('unsupported');
+    expect(StreamErrorSchema.parse(deniedEvent.value).reason).toBe('unsupported');
 
     const resumed = caller.openStream({
       to: 'producer',
@@ -369,7 +409,7 @@ describe('end-to-end stream transport', () => {
     expect('cursor' in first.value && first.value.cursor).toBe('cursor-1');
     const end = await resumed.next();
     expect(end.done).toBe(false);
-    expect((end.value as StreamEnd).reason).toBe('completed');
+    expect(StreamEndSchema.parse(end.value).reason).toBe('completed');
   });
 
   test('a feed that runs out of time ends, and does not look like one that failed', async () => {
@@ -393,7 +433,7 @@ describe('end-to-end stream transport', () => {
       const next = await feed.next();
       if (next.done) break;
       if ('reason' in next.value) {
-        terminal = next.value as StreamEnd | StreamError;
+        terminal = next.value;
         break;
       }
     }
@@ -414,9 +454,13 @@ describe('end-to-end stream transport', () => {
     });
     const event = await denied.next();
     expect(event.done).toBe(false);
-    expect((event.value as StreamError).failure).toBe('denied');
+    expect(StreamErrorSchema.parse(event.value).failure).toBe('denied');
 
-    const rpc = await caller.call({ to: 'producer', argv: ['echo', 'command-plane'], stdin: null });
+    const rpc = await caller.call({
+      to: 'producer',
+      argv: ['echo', 'command-plane'],
+      stdin: null,
+    });
     expect(rpc.failure).toBe('none');
     expect(rpc.stdout).toBe('command-plane\n');
   });
@@ -431,8 +475,12 @@ describe('end-to-end stream transport', () => {
     });
     const first = await stream.next();
     expect(first.done).toBe(false);
-    if (first.done || !('data' in first.value)) throw new Error('process tree did not emit its pid frame');
-    const [parentText, childText] = Buffer.from(first.value.data, 'base64').toString().trim().split(':');
+    if (first.done || !('data' in first.value))
+      throw new Error('process tree did not emit its pid frame');
+    const [parentText, childText] = Buffer.from(first.value.data, 'base64')
+      .toString()
+      .trim()
+      .split(':');
     const parentPid = Number(parentText);
     const childPid = Number(childText);
     expect(parentPid).toBeGreaterThan(1);
@@ -441,6 +489,8 @@ describe('end-to-end stream transport', () => {
 
     // `stillRunning`, not a bare signal probe: a zombie answers the probe and would keep this wait
     // spinning to its ceiling over a process that has already exited.
-    expect(await until(() => !stillRunning(parentPid) && !stillRunning(childPid))).toBe(true);
+    expect(await until(() => !stillRunning(parentPid) && !stillRunning(childPid))).toBe(
+      true,
+    );
   });
 });

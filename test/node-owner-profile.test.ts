@@ -2,12 +2,16 @@ import { expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type CommandProfile, CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
+import { InvocationSchema } from '../packages/contracts/src/protocol/rpc.ts';
+import {
+  type CommandProfile,
+  CommandProfileSchema,
+} from '../packages/runtime/src/config/profiles.ts';
 import { ExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
 import { execute } from '../packages/runtime/src/node/exec.ts';
-import { InvocationSchema } from '../packages/contracts/src/protocol/rpc.ts';
 
-const cursor = (prefix: 'epg1_' | 'erc1_' | 'elg1_' | 'ecr1_'): string => `${prefix}${'a'.repeat(43)}`;
+const cursor = (prefix: 'epg1_' | 'erc1_' | 'elg1_' | 'ecr1_'): string =>
+  `${prefix}${'a'.repeat(43)}`;
 
 function invocation(name: string, args: string[] = []) {
   return InvocationSchema.parse({
@@ -99,7 +103,9 @@ function fixture(applicationCount = 2): {
   const journal = `${JSON.stringify({
     schema: 'fixture-owner-page/v1',
     status: 'ok',
-    records: Array.from({ length: applicationCount }, (_, index) => ({ app: `application-${index}` })),
+    records: Array.from({ length: applicationCount }, (_, index) => ({
+      app: `application-${index}`,
+    })),
     nextCursor: null,
   })}\n`;
   writeFileSync(
@@ -123,7 +129,11 @@ process.stdout.write(outputs[operation] ?? '');
 test('offline catch-up uses one three-profile owner lane without any wake-up event', async () => {
   for (const registeredApplications of [1, 10, 100]) {
     const { profiles, journal } = fixture(registeredApplications);
-    expect(Object.keys(profiles).sort()).toEqual(['example-log', 'example-page', 'example-record']);
+    expect(Object.keys(profiles).sort()).toEqual([
+      'example-log',
+      'example-page',
+      'example-record',
+    ]);
     expect(Object.keys(profiles)).toHaveLength(3);
     const result = await execute(
       invocation('example-page', ['--after', cursor('epg1_'), '--limit', '500']),
@@ -189,9 +199,6 @@ test('profile schema rejects caller-option policies that cannot fit transport bo
 });
 
 test('a profile that declares JSON output is answered by the node, not by the caller parser', async () => {
-  const { execute } = await import('../packages/runtime/src/node/exec.ts');
-  const { ExecutionAdmission } = await import('../packages/runtime/src/node/admission.ts');
-  const { CommandProfileSchema } = await import('../packages/runtime/src/config/profiles.ts');
   const gate = new ExecutionAdmission({ maxInflight: 4 });
   const call = (name: string) => ({
     id: crypto.randomUUID(),

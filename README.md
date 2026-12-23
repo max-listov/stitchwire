@@ -169,7 +169,7 @@ bun run check:client-package # pack @stitchwire/client and verify on Node & Bun
 bun run verify               # full local verification gate
 ```
 
-On macOS, `bun run check` also compiles the launcher and builds the app icon, which needs `clang` (Xcode Command Line Tools), `iconutil` and `sips` (part of macOS) and `rsvg-convert` (`brew install librsvg`).
+On macOS, `bun run check` also compiles the launcher and builds the app icon, which needs `clang` (Xcode Command Line Tools); everything else it uses is part of macOS.
 
 ## Documentation
 

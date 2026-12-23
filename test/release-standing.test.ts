@@ -92,7 +92,9 @@ test('the best known release is the newest anyone confirmed, not the first liste
 });
 
 test('a node that reached no broker says so, and is not drawn as current', async () => {
-  const response = await fetch('http://localhost/wire/status', { unix: join(root, 'orphan.sock') });
+  const response = await fetch('http://localhost/wire/status', {
+    unix: join(root, 'orphan.sock'),
+  });
   const status = LocalStatusSchema.parse(await response.json());
   const release = status.release;
   if (release === undefined) throw new Error('the door published no release standing');
@@ -105,10 +107,14 @@ test('a node that reached no broker says so, and is not drawn as current', async
 
 test('a connected node confirms the fleet release via broker:welcome after admission', async () => {
   const readStatus = async () => {
-    const response = await fetch('http://localhost/wire/status', { unix: join(root, 'worker.sock') });
+    const response = await fetch('http://localhost/wire/status', {
+      unix: join(root, 'worker.sock'),
+    });
     return LocalStatusSchema.parse(await response.json());
   };
-  expect(await until(async () => (await readStatus()).release?.latest !== null)).toBe(true);
+  expect(await until(async () => (await readStatus()).release?.latest !== null)).toBe(
+    true,
+  );
   const status = await readStatus();
   expect(status.release?.latest).toBe(RELEASE_VERSION);
   expect(status.release?.ok).toBe(true);
@@ -128,9 +134,12 @@ test('a node refused for its version is named with the build it brought', async 
     onConnectError: () => {},
   });
   stale.connect();
-  const staleRow = async () => (await health()).fleet.machines.find((m) => m.nodeId === 'stale');
+  const staleRow = async () =>
+    (await health()).fleet.machines.find((m) => m.nodeId === 'stale');
   // The refusal is the broker's only chance to learn the build; wait until it has recorded it.
-  expect(await until(async () => ((await staleRow())?.release.current ?? null) !== null)).toBe(true);
+  expect(
+    await until(async () => ((await staleRow())?.release.current ?? null) !== null),
+  ).toBe(true);
   const row = await staleRow();
   stale.disconnect();
 
@@ -224,9 +233,9 @@ test("a multi-homed node never reports one lane's build beside another lane's ve
     },
   ] satisfies Presence[];
   for (const order of [lanes, [...lanes].reverse()]) {
-    // Not `as never`: these casts are what let a required new field reach production unnoticed
-    // once already — the fixture typechecked by refusing to be checked at all.
-    const [first, second] = order as [Presence, Presence];
+    const [first, second] = order;
+    if (first === undefined || second === undefined)
+      throw new Error('the pair under test lost a lane');
     const merged = mergePresence(first, second);
     // The pair is coherent: the named build is the one the verdict was computed from.
     const recomputed = behindBy(merged.version ?? '', RELEASE_VERSION);
@@ -241,7 +250,9 @@ test('an unsettled node says nothing has confirmed it — never that a check suc
   // `ok` used to default to true before any dial settled, so a node could report a failed attempt's
   // timestamp stamped `ok: true`, and the door disagreed with the broker's aggregate about the same
   // machine. `checkedAt: null` is what separates "not asked yet" from "asked and failed".
-  const response = await fetch('http://localhost/wire/status', { unix: join(root, 'orphan.sock') });
+  const response = await fetch('http://localhost/wire/status', {
+    unix: join(root, 'orphan.sock'),
+  });
   const status = LocalStatusSchema.parse(await response.json());
   const release = status.release;
   if (release === undefined) throw new Error('the door published no release standing');

@@ -73,7 +73,10 @@ for (const topic of ['test.ordered', 'test.latest']) {
     let accepted = 0;
     const events = () => heard.filter((item) => item.kind === 'event').length;
     for (let attempt = 0; attempt < 50; attempt++) {
-      if (router.publish('worker', publish(topic, crypto.randomUUID(), 0), 'socket-worker').ok) {
+      if (
+        router.publish('worker', publish(topic, crypto.randomUUID(), 0), 'socket-worker')
+          .ok
+      ) {
         accepted += 1;
         // A boundary discards what its subscriber has not been handed, so the accepted event is
         // delivered before the next attempt; this test counts markers, not losses.
@@ -96,7 +99,9 @@ test('a chain of refused boots reaches the subscriber as one marker from the las
   const { router, heard } = subscribed(topic);
   const first = crypto.randomUUID();
   for (let seq = 0; seq < 5; seq++)
-    expect(router.publish('worker', publish(topic, first, seq), 'socket-worker').ok).toBe(true);
+    expect(router.publish('worker', publish(topic, first, seq), 'socket-worker').ok).toBe(
+      true,
+    );
   expect(await until(() => heard.length === 5)).toBe(true);
 
   // The second's rate is used up; the topic's one boot opening of the second admits `opener`, so the
@@ -107,21 +112,38 @@ test('a chain of refused boots reaches the subscriber as one marker from the las
     crypto.randomUUID(),
     crypto.randomUUID(),
   ];
-  expect(router.publish('worker', publish(topic, opener, 0), 'socket-worker').ok).toBe(true);
-  expect(await until(() => heard.some((item) => item.kind === 'event' && item.value.bootId === opener))).toBe(
+  expect(router.publish('worker', publish(topic, opener, 0), 'socket-worker').ok).toBe(
     true,
   );
-  expect(router.publish('worker', publish(topic, second, 0), 'socket-worker').ok).toBe(false);
-  expect(router.publish('worker', publish(topic, third, 0), 'socket-worker').ok).toBe(false);
-  expect(await until(() => router.publish('worker', publish(topic, fourth, 0), 'socket-worker').ok)).toBe(
-    true,
+  expect(
+    await until(() =>
+      heard.some((item) => item.kind === 'event' && item.value.bootId === opener),
+    ),
+  ).toBe(true);
+  expect(router.publish('worker', publish(topic, second, 0), 'socket-worker').ok).toBe(
+    false,
   );
-  expect(await until(() => heard.some((item) => item.kind === 'event' && item.value.bootId === fourth))).toBe(
-    true,
+  expect(router.publish('worker', publish(topic, third, 0), 'socket-worker').ok).toBe(
+    false,
   );
+  expect(
+    await until(
+      () => router.publish('worker', publish(topic, fourth, 0), 'socket-worker').ok,
+    ),
+  ).toBe(true);
+  expect(
+    await until(() =>
+      heard.some((item) => item.kind === 'event' && item.value.bootId === fourth),
+    ),
+  ).toBe(true);
 
   const boundary = markers(heard);
   expect(boundary).toHaveLength(2);
-  expect(boundary[1]?.value).toMatchObject({ bootId: opener, fromSeq: 0, toSeq: 0, nextBootId: fourth });
+  expect(boundary[1]?.value).toMatchObject({
+    bootId: opener,
+    fromSeq: 0,
+    toSeq: 0,
+    nextBootId: fourth,
+  });
   router.stop();
 });

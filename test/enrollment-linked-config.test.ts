@@ -24,12 +24,18 @@ test(
       expect((await client.status()).config?.path).toBe(stand.agentConfig);
 
       const refused = await stand.cli(stand.request, 'apply');
-      expect([refused.code, refusalOf(refused.result)?.code]).toEqual([2, 'declaration-invalid']);
+      expect([refused.code, refusalOf(refused.result)?.code]).toEqual([
+        2,
+        'declaration-invalid',
+      ]);
       expect(stand.config().services.descriptors).toEqual([]);
 
       // Control: the same request, once the drop-in is gone, binds the service.
       rmSync(live);
-      const applied = await stand.cli({ ...stand.request, requestId: crypto.randomUUID() }, 'apply');
+      const applied = await stand.cli(
+        { ...stand.request, requestId: crypto.randomUUID() },
+        'apply',
+      );
       expect([applied.code, applied.result.status]).toEqual([0, 'ready']);
       expect(stand.config().services.descriptors).toHaveLength(1);
     } finally {

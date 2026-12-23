@@ -1,7 +1,14 @@
 import { createRealtimeClient } from 'stitchkit';
 import { type BoundedAdmission, createBoundedAdmission } from 'stitchkit/application';
-import type { LocalEventSubscribe, LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
-import { type EventAck, type EventPublish, rejectedEventAck } from '../../../contracts/src/protocol/event.ts';
+import type {
+  LocalEventSubscribe,
+  LocalStreamRequest,
+} from '../../../contracts/src/door/requests.ts';
+import {
+  type EventAck,
+  type EventPublish,
+  rejectedEventAck,
+} from '../../../contracts/src/protocol/event.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
 import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { WIRE_PROTOCOL_VERSION } from '../../../contracts/src/protocol/protocol-version.ts';
@@ -20,13 +27,19 @@ import { HandshakeRedial } from './handshake-redial.ts';
 import { laneStreamAck } from './lane-ack.ts';
 import type { LaneConfig } from './lane-contract.ts';
 import { createLaneControl } from './lane-control.ts';
-import { bindLaneEventDelivery, openLaneEventSubscription } from './lane-event-subscription.ts';
+import {
+  bindLaneEventDelivery,
+  openLaneEventSubscription,
+} from './lane-event-subscription.ts';
 import { LanePeerProbes } from './lane-probes.ts';
 import { LanePresence } from './lane-routing.ts';
 import { LaneRpc } from './lane-rpc.ts';
 import { laneStatus } from './lane-status.ts';
 import { bindLaneStreams, openLaneStream } from './lane-stream.ts';
-import { publicationRequestObserver, type TracePublication } from './publication-trace.ts';
+import {
+  publicationRequestObserver,
+  type TracePublication,
+} from './publication-trace.ts';
 import { ReleaseWelcomeTracker } from './release-welcome.ts';
 import type { StreamConsumer, StreamConsumerEvent } from './stream-consumer.ts';
 import { StreamProducerManager } from './stream-producer.ts';
@@ -100,12 +113,18 @@ export function createLaneAgent(
       // A dial that never lands produces no disconnect event, so its reason is recorded here.
       lastFailure = { at: nowIso(), reason: error.message, refused: error.terminal };
       onConnectionChange();
-      wireLogger.error('[wire] connection failed', { lane: config.id, refused: error.terminal, error });
+      wireLogger.error('[wire] connection failed', {
+        lane: config.id,
+        refused: error.terminal,
+        error,
+      });
       // Socket.IO stops dialling after a handshake refusal; this lane does not.
       if (error.terminal) redial.refused();
     },
     onDroppedEmit: ({ event }) => {
-      wireLogger.error(`[wire:${config.id}] dropped '${event}' — not connected to the broker`);
+      wireLogger.error(
+        `[wire:${config.id}] dropped '${event}' — not connected to the broker`,
+      );
     },
   });
 
@@ -132,9 +151,11 @@ export function createLaneAgent(
   const producers = new StreamProducerManager(
     config,
     {
-      chunk: (chunk) => laneStreamAck((resolve) => client.emit('stream:chunk', chunk, resolve)),
+      chunk: (chunk) =>
+        laneStreamAck((resolve) => client.emit('stream:chunk', chunk, resolve)),
       end: (end) => laneStreamAck((resolve) => client.emit('stream:end', end, resolve)),
-      error: (error) => laneStreamAck((resolve) => client.emit('stream:error', error, resolve)),
+      error: (error) =>
+        laneStreamAck((resolve) => client.emit('stream:error', error, resolve)),
     },
     streamAdmission,
     serviceExecutor,
@@ -149,7 +170,9 @@ export function createLaneAgent(
   // Incremented on every connection state transition so a late `nodes:list` acknowledgement from
   // a previous session cannot inject stale RTT samples after disconnect or reconnect.
   let presenceGeneration = 0;
-  client.on('broker:welcome', (welcome) => releaseWelcome.onWelcome(welcome, client.connected));
+  client.on('broker:welcome', (welcome) =>
+    releaseWelcome.onWelcome(welcome, client.connected),
+  );
   client.onConnectionChange((connected, reason) => {
     presenceGeneration += 1;
     const generation = presenceGeneration;
@@ -172,7 +195,9 @@ export function createLaneAgent(
     releaseWelcome.onConnectionChange(connected);
     // A lost connection is never a refusal: socket.io keeps dialing. `refused` belongs to a handshake,
     // which arrives through `onConnectError` and not here.
-    lastFailure = connected ? null : { at: nowIso(), reason: reason ?? 'unknown', refused: false };
+    lastFailure = connected
+      ? null
+      : { at: nowIso(), reason: reason ?? 'unknown', refused: false };
     if (connected) redial.connected();
     notConnectedSince = connected ? null : nowIso();
     wireLogger.info('[wire] lane connection changed', {
@@ -192,7 +217,10 @@ export function createLaneAgent(
       consumer.pushFailure({
         streamId: consumer.streamId,
         from: 'broker',
-        ...transportFailure('lane-lost-after-dispatch', 'lost the broker connection while streaming'),
+        ...transportFailure(
+          'lane-lost-after-dispatch',
+          'lost the broker connection while streaming',
+        ),
         reason: 'disconnect',
       });
     }
@@ -202,7 +230,10 @@ export function createLaneAgent(
         subscriptionId: consumer.subscriptionId,
         topic: consumer.topic,
         from: 'broker',
-        ...transportFailure('lane-lost-after-dispatch', 'lost the broker connection while subscribed'),
+        ...transportFailure(
+          'lane-lost-after-dispatch',
+          'lost the broker connection while subscribed',
+        ),
       });
     }
     eventConsumers.clear();
@@ -211,7 +242,9 @@ export function createLaneAgent(
     void producers.stop();
   });
 
-  const openStream = (request: LocalStreamRequest): AsyncIterableIterator<StreamConsumerEvent> =>
+  const openStream = (
+    request: LocalStreamRequest,
+  ): AsyncIterableIterator<StreamConsumerEvent> =>
     openLaneStream(
       {
         nodeId: config.nodeId,
@@ -221,15 +254,21 @@ export function createLaneAgent(
       consumers,
       streamSlots,
       {
-        window: (window) => laneStreamAck((resolve) => client.emit('stream:window', window, resolve)),
-        cancel: (cancel) => laneStreamAck((resolve) => client.emit('stream:cancel', cancel, resolve)),
+        window: (window) =>
+          laneStreamAck((resolve) => client.emit('stream:window', window, resolve)),
+        cancel: (cancel) =>
+          laneStreamAck((resolve) => client.emit('stream:cancel', cancel, resolve)),
         open: (message, acknowledge) => client.emit('stream:open', message, acknowledge),
       },
       request,
     );
 
   const publishEvent = (req: EventPublish, signal?: AbortSignal): Promise<EventAck> => {
-    const denied = eventTopicRefusal(topicAllowance(config.events, 'publish'), req.topic, 'publish');
+    const denied = eventTopicRefusal(
+      topicAllowance(config.events, 'publish'),
+      req.topic,
+      'publish',
+    );
     if (denied !== null) return Promise.resolve(rejectedEventAck(denied));
     const start = performance.now();
     // Zero because this IS the start of the measurement, stated rather than defaulted — the same
@@ -255,7 +294,9 @@ export function createLaneAgent(
       });
   };
 
-  const subscribeEvents = (request: LocalEventSubscribe): AsyncIterableIterator<EventDelivery> =>
+  const subscribeEvents = (
+    request: LocalEventSubscribe,
+  ): AsyncIterableIterator<EventDelivery> =>
     openLaneEventSubscription(
       {
         nodeId: config.nodeId,
@@ -265,8 +306,10 @@ export function createLaneAgent(
       eventConsumers,
       eventSlots,
       {
-        subscribe: (message, acknowledge) => client.emit('event:subscribe', message, acknowledge),
-        unsubscribe: (message, acknowledge) => client.emit('event:unsubscribe', message, acknowledge),
+        subscribe: (message, acknowledge) =>
+          client.emit('event:subscribe', message, acknowledge),
+        unsubscribe: (message, acknowledge) =>
+          client.emit('event:unsubscribe', message, acknowledge),
       },
       request,
     );
@@ -313,7 +356,9 @@ export function createLaneAgent(
       await rpc.drain();
       await Promise.all([...consumers.values()].map((consumer) => consumer.return()));
       consumers.clear();
-      await Promise.all([...eventConsumers.values()].map((consumer) => consumer.return()));
+      await Promise.all(
+        [...eventConsumers.values()].map((consumer) => consumer.return()),
+      );
       eventConsumers.clear();
     },
     stop: async () => {

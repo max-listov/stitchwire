@@ -41,7 +41,8 @@ export const AT_ONCE: Patience = new Map();
 export function patience(...parts: Patience[]): Patience {
   const merged = new Map<EnrollmentCode, number>();
   for (const part of parts)
-    for (const [code, ceiling] of part) merged.set(code, Math.max(ceiling, merged.get(code) ?? 0));
+    for (const [code, ceiling] of part)
+      merged.set(code, Math.max(ceiling, merged.get(code) ?? 0));
   return merged;
 }
 
@@ -56,7 +57,8 @@ export async function settled<T>(observe: () => Promise<T>, waits: Patience): Pr
     try {
       return await observe();
     } catch (error) {
-      const ceiling = error instanceof EnrollmentError ? waits.get(error.code) : undefined;
+      const ceiling =
+        error instanceof EnrollmentError ? waits.get(error.code) : undefined;
       if (ceiling === undefined || Date.now() - started >= ceiling) throw error;
       await Bun.sleep(100);
     }

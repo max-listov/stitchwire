@@ -8,7 +8,8 @@ import {
 } from '../../../contracts/src/service/policy-schema.ts';
 
 export type DescriptorLoad =
-  { state: 'loaded'; descriptor: ServiceDescriptor } | { state: 'invalid' | 'unavailable'; detail: string };
+  | { state: 'loaded'; descriptor: ServiceDescriptor }
+  | { state: 'invalid' | 'unavailable'; detail: string };
 
 /**
  * Maximum valid descriptors retained per store. Bounds memory across changing paths;
@@ -62,7 +63,10 @@ async function readRegularStamp(path: string): Promise<FileStamp | null> {
   }
 }
 
-function matchBinding(descriptor: ServiceDescriptor, binding: ServiceBinding): DescriptorLoad {
+function matchBinding(
+  descriptor: ServiceDescriptor,
+  binding: ServiceBinding,
+): DescriptorLoad {
   if (descriptor.service !== binding.service)
     return {
       state: 'invalid',
@@ -105,7 +109,9 @@ export class ServiceDescriptorStore {
       this.cache.delete(path);
       return {
         state: 'invalid',
-        detail: parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '),
+        detail: parsed.error.issues
+          .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+          .join('; '),
       };
     }
     const matched = matchBinding(parsed.data, binding);
@@ -135,7 +141,10 @@ export class ServiceDescriptorStore {
         const cached = this.cache.get(path);
         if (cached !== undefined && sameStamp(before, cached)) {
           const nowNs = BigInt(this.nowMs()) * 1_000_000n;
-          if (nowNs - before.mtimeNs >= RACY_STAMP_NS && nowNs - before.ctimeNs >= RACY_STAMP_NS) {
+          if (
+            nowNs - before.mtimeNs >= RACY_STAMP_NS &&
+            nowNs - before.ctimeNs >= RACY_STAMP_NS
+          ) {
             return matchBinding(cached.descriptor, binding);
           }
           const body = await this.readFile(path, signal);
@@ -154,7 +163,10 @@ export class ServiceDescriptorStore {
     } catch (error) {
       this.cache.delete(binding.descriptorPath);
       return {
-        state: error instanceof RegularFileError && error.reason !== 'changed' ? 'invalid' : 'unavailable',
+        state:
+          error instanceof RegularFileError && error.reason !== 'changed'
+            ? 'invalid'
+            : 'unavailable',
         // What the parser said is the cause of the refusal; without it the owner reads only "not JSON".
         detail:
           error instanceof RegularFileError

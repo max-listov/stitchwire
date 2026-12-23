@@ -46,8 +46,10 @@ export type BehindBy = z.infer<typeof BehindBySchema>;
 /** Strictly three numbers. Anything else is not a version this scheme can rank. */
 export const SEMVER = /^\d+\.\d+\.\d+$/;
 
-export const versionParts = (value: string): [number, number, number] => {
-  const [major = 0, minor = 0, patch = 0] = value.split('.').map((n) => Number.parseInt(n, 10) || 0);
+const versionParts = (value: string): [number, number, number] => {
+  const [major = 0, minor = 0, patch = 0] = value
+    .split('.')
+    .map((n) => Number.parseInt(n, 10) || 0);
   return [major, minor, patch];
 };
 
@@ -97,8 +99,13 @@ export function behindBy(current: string, latest: string | null): BehindBy {
 
 /** Whether two builds can be ranked against each other at all. Distinguishing this from "level" is
  *  what stops an unrankable build being drawn as current. */
-export function comparableVersions(current: string | null, latest: string | null): boolean {
-  return current !== null && latest !== null && SEMVER.test(current) && SEMVER.test(latest);
+export function comparableVersions(
+  current: string | null,
+  latest: string | null,
+): boolean {
+  return (
+    current !== null && latest !== null && SEMVER.test(current) && SEMVER.test(latest)
+  );
 }
 
 /** How severe a classification is, so a node seen through two brokers reports the WORSE of them.

@@ -8,7 +8,10 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { EventPublishSchema, type EventSubscribe } from '../packages/contracts/src/protocol/event.ts';
+import {
+  EventPublishSchema,
+  type EventSubscribe,
+} from '../packages/contracts/src/protocol/event.ts';
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import type { EventDelivery } from '../packages/runtime/src/node/event-consumer.ts';
@@ -78,7 +81,8 @@ function recorder(): { deliveries: Delivered[]; sink: EventSink } {
 function shape(deliveries: Delivered[]): string[] {
   return deliveries.map((item) => {
     if (item.kind === 'event') return `event:${item.value.seq}`;
-    if (item.kind === 'gap') return `gap:${item.value.reason}:${item.value.fromSeq}..${item.value.toSeq}`;
+    if (item.kind === 'gap')
+      return `gap:${item.value.reason}:${item.value.fromSeq}..${item.value.toSeq}`;
     return `error:${item.value.failure}`;
   });
 }
@@ -104,7 +108,8 @@ describe('resume without retention', () => {
   test('a returning subscriber is told the exact range immediately, without waiting for the next event', async () => {
     const { deliveries, sink } = recorder();
     const router = new EventRouter(config(), sink);
-    for (let seq = 0; seq <= 4; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    for (let seq = 0; seq <= 4; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 1 }), 'subscriber-socket');
     await delivered(deliveries, 1);
     // The topic is silent from here on, and the answer still arrived: that is the whole point.
@@ -114,7 +119,8 @@ describe('resume without retention', () => {
   test('a cursor already at the head produces silence, because continuity is proven', async () => {
     const { deliveries, sink } = recorder();
     const router = new EventRouter(config(), sink);
-    for (let seq = 0; seq <= 2; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    for (let seq = 0; seq <= 2; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 2 }), 'subscriber-socket');
     // Absence: nothing to wait FOR, so the clock is the only instrument here.
     await Bun.sleep(30);
@@ -162,28 +168,53 @@ describe('resume without retention', () => {
     // Case 1: replacement boot arrives synchronously before the empty-broker resume gap drains.
     const immediate = recorder();
     const routerImmediate = new EventRouter(config({ queueDepth: 1 }), immediate.sink);
-    routerImmediate.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    routerImmediate.subscribe(
+      subscription({ bootId: BOOT, afterSeq: 9 }),
+      'subscriber-socket',
+    );
     routerImmediate.publish('publisher', publish(0, second), 'publisher-socket');
     await delivered(immediate.deliveries, 2);
     expect(shape(immediate.deliveries)).toEqual(['gap:boot-change:9..9', 'event:0']);
     expect(immediate.deliveries[0]).toMatchObject({
       kind: 'gap',
-      value: { bootId: BOOT, nextBootId: second, fromSeq: 9, toSeq: 9, reason: 'boot-change' },
+      value: {
+        bootId: BOOT,
+        nextBootId: second,
+        fromSeq: 9,
+        toSeq: 9,
+        reason: 'boot-change',
+      },
     });
-    expect(immediate.deliveries[1]).toMatchObject({ kind: 'event', value: { bootId: second, seq: 0 } });
+    expect(immediate.deliveries[1]).toMatchObject({
+      kind: 'event',
+      value: { bootId: second, seq: 0 },
+    });
 
     // Case 2: empty-broker resume gap already drained before the replacement boot arrives.
     const afterDrain = recorder();
     const routerAfter = new EventRouter(config({ queueDepth: 1 }), afterDrain.sink);
-    routerAfter.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    routerAfter.subscribe(
+      subscription({ bootId: BOOT, afterSeq: 9 }),
+      'subscriber-socket',
+    );
     await delivered(afterDrain.deliveries, 1);
     expect(shape(afterDrain.deliveries)).toEqual(['gap:resume:9..9']);
     routerAfter.publish('publisher', publish(0, second), 'publisher-socket');
     await delivered(afterDrain.deliveries, 3);
-    expect(shape(afterDrain.deliveries)).toEqual(['gap:resume:9..9', 'gap:boot-change:9..9', 'event:0']);
+    expect(shape(afterDrain.deliveries)).toEqual([
+      'gap:resume:9..9',
+      'gap:boot-change:9..9',
+      'event:0',
+    ]);
     expect(afterDrain.deliveries[1]).toMatchObject({
       kind: 'gap',
-      value: { bootId: BOOT, nextBootId: second, fromSeq: 9, toSeq: 9, reason: 'boot-change' },
+      value: {
+        bootId: BOOT,
+        nextBootId: second,
+        fromSeq: 9,
+        toSeq: 9,
+        reason: 'boot-change',
+      },
     });
   });
 
@@ -197,9 +228,11 @@ describe('resume without retention', () => {
       router.publish('publisher', publish(10, BOOT), 'publisher-socket');
       await delivered(deliveries, 2);
       expect(shape(deliveries)).toEqual(['gap:resume:9..9', 'event:10']);
-      expect(deliveries.some((item) => item.kind === 'gap' && item.value.reason === 'boot-change')).toBe(
-        false,
-      );
+      expect(
+        deliveries.some(
+          (item) => item.kind === 'gap' && item.value.reason === 'boot-change',
+        ),
+      ).toBe(false);
     }
   });
 
@@ -230,12 +263,19 @@ describe('resume without retention', () => {
     // Empty broker + resume + burst on replacement boot before drain.
     const empty = recorder();
     const emptyRouter = new EventRouter(config({ delivery: 'latest-wins' }), empty.sink);
-    emptyRouter.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    emptyRouter.subscribe(
+      subscription({ bootId: BOOT, afterSeq: 9 }),
+      'subscriber-socket',
+    );
     emptyRouter.publish('publisher', publish(0, second), 'publisher-socket');
     emptyRouter.publish('publisher', publish(1, second), 'publisher-socket');
     emptyRouter.publish('publisher', publish(2, second), 'publisher-socket');
     await delivered(empty.deliveries, 3);
-    expect(shape(empty.deliveries)).toEqual(['gap:boot-change:9..9', 'gap:latest-wins:0..1', 'event:2']);
+    expect(shape(empty.deliveries)).toEqual([
+      'gap:boot-change:9..9',
+      'gap:latest-wins:0..1',
+      'event:2',
+    ]);
     expect(empty.deliveries[0]).toMatchObject({
       kind: 'gap',
       value: { bootId: BOOT, nextBootId: second, reason: 'boot-change' },
@@ -245,11 +285,18 @@ describe('resume without retention', () => {
     const known = recorder();
     const knownRouter = new EventRouter(config({ delivery: 'latest-wins' }), known.sink);
     knownRouter.publish('publisher', publish(0, second), 'publisher-socket');
-    knownRouter.subscribe(subscription({ bootId: BOOT, afterSeq: 9 }), 'subscriber-socket');
+    knownRouter.subscribe(
+      subscription({ bootId: BOOT, afterSeq: 9 }),
+      'subscriber-socket',
+    );
     knownRouter.publish('publisher', publish(1, second), 'publisher-socket');
     knownRouter.publish('publisher', publish(2, second), 'publisher-socket');
     await delivered(known.deliveries, 3);
-    expect(shape(known.deliveries)).toEqual(['gap:boot-change:9..9', 'gap:latest-wins:1..1', 'event:2']);
+    expect(shape(known.deliveries)).toEqual([
+      'gap:boot-change:9..9',
+      'gap:latest-wins:1..1',
+      'event:2',
+    ]);
     expect(known.deliveries[0]).toMatchObject({
       kind: 'gap',
       value: { bootId: BOOT, nextBootId: second, reason: 'boot-change' },
@@ -261,7 +308,8 @@ describe('resume with retention', () => {
   test('a subscriber back inside the window is handed the missed frames in order and no gap', async () => {
     const { deliveries, sink } = recorder();
     const router = new EventRouter(config(RETAINING), sink);
-    for (let seq = 0; seq <= 4; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    for (let seq = 0; seq <= 4; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 1 }), 'subscriber-socket');
     await delivered(deliveries, 3);
     expect(shape(deliveries)).toEqual(['event:2', 'event:3', 'event:4']);
@@ -270,7 +318,8 @@ describe('resume with retention', () => {
   test('catch-up joins the live stream without a seam', async () => {
     const { deliveries, sink } = recorder();
     const router = new EventRouter(config(RETAINING), sink);
-    for (let seq = 0; seq <= 2; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    for (let seq = 0; seq <= 2; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 0 }), 'subscriber-socket');
     router.publish('publisher', publish(3), 'publisher-socket');
     await delivered(deliveries, 3);
@@ -280,8 +329,12 @@ describe('resume with retention', () => {
   test('a subscriber back past the window gets the lost head named `retention`, then the covered tail', async () => {
     const { deliveries, sink } = recorder();
     // Two events fit; the third evicts the first.
-    const router = new EventRouter(config({ retain: { maxAgeMs: 60_000, maxBytes: 16 } }), sink);
-    for (let seq = 0; seq <= 3; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    const router = new EventRouter(
+      config({ retain: { maxAgeMs: 60_000, maxBytes: 16 } }),
+      sink,
+    );
+    for (let seq = 0; seq <= 3; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 0 }), 'subscriber-socket');
     await delivered(deliveries, 3);
     expect(shape(deliveries)).toEqual(['gap:retention:1..1', 'event:2', 'event:3']);
@@ -292,7 +345,10 @@ describe('resume with retention', () => {
     // The window has to be wide enough that the SURVIVING event is still inside it when the
     // assertion runs, and narrow enough that the older two are not. A one-millisecond window met
     // neither on a loaded machine: the event meant to survive aged out before the subscribe.
-    const router = new EventRouter(config({ retain: { maxAgeMs: 200, maxBytes: 4_096 } }), sink);
+    const router = new EventRouter(
+      config({ retain: { maxAgeMs: 200, maxBytes: 4_096 } }),
+      sink,
+    );
     router.publish('publisher', publish(0), 'publisher-socket');
     router.publish('publisher', publish(1), 'publisher-socket');
     await Bun.sleep(250);
@@ -304,7 +360,10 @@ describe('resume with retention', () => {
 
   test('a ring standing still still ages: the window is checked at resume, not only at publish', async () => {
     const { deliveries, sink } = recorder();
-    const router = new EventRouter(config({ retain: { maxAgeMs: 10, maxBytes: 4_096 } }), sink);
+    const router = new EventRouter(
+      config({ retain: { maxAgeMs: 10, maxBytes: 4_096 } }),
+      sink,
+    );
     router.publish('publisher', publish(0), 'publisher-socket');
     router.publish('publisher', publish(1), 'publisher-socket');
     await Bun.sleep(40);
@@ -316,7 +375,8 @@ describe('resume with retention', () => {
   test("replay is capped by the subscriber's own queue, and the excess is a gap rather than an overflow", async () => {
     const { deliveries, sink } = recorder();
     const router = new EventRouter(config({ ...RETAINING, queueDepth: 2 }), sink);
-    for (let seq = 0; seq <= 5; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    for (let seq = 0; seq <= 5; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     router.subscribe(subscription({ bootId: BOOT, afterSeq: 0 }), 'subscriber-socket');
     await delivered(deliveries, 3);
     expect(shape(deliveries)).toEqual(['gap:retention:1..3', 'event:4', 'event:5']);
@@ -325,10 +385,14 @@ describe('resume with retention', () => {
   test('a new producer boot drops the ring: the previous epoch is never replayed under new numbering', async () => {
     const { deliveries, sink } = recorder();
     const router = new EventRouter(config(RETAINING), sink);
-    for (let seq = 0; seq <= 2; seq += 1) router.publish('publisher', publish(seq), 'publisher-socket');
+    for (let seq = 0; seq <= 2; seq += 1)
+      router.publish('publisher', publish(seq), 'publisher-socket');
     const second = crypto.randomUUID();
     router.publish('publisher', publish(0, second), 'publisher-socket');
-    router.subscribe(subscription({ bootId: second, afterSeq: -1 + 1 }), 'subscriber-socket');
+    router.subscribe(
+      subscription({ bootId: second, afterSeq: -1 + 1 }),
+      'subscriber-socket',
+    );
     // Absence: nothing to wait FOR, so the clock is the only instrument here.
     await Bun.sleep(30);
     // The cursor is the new boot's sequence 0, which is also its head: nothing to say.
@@ -395,7 +459,10 @@ describe('retention configuration refuses what it cannot mean', () => {
   });
 
   test('both zero is the default and is accepted', () => {
-    expect(config().topics['generic.events']?.retain).toEqual({ maxAgeMs: 0, maxBytes: 0 });
+    expect(config().topics['generic.events']?.retain).toEqual({
+      maxAgeMs: 0,
+      maxBytes: 0,
+    });
   });
 });
 
@@ -570,7 +637,10 @@ describe('a lane that reconnects where it stopped', () => {
 
   test('the second subscribe carries the cursor the first one reached', async () => {
     const { agent, asked } = laneAgent([[frame(0), frame(1)], [frame(2)]]);
-    const iterator = new ResilientLaneEventIterator(agent, { topic: 'generic.events', resume: null });
+    const iterator = new ResilientLaneEventIterator(agent, {
+      topic: 'generic.events',
+      resume: null,
+    });
     for (let taken = 0; taken < 3; taken += 1) await iterator.next();
     await iterator.return();
     // First attempt claims nothing; the reconnect claims sequence 1, which is what it actually saw.
@@ -580,7 +650,10 @@ describe('a lane that reconnects where it stopped', () => {
 
   test('a gap advances the cursor too — those sequences are accounted for, as lost', async () => {
     const { agent, asked } = laneAgent([[frame(0), gap(1, 4, 'resume')], [frame(5)]]);
-    const iterator = new ResilientLaneEventIterator(agent, { topic: 'generic.events', resume: null });
+    const iterator = new ResilientLaneEventIterator(agent, {
+      topic: 'generic.events',
+      resume: null,
+    });
     for (let taken = 0; taken < 3; taken += 1) await iterator.next();
     await iterator.return();
     expect(asked[1]).toEqual({ bootId: BOOT, afterSeq: 4 });
@@ -599,8 +672,14 @@ describe('a lane that reconnects where it stopped', () => {
 
   test('a new producer boot resets the cursor instead of carrying a sequence across epochs', async () => {
     const second = crypto.randomUUID();
-    const { agent, asked } = laneAgent([[frame(7), frame(0, second)], [frame(1, second)]]);
-    const iterator = new ResilientLaneEventIterator(agent, { topic: 'generic.events', resume: null });
+    const { agent, asked } = laneAgent([
+      [frame(7), frame(0, second)],
+      [frame(1, second)],
+    ]);
+    const iterator = new ResilientLaneEventIterator(agent, {
+      topic: 'generic.events',
+      resume: null,
+    });
     for (let taken = 0; taken < 3; taken += 1) await iterator.next();
     await iterator.return();
     expect(asked[1]).toEqual({ bootId: second, afterSeq: 0 });

@@ -6,251 +6,207 @@
  * signed with a Developer ID Application certificate (fail-closed, no ad-hoc fallback). An installed
  * bundle is current only when its signature verifies and its recorded build fingerprint equals the one
  * the present inputs give, so a changed launcher, version or icon is rebuilt without `--force`.
- * Staging happens outside `~/Applications` and `/Applications` in
- * `~/Library/Caches/<bundle-id>/install.noindex` on the same volume (falling back beside the
- * destination bundle on other volumes or isolated directories), so LaunchServices FSEvents and
- * Spotlight never observe intermediate candidates; the atomic swap, LaunchServices lifecycle and
- * rollback on verification failure live in `macos/bundle-swap.ts`.
  */
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  createDefaultMacosCommandRunner,
+  installMacosApp,
+  type MacosBundleSwapAdapter,
+  type MacosCommandRunner,
+  notarizeMacosApp,
+  type VerifiedBundleSignature,
+  verifySignedBundle,
+} from 'stitchkit/service-host/macos';
+import { packageSignedBundleArchive } from './macos/archive.ts';
+import { buildSignedBundle } from './macos/build.ts';
+import {
+  BUNDLE_ID,
+  BUNDLE_NAME,
   type BundleOptions,
   type BundlePlan,
   FINGERPRINT_KEY,
+  LAUNCHER_NAME,
   planBundle,
-  readBundleFingerprint,
 } from './macos/bundle-plan.ts';
-import {
-  type CodesignDetails,
-  formatCodesignSummary,
-  resolveSigningIdentity,
-  runStrict,
-  teamChangeRefusal,
-  verifySignedBundle,
-} from './macos/codesign.ts';
-import { buildIcns } from './macos/icon.ts';
-import {
-  type BundleLaunchServicesOps,
-  errorText,
-  findInstalledEntryName,
-  registerLaunchServicesBundle,
-  replaceThroughStaging,
-  type StagingRootOptions,
-  unregisterLaunchServicesBundle,
-} from './macos/bundle-swap.ts';
-import { notarizeAndStapleBundle, packageSignedBundleArchive } from './macos/archive.ts';
-import { DARWIN_ARCHITECTURES, type DarwinArchitecture } from './runtime-assets.ts';
+import { DARWIN_ARCHITECTURES } from './runtime-assets.ts';
 
 export type InstallOptions = BundleOptions & {
   installDir?: string;
   force?: boolean;
-  /** Optional stored `xcrun notarytool` keychain profile for notarizing and stapling the installed bundle. */
+  identity?: string;
+  /** A stored `xcrun notarytool` keychain profile: the bundle is notarized and stapled before it is installed. */
   notarizeProfile?: string;
-  /** The team the installed bundle is signed by, or null without a verified one; a rebuild keeps it. */
-  installedTeam?: string | null;
 };
 
-export type InstalledBundle = {
-  installed: string;
-  bundleId: string;
+/** `reason` says why the bundle is not the one the plan builds; null when it is. */
+type InspectedBundle =
+  | { reason: null; signature: VerifiedBundleSignature; fingerprint: string }
+  | {
+      reason: string;
+      signature: VerifiedBundleSignature | null;
+      fingerprint: string | null;
+    };
+
+export type BundleInstallResult = {
+  state: 'current' | 'installed';
+  /** Why it was built again; absent for a current one. */
+  reason?: string;
+  bundlePath: string;
   executablePath: string;
   fingerprint: string;
-  cdHash: string | null;
-  codesignSummary: string;
+  cdHash: string;
+  teamIdentifier: string;
 };
 
-export type BundleInstallResult = InstalledBundle &
-  ({ state: 'current' } | { state: 'installed'; reason: string });
-
-/** Write `Contents/Info.plist`: the planned keys and the build fingerprint they and the other inputs give. */
-export function writeInfoPlist(contents: string, plan: BundlePlan): void {
-  mkdirSync(contents, { recursive: true });
-  const jsonPath = join(contents, 'Info.json');
-  writeFileSync(jsonPath, JSON.stringify({ ...plan.infoPlist, [FINGERPRINT_KEY]: plan.fingerprint }));
-  try {
-    runStrict(['plutil', '-convert', 'xml1', jsonPath, '-o', join(contents, 'Info.plist')], 'plutil');
-  } finally {
-    rmSync(jsonPath, { force: true });
-  }
+/** The entry on disk, which on a case-insensitive volume may differ from the asked name in case only. */
+function entryOnDisk(bundlePath: string): string | null {
+  const parent = dirname(bundlePath);
+  if (!existsSync(parent)) return null;
+  const entries = readdirSync(parent);
+  const name = basename(bundlePath);
+  if (entries.includes(name)) return name;
+  return entries.find((entry) => entry.toLowerCase() === name.toLowerCase()) ?? null;
 }
 
-/** Compile the launcher, write Info.plist with the build fingerprint, build the icon and sign `destinationApp`. */
-export function buildSignedBundle(
-  destinationApp: string,
-  plan: BundlePlan,
-  identity?: string | null,
-  installedTeam: string | null = null,
-  options: { hardenedRuntime?: boolean; timestamp?: boolean } = {},
-): CodesignDetails {
-  const signer = resolveSigningIdentity(identity, plan.bundleName, installedTeam);
-  const contents = join(destinationApp, 'Contents');
-  const macosDir = join(contents, 'MacOS');
-  const resourcesDir = join(contents, 'Resources');
-  mkdirSync(macosDir, { recursive: true });
-  mkdirSync(resourcesDir, { recursive: true });
-
-  // Compile the exact source bytes the fingerprint was taken from, not whatever the file holds now.
-  const source = join(dirname(destinationApp), `${plan.executable}.c`);
-  writeFileSync(source, plan.launcherSource);
-  try {
-    runStrict(
-      ['clang', ...plan.cflags, source, '-o', join(macosDir, plan.executable)],
-      `clang ${plan.sourceFile}`,
-    );
-  } finally {
-    rmSync(source, { force: true });
-  }
-
-  writeInfoPlist(contents, plan);
-  buildIcns(resourcesDir, plan.icon);
-  const signArgs = ['codesign', '--force', '--sign', signer];
-  if (options.hardenedRuntime) signArgs.push('--options', 'runtime');
-  signArgs.push(options.timestamp ? '--timestamp' : '--timestamp=none', destinationApp);
-  runStrict(signArgs, 'codesign');
-  return verifySignedBundle(destinationApp, plan.bundleId);
+/** The fingerprint a bundle records, or null for one that records none. */
+async function readFingerprint(
+  bundlePath: string,
+  runner: MacosCommandRunner,
+): Promise<string | null> {
+  const plist = join(bundlePath, 'Contents/Info.plist');
+  const { exitCode, stdout, stderr } = await runner.runCommand('/usr/bin/plutil', [
+    '-extract',
+    FINGERPRINT_KEY,
+    'raw',
+    '-o',
+    '-',
+    plist,
+  ]);
+  if (exitCode === 0) return stdout.trim();
+  const detail = `${stdout}${stderr}`.trim();
+  if (detail.includes('No value at that key path')) return null;
+  throw new Error(`cannot read ${FINGERPRINT_KEY} of ${plist}: ${detail}`);
 }
 
-function installedPaths(
-  options: InstallOptions,
+/** Compare what stands at `bundlePath` with what the plan builds; nothing is changed. */
+// unused-export: read by release and operations tooling kept outside this repository
+export async function inspectBundle(
+  bundlePath: string,
   plan: BundlePlan,
-): { installed: string; executablePath: string } {
-  const installed = join(options.installDir ?? join(homedir(), 'Applications'), `${plan.bundleName}.app`);
-  return { installed, executablePath: join(installed, 'Contents/MacOS', plan.executable) };
+  runner: MacosCommandRunner = createDefaultMacosCommandRunner(),
+): Promise<InspectedBundle> {
+  const entry = entryOnDisk(bundlePath);
+  if (entry === null)
+    return {
+      reason: `${bundlePath} does not exist`,
+      signature: null,
+      fingerprint: null,
+    };
+  let signature: VerifiedBundleSignature;
+  try {
+    // A bundle installed before the hardened runtime was required still names the team to keep.
+    signature = await verifySignedBundle({
+      bundlePath,
+      expectedBundleId: BUNDLE_ID,
+      requireHardenedRuntime: false,
+      runner,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      reason: `installed bundle failed verification: ${detail}`,
+      signature: null,
+      fingerprint: null,
+    };
+  }
+  const fingerprint = await readFingerprint(bundlePath, runner);
+  const expected = basename(bundlePath);
+  if (entry !== expected)
+    return {
+      reason: `bundle directory name is ${entry}, expected ${expected}`,
+      signature,
+      fingerprint,
+    };
+  if (fingerprint !== plan.fingerprint)
+    return {
+      reason: `build inputs changed: installed fingerprint ${fingerprint ?? 'none'}, wanted ${plan.fingerprint}`,
+      signature,
+      fingerprint,
+    };
+  return { reason: null, signature, fingerprint };
 }
 
 /**
- * What a built bundle must be before it replaces the installed one, and again after the swap: signed
- * by Developer ID, recording the planned fingerprint, and signed by the installed bundle's team.
+ * Ensure the bundle at `<installDir>/StitchWire.app` is the one the present inputs build: a current one
+ * is left alone, anything else is built, signed, verified and swapped in, and the result says why.
+ *
+ * The signing team of the installed bundle is kept: macOS ties the Local Network permission to it, so
+ * a bundle of another team would ask again. A keychain without that team is a refusal.
  */
-export function checkBuiltBundle(
-  path: string,
-  plan: BundlePlan,
-  installedTeam: string | null,
-  deps: {
-    verify?: (appPath: string, expectedBundleId: string) => CodesignDetails;
-    readFingerprint?: (appPath: string) => string | null;
-  } = {},
-): void {
-  const details = (deps.verify ?? verifySignedBundle)(path, plan.bundleId);
-  const refusal = teamChangeRefusal(details, installedTeam);
-  if (refusal !== null) throw new Error(`refusing to install ${path}: ${refusal}`);
-  const recorded = (deps.readFingerprint ?? readBundleFingerprint)(path);
-  if (recorded !== plan.fingerprint) {
-    throw new Error(
-      `bundle at ${path} records fingerprint ${recorded ?? 'none'}, expected ${plan.fingerprint}`,
-    );
-  }
-}
-
-export type InstallBundleDeps = {
-  ls?: BundleLaunchServicesOps;
-  staging?: StagingRootOptions;
-};
-
-export function installSignedBundle(
+export async function ensureSignedBundle(
   options: InstallOptions = {},
-  plan = planBundle(options),
-  deps: InstallBundleDeps = {},
-): InstalledBundle {
-  const { installed, executablePath } = installedPaths(options, plan);
-  const installedTeam = options.installedTeam ?? null;
-  const notarized = options.notarizeProfile !== undefined;
-  mkdirSync(dirname(installed), { recursive: true });
-  replaceThroughStaging(
-    installed,
-    (staged) => {
-      buildSignedBundle(staged, plan, options.identity, installedTeam, {
-        hardenedRuntime: notarized,
-        timestamp: notarized,
-      });
-      if (options.notarizeProfile !== undefined) {
-        notarizeAndStapleBundle(staged, options.notarizeProfile);
-      }
-    },
-    (path) => checkBuiltBundle(path, plan, installedTeam),
-    {
-      bundleId: plan.bundleId,
-      staging: deps.staging,
-      ls: deps.ls ?? {
-        register: registerLaunchServicesBundle,
-        unregister: unregisterLaunchServicesBundle,
-      },
-    },
-  );
-
-  const details = verifySignedBundle(installed, plan.bundleId);
-  return {
-    installed,
-    bundleId: plan.bundleId,
-    executablePath,
-    fingerprint: plan.fingerprint,
-    cdHash: details.cdHash,
-    codesignSummary: formatCodesignSummary(details),
-  };
-}
-
-/**
- * Ensure the bundle at `<installDir>/<bundleName>.app` is the one the present inputs build: a verified Developer
- * ID signature and the same build fingerprint give `state: 'current'` with nothing changed; anything else rebuilds
- * and replaces atomically, and the result says why. `force` rebuilds a current bundle too.
- */
-export function ensureSignedBundle(
-  options: InstallOptions = {},
-  deps: {
-    verify?: (appPath: string, expectedBundleId: string) => CodesignDetails;
-    readFingerprint?: (appPath: string) => string | null;
-    install?: (options: InstallOptions, plan: BundlePlan) => InstalledBundle;
-  } = {},
-): BundleInstallResult {
+  deps: { runner?: MacosCommandRunner; swap?: Partial<MacosBundleSwapAdapter> } = {},
+): Promise<BundleInstallResult> {
+  const runner = deps.runner ?? createDefaultMacosCommandRunner();
   const plan = planBundle(options);
-  const { installed, executablePath } = installedPaths(options, plan);
-  const verify = deps.verify ?? verifySignedBundle;
-  const readFingerprint = deps.readFingerprint ?? readBundleFingerprint;
-  const install = deps.install ?? installSignedBundle;
-
-  // The installed bundle is read first, `--force` included: the team it is signed by is the one a
-  // rebuild must keep, whatever the reason for the rebuild.
-  const actualEntry = findInstalledEntryName(installed);
-  const expectedEntry = basename(installed);
-  const present = existsSync(executablePath);
-  let details: CodesignDetails | null = null;
-  let unverified: string | null = null;
-  if (present) {
-    try {
-      details = verify(installed, plan.bundleId);
-    } catch (error) {
-      unverified = errorText(error);
-    }
-  }
-  const rebuild = (reason: string): BundleInstallResult => ({
-    ...install({ ...options, installedTeam: details?.teamIdentifier ?? null }, plan),
-    state: 'installed',
-    reason,
-  });
-  if (options.force) return rebuild('forced');
-  if (!present) return rebuild(`${executablePath} does not exist`);
-  if (details === null) return rebuild(`installed bundle failed verification: ${unverified}`);
-  if (actualEntry !== null && actualEntry !== expectedEntry) {
-    return rebuild(`bundle directory name is ${actualEntry}, expected ${expectedEntry}`);
-  }
-  const recorded = readFingerprint(installed);
-  if (recorded !== plan.fingerprint) {
-    return rebuild(
-      `build inputs changed: installed fingerprint ${recorded ?? 'none'}, wanted ${plan.fingerprint}`,
-    );
-  }
-  return {
-    state: 'current',
-    installed,
-    bundleId: plan.bundleId,
-    executablePath,
+  const bundlePath = join(
+    resolve(options.installDir ?? join(homedir(), 'Applications')),
+    `${BUNDLE_NAME}.app`,
+  );
+  const place = {
+    bundlePath,
+    executablePath: join(bundlePath, 'Contents/MacOS', LAUNCHER_NAME),
     fingerprint: plan.fingerprint,
-    cdHash: details.cdHash,
-    codesignSummary: formatCodesignSummary(details),
   };
+  const installed = await inspectBundle(bundlePath, plan, runner);
+  if (installed.reason === null && !options.force) {
+    const { cdHash, teamIdentifier } = installed.signature;
+    return { state: 'current', ...place, cdHash, teamIdentifier };
+  }
+
+  const work = mkdtempSync(join(tmpdir(), 'stitchwire-bundle-'));
+  try {
+    const built = await buildSignedBundle(
+      join(work, 'build.noindex'),
+      plan,
+      {
+        identity: options.identity,
+        teamIdentifier: installed.signature?.teamIdentifier,
+        timestamp: options.notarizeProfile !== undefined,
+      },
+      runner,
+    );
+    if (options.notarizeProfile !== undefined)
+      await notarizeMacosApp({
+        path: built.appPath,
+        credentials: { keychainProfile: options.notarizeProfile },
+        runner,
+      });
+    const { signature } = await installMacosApp({
+      bundlePath,
+      bundleIdentifier: BUNDLE_ID,
+      source: built.appPath,
+      teamIdentifier: built.signature.teamIdentifier,
+      // launchd owns the launcher's process: whoever installs the bundle reloads the jobs.
+      running: 'leave',
+      // The decision is made above; the same build under a wrongly cased name still has to be replaced.
+      force: true,
+      runner,
+      adapter: deps.swap,
+    });
+    return {
+      state: 'installed',
+      reason: installed.reason ?? 'forced',
+      ...place,
+      cdHash: signature.cdHash,
+      teamIdentifier: signature.teamIdentifier,
+    };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 if (import.meta.main) {
@@ -264,42 +220,34 @@ if (import.meta.main) {
       'out-archive': { type: 'string' },
       arch: { type: 'string' },
       'notarize-profile': { type: 'string' },
-      'bundle-id': { type: 'string' },
-      'bundle-name': { type: 'string' },
       identity: { type: 'string' },
       version: { type: 'string' },
-      icon: { type: 'string' },
       force: { type: 'boolean', default: false },
     },
   });
+  const build = {
+    identity: values.identity,
+    version: values.version,
+    notarizeProfile: values['notarize-profile'],
+  };
   if (values['out-archive'] !== undefined) {
     const rawArch = values.arch ?? (process.arch === 'arm64' ? 'arm64' : 'x64');
-    if (!DARWIN_ARCHITECTURES.includes(rawArch as DarwinArchitecture)) {
-      throw new Error(`unsupported --arch '${rawArch}' (supported: ${DARWIN_ARCHITECTURES.join(', ')})`);
+    const arch = DARWIN_ARCHITECTURES.find((known) => known === rawArch);
+    if (arch === undefined) {
+      throw new Error(
+        `unsupported --arch '${rawArch}' (supported: ${DARWIN_ARCHITECTURES.join(', ')})`,
+      );
     }
-    const packaged = await packageSignedBundleArchive(
-      {
-        outArchive: values['out-archive'],
-        arch: rawArch as DarwinArchitecture,
-        notarizeProfile: values['notarize-profile'],
-        bundleId: values['bundle-id'],
-        bundleName: values['bundle-name'],
-        identity: values.identity,
-        version: values.version,
-        iconPath: values.icon,
-      },
-      { build: buildSignedBundle },
-    );
+    const packaged = await packageSignedBundleArchive({
+      ...build,
+      outArchive: values['out-archive'],
+      arch,
+    });
     console.log(JSON.stringify(packaged, null, 2));
   } else {
-    const result = ensureSignedBundle({
+    const result = await ensureSignedBundle({
+      ...build,
       installDir: values['install-dir'],
-      notarizeProfile: values['notarize-profile'],
-      bundleId: values['bundle-id'],
-      bundleName: values['bundle-name'],
-      identity: values.identity,
-      version: values.version,
-      iconPath: values.icon,
       force: values.force,
     });
     console.log(JSON.stringify(result, null, 2));

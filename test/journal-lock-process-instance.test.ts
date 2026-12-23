@@ -46,9 +46,9 @@ for (const mismatch of ['boot', 'start']) {
     writeFileSync(`${path}.lock`, JSON.stringify({ ...owner, process: processIdentity }));
     const reclaimed = await createAudit(path);
     try {
-      expect(OwnerSchema.parse(JSON.parse(readFileSync(`${path}.lock`, 'utf8'))).process).toEqual(
-        owner.process,
-      );
+      expect(
+        OwnerSchema.parse(JSON.parse(readFileSync(`${path}.lock`, 'utf8'))).process,
+      ).toEqual(owner.process);
       await expect(createAudit(path)).rejects.toThrow('confirmed live owner');
     } finally {
       await reclaimed.close();

@@ -17,7 +17,7 @@ export const ArtifactVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
  * Deadline for one `--version` probe: `--version` prints a single semver line and exits
  * immediately; 5s tolerates cold Bun startup while bounding a hung binary.
  */
-export const ARTIFACT_VERSION_TIMEOUT_MS = 5_000;
+const ARTIFACT_VERSION_TIMEOUT_MS = 5_000;
 
 /**
  * Combined stdout+stderr byte ceiling for one `--version` probe so a noisy or broken artifact
@@ -58,9 +58,12 @@ function classifyNativeCommandError(
   switch (error.code) {
     case 'COMMAND_LIMIT': {
       if (error.reason === 'deadline') {
-        return new Error(`version probe for ${name} timed out after ${timeoutMs}ms (deadline)`, {
-          cause: error,
-        });
+        return new Error(
+          `version probe for ${name} timed out after ${timeoutMs}ms (deadline)`,
+          {
+            cause: error,
+          },
+        );
       }
       if (error.reason === 'output-budget') {
         return new Error(
@@ -121,9 +124,13 @@ export async function probeArtifactVersion(
   }
 
   if (result.exitCode !== 0) {
-    const status = result.exitCode === null ? 'terminated by signal' : `exited ${result.exitCode}`;
+    const status =
+      result.exitCode === null ? 'terminated by signal' : `exited ${result.exitCode}`;
     const stderrDetail = saidLast(result.stderr, DIAGNOSTIC_EXCERPT_CHARS);
-    const detail = stderrDetail.length > 0 ? stderrDetail : saidLast(result.stdout, DIAGNOSTIC_EXCERPT_CHARS);
+    const detail =
+      stderrDetail.length > 0
+        ? stderrDetail
+        : saidLast(result.stdout, DIAGNOSTIC_EXCERPT_CHARS);
     throw new Error(
       detail.length > 0
         ? `version probe for ${name} failed (${status}): ${detail}`
@@ -136,11 +143,15 @@ export async function probeArtifactVersion(
   if (!parsed.success) {
     const stdoutExcerpt = saidLast(result.stdout, DIAGNOSTIC_EXCERPT_CHARS);
     const stderrExcerpt = saidLast(result.stderr, DIAGNOSTIC_EXCERPT_CHARS);
-    const outputSummary = stdoutExcerpt.length > 0 ? JSON.stringify(stdoutExcerpt) : '<empty>';
+    const outputSummary =
+      stdoutExcerpt.length > 0 ? JSON.stringify(stdoutExcerpt) : '<empty>';
     const stderrSuffix = stderrExcerpt.length > 0 ? `; stderr: ${stderrExcerpt}` : '';
-    throw new Error(`version probe for ${name} returned invalid version: ${outputSummary}${stderrSuffix}`, {
-      cause: parsed.error,
-    });
+    throw new Error(
+      `version probe for ${name} returned invalid version: ${outputSummary}${stderrSuffix}`,
+      {
+        cause: parsed.error,
+      },
+    );
   }
 
   return parsed.data;

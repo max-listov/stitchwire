@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
-import { PublicationCadence } from '../packages/runtime/src/broker/publication-cadence.ts';
 import { TopicDeclarationSchema } from '../packages/contracts/src/protocol/topic.ts';
-import { topicSilenceState, topicSilenceThreshold } from '../packages/runtime/src/topic-silence.ts';
+import { PublicationCadence } from '../packages/runtime/src/broker/publication-cadence.ts';
+import {
+  topicSilenceState,
+  topicSilenceThreshold,
+} from '../packages/runtime/src/topic-silence.ts';
 
 test('cadence uses actual observed span, ages out and is bounded to sixty minute buckets', () => {
   const c = new PublicationCadence();
@@ -26,17 +29,31 @@ test('on-change bursts do not invent a periodic heartbeat; absent policy is expl
     sinceLastPublishMs: 560_337,
     cadence: { count: 3, windowMs: 74_804 },
   };
-  expect(topicSilenceState({ ...observation, publicationMode: 'on-change' })).toBe('on-change');
-  expect(topicSilenceState({ ...observation, publicationMode: 'periodic' })).toBe('silent');
-  expect(topicSilenceState(observation)).toBe('unknown-policy');
-  expect(topicSilenceState({ ...observation, publicationMode: 'unknown' })).toBe('unknown-policy');
-  expect(topicSilenceState({ ...observation, publisherLive: false })).toBe('not-live');
-  expect(topicSilenceState({ ...observation, publicationMode: 'periodic', sinceLastPublishMs: 50 })).toBe(
-    'flowing',
+  expect(topicSilenceState({ ...observation, publicationMode: 'on-change' })).toBe(
+    'on-change',
   );
-  expect(topicSilenceState({ ...observation, publicationMode: 'periodic', sinceLastPublishMs: null })).toBe(
+  expect(topicSilenceState({ ...observation, publicationMode: 'periodic' })).toBe(
     'silent',
   );
+  expect(topicSilenceState(observation)).toBe('unknown-policy');
+  expect(topicSilenceState({ ...observation, publicationMode: 'unknown' })).toBe(
+    'unknown-policy',
+  );
+  expect(topicSilenceState({ ...observation, publisherLive: false })).toBe('not-live');
+  expect(
+    topicSilenceState({
+      ...observation,
+      publicationMode: 'periodic',
+      sinceLastPublishMs: 50,
+    }),
+  ).toBe('flowing');
+  expect(
+    topicSilenceState({
+      ...observation,
+      publicationMode: 'periodic',
+      sinceLastPublishMs: null,
+    }),
+  ).toBe('silent');
 });
 
 test('publication obligation is declared, never inferred from delivery mode or topic name', () => {
@@ -48,5 +65,7 @@ test('publication obligation is declared, never inferred from delivery mode or t
   }
   const parsed = TopicDeclarationSchema.parse(topic);
   expect(parsed.publicationMode).toBeUndefined();
-  expect(TopicDeclarationSchema.safeParse({ ...topic, publicationMode: 'guessed' }).success).toBe(false);
+  expect(
+    TopicDeclarationSchema.safeParse({ ...topic, publicationMode: 'guessed' }).success,
+  ).toBe(false);
 });

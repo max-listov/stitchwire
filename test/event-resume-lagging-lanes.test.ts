@@ -45,7 +45,8 @@ type FlowItem = Exclude<EventItem, { kind: 'subscription' }>;
 class FeedReader {
   private readonly flow: FlowItem[] = [];
   private cursor = 0;
-  private latestState: Extract<EventItem, { kind: 'subscription' }>['frame'] | null = null;
+  private latestState: Extract<EventItem, { kind: 'subscription' }>['frame'] | null =
+    null;
   private failure: unknown = null;
   private closed = false;
   private readonly pumping: Promise<void>;
@@ -147,7 +148,12 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
   let subMulti: WireClient;
 
   beforeAll(async () => {
-    for (const path of [workerASocket, workerBSocket, readerSingleSocket, readerMultiSocket])
+    for (const path of [
+      workerASocket,
+      workerBSocket,
+      readerSingleSocket,
+      readerMultiSocket,
+    ])
       rmSync(path, { force: true });
     brokerA = await startBroker(laneBrokerConfig(portA, WORKER_A, READER_A));
     brokerB = await startBroker(laneBrokerConfig(portB, WORKER_B, READER_B));
@@ -206,11 +212,21 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
     await workerB?.stop();
     await brokerA?.stop();
     await brokerB?.stop();
-    for (const path of [workerASocket, workerBSocket, readerSingleSocket, readerMultiSocket])
+    for (const path of [
+      workerASocket,
+      workerBSocket,
+      readerSingleSocket,
+      readerMultiSocket,
+    ])
       rmSync(path, { force: true });
   });
 
-  async function publishSeq(client: WireClient, topic: string, bootId: string, seq: number): Promise<void> {
+  async function publishSeq(
+    client: WireClient,
+    topic: string,
+    bootId: string,
+    seq: number,
+  ): Promise<void> {
     const ack = await client.publish({ topic, bootId, seq, data: `event-${seq}` });
     expect(ack.ok).toBe(true);
   }
@@ -228,7 +244,8 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
     );
     try {
       await reader.waitReady(['lane-a']);
-      for (let seq = 1; seq <= 10; seq += 1) await publishSeq(pubA, TOPIC_SINGLE, bootId, seq);
+      for (let seq = 1; seq <= 10; seq += 1)
+        await publishSeq(pubA, TOPIC_SINGLE, bootId, seq);
 
       const first = await reader.nextFlow();
       expect(first.kind).toBe('event');
@@ -251,7 +268,8 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
     const bootId = crypto.randomUUID();
     // Lane A is lagging at seq=0 while lane B is already at seq=9.
     await publishSeq(pubA, TOPIC_MULTI, bootId, 0);
-    for (let seq = 0; seq <= 9; seq += 1) await publishSeq(pubB, TOPIC_MULTI, bootId, seq);
+    for (let seq = 0; seq <= 9; seq += 1)
+      await publishSeq(pubB, TOPIC_MULTI, bootId, seq);
 
     const reader = new FeedReader(
       subMulti.subscribe({
@@ -271,7 +289,8 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
         }),
       ).toBe(true);
 
-      for (let seq = 1; seq <= 9; seq += 1) await publishSeq(pubA, TOPIC_MULTI, bootId, seq);
+      for (let seq = 1; seq <= 9; seq += 1)
+        await publishSeq(pubA, TOPIC_MULTI, bootId, seq);
       await Promise.all([
         publishSeq(pubB, TOPIC_MULTI, bootId, 10),
         publishSeq(pubA, TOPIC_MULTI, bootId, 10),
@@ -326,7 +345,8 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
     const bootRetain = crypto.randomUUID();
     // Each payload `event-10` / `event-11` / `event-12` is 8 bytes; with maxBytes=16, seq=10 is
     // evicted while seq=11 and seq=12 remain retained.
-    for (let seq = 0; seq <= 12; seq += 1) await publishSeq(pubA, TOPIC_LOSS_RETAIN, bootRetain, seq);
+    for (let seq = 0; seq <= 12; seq += 1)
+      await publishSeq(pubA, TOPIC_LOSS_RETAIN, bootRetain, seq);
 
     const retainReader = new FeedReader(
       subSingle.subscribe({
@@ -392,7 +412,10 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
           toSeq: 0,
         });
       }
-      expect(event.kind === 'event' && [event.frame.bootId, event.frame.seq]).toEqual([newBoot, 1]);
+      expect(event.kind === 'event' && [event.frame.bootId, event.frame.seq]).toEqual([
+        newBoot,
+        1,
+      ]);
     } finally {
       await reader.close();
     }
@@ -433,10 +456,9 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
             nextBootId: newBoot,
           });
         }
-        expect(firstNew.kind === 'event' && [firstNew.frame.bootId, firstNew.frame.seq]).toEqual([
-          newBoot,
-          0,
-        ]);
+        expect(
+          firstNew.kind === 'event' && [firstNew.frame.bootId, firstNew.frame.seq],
+        ).toEqual([newBoot, 0]);
       } finally {
         await reader.close();
       }
@@ -468,7 +490,8 @@ describe('event resume across lagging and empty lanes (end-to-end through SDK do
       await publishSeq(pubA, TOPIC_SAME_EMPTY, bootId, 10);
       const tenth = await reader.nextFlow();
       expect(tenth.kind).toBe('event');
-      if (tenth.kind === 'event') expect([tenth.frame.bootId, tenth.frame.seq]).toEqual([bootId, 10]);
+      if (tenth.kind === 'event')
+        expect([tenth.frame.bootId, tenth.frame.seq]).toEqual([bootId, 10]);
     } finally {
       await reader.close();
     }

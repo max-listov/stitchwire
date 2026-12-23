@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {
-  LOCAL_API_VERSION,
   createServiceFetch,
   createWireClient,
+  LOCAL_API_VERSION,
   WireServiceError,
 } from '@stitchwire/client';
 import { ApiError, createClient, defineContract } from 'stitchkit';
-import { openDoor, readJson, runtime } from './_door.mjs';
 import { z } from 'zod';
+import { openDoor, readJson, runtime } from './_door.mjs';
 
 // Synthetic owner contract: domain correlation stays inside the opaque payload.
 const Input = z.object({ id: z.string(), mode: z.string() });
@@ -15,8 +15,20 @@ const Output = z.object({ id: z.string(), value: z.string() });
 const contract = defineContract(
   { prefix: '/example' },
   {
-    read: { method: 'POST', path: '/read', desc: 'Read synthetic item', input: Input, output: Output },
-    demand: { method: 'POST', path: '/demand', desc: 'Demand synthetic work', input: Input, output: Output },
+    read: {
+      method: 'POST',
+      path: '/read',
+      desc: 'Read synthetic item',
+      input: Input,
+      output: Output,
+    },
+    demand: {
+      method: 'POST',
+      path: '/demand',
+      desc: 'Demand synthetic work',
+      input: Input,
+      output: Output,
+    },
   },
 );
 const limits = { requestBytes: 1024, responseBytes: 1024, timeoutMs: 1000 };
@@ -27,8 +39,20 @@ const composition = {
     revision: '1',
     maxInflight: 8,
     operations: [
-      { id: 'read', path: '/example/read', effect: 'read', limits, response: { kind: 'unary' } },
-      { id: 'demand', path: '/example/demand', effect: 'write', limits, response: { kind: 'unary' } },
+      {
+        id: 'read',
+        path: '/example/read',
+        effect: 'read',
+        limits,
+        response: { kind: 'unary' },
+      },
+      {
+        id: 'demand',
+        path: '/example/demand',
+        effect: 'write',
+        limits,
+        response: { kind: 'unary' },
+      },
     ],
   },
 };
@@ -50,7 +74,12 @@ const door = await openDoor('composition', async (req, res) => {
       code: input.mode,
       delivery: input.mode === 'timeout' ? 'unknown' : 'not-dispatched',
       retryAfterMs: input.mode === 'capacity' ? 250 : null,
-      refusal: input.mode === 'denied' ? 'policy' : input.mode === 'capacity' ? 'capacity' : 'none',
+      refusal:
+        input.mode === 'denied'
+          ? 'policy'
+          : input.mode === 'capacity'
+            ? 'capacity'
+            : 'none',
       transportCause:
         input.mode === 'offline'
           ? 'target-offline'
@@ -60,7 +89,11 @@ const door = await openDoor('composition', async (req, res) => {
     };
   } else if (input.mode.startsWith('owner-error-')) {
     const retryable =
-      input.mode === 'owner-error-true' ? true : input.mode === 'owner-error-false' ? false : undefined;
+      input.mode === 'owner-error-true'
+        ? true
+        : input.mode === 'owner-error-false'
+          ? false
+          : undefined;
     outcome = {
       status: 'response',
       delivery: 'received',
@@ -84,7 +117,13 @@ const door = await openDoor('composition', async (req, res) => {
     };
   }
   res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ v: LOCAL_API_VERSION, outcome: { ...outcome, future: true }, future: true }));
+  res.end(
+    JSON.stringify({
+      v: LOCAL_API_VERSION,
+      outcome: { ...outcome, future: true },
+      future: true,
+    }),
+  );
 });
 const wire = createWireClient({ socketPath: door.socketPath });
 const ownerFetch = createServiceFetch(wire, { to: 'worker', ...composition });
@@ -104,7 +143,8 @@ const invoke = async (operation, input, signal) => {
     { signal },
   );
   if (outcome.status === 'failure') throw new WireServiceError(outcome);
-  if (outcome.httpStatus !== 200) throw new Error('Owner HTTP failure', { cause: outcome });
+  if (outcome.httpStatus !== 200)
+    throw new Error('Owner HTTP failure', { cause: outcome });
   const output = Output.parse(JSON.parse(outcome.payload));
   if (output.id !== input.id) throw new Error('Owner correlation mismatch');
   return output;
@@ -129,7 +169,10 @@ try {
   assert.equal(new Set(transportIds).size, 4);
   assert.ok(transportIds.every((id) => !ownerIds.includes(id)));
   for (const mode of ['denied', 'capacity', 'offline', 'timeout']) {
-    for (const call of [() => typed.demand({ id: mode, mode }), () => invoke('demand', { id: mode, mode })]) {
+    for (const call of [
+      () => typed.demand({ id: mode, mode }),
+      () => invoke('demand', { id: mode, mode }),
+    ]) {
       const before = dispatches;
       await assert.rejects(call, (error) => {
         const cause = findCause(error, WireServiceError);
@@ -154,7 +197,11 @@ try {
         return true;
       },
     );
-    assert.equal(dispatches, before + 1, 'owner retryable recommendation does not enable replay');
+    assert.equal(
+      dispatches,
+      before + 1,
+      'owner retryable recommendation does not enable replay',
+    );
   }
   await assert.rejects(() => typed.read({ id: 'bad', mode: 'invalid' }));
   await assert.rejects(() => invoke('read', { id: 'bad', mode: 'invalid' }));
@@ -168,7 +215,10 @@ try {
     409,
   );
   const before = dispatches;
-  for (const url of ['http://other.invalid/example/read', 'http://example.invalid/arbitrary']) {
+  for (const url of [
+    'http://other.invalid/example/read',
+    'http://example.invalid/arbitrary',
+  ]) {
     await assert.rejects(() => ownerFetch(url, { method: 'POST', body: '{}' }), {
       delivery: 'not-dispatched',
     });
@@ -184,10 +234,13 @@ try {
     code: 'timeout',
     delivery: 'unknown',
   });
-  await assert.rejects(() => invoke('read', { id: 'cancel-body', mode: 'hang' }, AbortSignal.timeout(25)), {
-    code: 'cancelled',
-    delivery: 'unknown',
-  });
+  await assert.rejects(
+    () => invoke('read', { id: 'cancel-body', mode: 'hang' }, AbortSignal.timeout(25)),
+    {
+      code: 'cancelled',
+      delivery: 'unknown',
+    },
+  );
   console.log(
     JSON.stringify({
       composition: true,
