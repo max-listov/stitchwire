@@ -35,25 +35,6 @@
     ]
   },
   "rules": {
-    "englishText": {
-      "allow": [
-        {
-          "path": "scripts/benchmark-utf8-length.ts",
-          "reason": "The benchmark measures the byte length of text in several scripts."
-        },
-        {
-          "path": "test/enrollment-owners-ledger.test.ts",
-          "reason": "Paths of three-byte characters prove that the ledger bounds bytes, not characters."
-        },
-        {
-          "path": "test/lane-codec.test.ts",
-          "reason": "The codec has to return multibyte text unchanged."
-        },
-        {
-          "path": "test/service-json-and-base64-boundaries.test.ts",
-          "reason": "A multibyte string stands on the edge of the body limit."
-        }
-      ]
-    }
+    "proseScripts": ["Latin"]
   }
 }

@@ -37,7 +37,7 @@
     "build": "bun scripts/build.ts",
     "build:installer": "bun scripts/build-installer.ts",
     "check:installer": "bun scripts/build-installer.ts --check",
-    "check:english": "devkit quality english-text",
+    "check:prose": "devkit quality prose-scripts",
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "bun x --no-install biome check --assist-enabled=false packages scripts examples test",
     "format": "bun x --no-install biome format --write packages scripts examples test",
@@ -81,11 +81,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
-    "@types/bun": "^1.4.5",
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "stitchdevkit": "0.325.0",
-    "typescript": "^7.0.2"
+    "stitchdevkit": "0.327.0",
+    "typescript": "^7.1.2"
   },
   "releaseUnits": [
     {
