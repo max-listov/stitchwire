@@ -305,6 +305,16 @@ test('the credential shapes are found, and the exemptions do not cover a real pa
   // Hyphenated lowercase words where a machine token belongs are a phrase, not an issued secret.
   expect(inspectSecrets('a.ts', `const token = 'service-runtime-fixture-name'`)).toEqual([]);
 
+  // So are words joined by dots, the name of a rule; one digit makes it a possible token again.
+  expect(inspectSecrets('a.ts', `const token = 'rules.example-vocabulary'`)).toEqual([]);
+  expect(inspectSecrets('a.ts', `const ${'tok'}${'en'} = 'rules.example-vocabulary7'`)).toHaveLength(1);
+
+  // Code that recognises a PEM key is not one. A key is, with a real or an escaped line break.
+  const header = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
+  expect(inspectSecrets('a.js', `/^${header}\\r?\\n[A-Za-z0-9+/]+$/`)).toEqual([]);
+  for (const line of ['\nMC4CAQAw', '\r\nMC4CAQAw', '\\nMC4CAQAw', '\\r\\nMC4CAQAw', ''])
+    expect(inspectSecrets('a.pem', `${header}${line}`).map((f) => f.label)).toEqual(['pem-private-key']);
+
   // THE COUNTEREXAMPLE that scopes that exemption: the identical shape under `password` is a
   // passphrase, and exempting it would be the one way this check hides a real credential.
   const passphrase = ['correct', 'horse', 'battery', 'staple'].join('-');

@@ -78,7 +78,11 @@ export const AuditStatusSchema = doorStatus.AuditStatusSchema.extend({
   })
     .strip()
     .optional(),
-  journal: doorStatus.AuditJournalSchema.strip(),
+  // A writer from before compressed generations states neither: absent, never a measured zero.
+  journal: doorStatus.AuditJournalSchema.extend({
+    totalBytes: doorStatus.AuditJournalSchema.shape.totalBytes.optional(),
+    compressionFailures: doorStatus.AuditJournalSchema.shape.compressionFailures.optional(),
+  }).strip(),
 }).strip();
 export type AuditStatus = z.output<typeof AuditStatusSchema>;
 

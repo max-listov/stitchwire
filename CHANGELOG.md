@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.66.0 — 2026-12-23
+
+One command installs and upgrades with a rollback of its own, and audit history takes about an eighth of the disk.
+
+### ⚠️ Breaking changes
+
+**Who must act:** scripts and applications that call `install.sh`, read the release `manifest.json`, or read rolled audit files directly.
+
+- Choose a release with `install.sh --version X.Y.Z`. The `STITCHWIRE_VERSION` variable is refused with a message that names the option.
+- Read `action`, `fromVersion` and `toVersion` from the `install.sh --json` summary. They replace `previousVersion` and `installedVersion`.
+- Handle the installer's exit codes: `1` is an error on the machine, `2` a refusal by a rule, `3` a release that did not arrive or failed verification ([distribution](docs/architecture/distribution.md#installation-and-removal)).
+- Read `manifest.json` as `stitch-release/1`: files are listed in `assets`. This installer reads only that form; install an older release with the `install.sh` published beside it.
+- Read rolled audit generations as `<path>.<n>.gz`. The active file stays plain JSONL ([size on the disk](docs/architecture/service-diagnostics.md#size-on-the-disk)).
+
+### Added
+
+- Install from a local folder without a network with `install.sh --from <folder>`. The signature and every file the signed list names are verified.
+- Ask `stitchwire status --brief --json` what is installed, whether it runs and the highest version it may be upgraded to. It needs no credential and exits 0 in every state.
+- Import `product` from `@stitchwire/client/product` in client 0.38.0 to read the repository, command and release public keys as data ([client guide](packages/client/README.md)).
+- See the disk use of a journal in `journal.totalBytes` and failed compressions in `journal.compressionFailures`. Doctor reports the latter as the warning `audit.compression`.
+
+### Changed
+
+- Restart the running services during an upgrade and wait until they reconnect on the new version. The installer puts the previous files back when a service does not confirm.
+- Refuse a downgrade, a second installation into the same prefix, and a version above the node's brokers.
+- Keep rolled audit generations compressed. The broker's default is now 32 MiB per file and 15 generations: the same 512 MiB of history in under 100 MiB. A config that states `auditRotate` keeps its own limits.
+- Build with StitchKit 0.149.0 and StitchDevKit 0.325.0.
+
 ## 0.65.1 — 2026-12-12
 
 Build StitchWire and verify its client against StitchKit 0.143.1.

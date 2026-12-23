@@ -18,6 +18,7 @@ import {
   type ServiceAuditBatch,
   type ServiceAuditRecord,
 } from '../packages/runtime/src/service/audit-schema.ts';
+import { readGenerations } from './journal-files.ts';
 
 function record(n: number, fields: Partial<ServiceAuditRecord> = {}): ServiceAuditRecord {
   return {
@@ -272,7 +273,7 @@ test('active NUL tail is isolated without rewriting its evidence', async () => {
   try {
     audit.write({ kind: 'connect', nodeId: 'owner', serves: true, version: '0.0.0' });
     await audit.flush();
-    expect(await readFile(`${path}.1`)).toEqual(damaged);
+    expect((await readGenerations(path)).map(({ content }) => content)).toEqual([damaged]);
     expect(() => JSON.parse(damaged.toString())).toThrow();
     const current = DiagnosticJournalFrameSchema.parse(JSON.parse(await readFile(path, 'utf8')));
     expect(AuditRecordSchema.parse(current.event).kind).toBe('connect');

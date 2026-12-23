@@ -98,7 +98,9 @@ describe('standalone installer build and integrity checks', () => {
 
       const drifted = join(scratch, 'drifted.sh');
       const driftedText = `${readFileSync(GENERATED_PATH, 'utf8')}# drift\n`;
-      writeFileSync(drifted, driftedText, { mode: 0o755 });
+      writeFileSync(drifted, driftedText);
+      // Set apart from the write: a creation mode passes through the caller's umask.
+      chmodSync(drifted, 0o755);
       await expect(checkInstallerScript(ROOT, drifted)).rejects.toThrow('out of date');
       expect(readFileSync(drifted, 'utf8')).toBe(driftedText);
     } finally {

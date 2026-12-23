@@ -62,6 +62,8 @@ Or install the standalone bundle from GitHub Releases. It needs Bun already inst
 curl -fsSL https://raw.githubusercontent.com/max-listov/stitchwire/main/contrib/install.sh | bash
 ```
 
+The same command upgrades: it never downgrades, keeps a node at or below the version of its brokers, restarts the `systemd` or `launchd` service that runs the installed file and puts the previous version back if the new one does not reconnect. Add `-s -- --version X.Y.Z` after `bash` for one exact release. `stitchwire status --brief --json` says what is installed, whether it runs and how far it may be upgraded. Options and exit codes: [distribution](docs/architecture/distribution.md#installation-and-removal).
+
 > **Platform note:** StitchWire runtime supports **Linux** and **macOS** (Unix domain sockets `0600` + `systemd` / `launchd`). Windows runtime and browser transport are not supported.
 
 ### Typed client SDK (Node ≥22.3.0 or Bun ≥1.4.4)

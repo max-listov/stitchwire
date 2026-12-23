@@ -383,17 +383,22 @@ describe('door path precedence, missing config fallback, and corrupt config fail
 
         expect(() => configIo.loadNodeConfigIfPresent(layout.nodeConfig)).toThrow(item.statusExpect);
 
-        const status = await runCli(['status', '--json'], layout);
+        // Each command only reads the prepared file, so one case costs one spawn, not three in a row.
+        const doctorRuns = [
+          ['doctor', '--json'],
+          ['doctor', '--lane', 'primary', '--json'],
+        ];
+        const [status, ...doctors] = await Promise.all([
+          runCli(['status', '--json'], layout),
+          ...doctorRuns.map((args) => runCli(args, layout)),
+        ]);
         expect({ case: item.name, code: status.code }).toEqual({ case: item.name, code: 1 });
         expect(status.stdout).toBe('');
         expect(status.stderr).toContain(item.statusExpect);
         expect(status.stderr).not.toContain('no agent socket at');
 
-        for (const doctorArgs of [
-          ['doctor', '--json'],
-          ['doctor', '--lane', 'primary', '--json'],
-        ]) {
-          const doctor = await runCli(doctorArgs, layout);
+        for (const [index, doctor] of doctors.entries()) {
+          const doctorArgs = doctorRuns[index];
           expect({ case: item.name, args: doctorArgs, code: doctor.code }).toEqual({
             case: item.name,
             args: doctorArgs,

@@ -11,7 +11,13 @@ import {
   type statSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { InstallerAbortError, InstallerError, type InstallerLogger, type SupportedArch } from './cli.ts';
+import {
+  InstallerAbortError,
+  InstallerError,
+  type InstallerLogger,
+  ReleaseSetError,
+  type SupportedArch,
+} from './cli.ts';
 import { unregisterLaunchServicesPath } from './macos-launchservices.ts';
 import {
   CODESIGN_VERIFY_TIMEOUT_MS,
@@ -21,7 +27,7 @@ import {
   TAR_EXTRACT_TIMEOUT_MS,
   throwIfAborted,
 } from './process.ts';
-import { fetchToFile, type TransportOptions } from './transport.ts';
+import type { ReleaseSource } from './source.ts';
 
 export const MACOS_APP_NAME = 'StitchWire.app';
 const REQUIRED_MACOS_TOOLS = ['tar', 'codesign', 'plutil', 'ditto'] as const;
@@ -180,27 +186,27 @@ export type StagedMacosApp = {
 export async function stageMacosApp(params: {
   version: string;
   arch: SupportedArch;
-  baseUrl: string;
+  source: ReleaseSource;
   sums: ReadonlyMap<string, string>;
   tmpDir: string;
   appDir: string;
   logger: InstallerLogger;
   runner: ProcessRunner;
   fsOps: MacosAppFsOps;
-  transport: TransportOptions;
+  signal?: AbortSignal;
 }): Promise<StagedMacosApp> {
-  const { version, arch, baseUrl, sums, tmpDir, appDir, logger, runner, fsOps, transport } = params;
+  const { version, arch, source, sums, tmpDir, appDir, logger, runner, fsOps, signal } = params;
   const archiveName = `stitchwire-app-${version}.darwin-${arch}.tar.gz`;
   const wantApp = sums.get(archiveName);
   if (wantApp === undefined) {
-    throw new InstallerError(`SHA256SUMS does not list ${archiveName}`);
+    throw new ReleaseSetError(`SHA256SUMS does not list ${archiveName}`);
   }
 
   const appTar = join(tmpDir, archiveName);
   logger.say(`downloading ${archiveName}…`);
-  const downloaded = await fetchToFile(`${baseUrl}/${archiveName}`, appTar, transport);
+  const downloaded = await source.saveArtifact(archiveName, appTar);
   if (downloaded.sha256 !== wantApp) {
-    throw new InstallerError(
+    throw new ReleaseSetError(
       `${archiveName} checksum mismatch (expected ${wantApp}, got ${downloaded.sha256}); existing installation untouched`,
     );
   }
@@ -209,9 +215,9 @@ export async function stageMacosApp(params: {
   fsOps.mkdirSync(appExtract, { recursive: true, mode: 0o700 });
   const extracted = await runner(['tar', '-xzf', appTar, '-C', appExtract], {
     timeoutMs: TAR_EXTRACT_TIMEOUT_MS,
-    signal: transport.signal,
+    signal,
   });
-  if (extracted.aborted || transport.signal?.aborted) {
+  if (extracted.aborted || signal?.aborted) {
     throw new InstallerAbortError('tar extraction interrupted');
   }
   if (extracted.exitCode !== 0 || extracted.timedOut) {
@@ -237,7 +243,7 @@ export async function stageMacosApp(params: {
     });
   }
 
-  const stagedSigned = await verifyCodesign(stagedApp, runner, transport.signal);
+  const stagedSigned = await verifyCodesign(stagedApp, runner, signal);
   if (!stagedSigned) {
     throw new InstallerError('extracted StitchWire.app failed codesign verification');
   }
@@ -246,17 +252,15 @@ export async function stageMacosApp(params: {
   const existingAppName = findAppEntry(appDir, MACOS_APP_NAME, fsOps);
   const appOrigPath = existingAppName === null ? null : join(appDir, existingAppName);
 
-  const wantFp = await bundleFingerprint(stagedApp, runner, fsOps, transport.signal);
+  const wantFp = await bundleFingerprint(stagedApp, runner, fsOps, signal);
   const gotFp =
-    existingAppName === MACOS_APP_NAME
-      ? await bundleFingerprint(appDest, runner, fsOps, transport.signal)
-      : null;
+    existingAppName === MACOS_APP_NAME ? await bundleFingerprint(appDest, runner, fsOps, signal) : null;
 
   if (
     existingAppName === MACOS_APP_NAME &&
     wantFp !== null &&
     gotFp === wantFp &&
-    (await verifyCodesign(appDest, runner, transport.signal))
+    (await verifyCodesign(appDest, runner, signal))
   ) {
     logger.say(`${appDest}: already ${version} (unchanged)`);
     return { pending: false, appDest, appOrigPath, existingAppName, stagedApp };

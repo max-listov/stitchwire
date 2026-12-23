@@ -139,6 +139,26 @@ export function buildSignedAppArchive(work: string, label: string, version: stri
   return { fakeApp, archiveName, archiveBytes: readFileSync(tarPath) };
 }
 
+/** What `stitchwire status --brief --json` prints for a node with these broker releases; null is silent. */
+export function briefOf(params: {
+  brokers: readonly (string | null)[];
+  daemons?: readonly {
+    role: 'node' | 'broker';
+    running: boolean;
+    version: string | null;
+    connected: boolean | null;
+  }[];
+}): string {
+  const known = params.brokers.filter((version) => version !== null).sort(Bun.semver.order);
+  const silent = known.length < params.brokers.length;
+  return JSON.stringify({
+    tool: 'stitchwire',
+    update: { maxVersion: silent ? '99.0.0' : (known[0] ?? '99.0.0'), reason: 'the brokers say so' },
+    daemons: params.daemons ?? [{ role: 'node', running: false, version: null, connected: null }],
+    brokers: params.brokers.map((version, index) => ({ lane: `lane-${index}`, version })),
+  });
+}
+
 export type Tamper = 'binary' | 'sidecar' | 'manifest' | null;
 export type Release = {
   version: string;
@@ -150,10 +170,18 @@ export type Release = {
 
 /**
  * One release as the server publishes it: the release set create-candidate seals, with a runtime that
- * answers `--version` (with `reports`, when it should lie) and a synthetic native module.
+ * answers `--version` (with `reports`, when it should lie), repeats `brief.json` of its configuration
+ * directory for `status --brief`, and a synthetic native module.
  */
 export function release(version: string, tamper: Tamper = null, reports = version): Release {
-  const binary = `#!/usr/bin/env bun\nif (Bun.argv.includes('--version')) console.log('${reports}');\n`;
+  const binary = `#!/usr/bin/env bun
+if (Bun.argv.includes('--version')) console.log('${reports}');
+if (Bun.argv.includes('--brief')) {
+  const brief = Bun.file(process.env.STITCHWIRE_CONFIG_DIR + '/brief.json');
+  if (await brief.exists()) console.log(await brief.text());
+  else process.exitCode = 1;
+}
+`;
   const native = `synthetic-darwin-native-sidecar-bytes-${version}`;
   const set = releaseSetFiles(version, (role) =>
     role === 'candidate' ? binary : role === 'candidate-native' ? native : `synthetic ${role}\n`,

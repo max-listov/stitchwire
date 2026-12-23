@@ -15,6 +15,8 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire events publish <topic>     publish one event, body on stdin
   stitchwire nodes                      who is on the wire
   stitchwire status                     this node's link
+  stitchwire status --brief --json      one line for installers: version, configured, daemonState, update
+                                        ceiling set by the node's brokers; no credential, always exit 0
   stitchwire doctor [--json] [--config <path>]  diagnose local node (0 ok, 1 warn, 2 fail, 3 unknown)
   stitchwire doctor --broker <url> [--json]    inspect one broker from its own machine; no automatic repair
   stitchwire doctor --lane <id> [--config <path>] [--json]  inspect a broker through this node's lane

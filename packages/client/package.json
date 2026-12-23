@@ -1,6 +1,6 @@
 {
   "name": "@stitchwire/client",
-  "version": "0.37.1",
+  "version": "0.38.0",
   "description": "Bounded typed client for the StitchWire local Unix door; no daemon or broker credentials.",
   "private": true,
   "type": "module",
@@ -45,6 +45,10 @@
     "./fleet": {
       "types": "./dist/fleet.d.ts",
       "import": "./dist/fleet.js"
+    },
+    "./product": {
+      "types": "./dist/product.d.ts",
+      "import": "./dist/product.js"
     }
   },
   "files": [
@@ -60,7 +64,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "stitchkit": "0.143.1",
+    "stitchkit": "0.149.0",
     "zod": "^4.6.7"
   },
   "scripts": {

@@ -13,7 +13,6 @@ import {
   chmodSync,
   existsSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -25,6 +24,7 @@ import { join } from 'node:path';
 import { type Audit, createAudit } from '../packages/runtime/src/broker/audit.ts';
 import { AuditRotationSchema, BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
+import { readGenerations, readJournalFiles } from './journal-files.ts';
 import { until } from './support.ts';
 
 let dir: string;
@@ -53,27 +53,15 @@ function connect(nodeId: string) {
   return { kind: 'connect', nodeId, serves: true, version: '0.0.0' } as const;
 }
 
-function generations(): number[] {
-  const sizes: number[] = [];
-  for (let index = 1; index <= 64; index += 1) {
-    // Asked while the writer is renaming `.N` to `.N+1`, so a generation can vanish between the
-    // question and the answer. `existsSync` then `statSync` is two questions about a moving file,
-    // and the gap between them made the full suite fail on a race inside the probe rather than on
-    // the thing it measures. One syscall that may answer "gone" says the same and cannot race.
-    const entry = statSync(`${path}.${index}`, { throwIfNoEntry: false });
-    if (entry === undefined) break;
-    sizes.push(entry.size);
-  }
-  return sizes;
+/** The text each rolled generation holds, newest first, whether it is compressed yet or not. */
+async function generations(): Promise<string[]> {
+  return (await readGenerations(path)).map(({ content }) => content.toString('utf8'));
 }
 
 // A killed rotation can leave no active file or a hole while generations are renamed.
 // Enumerate surviving files after exit instead of assuming a completed rotation layout.
-function survivingJournalFiles(): string[] {
-  return readdirSync(dir)
-    .filter((name) => /^audit\.jsonl(?:\.[1-9]\d*)?$/.test(name))
-    .sort((a, b) => Number(b.split('.')[2] ?? 0) - Number(a.split('.')[2] ?? 0))
-    .map((name) => join(dir, name));
+async function survivingJournalFiles(): Promise<string[]> {
+  return (await readJournalFiles(path)).map(({ file }) => file);
 }
 
 test('crash inspection includes surviving generations when the active file was renamed', async () => {
@@ -84,12 +72,13 @@ test('crash inspection includes surviving generations when the active file was r
   // this a RESTART rather than two live writers — the lock refuses the second one, correctly.
   await audit.close();
   renameSync(path, `${path}.1`);
-  expect(survivingJournalFiles()).toEqual([`${path}.1`]);
+  expect(await survivingJournalFiles()).toEqual([`${path}.1`]);
   expect(JSON.parse(readFileSync(`${path}.1`, 'utf8')).event.nodeId).toBe('before-crash');
   const restarted = await open(path);
   restarted.write(connect('after-restart'));
   await restarted.flush();
-  expect(survivingJournalFiles()).toEqual([`${path}.1`, path]);
+  expect(await generations()).toEqual([expect.stringContaining('before-crash')]);
+  expect(readFileSync(path, 'utf8')).toContain('after-restart');
 });
 
 test('the active file never passes the ceiling, and what it held becomes a generation', async () => {
@@ -98,8 +87,9 @@ test('the active file never passes the ceiling, and what it held becomes a gener
   await audit.flush();
 
   expect(statSync(path).size).toBeLessThanOrEqual(4 * 1024);
-  expect(generations().length).toBeGreaterThan(0);
-  for (const size of generations()) expect(size).toBeLessThanOrEqual(4 * 1024);
+  const rolled = await generations();
+  expect(rolled.length).toBeGreaterThan(0);
+  for (const text of rolled) expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4 * 1024);
 });
 
 test('generations shift down and the oldest is dropped, so the total is bounded', async () => {
@@ -109,15 +99,14 @@ test('generations shift down and the oldest is dropped, so the total is bounded'
   for (let index = 0; index < 500; index += 1) audit.write(connect(`node-${index}`));
   await audit.flush();
 
-  expect(generations().length).toBe(keep);
-  expect(existsSync(`${path}.${keep + 1}`)).toBe(false);
-  const total = statSync(path).size + generations().reduce((sum, size) => sum + size, 0);
+  const rolled = await readGenerations(path);
+  expect(rolled.length).toBe(keep);
+  const total = statSync(path).size + rolled.reduce((sum, { content }) => sum + content.byteLength, 0);
   expect(total).toBeLessThanOrEqual(maxBytes * (keep + 1));
 
   // The newest generation is the one that was active most recently, which is what makes reading
   // `.1` first the right way to walk backwards through history.
-  const newest = readFileSync(`${path}.1`, 'utf8').trim().split('\n');
-  const oldest = readFileSync(`${path}.2`, 'utf8').trim().split('\n');
+  const [newest = [], oldest = []] = rolled.map(({ content }) => content.toString('utf8').trim().split('\n'));
   const seqOf = (line: string): number => Number(JSON.parse(line).event.nodeId.split('-')[1]);
   expect(seqOf(newest[0] as string)).toBeGreaterThan(seqOf(oldest.at(-1) as string));
 });
@@ -130,7 +119,7 @@ test('a journal that is already over the ceiling rolls on its first write', asyn
   audit.write(connect('first-after-restart'));
   await audit.flush();
 
-  expect(statSync(`${path}.1`).size).toBe(50_001);
+  expect((await generations()).map((text) => Buffer.byteLength(text))).toEqual([50_001]);
   const active = readFileSync(path, 'utf8').trim().split('\n');
   expect(active).toHaveLength(1);
   expect(JSON.parse(active[0] as string).event.nodeId).toBe('first-after-restart');
@@ -168,8 +157,47 @@ test('status reports the file, not just the writer', async () => {
   expect(journal.maxBytes).toBe(4 * 1024);
   expect(journal.keep).toBe(3);
   expect(journal.rotations).toBeGreaterThan(0);
-  expect(journal.generations).toBe(generations().length);
+  expect(journal.generations).toBe((await generations()).length);
   expect(journal.bytes).toBe(statSync(path).size);
+});
+
+test('rolled generations end up compressed, private and readable, and the status counts what they take', async () => {
+  const written = 300;
+  const audit = await open(path, 4_096, { maxBytes: 8 * 1024, keep: 15 });
+  for (let index = 0; index < written; index += 1) audit.write(connect(`node-${index}`));
+  await audit.flush();
+  // Compression runs beside the writer, so the condition is every generation in its archive form.
+  expect(
+    await until(async () => (await readGenerations(path)).every(({ file }) => file.endsWith('.gz'))),
+  ).toBe(true);
+
+  const files = await readJournalFiles(path);
+  expect(files.length).toBeGreaterThan(3);
+  for (const { file } of files) expect(statSync(file).mode & 0o777).toBe(0o600);
+  const nodes = files.flatMap(({ content }) =>
+    content
+      .toString('utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).event.nodeId),
+  );
+  expect(nodes).toEqual(Array.from({ length: written }, (_, index) => `node-${index}`));
+
+  // The original of the last archive goes a moment after the archive has its name.
+  const stored = files.reduce((sum, { storedBytes }) => sum + storedBytes, 0);
+  expect(await until(() => audit.status().journal.totalBytes === stored)).toBe(true);
+  expect(stored).toBeLessThan(files.reduce((sum, { content }) => sum + content.byteLength, 0) / 2);
+  expect(audit.status()).toMatchObject({ dropped: 0, writeFailures: 0, journal: { compressionFailures: 0 } });
+});
+
+test('plain generations of an earlier release are compressed in place, with every byte kept', async () => {
+  const older = `${JSON.stringify({ schemaVersion: 1, epoch: '00000000-0000-4000-8000-000000000001', sequence: 1, event: { ...connect('older'), ts: '2026-09-30T00:00:00.000Z' } })}\n`;
+  writeFileSync(`${path}.2`, older, { mode: 0o600 });
+  writeFileSync(`${path}.1`, older, { mode: 0o600 });
+  const audit = await open(path, 4_096, { maxBytes: 8 * 1024, keep: 3 });
+  expect(await until(() => existsSync(`${path}.1.gz`) && existsSync(`${path}.2.gz`))).toBe(true);
+  expect(await generations()).toEqual([older, older]);
+  expect('recovery' in audit.status()).toBe(false);
 });
 
 test('a journal inherited with a wider mode is tightened at startup', async () => {
@@ -202,15 +230,15 @@ await audit.flush();
   // than one generation to exist, and 700ms is a guess about how fast a machine happens to be.
   // Waiting on the fact rather than on the clock is the same rule this project just wrote down for
   // its own waits — a deadline is the ceiling, the sign is what you actually wait for.
-  await until(() => generations().length >= 3);
+  await until(async () => (await generations()).length >= 3);
   child.kill('SIGKILL');
   await child.exited;
 
-  const files = survivingJournalFiles();
+  const files = await readJournalFiles(path);
   expect(files.length).toBeGreaterThan(1); // it really did rotate before being killed
   const seen: number[] = [];
-  for (const file of files) {
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const { content } of files) {
+    for (const line of content.toString('utf8').split('\n')) {
       if (line === '') continue;
       const record = JSON.parse(line); // throws on a torn line, which is the assertion
       seen.push(Number(String(record.nodeId).slice(1)));
@@ -226,8 +254,8 @@ await audit.flush();
 
 test('the rotation knobs are bounded by the schema and default to a bounded journal', () => {
   const defaults = AuditRotationSchema.parse(undefined);
-  expect(defaults.maxBytes).toBe(64 * 1024 * 1024);
-  expect(defaults.keep).toBe(7);
+  expect(defaults.maxBytes).toBe(32 * 1024 * 1024);
+  expect(defaults.keep).toBe(15);
 
   expect(AuditRotationSchema.safeParse({ maxBytes: 8 * 1024 * 1024 * 1024, keep: 2 }).success).toBe(false);
   expect(AuditRotationSchema.safeParse({ maxBytes: 1024, keep: 2 }).success).toBe(false);
@@ -238,7 +266,7 @@ test('the rotation knobs are bounded by the schema and default to a bounded jour
   // A broker config that says nothing about the journal still gets a ceiling: the incident
   // happened on a config that said nothing, and "you had to opt in" would repeat it.
   const config = BrokerConfigSchema.parse({ nodes: [{ id: 'a', tokenSha256s: [sha256('t'.repeat(40))] }] });
-  expect(config.auditRotate).toEqual({ maxBytes: 64 * 1024 * 1024, keep: 7 });
+  expect(config.auditRotate).toEqual({ maxBytes: 32 * 1024 * 1024, keep: 15 });
 });
 
 test('a writer killed by SIGKILL leaves a lock the next process reclaims without a human', async () => {

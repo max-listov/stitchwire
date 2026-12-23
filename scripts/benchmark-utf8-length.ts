@@ -54,7 +54,7 @@ function text(units: number, alphabet: string): string {
 }
 
 const ascii = 'ok 200 GET /status 12ms node=worker ';
-const logs = 'запуск задачи ✓ 完成 étape — ';
+const logs = 'έναρξη έργου ✓ 完成 étape — ';
 const emoji = 'deploy 🚀 done ✅ ';
 /** One pass of the workload: the strings a run of the schemas would count, in their proportions. */
 const strings: string[] =

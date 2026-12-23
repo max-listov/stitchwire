@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { z } from 'zod';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import {
@@ -10,6 +10,7 @@ import {
 import { createLocalServiceRoute } from '../packages/runtime/src/service/local.ts';
 import { SERVICE_MAX_INFLIGHT } from '../packages/contracts/src/service/contracts.ts';
 import { ServiceDiagnosticsSchema } from '../packages/contracts/src/service/diagnostics.ts';
+import { readJournalFiles } from './journal-files.ts';
 
 test('service journal drops visibly, rotates boundedly and excludes payload across all generations', async () => {
   const root = await mkdtemp('/tmp/wire-trace-bounds-');
@@ -33,11 +34,11 @@ test('service journal drops visibly, rotates boundedly and excludes payload acro
       trace(input, 'door-result', i);
       await audit.flush();
     }
-    const files = (await readdir(root)).filter((name) => /^trace\.jsonl(?:\.\d+)?$/.test(name));
+    const files = await readJournalFiles(`${root}/trace.jsonl`);
     expect(files).toHaveLength(3);
-    for (const file of files) {
-      expect((await stat(`${root}/${file}`)).size).toBeLessThanOrEqual(2048);
-      const text = await readFile(`${root}/${file}`, 'utf8');
+    for (const { content } of files) {
+      expect(content.byteLength).toBeLessThanOrEqual(2048);
+      const text = content.toString('utf8');
       expect(text).not.toContain('SECRET-SENTINEL');
       const events = serviceTraceRecords(
         text

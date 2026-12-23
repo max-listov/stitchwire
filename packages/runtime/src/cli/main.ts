@@ -17,6 +17,7 @@ import { runInit } from './commands/init.ts';
 import { runPruneRollbacks } from './commands/rollbacks.ts';
 import { runAgent, runBroker } from './commands/serve.ts';
 import { runStatus } from './commands/status.ts';
+import { runBriefStatus } from './commands/status-brief.ts';
 import { runStream } from './commands/stream.ts';
 import { runDoctor } from './doctor.ts';
 import { runFleet } from './fleet.ts';
@@ -67,8 +68,9 @@ export async function main(): Promise<number> {
       return runEvents(argv, json);
     case 'doctor':
       return runDoctor(argv.slice(1));
-    case 'nodes':
     case 'status':
+      return argv.includes('--brief') ? runBriefStatus() : runStatus(cmd, json);
+    case 'nodes':
       return runStatus(cmd, json);
     default:
       console.error(`unknown command '${cmd}'\n`);

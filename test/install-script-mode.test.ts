@@ -135,8 +135,9 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
     const repairedBin = await s.run(prefix, {}, ['--json']);
     expect({ exitCode: repairedBin.exitCode, stderr: repairedBin.stderr }).toMatchObject({ exitCode: 0 });
     expect(JSON.parse(repairedBin.stdout.trim())).toMatchObject({
-      installedVersion: '0.99.1',
+      action: 'noop',
       changed: true,
+      toVersion: '0.99.1',
     });
     expect(lstatSync(binPath).isFile()).toBe(true);
     expect(modeOf(binPath)).toBe(0o755);
@@ -149,8 +150,8 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
     const repeatAfterBin = await s.run(prefix, {}, ['--json']);
     expect(repeatAfterBin.exitCode).toBe(0);
     expect(JSON.parse(repeatAfterBin.stdout.trim())).toMatchObject({
-      installedVersion: '0.99.1',
-      changed: false,
+      action: 'noop',
+      toVersion: '0.99.1',
     });
     expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
 
@@ -168,8 +169,9 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
             stderr: repairedSidecar.stderr,
           }).toMatchObject({ badMode: badMode.toString(8), exitCode: 0 });
           expect(JSON.parse(repairedSidecar.stdout.trim())).toMatchObject({
-            installedVersion: '0.99.1',
+            action: 'noop',
             changed: true,
+            toVersion: '0.99.1',
           });
           expect(lstatSync(sidecarPath).isFile()).toBe(true);
           expect(modeOf(sidecarPath)).toBe(0o644);
@@ -179,8 +181,8 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
           const repeatAfterSidecar = await s.run(prefix, {}, ['--json']);
           expect(repeatAfterSidecar.exitCode).toBe(0);
           expect(JSON.parse(repeatAfterSidecar.stdout.trim())).toMatchObject({
-            installedVersion: '0.99.1',
-            changed: false,
+            action: 'noop',
+            toVersion: '0.99.1',
           });
           expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
         } finally {
@@ -208,8 +210,8 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
     const replaced = await s.run(prefix, {}, ['--json']);
     expect({ exitCode: replaced.exitCode, stderr: replaced.stderr }).toMatchObject({ exitCode: 0 });
     expect(JSON.parse(replaced.stdout.trim())).toMatchObject({
-      installedVersion: '0.99.1',
-      changed: true,
+      action: 'installed',
+      toVersion: '0.99.1',
     });
     expect(lstatSync(binPath).isSymbolicLink()).toBe(false);
     expect(lstatSync(binPath).isFile()).toBe(true);
@@ -225,8 +227,8 @@ describe('contrib/install.sh file type, mode, and destination slot verification'
     const repeat = await s.run(prefix, {}, ['--json']);
     expect(repeat.exitCode).toBe(0);
     expect(JSON.parse(repeat.stdout.trim())).toMatchObject({
-      installedVersion: '0.99.1',
-      changed: false,
+      action: 'noop',
+      toVersion: '0.99.1',
     });
     expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
   });

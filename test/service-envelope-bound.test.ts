@@ -9,7 +9,7 @@ import { SERVICE_MAX_REQUEST_ENVELOPE_BYTES } from '../packages/contracts/src/se
 import { MAX_RETRY_AFTER_MS } from '../packages/contracts/src/protocol/failure.ts';
 
 test('strict maximal service envelopes fit their HTTP budgets without runtime serialization checks', () => {
-  for (const character of ['a', '"', '\\', '\u0000', '\t', 'я', '🙂']) {
+  for (const character of ['a', '"', '\\', '\u0000', '\t', 'é', '🙂']) {
     const unit = JSON.stringify(character).slice(1, -1);
     const count = Math.floor((SERVICE_MAX_RESPONSE_BYTES - 2) / Buffer.byteLength(unit));
     const text = `"${unit.repeat(count)}"`;

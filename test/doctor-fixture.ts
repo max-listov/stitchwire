@@ -82,7 +82,16 @@ export function status() {
       dropped: 0,
       writeFailures: 0,
       lastFailure: null,
-      journal: { path: '/unused', bytes: 0, generations: 0, maxBytes: 4096, keep: 1, rotations: 0 },
+      journal: {
+        path: '/unused',
+        bytes: 0,
+        generations: 0,
+        maxBytes: 4096,
+        keep: 1,
+        rotations: 0,
+        totalBytes: 0,
+        compressionFailures: 0,
+      },
     },
   });
 }
@@ -185,7 +194,16 @@ export function brokerHealth() {
       dropped: 0,
       writeFailures: 0,
       lastFailure: null,
-      journal: { path: '/unused', bytes: 0, maxBytes: 1000, keep: 1, generations: 0, rotations: 0 },
+      journal: {
+        path: '/unused',
+        bytes: 0,
+        maxBytes: 1000,
+        keep: 1,
+        generations: 0,
+        rotations: 0,
+        totalBytes: 0,
+        compressionFailures: 0,
+      },
     },
     events: { accepted: 1000, subscriptions: 2, topics: 1, recent: { count: 5, windowMs: 12345 } },
     topics: [

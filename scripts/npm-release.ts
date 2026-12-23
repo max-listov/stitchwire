@@ -25,13 +25,12 @@ const packageManifest = z.object({
 export async function releasePackages(
   release: ReturnType<typeof verifyReleaseSet>,
 ): Promise<TrustedNpmPackageSubject[]> {
-  if (release.manifest.schema < 3) throw new Error('npm publication needs both sealed package archives');
   const packages: TrustedNpmPackageSubject[] = [];
-  for (const file of release.manifest.files) {
+  for (const file of release.files) {
     if (file.role !== 'runtime-package' && file.role !== 'client') continue;
     const sdk = file.role === 'client';
     const name = sdk ? release.manifest.client.package : 'stitchwire';
-    const version = sdk ? release.manifest.client.version : release.manifest.candidate.version;
+    const version = sdk ? release.manifest.client.version : release.manifest.version;
     const archivePath = resolve(release.directory, file.file);
     const contents = await Bun.file(archivePath).bytes();
     if (sha256(contents) !== file.sha256) throw new Error(`sealed archive changed: ${file.file}`);
@@ -81,14 +80,14 @@ export function buildReleasePublishSource(
   release: ReturnType<typeof verifyReleaseSet>,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): TrustedNpmSource {
-  if (release.manifest.schema !== 4 || release.digest !== env.EXPECTED_MANIFEST) {
+  if (!release.signed || release.digest !== env.EXPECTED_MANIFEST) {
     throw new Error(
       'npm publication requires the signed, smoke-approved manifest and its tagged release workflow',
     );
   }
   const source: TrustedNpmSource = {
     repository: env.GITHUB_REPOSITORY ?? '',
-    tag: `v${release.manifest.candidate.version}`,
+    tag: `v${release.manifest.version}`,
     sha: env.GITHUB_SHA ?? '',
     workflowPath: RELEASE_WORKFLOW_PATH,
   };

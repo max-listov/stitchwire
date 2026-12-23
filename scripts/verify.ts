@@ -2,7 +2,7 @@
 /**
  * Full repository verification pipeline organized into dependency-respecting parallel waves:
  *
- *   1. Wave 1 (parallel, fail-fast): `typecheck`, `lint`, `build`.
+ *   1. Wave 1 (parallel, fail-fast): `typecheck`, `lint`, `check:english`, `build`.
  *   2. Wave 2 (parallel): sharded `bun run test` alongside the independent post-build runtime,
  *      package, boundary, and security checks (keeping `dependency-inventory` strictly before
  *      `check:runtime-package` because the latter packs `dist/THIRD_PARTY_NOTICES.txt`).
@@ -82,9 +82,10 @@ const wave1Results = await runWave(
   [
     async () => [await runBuffered('bun run typecheck', ['bun', 'run', 'typecheck'])],
     async () => [await runBuffered('bun run lint', ['bun', 'run', 'lint'])],
+    async () => [await runBuffered('bun run check:english', ['bun', 'run', 'check:english'])],
     async () => [await runBuffered('bun run build', ['bun', 'run', 'build'])],
   ],
-  3,
+  4,
 );
 throwOnFailures(wave1Results);
 

@@ -97,6 +97,9 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     type BrokerHealth,
     type StatusResult,
   } from '@stitchwire/client/contracts';
+  import { product } from '@stitchwire/client/product';
+  const described: { id: 'stitchwire'; publicKeys: Readonly<Record<string, string>> } = product;
+  void described;
   const health: BrokerHealth = BrokerHealthSchema.parse({});
   const limits: number[] = [MAX_EVENT_BYTES, SERVICE_MAX_RESPONSE_BYTES];
   void limits;

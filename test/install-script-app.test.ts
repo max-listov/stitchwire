@@ -62,7 +62,7 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
       // Missing archive from SHA256SUMS refuses before touching installed files.
       s.published = release('0.99.9');
       const missingArchive = await s.run(prefix, { STITCHWIRE_APP_DIR: appDir }, ['--with-macos-app']);
-      expect(missingArchive.exitCode).toBe(1);
+      expect(missingArchive.exitCode).toBe(3);
       expect(missingArchive.stderr).toContain(`SHA256SUMS does not list ${archiveName}`);
       expect(existsSync(join(appDir, 'StitchWire.app'))).toBe(false);
 
@@ -91,8 +91,8 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
       expect({ exitCode: installed.exitCode, stderr: installed.stderr }).toMatchObject({ exitCode: 0 });
       expect(JSON.parse(installed.stdout.trim())).toMatchObject({
         tool: 'stitchwire',
-        installedVersion: '0.99.9',
-        changed: true,
+        action: 'installed',
+        toVersion: '0.99.9',
       });
       expect(readdirSync(appDir)).toContain('StitchWire.app');
       expect(readdirSync(appDir)).not.toContain('stitchwire.app');
@@ -112,8 +112,8 @@ describe('contrib/install.sh --with-macos-app E2E', () => {
       ]);
       expect(repeat.exitCode).toBe(0);
       expect(JSON.parse(repeat.stdout.trim())).toMatchObject({
-        installedVersion: '0.99.9',
-        changed: false,
+        action: 'noop',
+        toVersion: '0.99.9',
       });
     },
   );

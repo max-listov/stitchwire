@@ -71,6 +71,12 @@ each with its own `manifest.json` and `SHA256SUMS`:
 | `release/` | runtime, native modules, runtime and SDK npm archives, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `dependency-inventory.json` | yes: it is the release |
 | `rollback/` | the predecessor binary and its native modules, byte for byte | never |
 
+The release manifest has the form every Stitch product release shares, `stitch-release/1`: `tool`,
+`version`, `builtAt`, `requires` (each tool that must be on the machine first, at least at the stated
+version; here Bun) and `assets`, where every file has a `name`, `platform`, `arch`, `kind`, `sha256`
+and `bytes`. What only this product states (`client`, `flagDay`, `runtimeContract`, `privacy`) stands
+beside those fields.
+
 The rollback manifest names the release manifest's digest, so a rollback packet cannot be paired with
 another candidate. Publication, smoke receipts, certification and SDK acceptance use one integrity
 verifier, `verifyCandidate`. The operator must verify the predecessor against its trusted release
@@ -99,18 +105,67 @@ native modules, and `manifest.json`. Mirrors serve identical signed bytes. Every
 macOS launcher archives (`stitchwire-app-<version>.darwin-arm64.tar.gz` and
 `stitchwire-app-<version>.darwin-x64.tar.gz`).
 
-Downstream updaters can invoke `install.sh` with `--pubkey <spki-pem-file>` (verifying `SHA256SUMS.sig`
-against an independently pinned Ed25519 SPKI PEM public key),
-`--json` (routing progress to stderr and emitting one JSON summary `{ tool, previousVersion,
-installedVersion, changed, path, configured, warnings }` on stdout), and `--with-macos-app` on macOS
-(requiring `tar`, `codesign`, `plutil`, and `ditto`, and downloading, checksum-verifying,
-`codesign`-verifying, and atomically installing `StitchWire.app` into `$STITCHWIRE_APP_DIR`,
-default `~/Applications`; set `STITCHWIRE_SKIP_LAUNCHSERVICES=1` to skip post-install
-LaunchServices registration when staging into temporary directories).
+The same command installs and upgrades, and asks nothing. Its options:
+
+| Option | Effect |
+| --- | --- |
+| `--version <X.Y.Z>` | exactly this release instead of the latest |
+| `--from <folder>` | take the release files from a local folder: no request, the same signature, and every file the signed list names has to be there and match it |
+| `--pubkey <spki-pem-file>` | verify `SHA256SUMS.sig` with an independently pinned key instead of the embedded one |
+| `--json` | progress goes to stderr, one summary line to stdout |
+| `--with-macos-app` | on macOS, install the signed `StitchWire.app` as well |
+| `--no-install-bun` | accepted for callers that install several tools; Bun is never installed here |
+
+The summary has `tool`, `action`, `fromVersion` and `toVersion`, and beside them `changed`, `path`,
+`configured`, `restarted` and `warnings`. `action` is about the version: `installed` when no runtime
+that states a release was there, `updated` when another one was, `noop` when it was this one. A repair
+is a `noop` with `changed: true`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | done |
+| 1 | an error on this machine |
+| 2 | refused by a rule: a downgrade, a second installation into the same prefix, a version above the node's brokers, an unsupported machine, a Bun older than the release requires |
+| 3 | the release did not arrive, or its signature, checksums or manifest do not hold |
+
+The last line on stderr is the reason, in words for a person and without a prefix: an application
+shows it as it is. The installer reads `stitch-release/1` only; an older release installs with the
+`install.sh` published beside it.
+
+A node never runs ahead of its brokers, and the installer keeps that rule itself. On a configured
+machine it asks the staged runtime for `status --brief --json` before replacing anything and refuses a
+version above the oldest broker, or any upgrade while a broker does not state its release. On a
+broker's own machine the person who runs the installer decides, because brokers are upgraded first.
+
+After the files are replaced, the installer restarts the running systemd or launchd services whose
+command executes the installed runtime, whatever the services are called, and waits until each runs the
+new version and a node that was connected is connected again. This happens inside the replacement
+transaction: a service that does not confirm puts back the previous files and is restarted on them. An
+installer that runs inside such a service is refused, because the restart would kill it. A running
+daemon that no supervisor owns is named in `warnings`.
+
+`stitchwire status --brief --json` prints one line, needs no credential and exits 0 in every state:
+
+- `tool`, `version` (the installed files) and `daemonVersion` (the running process, null when none);
+- `configured` and `daemonState`: `running`, `stopped` or `unconfigured`;
+- `update`: null, or `maxVersion` with a `reason`. It is the oldest broker's version, or the installed
+  version when a broker is silent and on a broker's own machine, where an unattended updater must wait;
+- `daemons` and `brokers`: what each configured half and each broker answered.
+
+An application that installs StitchWire reads the product's description from
+`@stitchwire/client/product`: `product` holds the id, label, repository, command and release public keys,
+as data without imports. The release key is written only there; `scripts/build-installer.ts` embeds it
+into the installer.
+
+`--with-macos-app` needs `tar`, `codesign`, `plutil` and `ditto`. It downloads the app archive, checks
+its checksum and `codesign`, and installs `StitchWire.app` atomically into `$STITCHWIRE_APP_DIR`
+(default `~/Applications`). Set `STITCHWIRE_SKIP_LAUNCHSERVICES=1` to skip LaunchServices registration
+when staging into temporary directories.
 
 Release checksum trust root for consumer pinning:
 
-- **Algorithm:** Ed25519 (`SHA256SUMS.sig` is a raw 64-byte signature over `SHA256SUMS`).
+- **Algorithm:** Ed25519 (`SHA256SUMS.sig` is a raw 64-byte signature over `SHA256SUMS`, or two
+  in a row, 128 bytes, while the key is being replaced; a pinned key has to verify either one).
 - **Key ID (first 16 hex chars of SHA-256 over SPKI DER):** `694f66be3063a492`
   (full SPKI DER SHA-256: `694f66be3063a4920cc76ccc04b6a2e67ab4456a2bd083f543e2e6da99da6294`).
 - **SPKI PEM:**
@@ -119,7 +174,7 @@ Release checksum trust root for consumer pinning:
   MCowBQYDK2VwAyEA0MFAOg326fFnUfZakiWAzOjZaTZn4iqby+r2mntzB2c=
   -----END PUBLIC KEY-----
   ```
-- **Rotation policy:** a key rotation introduces the new public key in `scripts/build-installer.ts`
+- **Rotation policy:** a key rotation introduces the new public key in `packages/client/src/product.ts`
   (rebuilding `contrib/install.sh`) and this document before any release is signed with it; previously
   published releases remain signed under the key that sealed them, and consumers pinning `--pubkey`
   update their pinned PEM before accepting releases signed by the successor key.
@@ -137,8 +192,8 @@ It downloads via native Bun `fetch()` over https only (a `STITCHWIRE_RELEASE_BAS
 accepted on strict loopback `localhost`, `[::1]`, or `127.0.0.0/8` alone), rejects credentials in base
 or redirect URLs, rejects query strings or fragments in `STITCHWIRE_RELEASE_BASE`, and follows redirects
 manually with an https-only policy, hop cap, byte ceilings, and request timeouts (supporting custom CAs
-via `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, and `CURL_CA_BUNDLE`). The candidate file name is
-`stitchwire-<version>`, and a manifest that names any other file is refused before a download. Before
+via `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, and `CURL_CA_BUNDLE`). The runtime's file name is
+`stitchwire-<version>`, and a manifest that does not list it is refused before a download. Before
 downloading or swapping artifacts, the installer refuses any destination slot occupied by a directory,
 symlink-to-directory, non-directory parent or non-regular file (such as a FIFO or socket) without
 modifying its contents. Idempotency (`unchanged` / `changed: false`) requires each installed file to be

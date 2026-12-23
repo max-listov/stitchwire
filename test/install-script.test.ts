@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, writeFileSync 
 import { join } from 'node:path';
 import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
 import {
+  briefOf,
   type InstallStand,
   installStand,
   isDarwin,
@@ -45,8 +46,8 @@ describe('contrib/install.sh standalone installer', () => {
     expect(piped.exitCode).toBe(0);
     expect(JSON.parse(piped.stdout.trim())).toMatchObject({
       tool: 'stitchwire',
-      installedVersion: '0.99.1',
-      changed: true,
+      action: 'installed',
+      toVersion: '0.99.1',
     });
     expect(s.installed(prefix).binary).toBe(s.published.binary);
 
@@ -63,6 +64,16 @@ describe('contrib/install.sh standalone installer', () => {
     expect(truncated.exitCode).not.toBe(0);
     expect(s.requests).toEqual([]);
     expect(existsSync(truncatedPrefix)).toBe(false);
+  });
+
+  test('without Bun the only line on stderr is the reason', async () => {
+    const refused = await s.run(join(s.work, 'no-bun-prefix'), { PATH: '', STITCHWIRE_BUN: '' });
+    expect(refused).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'bun not found: install it first (https://bun.sh) or set STITCHWIRE_BUN\n',
+    });
+    expect(s.requests).toEqual([]);
   });
 
   test('runs with an empty PATH when STITCHWIRE_BUN is set, and installs exact modes under umask 0077', async () => {
@@ -120,14 +131,14 @@ describe('contrib/install.sh standalone installer', () => {
     for (const file of ['../escaped-file', 'sub/escaped-file', 'stitchwire-client-0.99.5.tgz']) {
       s.published = resealed(
         release('0.99.5'),
-        (text) => text.replace('"file": "stitchwire-0.99.5"', `"file": "${file}"`),
+        (text) => text.replace('"name": "stitchwire-0.99.5"', `"name": "${file}"`),
         file.includes('escaped')
           ? { [file]: 'planted', [`${file}.darwin-${process.arch}.node`]: 'planted' }
           : {},
       );
       const refused = await s.run(prefix, { TMPDIR: scratch });
-      expect({ file, exitCode: refused.exitCode }).toEqual({ file, exitCode: 1 });
-      expect(refused.stderr).toContain('manifest.json candidate.file is not stitchwire-0.99.5');
+      expect({ file, exitCode: refused.exitCode }).toEqual({ file, exitCode: 3 });
+      expect(refused.stderr).toContain('manifest.json does not list the runtime stitchwire-0.99.5');
       expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
       expect(readdirSync(scratch)).toEqual([]);
       expect(existsSync(prefix)).toBe(false);
@@ -136,21 +147,21 @@ describe('contrib/install.sh standalone installer', () => {
       text.replace('"version": "0.99.5"', '"version": "0.99.5-x"'),
     );
     const malformed = await s.run(prefix);
-    expect(malformed.stderr).toContain('candidate.version of the form X.Y.Z');
+    expect(malformed.stderr).toContain('version of the form X.Y.Z');
   });
 
-  test('a pinned STITCHWIRE_VERSION refuses a release of another version before any download', async () => {
+  test('a pinned --version refuses a release of another version before any download', async () => {
     const prefix = join(s.work, 'pinned-prefix');
     s.published = release('0.99.6');
-    const refused = await s.run(prefix, { STITCHWIRE_VERSION: 'v0.99.7' });
+    const refused = await s.run(prefix, {}, ['--version', 'v0.99.7']);
     expect({ exitCode: refused.exitCode, stderr: refused.stderr.trim() }).toEqual({
-      exitCode: 1,
-      stderr: 'stitchwire-install: error: the release names version 0.99.6, not the requested 0.99.7',
+      exitCode: 3,
+      stderr: 'the release names version 0.99.6, not the requested 0.99.7',
     });
     expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
     expect(existsSync(prefix)).toBe(false);
     for (const pin of ['0.99.6', 'v0.99.6']) {
-      const pinned = await s.run(join(s.work, `pinned-${pin}`), { STITCHWIRE_VERSION: pin });
+      const pinned = await s.run(join(s.work, `pinned-${pin}`), {}, ['--version', pin]);
       expect({ pin, exitCode: pinned.exitCode }).toEqual({ pin, exitCode: 0 });
     }
   });
@@ -164,7 +175,7 @@ describe('contrib/install.sh standalone installer', () => {
     for (const tamper of isDarwin ? (['binary', 'sidecar'] as const) : (['binary'] as const)) {
       s.published = release('0.99.2', tamper);
       const failed = await s.run(prefix);
-      expect({ tamper, exitCode: failed.exitCode }).toEqual({ tamper, exitCode: 1 });
+      expect({ tamper, exitCode: failed.exitCode }).toEqual({ tamper, exitCode: 3 });
       expect(failed.stderr).toContain('checksum mismatch');
       expect(failed.stderr).toContain('existing installation untouched');
       expect(s.installed(prefix)).toEqual(before);
@@ -199,7 +210,7 @@ describe('contrib/install.sh standalone installer', () => {
     const before = s.installed(prefix);
     s.published = release('0.99.3', 'manifest');
     const failed = await s.run(prefix);
-    expect(failed.exitCode).toBe(1);
+    expect(failed.exitCode).toBe(3);
     expect(failed.stderr).toContain('manifest.json checksum mismatch');
     expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
     expect(s.installed(prefix)).toEqual(before);
@@ -216,7 +227,7 @@ describe('contrib/install.sh standalone installer', () => {
       if (!original) throw new Error(`missing fixture: ${file}`);
       s.published.files[file] = Buffer.concat([original, Buffer.from('changed')]);
       const refused = await s.run(prefix);
-      expect(refused.exitCode).toBe(1);
+      expect(refused.exitCode).toBe(3);
       expect(refused.stderr).toContain('invalid release checksum signature');
       expect(s.requests).toEqual(['/manifest.json', '/SHA256SUMS', '/SHA256SUMS.sig']);
       expect(s.installed(prefix)).toEqual(before);
@@ -247,11 +258,13 @@ describe('contrib/install.sh standalone installer', () => {
     expect(first.exitCode).toBe(0);
     expect(JSON.parse(first.stdout.trim())).toEqual({
       tool: 'stitchwire',
-      previousVersion: null,
-      installedVersion: '0.99.1',
+      action: 'installed',
+      fromVersion: null,
+      toVersion: '0.99.1',
       changed: true,
       path: join(prefix, 'bin/stitchwire'),
       configured: false,
+      restarted: [],
       warnings: [`add ${join(prefix, 'bin')} to your PATH to invoke \`stitchwire\` directly`],
     });
     expect(first.stderr).toContain('ready: stitchwire 0.99.1');
@@ -269,14 +282,17 @@ describe('contrib/install.sh standalone installer', () => {
     expect(repeat.exitCode).toBe(0);
     expect(JSON.parse(repeat.stdout.trim())).toEqual({
       tool: 'stitchwire',
-      previousVersion: '0.99.1',
-      installedVersion: '0.99.1',
+      action: 'noop',
+      fromVersion: '0.99.1',
+      toVersion: '0.99.1',
       changed: false,
       path: join(prefix, 'bin/stitchwire'),
       configured: true,
+      restarted: [],
       warnings: [],
     });
 
+    writeFileSync(join(configDir, 'brief.json'), briefOf({ brokers: ['0.99.2'] }));
     s.published = release('0.99.2');
     const upgraded = await s.run(
       prefix,
@@ -289,9 +305,9 @@ describe('contrib/install.sh standalone installer', () => {
     expect(upgraded.exitCode).toBe(0);
     expect(JSON.parse(upgraded.stdout.trim())).toMatchObject({
       tool: 'stitchwire',
-      previousVersion: '0.99.1',
-      installedVersion: '0.99.2',
-      changed: true,
+      action: 'updated',
+      fromVersion: '0.99.1',
+      toVersion: '0.99.2',
       configured: true,
       warnings: [],
     });
@@ -318,7 +334,7 @@ describe('contrib/install.sh standalone installer', () => {
     expect(missing.stderr).toContain('public key file not found');
 
     const wrong = await s.run(prefix, {}, ['--pubkey', wrongPem]);
-    expect(wrong.exitCode).toBe(1);
+    expect(wrong.exitCode).toBe(3);
     expect(wrong.stderr).toContain('invalid release checksum signature');
 
     const malformed = await s.run(prefix, {}, ['--pubkey', badPem]);
@@ -331,6 +347,6 @@ describe('contrib/install.sh standalone installer', () => {
 
     const ok = await s.run(prefix, {}, ['--pubkey', goodPem, '--json']);
     expect(ok.exitCode).toBe(0);
-    expect(JSON.parse(ok.stdout.trim())).toMatchObject({ installedVersion: '0.99.1', changed: true });
+    expect(JSON.parse(ok.stdout.trim())).toMatchObject({ action: 'installed', toVersion: '0.99.1' });
   });
 });

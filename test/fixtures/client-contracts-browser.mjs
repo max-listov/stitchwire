@@ -121,7 +121,16 @@ try {
       dropped: 0,
       writeFailures: 0,
       lastFailure: null,
-      journal: { path: '/tmp/audit.jsonl', bytes: 0, generations: 0, maxBytes: 1024, keep: 2, rotations: 0 },
+      journal: {
+        path: '/tmp/audit.jsonl',
+        bytes: 0,
+        generations: 0,
+        maxBytes: 1024,
+        keep: 2,
+        rotations: 0,
+        totalBytes: 0,
+        compressionFailures: 0,
+      },
     },
     fleet: { latest: '0.56.0', latestAt: null, machines: [] },
     application: {

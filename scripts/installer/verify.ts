@@ -1,12 +1,20 @@
 import { createHash, createPublicKey, type KeyObject, verify } from 'node:crypto';
 import { accessSync, constants as fsConstants, readFileSync, statSync } from 'node:fs';
-import { InstallerAbortError, InstallerError, type InstallerLogger } from './cli.ts';
-import { fetchBytes, type TransportOptions } from './transport.ts';
+import {
+  InstallerAbortError,
+  InstallerError,
+  type InstallerLogger,
+  ReleaseSetError,
+  SEMVER_PATTERN,
+} from './cli.ts';
+import type { ReleaseSource } from './source.ts';
 
 const EMBEDDED_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const SPKI_PEM_PATTERN = /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/;
+const SIGNATURE_BYTES = 64;
+/** The edition of `manifest.json` this installer reads; another one is refused, never guessed. */
+const MANIFEST_SCHEMA = 'stitch-release/1';
 const SUMS_LINE_PATTERN = /^([a-f0-9]{64})[ \t]+(\S+)$/;
-const SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 
 export function sha256Hex(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
@@ -81,13 +89,23 @@ export function parseEmbeddedEd25519Key(jwkX: string): KeyObject {
   return key;
 }
 
+/**
+ * `SHA256SUMS.sig` is one raw 64-byte signature, or two in a row while the signing key is replaced.
+ * The file names no key and the order means nothing: the pinned key has to verify one of them.
+ */
 export function verifySumsSignature(sumsBytes: Uint8Array, sigBytes: Uint8Array, publicKey: KeyObject): void {
+  const { byteLength } = sigBytes;
+  const signatures =
+    byteLength === SIGNATURE_BYTES
+      ? [sigBytes]
+      : byteLength === 2 * SIGNATURE_BYTES
+        ? [sigBytes.subarray(0, SIGNATURE_BYTES), sigBytes.subarray(SIGNATURE_BYTES)]
+        : [];
   if (
     publicKey.asymmetricKeyType !== 'ed25519' ||
-    sigBytes.byteLength !== 64 ||
-    !verify(null, sumsBytes, publicKey, sigBytes)
+    !signatures.some((signature) => verify(null, sumsBytes, publicKey, signature))
   ) {
-    throw new InstallerError('invalid release checksum signature');
+    throw new ReleaseSetError('invalid release checksum signature');
   }
 }
 
@@ -96,22 +114,22 @@ export function parseSha256Sums(sumsBytes: Uint8Array): Map<string, string> {
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(sumsBytes);
   } catch (cause) {
-    throw new InstallerError('SHA256SUMS is not valid UTF-8', { cause });
+    throw new ReleaseSetError('SHA256SUMS is not valid UTF-8', { cause });
   }
   const map = new Map<string, string>();
   for (const line of text.split(/\r?\n/)) {
     if (line === '') continue;
     const match = SUMS_LINE_PATTERN.exec(line);
     if (!match) {
-      throw new InstallerError('SHA256SUMS contains a malformed line');
+      throw new ReleaseSetError('SHA256SUMS contains a malformed line');
     }
     const digest = match[1];
     const filename = match[2];
     if (digest === undefined || filename === undefined) {
-      throw new InstallerError('SHA256SUMS contains a malformed line');
+      throw new ReleaseSetError('SHA256SUMS contains a malformed line');
     }
     if (map.has(filename)) {
-      throw new InstallerError(`SHA256SUMS contains duplicate entry for ${filename}`);
+      throw new ReleaseSetError(`SHA256SUMS contains duplicate entry for ${filename}`);
     }
     map.set(filename, digest);
   }
@@ -121,6 +139,8 @@ export function parseSha256Sums(sumsBytes: Uint8Array): Map<string, string> {
 export type VerifiedManifest = {
   version: string;
   candidateFile: string;
+  /** The lowest Bun this release runs on; null when it names none. */
+  minBunVersion: string | null;
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -134,11 +154,11 @@ export function verifyAndParseManifest(
 ): VerifiedManifest {
   const wantManifest = sums.get('manifest.json');
   if (wantManifest === undefined) {
-    throw new InstallerError('SHA256SUMS does not list manifest.json');
+    throw new ReleaseSetError('SHA256SUMS does not list manifest.json');
   }
   const gotManifest = sha256Hex(manifestBytes);
   if (gotManifest !== wantManifest) {
-    throw new InstallerError(
+    throw new ReleaseSetError(
       `manifest.json checksum mismatch (expected ${wantManifest}, got ${gotManifest})`,
     );
   }
@@ -147,62 +167,77 @@ export function verifyAndParseManifest(
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes);
   } catch (cause) {
-    throw new InstallerError('manifest.json is not valid UTF-8', { cause });
+    throw new ReleaseSetError('manifest.json is not valid UTF-8', { cause });
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (cause) {
-    throw new InstallerError('manifest.json is not valid JSON', { cause });
+    throw new ReleaseSetError('manifest.json is not valid JSON', { cause });
   }
 
-  if (!isPlainObject(parsed) || !isPlainObject(parsed.candidate)) {
-    throw new InstallerError('manifest.json does not declare a candidate.version of the form X.Y.Z');
+  if (!isPlainObject(parsed) || parsed.schema !== MANIFEST_SCHEMA) {
+    throw new ReleaseSetError(
+      `manifest.json is not ${MANIFEST_SCHEMA}: an older release installs with the install.sh published beside it`,
+    );
   }
-
-  const version = parsed.candidate.version;
+  if (parsed.tool !== 'stitchwire') {
+    throw new ReleaseSetError('manifest.json is not of a stitchwire release');
+  }
+  const { version, assets, requires } = parsed;
   if (typeof version !== 'string' || !SEMVER_PATTERN.test(version)) {
-    throw new InstallerError('manifest.json does not declare a candidate.version of the form X.Y.Z');
+    throw new ReleaseSetError('manifest.json does not declare a version of the form X.Y.Z');
   }
-
-  if (pinnedVersion !== null) {
-    const requested = pinnedVersion.replace(/^v/, '');
-    if (version !== requested) {
-      throw new InstallerError(`the release names version ${version}, not the requested ${requested}`);
-    }
+  // A signature also fits another release of this product; the version is what binds the set to the ask.
+  if (pinnedVersion !== null && version !== pinnedVersion) {
+    throw new ReleaseSetError(`the release names version ${version}, not the requested ${pinnedVersion}`);
   }
 
   const candidateFile = `stitchwire-${version}`;
-  if (parsed.candidate.file !== candidateFile) {
-    throw new InstallerError(`manifest.json candidate.file is not ${candidateFile}`);
+  if (
+    !Array.isArray(assets) ||
+    !assets.some(
+      (asset) => isPlainObject(asset) && asset.kind === 'candidate' && asset.name === candidateFile,
+    )
+  ) {
+    throw new ReleaseSetError(`manifest.json does not list the runtime ${candidateFile}`);
+  }
+  if (!Array.isArray(requires)) throw new ReleaseSetError('manifest.json does not state what it requires');
+  let minBunVersion: string | null = null;
+  for (const entry of requires) {
+    if (!isPlainObject(entry) || typeof entry.version !== 'string' || !SEMVER_PATTERN.test(entry.version))
+      throw new ReleaseSetError('manifest.json has a malformed requirement');
+    if (entry.tool !== 'bun')
+      throw new ReleaseSetError(`manifest.json requires ${String(entry.tool)}, unknown to this installer`);
+    minBunVersion = entry.version;
   }
 
-  return { version, candidateFile };
+  return { version, candidateFile, minBunVersion };
 }
 
 export async function fetchAndVerifyRelease(params: {
-  baseUrl: string;
+  source: ReleaseSource;
   pinnedVersion: string | null;
   verificationKey: KeyObject;
-  transport: TransportOptions;
   logger: InstallerLogger;
-}): Promise<{ version: string; candidateFile: string; sums: Map<string, string> }> {
-  const { baseUrl, pinnedVersion, verificationKey, transport, logger } = params;
-  logger.say(`fetching release manifest from ${baseUrl}…`);
-  const manifestBytes = await fetchBytes(`${baseUrl}/manifest.json`, transport);
-  const sumsBytes = await fetchBytes(`${baseUrl}/SHA256SUMS`, transport);
+}): Promise<VerifiedManifest & { sums: Map<string, string> }> {
+  const { source, pinnedVersion, verificationKey, logger } = params;
+  logger.say(`fetching release manifest from ${source.origin}…`);
+  const manifestBytes = await source.readMetadata('manifest.json');
+  const sumsBytes = await source.readMetadata('SHA256SUMS');
 
   let sigBytes: Uint8Array;
   try {
-    sigBytes = await fetchBytes(`${baseUrl}/SHA256SUMS.sig`, transport);
+    sigBytes = await source.readMetadata('SHA256SUMS.sig');
   } catch (err) {
-    if (err instanceof InstallerAbortError || transport.signal?.aborted) throw err;
-    throw new InstallerError('cannot fetch release checksum signature', { cause: err });
+    if (err instanceof InstallerAbortError) throw err;
+    throw new ReleaseSetError('cannot fetch release checksum signature', { cause: err });
   }
   verifySumsSignature(sumsBytes, sigBytes, verificationKey);
 
   const sums = parseSha256Sums(sumsBytes);
-  const { version, candidateFile } = verifyAndParseManifest(manifestBytes, sums, pinnedVersion);
-  return { version, candidateFile, sums };
+  const manifest = verifyAndParseManifest(manifestBytes, sums, pinnedVersion);
+  await source.verifyListed(sums);
+  return { ...manifest, sums };
 }

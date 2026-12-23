@@ -85,6 +85,8 @@ function observed(status: AgentStatus): LocalStatus {
         maxBytes: 1024,
         keep: 1,
         rotations: 0,
+        totalBytes: 0,
+        compressionFailures: 0,
       },
     },
     application: {

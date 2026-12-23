@@ -45,7 +45,7 @@ export function doctorReport(
 export function auditChecks(
   audit:
     | (Pick<AuditStatus, 'dropped' | 'writeFailures' | 'queued' | 'recovery'> & {
-        journal: Pick<AuditStatus['journal'], 'bytes' | 'maxBytes'>;
+        journal: Pick<AuditStatus['journal'], 'bytes' | 'maxBytes' | 'totalBytes' | 'compressionFailures'>;
       })
     | undefined,
   code = 'audit',
@@ -58,9 +58,16 @@ export function auditChecks(
         audit.dropped > 0 || audit.writeFailures > 0 || audit.journal.bytes > audit.journal.maxBytes
           ? 'fail'
           : 'ok',
-      detail: `dropped=${audit.dropped}, writeFailures=${audit.writeFailures}, queued=${audit.queued}, bytes=${audit.journal.bytes}/${audit.journal.maxBytes}`,
+      detail: `dropped=${audit.dropped}, writeFailures=${audit.writeFailures}, queued=${audit.queued}, bytes=${audit.journal.bytes}/${audit.journal.maxBytes}, totalBytes=${audit.journal.totalBytes ?? 'unknown'}`,
     },
   ];
+  const uncompressed = audit.journal.compressionFailures ?? 0;
+  if (uncompressed > 0)
+    checks.push({
+      code: `${code}.compression`,
+      level: 'warn',
+      detail: `${uncompressed} failure(s) to compress a rolled generation since start; no record is lost, the journal takes more of the disk until a later rotation succeeds`,
+    });
   if (audit.recovery)
     checks.push({
       code: `${code}.recovery`,

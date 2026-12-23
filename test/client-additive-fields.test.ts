@@ -55,7 +55,16 @@ const audit = {
     quarantined: [{ file: 'b', quarantinedAs: 'b.q', reason: 'unreadable', code: 'EIO' }],
     quarantinedUnlisted: 0,
   },
-  journal: { path: '/j', bytes: 1, generations: 1, maxBytes: 4096, keep: 1, rotations: 0 },
+  journal: {
+    path: '/j',
+    bytes: 1,
+    generations: 1,
+    maxBytes: 4096,
+    keep: 1,
+    rotations: 0,
+    totalBytes: 1,
+    compressionFailures: 0,
+  },
 };
 
 /** A status that exercises every nested object the door reports. */

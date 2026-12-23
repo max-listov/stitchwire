@@ -2,7 +2,9 @@
  * The candidate packet: one immutable directory holding two sealed sets.
  *
  * - `release/` is what a public release carries: the runtime, its native modules, the SDK archive and
- *   the license evidence, with a manifest and `SHA256SUMS` that name exactly those files.
+ *   the license evidence, with a manifest and `SHA256SUMS` that name exactly those files. The manifest
+ *   is `stitch-release/1`, the form every reader of a Stitch product release knows; what only this
+ *   product states stands beside the common fields.
  * - `rollback/` is the previous release's binary, kept byte for byte so smoke can run the candidate
  *   against it. Its historical build metadata may be unsuitable for public distribution, so it never
  *   shares a manifest or a checksum list with the release set. Its own manifest names the release
@@ -11,12 +13,15 @@
  * Publication uploads the release set and nothing else; smoke and the conveyor read the rollback
  * binary out of the same verified packet.
  */
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseJsonBytes } from 'stitchkit/files';
+import { PRODUCT_RELEASE_SCHEMA } from 'stitchkit/products';
 import { z } from 'zod';
+import { product } from '../packages/client/src/product.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
-import { assertSignedChecksums, SIGNATURE_FILE } from './release-signature.ts';
+import { RUNTIME_BUN_FLOOR } from './pack-runtime-package.ts';
+import { assertSignedChecksums, MAX_SIGNATURE_FILE_BYTES, SIGNATURE_FILE } from './release-signature.ts';
 import { DARWIN_ARCHITECTURES, macosAppArchive, nativeSidecar } from './runtime-assets.ts';
 
 const Name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
@@ -38,19 +43,22 @@ const Bytes = z
   .int()
   .nonnegative()
   .max(256 * 1024 * 1024);
-const ReleaseFileSchema = z.strictObject({
-  role: z.enum([
-    'candidate',
-    'client',
-    'runtime-package',
-    'candidate-native',
-    'installer',
-    'macos-app',
-    ...CANDIDATE_NOTICES.map((entry) => entry.role),
-  ]),
-  file: Name,
-  bytes: Bytes,
+const ReleaseRole = z.enum([
+  'candidate',
+  'client',
+  'runtime-package',
+  'candidate-native',
+  'installer',
+  'macos-app',
+  ...CANDIDATE_NOTICES.map((entry) => entry.role),
+]);
+const ReleaseAssetSchema = z.strictObject({
+  name: Name,
+  platform: z.enum(['any', 'darwin']),
+  arch: z.enum(['any', ...DARWIN_ARCHITECTURES]),
+  kind: ReleaseRole,
   sha256: Sha256,
+  bytes: Bytes,
 });
 const RollbackFileSchema = z.strictObject({
   role: z.enum(['rollback', 'rollback-native']),
@@ -60,8 +68,13 @@ const RollbackFileSchema = z.strictObject({
 });
 
 export const CandidateManifestSchema = z.strictObject({
-  schema: z.union([z.literal(2), z.literal(3), z.literal(4)]),
-  candidate: z.strictObject({ version: Version, file: Name }),
+  schema: z.literal(PRODUCT_RELEASE_SCHEMA),
+  tool: z.literal(product.id),
+  version: Version,
+  builtAt: z.iso.datetime({ offset: true }),
+  /** What has to be on the machine first, each at least at this version. */
+  requires: z.array(z.strictObject({ tool: z.literal('bun'), version: Version })).max(1),
+  assets: z.array(ReleaseAssetSchema).min(1).max(16),
   client: z.strictObject({
     package: z.literal('@stitchwire/client'),
     version: Version,
@@ -71,10 +84,15 @@ export const CandidateManifestSchema = z.strictObject({
   flagDay: z.literal(true),
   runtimeContract: z.literal('exact release; operator acceptance is separate'),
   privacy: z.literal('strict-path-and-secret-scan'),
-  files: z.array(ReleaseFileSchema).min(1).max(16),
 });
 export type CandidateManifest = z.infer<typeof CandidateManifestSchema>;
-export type CandidateFile = z.infer<typeof ReleaseFileSchema>;
+/** One sealed file under the names both sets share; a release asset adds the machine it is for. */
+export type CandidateFile = {
+  role: z.infer<typeof ReleaseRole>;
+  file: string;
+  bytes: number;
+  sha256: string;
+};
 
 export const RollbackManifestSchema = z.strictObject({
   schema: z.literal(1),
@@ -90,25 +108,51 @@ export const RollbackManifestSchema = z.strictObject({
 export type RollbackManifest = z.infer<typeof RollbackManifestSchema>;
 export type RollbackFile = z.infer<typeof RollbackFileSchema>;
 
+/** The runtime's file name in a release: the installer derives it from the version and never reads it. */
+export function runtimeFile(version: string): string {
+  return `${product.id}-${version}`;
+}
+
+/** The runtime is one Bun program for every machine; only what carries machine code names one. */
+function machineOf(
+  version: string,
+  file: string,
+): Pick<z.infer<typeof ReleaseAssetSchema>, 'platform' | 'arch'> {
+  const arch = DARWIN_ARCHITECTURES.find(
+    (entry) =>
+      file === nativeSidecar(runtimeFile(version), entry) || file === macosAppArchive(version, entry),
+  );
+  return arch === undefined ? { platform: 'any', arch: 'any' } : { platform: 'darwin', arch };
+}
+
 /** The release manifest create-candidate writes; every other writer of one (fixtures included) calls this. */
 export function releaseManifest(input: {
-  candidate: CandidateManifest['candidate'];
+  version: string;
   /** As the client package declares it; the schema refuses another package name. */
   client: { package: string; version: string; file: string; localDoor: number };
-  files: CandidateFile[];
-  signed?: boolean;
+  files: readonly CandidateFile[];
+  builtAt?: Date;
 }): CandidateManifest {
   return CandidateManifestSchema.parse({
-    schema: input.signed ? 4 : 3,
+    schema: PRODUCT_RELEASE_SCHEMA,
+    tool: product.id,
     // No protocol field. A release is fleet-wide by definition, so "which protocol does this
     // artifact speak" has exactly one answer — its own version.
-    candidate: input.candidate,
+    version: input.version,
+    builtAt: (input.builtAt ?? new Date()).toISOString(),
+    requires: [{ tool: 'bun', version: RUNTIME_BUN_FLOOR }],
+    assets: input.files.map(({ role, file, bytes, sha256: digest }) => ({
+      name: file,
+      ...machineOf(input.version, file),
+      kind: role,
+      sha256: digest,
+      bytes,
+    })),
     client: input.client,
     /** Always true, and stated rather than computed: a rollback restores every machine or none. */
     flagDay: true,
     runtimeContract: 'exact release; operator acceptance is separate',
     privacy: 'strict-path-and-secret-scan',
-    files: input.files,
   });
 }
 
@@ -151,9 +195,11 @@ function regularBytes(directory: string, name: string, max: number): Buffer {
   return readFileSync(path);
 }
 
-type SealedSet<Manifest> = {
+type SealedFile = { role: string; file: string; bytes: number; sha256: string };
+type SealedSet<Manifest, File extends SealedFile = SealedFile> = {
   directory: string;
   manifest: Manifest;
+  files: readonly File[];
   digest: string;
   listed: Map<string, string>;
 };
@@ -162,20 +208,20 @@ type SealedSet<Manifest> = {
  * One set's seal: the manifest parses, `SHA256SUMS` lists every manifest file and the manifest
  * itself, each file has its listed bytes and role, and the directory holds nothing else.
  */
-function verifySet<
-  Manifest extends { files: ReadonlyArray<{ role: string; file: string; bytes: number; sha256: string }> },
->(
+function verifySet<Manifest, File extends SealedFile>(
   directory: string,
   parse: (value: unknown) => Manifest,
+  filesOf: (manifest: Manifest) => readonly File[],
   roleOf: (manifest: Manifest, file: string) => string | undefined,
   required: (manifest: Manifest) => ReadonlyArray<{ role: string; file: string }>,
-  authenticate?: (manifest: Manifest, sums: Buffer) => string[],
-): SealedSet<Manifest> {
+  authenticate?: (sums: Buffer) => string[],
+): SealedSet<Manifest, File> {
   const manifestBytes = regularBytes(directory, 'manifest.json', 1024 * 1024);
   const manifest = parse(parseJsonBytes(manifestBytes));
+  const files = filesOf(manifest);
   const listed = new Map<string, string>();
   const checksumBytes = regularBytes(directory, 'SHA256SUMS', 16 * 1024);
-  const proofs = authenticate?.(manifest, checksumBytes) ?? [];
+  const proofs = authenticate?.(checksumBytes) ?? [];
   const sums = checksumBytes.toString();
   if (!sums.endsWith('\n')) throw new Error('truncated candidate SHA256SUMS');
   for (const line of sums.trimEnd().split('\n')) {
@@ -185,10 +231,10 @@ function verifySet<
     listed.set(match[2], match[1]);
   }
   for (const entry of required(manifest))
-    if (manifest.files.filter((file) => file.role === entry.role && file.file === entry.file).length !== 1)
+    if (files.filter((file) => file.role === entry.role && file.file === entry.file).length !== 1)
       throw new Error(`candidate lacks unique ${entry.role}: ${entry.file}`);
   const names = new Set<string>();
-  for (const entry of manifest.files) {
+  for (const entry of files) {
     const expectedRole = roleOf(manifest, entry.file);
     if (names.has(entry.file) || expectedRole === undefined)
       throw new Error(`unexpected or duplicate candidate file: ${entry.file}`);
@@ -209,21 +255,19 @@ function verifySet<
     expected = [...names, 'manifest.json', 'SHA256SUMS', ...proofs].sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected))
     throw new Error('candidate directory inventory differs');
-  return { directory, manifest, digest, listed };
+  return { directory, manifest, files, digest, listed };
 }
 
 function releaseRequired(manifest: CandidateManifest): Array<{ role: string; file: string }> {
   return [
-    { role: 'candidate', file: manifest.candidate.file },
+    { role: 'candidate', file: runtimeFile(manifest.version) },
     { role: 'client', file: manifest.client.file },
-    // A schema 2 receipt predates the npm runtime archive and still verifies its original release.
-    ...(manifest.schema >= 3
-      ? [{ role: 'runtime-package', file: `stitchwire-${manifest.candidate.version}.tgz` }]
-      : []),
+    { role: 'runtime-package', file: `${runtimeFile(manifest.version)}.tgz` },
+    { role: 'installer', file: INSTALLER_ASSET },
     ...CANDIDATE_NOTICES,
     ...DARWIN_ARCHITECTURES.map((arch) => ({
       role: 'candidate-native',
-      file: nativeSidecar(manifest.candidate.file, arch),
+      file: nativeSidecar(runtimeFile(manifest.version), arch),
     })),
   ];
 }
@@ -231,31 +275,47 @@ function releaseRequired(manifest: CandidateManifest): Array<{ role: string; fil
 function releaseRoleOf(manifest: CandidateManifest, file: string): string | undefined {
   const required = releaseRequired(manifest).find((entry) => entry.file === file);
   if (required !== undefined) return required.role;
-  if (file === INSTALLER_ASSET) return 'installer';
-  if (DARWIN_ARCHITECTURES.some((arch) => macosAppArchive(manifest.candidate.version, arch) === file))
+  if (DARWIN_ARCHITECTURES.some((arch) => macosAppArchive(manifest.version, arch) === file))
     return 'macos-app';
   return undefined;
 }
 
+export type SealedRelease = SealedSet<CandidateManifest, CandidateFile> & {
+  /** Whether the set carries a signature; one that does and does not verify never gets here. */
+  signed: boolean;
+};
+
 /** The public half alone: the files a release carries. A rollback file here is unexpected by construction. */
-export function verifyReleaseSet(directory: string, publicKey?: string): SealedSet<CandidateManifest> {
-  return verifySet(
+export function verifyReleaseSet(directory: string, publicKey?: string): SealedRelease {
+  // Absent is not invalid: a set under test may be unsigned, and publication refuses one that is.
+  const signed = existsSync(join(directory, SIGNATURE_FILE));
+  const set = verifySet(
     directory,
     (value) => CandidateManifestSchema.parse(value),
+    (manifest) =>
+      manifest.assets.map(({ kind, name, bytes, sha256: digest }) => ({
+        role: kind,
+        file: name,
+        bytes,
+        sha256: digest,
+      })),
     releaseRoleOf,
     releaseRequired,
-    (manifest, sums) => {
-      if (manifest.schema !== 4) return [];
-      assertSignedChecksums(sums, regularBytes(directory, SIGNATURE_FILE, 64), publicKey);
+    (sums) => {
+      if (!signed) return [];
+      const signature = regularBytes(directory, SIGNATURE_FILE, MAX_SIGNATURE_FILE_BYTES);
+      assertSignedChecksums(sums, signature, publicKey);
       return [SIGNATURE_FILE];
     },
   );
+  return { ...set, signed };
 }
 
 function verifyRollbackSet(directory: string): SealedSet<RollbackManifest> {
   return verifySet(
     directory,
     (value) => RollbackManifestSchema.parse(value),
+    (manifest) => manifest.files,
     (manifest, file) => {
       if (file === manifest.rollback.file) return 'rollback';
       // Historical rollback releases had no native modules, so they are allowed, not required.
@@ -268,7 +328,7 @@ function verifyRollbackSet(directory: string): SealedSet<RollbackManifest> {
 }
 
 export type CandidatePacket = {
-  release: SealedSet<CandidateManifest>;
+  release: SealedRelease;
   rollback: SealedSet<RollbackManifest> & { binary: string };
 };
 
@@ -283,7 +343,7 @@ export function verifyCandidate(root: string, publicKey?: string): CandidatePack
   const release = verifyReleaseSet(join(root, CANDIDATE_LAYOUT.release), publicKey);
   const rollback = verifyRollbackSet(join(root, CANDIDATE_LAYOUT.rollback));
   if (
-    rollback.manifest.candidate.version !== release.manifest.candidate.version ||
+    rollback.manifest.candidate.version !== release.manifest.version ||
     rollback.manifest.candidate.manifestSha256 !== release.digest
   )
     throw new Error('the rollback packet was sealed for another release set');
@@ -295,8 +355,8 @@ export function verifyCandidate(root: string, publicKey?: string): CandidatePack
 
 /** What a release uploads: the release set's listed files and its `SHA256SUMS`, never the rollback packet. */
 export function publishedAssets(packet: CandidatePacket): string[] {
-  const { directory, listed, manifest } = packet.release;
+  const { directory, listed, signed } = packet.release;
   const names = [...listed.keys(), 'SHA256SUMS'];
-  if (manifest.schema === 4) names.push(SIGNATURE_FILE);
+  if (signed) names.push(SIGNATURE_FILE);
   return names.map((name) => join(directory, name));
 }

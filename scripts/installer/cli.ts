@@ -3,14 +3,21 @@ import { join } from 'node:path';
 export const DEFAULT_REPO = 'max-listov/stitchwire';
 const REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const VERSION_PIN_PATTERN = /^v?[0-9]+\.[0-9]+\.[0-9]+$/;
+export const SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 
-export const USAGE_TEXT = `Usage: install.sh [--json] [--pubkey <spki-pem-file>] [--with-macos-app] [--help]
+export const USAGE_TEXT = `Usage: install.sh [--version <X.Y.Z>] [--from <folder>] [--pubkey <spki-pem-file>] [--json]
+                  [--with-macos-app] [--no-install-bun] [--help]
 
 Options:
-  --json            Emit one JSON summary line on stdout (progress goes to stderr)
-  --pubkey <file>   Verify SHA256SUMS.sig with an external Ed25519 SPKI PEM public key file
-  --with-macos-app  On macOS, install signed StitchWire.app into $STITCHWIRE_APP_DIR
-  -h, --help        Show this help text
+  --version <X.Y.Z>  Install exactly this release (default: the latest one)
+  --from <folder>    Take the release files from a local folder instead of the network
+  --pubkey <file>    Verify SHA256SUMS.sig with an external Ed25519 SPKI PEM public key file
+  --json             Emit one JSON summary line on stdout (progress goes to stderr)
+  --with-macos-app   On macOS, install signed StitchWire.app into $STITCHWIRE_APP_DIR
+  --no-install-bun   Accepted for callers that install several tools; this installer never installs Bun
+  -h, --help         Show this help text
+
+Exit codes: 0 done, 1 error, 2 refused by a rule, 3 the release did not arrive or did not verify
 `;
 
 export class InstallerError extends Error {
@@ -23,6 +30,22 @@ export class InstallerError extends Error {
   }
 }
 
+/** A rule of this product says no: a downgrade, a second installer, a version above the brokers, an unsupported machine. */
+export class RefusalError extends InstallerError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, { ...options, exitCode: 2 });
+    this.name = 'RefusalError';
+  }
+}
+
+/** The release set did not arrive, or its signature, checksums or manifest do not hold. */
+export class ReleaseSetError extends InstallerError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, { ...options, exitCode: 3 });
+    this.name = 'ReleaseSetError';
+  }
+}
+
 export class InstallerAbortError extends Error {
   constructor(message = 'installation interrupted', options?: { cause?: unknown }) {
     super(message, options?.cause === undefined ? undefined : { cause: options.cause });
@@ -32,6 +55,8 @@ export class InstallerAbortError extends Error {
 
 export type CliOptions = {
   jsonMode: boolean;
+  version: string | null;
+  fromFolder: string | null;
   pubkeyFile: string | null;
   withMacosApp: boolean;
   help: boolean;
@@ -45,7 +70,6 @@ export type ResolvedEnv = {
   arch: SupportedArch;
   home: string;
   repo: string;
-  pinnedVersion: string | null;
   releaseBase: string | null;
   prefix: string;
   binDir: string;
@@ -83,43 +107,41 @@ export function createLogger(jsonMode: boolean, streams: OutputStreams): Install
   };
 }
 
-export function parseCliArgs(argv: readonly string[]): CliOptions {
-  let jsonMode = false;
-  let pubkeyFile: string | null = null;
-  let withMacosApp = false;
-  let help = false;
+/** Options that take a value, written `--name value` or `--name=value`. */
+const VALUE_OPTIONS = new Map([
+  ['--version', 'a release version of the form X.Y.Z'],
+  ['--from', 'a path to a folder with the release files'],
+  ['--pubkey', 'a path to an Ed25519 SPKI PEM public key file'],
+]);
 
+export function parseCliArgs(argv: readonly string[]): CliOptions {
+  const flags = new Set<string>();
+  const values = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === undefined) continue;
-    if (arg === '--json') {
-      jsonMode = true;
-    } else if (arg === '--pubkey') {
-      const next = argv[i + 1];
-      if (next === undefined) {
-        throw new InstallerError('--pubkey requires a path to an Ed25519 SPKI PEM public key file');
-      }
-      if (next.length === 0) {
-        throw new InstallerError('--pubkey requires a non-empty file path');
-      }
-      pubkeyFile = next;
-      i += 1;
-    } else if (arg.startsWith('--pubkey=')) {
-      const value = arg.slice('--pubkey='.length);
-      if (value.length === 0) {
-        throw new InstallerError('--pubkey requires a non-empty file path');
-      }
-      pubkeyFile = value;
-    } else if (arg === '--with-macos-app') {
-      withMacosApp = true;
-    } else if (arg === '-h' || arg === '--help') {
-      help = true;
+    const arg = argv[i] ?? '';
+    const equals = arg.indexOf('=');
+    const name = equals < 0 ? arg : arg.slice(0, equals);
+    const wanted = VALUE_OPTIONS.get(name);
+    if (wanted !== undefined) {
+      const value = equals < 0 ? argv[++i] : arg.slice(equals + 1);
+      if (value === undefined || value === '') throw new InstallerError(`${name} requires ${wanted}`);
+      if (values.has(name)) throw new InstallerError(`${name} is given twice`);
+      values.set(name, value);
+    } else if (['--json', '--with-macos-app', '--no-install-bun', '-h', '--help'].includes(arg)) {
+      flags.add(arg);
     } else {
       throw new InstallerError(`unknown option: ${arg}`);
     }
   }
-
-  return { jsonMode, pubkeyFile, withMacosApp, help };
+  const version = values.get('--version');
+  return {
+    jsonMode: flags.has('--json'),
+    version: version === undefined ? null : parseVersionOption(version),
+    fromFolder: values.get('--from') ?? null,
+    pubkeyFile: values.get('--pubkey') ?? null,
+    withMacosApp: flags.has('--with-macos-app'),
+    help: flags.has('-h') || flags.has('--help'),
+  };
 }
 
 export function validateRepo(repo: string): string {
@@ -133,11 +155,24 @@ export function validateRepo(repo: string): string {
   return repo;
 }
 
-export function validatePinnedVersion(raw: string): string {
+/** `X.Y.Z`; the leading `v` of a release tag is accepted and dropped. */
+export function parseVersionOption(raw: string): string {
   if (!VERSION_PIN_PATTERN.test(raw)) {
-    throw new InstallerError(`STITCHWIRE_VERSION must be of the form X.Y.Z or vX.Y.Z (got '${raw}')`);
+    throw new InstallerError(`--version must be of the form X.Y.Z or vX.Y.Z (got '${raw}')`);
   }
-  return raw;
+  return raw.replace(/^v/, '');
+}
+
+/** Orders two `X.Y.Z` versions; null when either is not one, so no caller reads "unknown" as "equal". */
+export function compareVersions(left: string, right: string): number | null {
+  if (!SEMVER_PATTERN.test(left) || !SEMVER_PATTERN.test(right)) return null;
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return Math.sign(difference);
+  }
+  return 0;
 }
 
 export function parseSkipLaunchServices(raw: string | undefined): boolean {
@@ -158,7 +193,7 @@ export function resolveEnvironment(
   } else if (platformRaw === 'linux') {
     platform = 'linux';
   } else {
-    throw new InstallerError(
+    throw new RefusalError(
       `unsupported OS '${platformRaw}' (StitchWire runtime supports Linux and macOS only)`,
     );
   }
@@ -169,7 +204,7 @@ export function resolveEnvironment(
   } else if (archRaw === 'x64') {
     arch = 'x64';
   } else {
-    throw new InstallerError(`unsupported architecture '${archRaw}' (supported: arm64, x64)`);
+    throw new RefusalError(`unsupported architecture '${archRaw}' (supported: arm64, x64)`);
   }
 
   if (withMacosApp && platform !== 'darwin') {
@@ -179,9 +214,10 @@ export function resolveEnvironment(
   const repoRaw = env.STITCHWIRE_REPO && env.STITCHWIRE_REPO.length > 0 ? env.STITCHWIRE_REPO : DEFAULT_REPO;
   const repo = validateRepo(repoRaw);
 
-  const pinnedRaw =
-    env.STITCHWIRE_VERSION && env.STITCHWIRE_VERSION.length > 0 ? env.STITCHWIRE_VERSION : null;
-  const pinnedVersion = pinnedRaw === null ? null : validatePinnedVersion(pinnedRaw);
+  // A caller that still pins this way would silently get the latest release instead of its pin.
+  if (env.STITCHWIRE_VERSION) {
+    throw new InstallerError('STITCHWIRE_VERSION is not read: pass --version <X.Y.Z>');
+  }
 
   const releaseBase =
     env.STITCHWIRE_RELEASE_BASE && env.STITCHWIRE_RELEASE_BASE.length > 0
@@ -224,7 +260,6 @@ export function resolveEnvironment(
     arch,
     home,
     repo,
-    pinnedVersion,
     releaseBase,
     prefix,
     binDir: join(prefix, 'bin'),
@@ -243,30 +278,41 @@ export function isDirInPath(pathEnv: string, binDir: string): boolean {
 
 export type InstallJsonSummary = {
   tool: 'stitchwire';
-  previousVersion: string | null;
-  installedVersion: string;
+  /** What happened to the version; `noop` means it was this one before. */
+  action: 'installed' | 'updated' | 'noop';
+  /** Null when no runtime that states a release was installed. */
+  fromVersion: string | null;
+  toVersion: string;
+  /** Whether any file was written: a repair and an added app change files and keep the version. */
   changed: boolean;
   path: string;
   configured: boolean;
+  /** Supervised services restarted onto `toVersion`; one that could not be confirmed has a warning. */
+  restarted: string[];
   warnings: string[];
 };
 
 export function buildJsonSummary(params: {
   previousVersion: string | null;
-  installedVersion: string;
+  version: string;
   changed: boolean;
   binPath: string;
   configured: boolean;
-  pathWarning: string | null;
+  restarted: readonly string[];
+  warnings: readonly string[];
 }): InstallJsonSummary {
+  const { previousVersion } = params;
+  const fromVersion =
+    previousVersion !== null && SEMVER_PATTERN.test(previousVersion) ? previousVersion : null;
   return {
     tool: 'stitchwire',
-    previousVersion:
-      params.previousVersion && params.previousVersion.length > 0 ? params.previousVersion : null,
-    installedVersion: params.installedVersion,
+    action: fromVersion === null ? 'installed' : fromVersion === params.version ? 'noop' : 'updated',
+    fromVersion,
+    toVersion: params.version,
     changed: params.changed,
     path: params.binPath,
     configured: params.configured,
-    warnings: params.pathWarning ? [params.pathWarning] : [],
+    restarted: [...params.restarted],
+    warnings: [...params.warnings],
   };
 }

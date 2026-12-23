@@ -129,10 +129,11 @@ export type TopicNamespaceGrant = z.infer<typeof TopicNamespaceGrantSchema>;
  * age bound would defend something that does not hurt and cost a second knob and a timer; size
  * answers the failure that actually happened — an append-only file with no end, on a disk with one.
  *
- * The defaults keep at most 512 MiB. Measured against the fleet that motivated this (~423 MB a day
- * through the busiest broker) that is about a day of history: the alternative that keeps a quarter
- * of a gigabyte buys under fourteen hours, and a journal that has forgotten last evening by morning
- * has forgotten the thing people open it for.
+ * The defaults keep at most 512 MiB of history, which is about a day and a half on a busy broker: a
+ * journal that has forgotten last evening by morning has forgotten the thing people open it for.
+ * Rolled generations are kept compressed, about an eighth of their size, so that history takes under
+ * 100 MiB of the disk. The active file is not compressed, which is why it is small and many
+ * generations stand behind it rather than the other way round.
  */
 export const AuditRotationSchema = z
   .object({
@@ -142,11 +143,11 @@ export const AuditRotationSchema = z
       .int()
       .min(64 * 1024)
       .max(MAX_AUDIT_FILE_BYTES)
-      .default(64 * 1024 * 1024),
+      .default(32 * 1024 * 1024),
     /** Rolled generations kept beside the active file. At least one: after a crash the torn active
      *  file is moved aside into a generation before writing resumes, and with nowhere to move it
      *  the journal refuses to open — a broker that cannot start is worse than one rolled file. */
-    keep: z.number().int().min(1).max(MAX_AUDIT_GENERATIONS).default(7),
+    keep: z.number().int().min(1).max(MAX_AUDIT_GENERATIONS).default(15),
   })
   .strict()
   .prefault({});

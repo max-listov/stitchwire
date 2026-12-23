@@ -94,6 +94,17 @@ function controlContractsScan(): void {
   }
 }
 
+/** The `/product` entry is data: neither its bundle nor its types load anything, `zod` and `stitchkit` included. */
+export function assertProductComposition(installed: string): void {
+  for (const file of ['product.js', 'types/client/src/product.d.ts']) {
+    const source = readFileSync(join(installed, 'dist', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    if (!source.includes('publicKeys')) throw new Error(`product entry ${file} lacks the description`);
+    if (/\bimport\b|\bfrom\s*["']|\brequire\b/.test(source))
+      throw new Error(`product entry ${file} loads another module`);
+  }
+  console.log('product entry: data only, no imports');
+}
+
 /** The browser-safe `/contracts` entry, its JS chunks and its entire `.d.ts` graph carry only `zod` + pure contracts. */
 export function assertContractsComposition(installed: string): void {
   controlContractsScan();

@@ -18,6 +18,9 @@ import {
   nativeSidecar,
 } from './runtime-assets.ts';
 
+/** The oldest Bun the runtime is supported on; the npm package and the release manifest both state it. */
+export const RUNTIME_BUN_FLOOR = '1.4.4';
+
 type RootManifest = {
   version: string;
   description: string;
@@ -71,7 +74,7 @@ export function buildRuntimePackageManifest(rootManifest: RootManifest): Record<
     type: 'module',
     os: ['darwin', 'linux'],
     engines: {
-      bun: '>=1.4.4',
+      bun: `>=${RUNTIME_BUN_FLOOR}`,
     },
     bin: {
       stitchwire: './bin/stitchwire',

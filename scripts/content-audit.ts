@@ -116,7 +116,9 @@ export function inspectContent(
  * flag exists rather than a claim of cleanliness.
  */
 const SECRET_RULES: ReadonlyArray<{ label: string; pattern: RegExp }> = [
-  { label: 'pem-private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  // A header followed by the source of a pattern (`\r?\n[`) is code that recognises a key: in a key
+  // the header is followed by a line of base64.
+  { label: 'pem-private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?!\\r\?\\n\[)/ },
   { label: 'github-token', pattern: /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/ },
   { label: 'aws-access-key-id', pattern: /AKIA[0-9A-Z]{16}/ },
   { label: 'bearer-literal', pattern: /Bearer [A-Za-z0-9._-]{20,}/ },
@@ -142,9 +144,10 @@ const SECRET_RULES: ReadonlyArray<{ label: string; pattern: RegExp }> = [
 function cannotBeACredential(key: string, value: string): boolean {
   // Almost no distinct characters: not a credential by construction.
   if (new Set(value).size < 8) return true;
-  // Hyphenated lowercase words where a machine token belongs — a phrase, not an issued secret.
+  // Lowercase words joined by hyphens or dots where a machine token belongs — a phrase or the name
+  // of a rule, not an issued secret.
   const humanChosen = key === 'password' || key === 'secret';
-  return !humanChosen && /^[a-z][a-z-]*$/.test(value);
+  return !humanChosen && /^[a-z][a-z.-]*$/.test(value);
 }
 
 export function inspectSecrets(path: string, text: string): Finding[] {

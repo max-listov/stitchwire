@@ -66,8 +66,8 @@ test('explicit document budgets keep the implicit default and UTF-8 ceiling', ()
   expect(descriptor.operations.find((op) => op.id === 'small')?.limits.requestBytes).toBe(65536);
   expect(ServiceRequestPayloadSchema.safeParse(`"${'a'.repeat(1048574)}"`).success).toBe(true);
   expect(ServiceRequestPayloadSchema.safeParse(`"${'a'.repeat(1048575)}"`).success).toBe(false);
-  expect(ServiceRequestPayloadSchema.safeParse(`"${'я'.repeat(524288)}"`).success).toBe(false);
-  for (const text of ['\t', '\r', '\n', '"', '\\', '\u0000', 'я', '😀']) {
+  expect(ServiceRequestPayloadSchema.safeParse(`"${'é'.repeat(524288)}"`).success).toBe(false);
+  for (const text of ['\t', '\r', '\n', '"', '\\', '\u0000', 'é', '😀']) {
     const payload = JSON.stringify({ text: text.repeat(50000) });
     const envelope = {
       v: 1,
@@ -149,7 +149,7 @@ test('large unary and stream requests cross both doors and broker without wideni
       JSON.stringify({ text: 'a'.repeat(1048576 - 11) }),
       // Valid JSON whitespace expands in the outer envelope, exceeding the former stream body cap.
       `${'\t'.repeat(1048574)}{}`,
-      JSON.stringify({ text: '\\"я\u0000'.repeat(50000) }),
+      JSON.stringify({ text: '\\"é\u0000'.repeat(50000) }),
     ];
     for (const body of payloads) {
       for (const operation of ['write', 'follow']) {

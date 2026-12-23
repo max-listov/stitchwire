@@ -18,9 +18,9 @@ import {
   buildJsonSummary,
   InstallerAbortError,
   parseCliArgs,
+  parseVersionOption,
   parseSkipLaunchServices,
   resolveEnvironment,
-  validatePinnedVersion,
   validateRepo,
 } from '../scripts/installer/cli.ts';
 import {
@@ -58,26 +58,38 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
   test('parseCliArgs and resolveEnvironment enforce flags, OS/arch, repo, and version validation', () => {
     expect(parseCliArgs([])).toEqual({
       jsonMode: false,
+      version: null,
+      fromFolder: null,
       pubkeyFile: null,
       withMacosApp: false,
       help: false,
     });
-    expect(parseCliArgs(['--json', '--pubkey', '/tmp/a.pem', '--with-macos-app'])).toEqual({
+    expect(
+      parseCliArgs(['--json', '--version', 'v1.2.3', '--pubkey', '/tmp/a.pem', '--with-macos-app']),
+    ).toEqual({
       jsonMode: true,
+      version: '1.2.3',
+      fromFolder: null,
       pubkeyFile: '/tmp/a.pem',
       withMacosApp: true,
       help: false,
     });
-    expect(parseCliArgs(['--pubkey=/tmp/b.pem', '-h'])).toEqual({
+    expect(parseCliArgs(['--pubkey=/tmp/b.pem', '--from=/tmp/set', '--no-install-bun', '-h'])).toEqual({
       jsonMode: false,
+      version: null,
+      fromFolder: '/tmp/set',
       pubkeyFile: '/tmp/b.pem',
       withMacosApp: false,
       help: true,
     });
 
     expect(() => parseCliArgs(['--pubkey'])).toThrow('--pubkey requires a path');
-    expect(() => parseCliArgs(['--pubkey', ''])).toThrow('non-empty file path');
-    expect(() => parseCliArgs(['--pubkey='])).toThrow('non-empty file path');
+    expect(() => parseCliArgs(['--pubkey', ''])).toThrow('--pubkey requires a path');
+    expect(() => parseCliArgs(['--pubkey='])).toThrow('--pubkey requires a path');
+    expect(() => parseCliArgs(['--from'])).toThrow('--from requires a path');
+    expect(() => parseCliArgs(['--version='])).toThrow('--version requires a release version');
+    expect(() => parseCliArgs(['--version', '1.2.3', '--version=1.2.4'])).toThrow('--version is given twice');
+    expect(() => parseCliArgs(['--json=1'])).toThrow('unknown option: --json=1');
     expect(() => parseCliArgs(['--'])).toThrow('unknown option: --');
     expect(() => parseCliArgs(['--nope'])).toThrow('unknown option: --nope');
 
@@ -86,10 +98,10 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       expect(() => validateRepo(badRepo)).toThrow('STITCHWIRE_REPO');
     }
 
-    expect(validatePinnedVersion('1.2.3')).toBe('1.2.3');
-    expect(validatePinnedVersion('v1.2.3')).toBe('v1.2.3');
+    expect(parseVersionOption('1.2.3')).toBe('1.2.3');
+    expect(parseVersionOption('v1.2.3')).toBe('1.2.3');
     for (const badVer of ['1.2', 'v1.2.3-rc1', '../1.2.3', 'latest']) {
-      expect(() => validatePinnedVersion(badVer)).toThrow('STITCHWIRE_VERSION');
+      expect(() => parseVersionOption(badVer)).toThrow('--version must be of the form');
     }
 
     expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'win32', 'x64', false)).toThrow('unsupported OS');
@@ -138,19 +150,22 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
     expect(
       buildJsonSummary({
         previousVersion: '',
-        installedVersion: '1.0.0',
+        version: '1.0.0',
         changed: true,
         binPath: '/tmp/bin/stitchwire',
         configured: false,
-        pathWarning: 'add to PATH',
+        restarted: [],
+        warnings: ['add to PATH'],
       }),
     ).toEqual({
       tool: 'stitchwire',
-      previousVersion: null,
-      installedVersion: '1.0.0',
+      action: 'installed',
+      fromVersion: null,
+      toVersion: '1.0.0',
       changed: true,
       path: '/tmp/bin/stitchwire',
       configured: false,
+      restarted: [],
       warnings: ['add to PATH'],
     });
   });
@@ -178,9 +193,25 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       const sumsBytes = new TextEncoder().encode(`${'a'.repeat(64)}  manifest.json\n`);
       const goodSig = sign(null, sumsBytes, ed.privateKey);
       expect(() => verifySumsSignature(sumsBytes, goodSig, loadedEd)).not.toThrow();
-      expect(() => verifySumsSignature(sumsBytes, goodSig.subarray(0, 63), loadedEd)).toThrow(
-        'invalid release checksum signature',
-      );
+      // While the key is replaced the file holds two signatures; the pinned key verifies either place.
+      const otherSig = sign(null, sumsBytes, generateKeyPairSync('ed25519').privateKey);
+      for (const pair of [
+        [goodSig, otherSig],
+        [otherSig, goodSig],
+      ])
+        expect(() => verifySumsSignature(sumsBytes, Buffer.concat(pair), loadedEd)).not.toThrow();
+      const unverified = [
+        new Uint8Array(),
+        goodSig.subarray(0, 63),
+        otherSig,
+        Buffer.concat([otherSig, otherSig]),
+        Buffer.concat([goodSig, otherSig.subarray(0, 36)]),
+        Buffer.concat([goodSig, otherSig, otherSig]),
+      ];
+      for (const bytes of unverified)
+        expect(() => verifySumsSignature(sumsBytes, bytes, loadedEd)).toThrow(
+          'invalid release checksum signature',
+        );
 
       expect(() => parseSha256Sums(new Uint8Array([0xff, 0xfe]))).toThrow('not valid UTF-8');
       expect(() => parseSha256Sums(new TextEncoder().encode('not-a-valid-line\n'))).toThrow('malformed line');
@@ -193,12 +224,20 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       expect(tabSums.get('file.bin')).toBe('c'.repeat(64));
 
       const manifestBytes = new TextEncoder().encode(
-        JSON.stringify({ candidate: { version: '1.2.3', file: 'stitchwire-1.2.3', nested: { ok: true } } }),
+        JSON.stringify({
+          schema: 'stitch-release/1',
+          tool: 'stitchwire',
+          version: '1.2.3',
+          requires: [{ tool: 'bun', version: '1.4.4', note: 'a field this reader does not know' }],
+          assets: [{ name: 'stitchwire-1.2.3', kind: 'candidate', nested: { ok: true } }],
+          own: { ok: true },
+        }),
       );
       const manifestSums = new Map([['manifest.json', sha256Hex(manifestBytes)]]);
-      expect(verifyAndParseManifest(manifestBytes, manifestSums, 'v1.2.3')).toEqual({
+      expect(verifyAndParseManifest(manifestBytes, manifestSums, '1.2.3')).toEqual({
         version: '1.2.3',
         candidateFile: 'stitchwire-1.2.3',
+        minBunVersion: '1.4.4',
       });
       expect(() =>
         verifyAndParseManifest(
@@ -321,7 +360,7 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
         fetchToFile('https://example.invalid/file', existing, {
           fetchImpl: makeFakeFetch({}),
         }),
-      ).rejects.toThrow('cannot fetch');
+      ).rejects.toThrow('cannot store');
       expect(cancelCount).toBe(2);
       expect(readFileSync(existing, 'utf8')).toBe('keep-me');
     } finally {

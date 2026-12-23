@@ -107,13 +107,11 @@ export class InstallTransaction {
 
   private emitRollbackReport(writeErr: (line: string) => void): void {
     if (!this.rollbackFailed) {
-      writeErr(
-        'stitchwire-install: error: interrupted while replacing files; the previous installation was put back',
-      );
+      writeErr('stitchwire-install: the previous installation was put back');
       return;
     }
     writeErr(
-      'stitchwire-install: error: interrupted while replacing files; rollback did not complete and the installation may be incomplete',
+      'stitchwire-install: error: stopped while replacing files; rollback did not complete and the installation may be incomplete',
     );
     for (const target of this.failedTargets) {
       writeErr(`stitchwire-install: error: rollback failed for target: ${target}`);

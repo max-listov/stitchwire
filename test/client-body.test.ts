@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readJson } from '../packages/local-client/src/http.ts';
 
 test('bounded body accepts exact byte ceiling across split UTF-8 chunks', async () => {
-  const bytes = new TextEncoder().encode('"ж"');
+  const bytes = new TextEncoder().encode('"é"');
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(bytes.subarray(0, 2));
@@ -10,7 +10,7 @@ test('bounded body accepts exact byte ceiling across split UTF-8 chunks', async 
       controller.close();
     },
   });
-  expect(await readJson(new Response(body), bytes.length)).toBe('ж');
+  expect(await readJson(new Response(body), bytes.length)).toBe('é');
   expect(body.locked).toBe(false);
 });
 

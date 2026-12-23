@@ -592,7 +592,8 @@ describe('standalone installer macOS .app rollback and fault injection', () => {
 
       // Rollback after post-swap codesign failure re-registers restored bundle via best-effort -f without masking failure.
       lsCalls.length = 0;
-      s.published = resealed(release('0.99.1'), (text) => text, { [v1.archiveName]: v1.archiveBytes });
+      const v3 = buildSignedAppArchive(s.work, 'ls-toggle-v3', '0.99.3', 'test-fp-ls-toggle-v3');
+      s.published = resealed(release('0.99.3'), (text) => text, { [v3.archiveName]: v3.archiveBytes });
       const watchedDest = join(watchedApps, 'StitchWire.app');
       const rollbackRunner: ProcessRunner = async (argv, options) => {
         if (argv[0] === LSREGISTER_PATH) {

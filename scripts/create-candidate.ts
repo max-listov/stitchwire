@@ -32,6 +32,7 @@ import {
   type RollbackFile,
   releaseManifest,
   rollbackManifest,
+  runtimeFile,
   verifyCandidate,
 } from './candidate-manifest.ts';
 import { SIGNATURE_FILE, signChecksums } from './release-signature.ts';
@@ -113,7 +114,7 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
     mkdirSync(releaseDir);
     mkdirSync(rollbackDir);
 
-    const candidateName = `stitchwire-${candidateVersion}`;
+    const candidateName = runtimeFile(candidateVersion);
     const rollbackName = `stitchwire-${rollbackVersion}.rollback`;
     const candidatePath = join(releaseDir, candidateName);
     const rollbackPath = join(rollbackDir, rollbackName);
@@ -163,7 +164,7 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
     }
 
     const release = releaseManifest({
-      candidate: { version: candidateVersion, file: candidateName },
+      version: candidateVersion,
       client: {
         package: inputs.client.package,
         version: inputs.client.version,
@@ -171,9 +172,8 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
         localDoor: inputs.client.localDoor,
       },
       files: releaseFiles,
-      signed: true,
     });
-    const releaseDigest = await writeSeal(releaseDir, manifestText(release), release.files);
+    const releaseDigest = await writeSeal(releaseDir, manifestText(release), releaseFiles);
     const signaturePath = join(releaseDir, SIGNATURE_FILE);
     await Bun.write(
       signaturePath,

@@ -9,13 +9,26 @@
  */
 
 import type { BunPlugin } from 'bun';
+import { createPublicKey } from 'node:crypto';
 import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { product } from '../packages/client/src/product.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 
-export const RELEASE_PUBLIC_KEY = '0MFAOg326fFnUfZakiWAzOjZaTZn4iqby-r2mntzB2c';
+/** The one key the installer pins, from the product's own description: the raw Ed25519 point. */
+function embeddedReleaseKey(): string {
+  const [pem, ...others] = Object.values(product.publicKeys);
+  // The installer holds one key; while two sign, the release that replaces the key decides which.
+  if (pem === undefined || others.length > 0)
+    throw new Error('the product description must name exactly one release key for the installer');
+  const { x } = createPublicKey(pem).export({ format: 'jwk' });
+  if (x === undefined) throw new Error('the release key is not an Ed25519 public key');
+  return x;
+}
+
+export const RELEASE_PUBLIC_KEY = embeddedReleaseKey();
 export const HEREDOC_DELIMITER = '__STITCHWIRE_INSTALLER_EOF__';
 const KEY_LINE_PATTERN = /^RELEASE_PUBLIC_KEY='([A-Za-z0-9_-]{43})'$/gm;
 
@@ -86,31 +99,43 @@ function renderShim(bundleJs: string): string {
 # Every file is downloaded and checked, and the new runtime answers \`--version\` from a
 # staged copy, before any installed file is replaced. Downloads are https only; a plain http:// base
 # is accepted for this machine alone (127.0.0.0/8, ::1, localhost), and no redirect leaves https.
-# The candidate file name is not taken from the manifest: it is stitchwire-<version>, and the manifest
-# must say exactly that. This installer is for a single machine; it is not how a fleet rolls back.
+# The runtime's file name is not taken from the manifest: it is stitchwire-<version>, and the manifest
+# must list exactly that. A release older than the stitch-release/1 manifest installs with the
+# install.sh published beside it. This installer is for a single machine; it is not how a fleet rolls back.
+#
+# The same command installs and upgrades. It never downgrades, one installation runs per prefix at a
+# time, and a node is never upgraded above the oldest of its brokers. After an upgrade it restarts the
+# systemd or launchd services that run the installed file and waits until they run the new version and
+# the node is back on its broker; otherwise the previous files and services are put back.
 #
 # Requires bash and Bun (https://bun.sh); this script never installs Bun.
 # \`--with-macos-app\` on macOS additionally requires tar, codesign, plutil and ditto.
 #
 # Options:
+#   --version <X.Y.Z>        Install exactly this release (default: latest)
+#   --from <folder>          Take the release files from a local folder: no network, the same checks
+#   --no-install-bun         Accepted for callers that install several tools; Bun is never installed
 #   --json                   Emit machine-readable JSON on stdout (progress messages go to stderr)
 #   --pubkey <file>          Verify SHA256SUMS.sig with an Ed25519 SPKI PEM public key file
 #   --with-macos-app         On macOS, install the signed StitchWire.app archive to $STITCHWIRE_APP_DIR
 #   -h, --help               Print this usage summary
 #
+# Exit codes: 0 done, 1 error, 2 refused by a rule (downgrade, second installer, version above the
+# brokers, unsupported machine), 3 the release did not arrive or its signature, checksums or manifest
+# do not hold. The last line on stderr is the reason.
+#
 # Environment overrides:
 #   STITCHWIRE_REPO          GitHub owner/repo (default: max-listov/stitchwire)
-#   STITCHWIRE_VERSION       Pin a specific version, e.g. 0.58.1 or v0.58.1 (default: latest)
 #   STITCHWIRE_RELEASE_BASE  Override release asset base URL (for mirrors or isolated tests)
 #   STITCHWIRE_PREFIX        Installation prefix (default: $HOME/.local)
 #   STITCHWIRE_APP_DIR       macOS .app install directory for --with-macos-app (default: $HOME/Applications)
 #   STITCHWIRE_SKIP_LAUNCHSERVICES  Set to 1 to skip macOS LaunchServices registration after --with-macos-app (0|1, default: 0)
-#   STITCHWIRE_CONFIG_DIR    Config directory checked for \`configured\` in --json (default: $HOME/.config/stitchwire)
+#   STITCHWIRE_CONFIG_DIR    Config directory of this machine's node or broker (default: $HOME/.config/stitchwire)
 #   STITCHWIRE_BUN           Explicit path to bun executable (default: \`bun\` on PATH, then ~/.bun/bin/bun)
 set -euo pipefail
 RELEASE_PUBLIC_KEY='${RELEASE_PUBLIC_KEY}'
 
-die() { printf 'stitchwire-install: error: %s\\n' "$1" >&2; exit 1; }
+die() { printf '%s\\n' "$1" >&2; exit 1; }
 
 # The whole script is one function called on its last line, so a download cut short runs nothing.
 main() {

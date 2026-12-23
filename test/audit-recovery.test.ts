@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { DiagnosticJournalFrameSchema, DiagnosticJournalRecoveryStatusSchema } from 'stitchkit/application';
 import { readDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
 import {
@@ -16,6 +18,8 @@ import { auditChecks, doctorReport } from '../packages/runtime/src/cli/doctor-re
 import { AuditRotationSchema } from '../packages/runtime/src/config/broker.ts';
 import { withDoor } from './client-fixture.ts';
 import { cli, status } from './doctor-fixture.ts';
+import { readGenerations, readJournalFiles } from './journal-files.ts';
+import { until } from './support.ts';
 
 const event = {
   kind: 'connect',
@@ -65,8 +69,9 @@ test('active recovery preserves bytes, appends readable frames and survives rest
       });
       audit.write({ kind: 'connect', nodeId: 'new-owner', serves: true, version: '0.0.0' });
       await audit.flush();
-      expect(await readFile(`${path}.1`)).toEqual(damaged);
-      const results = await read([`${path}.1`, path]);
+      expect((await readGenerations(path)).map(({ content }) => content)).toEqual([damaged]);
+      expect(await until(() => existsSync(`${path}.1.gz`) && !existsSync(`${path}.1`))).toBe(true);
+      const results = await read([`${path}.1.gz`, path]);
       expect(results.filter((row) => row.type === 'frame').map((row) => row.frame.event.kind)).toEqual([
         'connect',
         'connect',
@@ -75,7 +80,7 @@ test('active recovery preserves bytes, appends readable frames and survives rest
         {
           type: 'anomaly',
           anomaly: {
-            file: `${path}.1`,
+            file: `${path}.1.gz`,
             offset: Buffer.byteLength(frame),
             line: 2,
             reason: 'nul-byte',
@@ -93,7 +98,7 @@ test('active recovery preserves bytes, appends readable frames and survives rest
     const restarted = await createAudit(path);
     try {
       expect(restarted.status().recovery).toMatchObject({ filesChecked: 2, anomalies: 1, skippedBytes: 839 });
-      expect(await readFile(`${path}.1`)).toEqual(damaged);
+      expect((await readGenerations(path)).map(({ content }) => content)).toEqual([damaged]);
     } finally {
       await restarted.close();
     }
@@ -117,10 +122,62 @@ test('clean active and damaged retained generations project bounded recovery wit
         lastFailure: null,
         recovery: { filesChecked: 3, anomalies: 2, skippedBytes: 1678 },
       });
-      expect(
-        (await read([`${path}.7`, `${path}.1`, path])).filter((row) => row.type === 'frame'),
-      ).toHaveLength(3);
+      expect(await until(() => [1, 7].every((index) => !existsSync(`${path}.${index}`)))).toBe(true);
+      const files = (await readJournalFiles(path)).map(({ file }) => file);
+      expect(files).toEqual([`${path}.7.gz`, `${path}.1.gz`, path]);
+      expect((await read(files)).filter((row) => row.type === 'frame')).toHaveLength(3);
     } finally {
+      await audit.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('an archive that does not unpack is reported in the form the door accepts, and the broker starts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wire-damaged-archive-'));
+  const path = join(root, 'audit.jsonl');
+  const damaged = gzipSync(Buffer.from(frame.repeat(200))).subarray(0, 60);
+  try {
+    await writeFile(`${path}.1.gz`, damaged);
+    const audit = await createAudit(path);
+    try {
+      expect(AuditStatusSchema.parse(audit.status())).toMatchObject({
+        writeFailures: 0,
+        recovery: { anomalies: 1, firstAnomaly: { reason: 'damaged-archive' } },
+      });
+      expect(doctorReport('broker', auditChecks(audit.status())).verdict).toBe('warn');
+      expect(await readFile(`${path}.1.gz`)).toEqual(damaged);
+    } finally {
+      await audit.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a generation that cannot be compressed stays readable, and the doctor warns without a write failure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wire-compression-failure-'));
+  const path = join(root, 'audit.jsonl');
+  // Large enough that packing it is still under way when the directory stops accepting names.
+  const plain = Buffer.from(frame.repeat(200_000));
+  try {
+    await writeFile(`${path}.1`, plain);
+    const audit = await createAudit(path);
+    try {
+      await chmod(root, 0o500);
+      expect(await until(() => audit.status().journal.compressionFailures === 1)).toBe(true);
+      expect(await readFile(`${path}.1`)).toEqual(plain);
+      expect(audit.status()).toMatchObject({ dropped: 0, writeFailures: 0 });
+      expect(audit.status().lastFailure).toContain('audit journal compression failed');
+      const report = doctorReport('broker', auditChecks(audit.status()));
+      expect(report).toMatchObject({ verdict: 'warn', exitCode: 1 });
+      expect(report.checks.map((check) => [check.code, check.level])).toEqual([
+        ['audit', 'ok'],
+        ['audit.compression', 'warn'],
+      ]);
+    } finally {
+      await chmod(root, 0o700);
       await audit.close();
     }
   } finally {

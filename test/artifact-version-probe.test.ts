@@ -155,9 +155,7 @@ test('valid semver binary succeeds through probeArtifactVersion, smoke harness v
     const packed = await stand.pack();
     expect(packed.candidateVersion).toBe('0.60.1');
     expect(packed.rollbackVersion).toBe('0.60.0');
-    expect(verifyCandidate(stand.target, stand.signer.publicKey).release.manifest.candidate.version).toBe(
-      '0.60.1',
-    );
+    expect(verifyCandidate(stand.target, stand.signer.publicKey).release.manifest.version).toBe('0.60.1');
   } finally {
     stand.cleanup();
   }
@@ -337,19 +335,21 @@ test('hanging binary trapping SIGTERM hits deadline and its child PID terminates
   const stand = createStand();
   const pidFiles: string[] = [];
   try {
-    // 1s deadline for direct and smoke harness probes leaves wide margin for shell startup and
-    // PID recording on a loaded host; createCandidate exercises the real 5s production default.
+    // A deadline that passes before the shell has recorded its PID proves nothing about a trapping
+    // binary, so such a try is repeated with twice the time, up to a ceiling. createCandidate takes no
+    // deadline and exercises the real 5s production default.
+    const MAX_DEADLINE_MS = 8_000;
     const runCases: Array<{
       pidFile: string;
-      invoke: () => Promise<unknown>;
+      invoke: (timeoutMs: number) => Promise<unknown>;
     }> = [
       {
         pidFile: join(stand.work, 'hang-direct.pid'),
-        invoke: () => probeArtifactVersion(stand.candidate, { timeoutMs: 1_000 }),
+        invoke: (timeoutMs) => probeArtifactVersion(stand.candidate, { timeoutMs }),
       },
       {
         pidFile: join(stand.work, 'hang-harness.pid'),
-        invoke: () => version(stand.candidate, { timeoutMs: 1_000 }),
+        invoke: (timeoutMs) => version(stand.candidate, { timeoutMs }),
       },
       {
         pidFile: join(stand.work, 'hang-candidate.pid'),
@@ -360,14 +360,17 @@ test('hanging binary trapping SIGTERM hits deadline and its child PID terminates
     for (const entry of runCases) {
       pidFiles.push(entry.pidFile);
       writeExecutable(stand.candidate, hangingScript(entry.pidFile));
-      const error = await captureRejection(entry.invoke);
-      expect(error.message).toContain('stitchwire-candidate');
-      expect(error.message).toContain('deadline');
-      expect(error.message).toContain('timed out');
-      expect(error.cause).toBeInstanceOf(NativeCommandError);
-      const cause = error.cause as NativeCommandError;
-      expect(cause.code).toBe('COMMAND_LIMIT');
-      expect(cause.reason).toBe('deadline');
+      for (let timeoutMs = 1_000; timeoutMs <= MAX_DEADLINE_MS; timeoutMs *= 2) {
+        const error = await captureRejection(() => entry.invoke(timeoutMs));
+        expect(error.message).toContain('stitchwire-candidate');
+        expect(error.message).toContain('deadline');
+        expect(error.message).toContain('timed out');
+        expect(error.cause).toBeInstanceOf(NativeCommandError);
+        const cause = error.cause as NativeCommandError;
+        expect(cause.code).toBe('COMMAND_LIMIT');
+        expect(cause.reason).toBe('deadline');
+        if (existsSync(entry.pidFile)) break;
+      }
 
       const pid = readRecordedPid(entry.pidFile);
       expect(await until(() => isProcessGone(pid))).toBe(true);

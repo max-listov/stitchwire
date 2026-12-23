@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { createDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
 import type { DiagnosticJournal, DiagnosticJournalConfig } from 'stitchkit/application';
 import type { AuditStatus } from '../../../contracts/src/door/status.ts';
-import type { AuditRotation } from '../config/broker.ts';
+import { type AuditRotation, AuditRotationSchema } from '../config/broker.ts';
 import { ensureStateDir } from '../config/io.ts';
 import { wireLogger } from '../logger.ts';
 import { describeLock } from './audit-lock.ts';
@@ -37,7 +37,6 @@ export interface Audit {
   registerBatcher?(hook: AuditBatchHook): void;
 }
 
-const DEFAULT_ROTATION: AuditRotation = { maxBytes: 64 * 1024 * 1024, keep: 7 };
 /** Oversized decisions are explicitly refused and counted rather than written without a bound. */
 const MAX_AUDIT_EVENT_BYTES = 256 * 1024;
 
@@ -64,7 +63,7 @@ async function openJournal<Schema extends z.ZodType>(
 export async function createAudit(
   path: string,
   queueLimit = 4_096,
-  rotation: AuditRotation = DEFAULT_ROTATION,
+  rotation: AuditRotation = AuditRotationSchema.parse(undefined),
   eventSchema: z.ZodType = AuditRecordSchema,
 ): Promise<Audit> {
   ensureStateDir(path);
@@ -91,10 +90,12 @@ export async function createAudit(
       maxFileBytes: rotation.maxBytes,
       maxFiles: rotation.keep + 1,
     },
+    // Without a rolled generation there is nothing to compress, and the journal refuses the option.
+    compression: rotation.keep > 0 ? 'gzip' : 'none',
     mode: 0o600,
     // A broker that refuses to start over a damaged diagnostic file loses every later decision, so
     // the file is moved aside instead — never deleted — and listed in the status until the operator
-    // removes it. Opening checks the last line of each file, not every row: a 64 MB generation
+    // removes it. Opening checks the last line of each file, not every row: every retained row
     // parsed on each restart would make the restart itself the cost.
     onStartupRefusal: 'quarantine',
     startupScan: 'tails',
@@ -191,6 +192,9 @@ export async function createAudit(
           maxBytes: journalStatus.limits.maxFileBytes,
           keep: rotation.keep,
           rotations: journalStatus.rotations,
+          totalBytes: journalStatus.totalBytes,
+          // Not a write failure: the generation stays readable as plain text and is tried again.
+          compressionFailures: journalStatus.compression?.failures ?? 0,
         },
       };
     },

@@ -121,7 +121,7 @@ test('a candidate seals the release set and the rollback packet apart, and publi
     });
     expect(packet.release.manifest.flagDay).toBe(true);
     expect(packet.release.manifest.runtimeContract).toBe('exact release; operator acceptance is separate');
-    expect(packet.release.manifest.files).toContainEqual(
+    expect(packet.release.files).toContainEqual(
       expect.objectContaining({ role: 'installer', file: 'install.sh' }),
     );
 
@@ -176,7 +176,7 @@ test('macosAppDir seals both darwin app archives into SHA256SUMS and refuses a p
     expect(names).toContain('install.sh');
     expect(names).toContain('stitchwire-app-1.2.3.darwin-arm64.tar.gz');
     expect(names).toContain('stitchwire-app-1.2.3.darwin-x64.tar.gz');
-    expect(packet.release.manifest.files.filter((file) => file.role === 'macos-app')).toHaveLength(2);
+    expect(packet.release.files.filter((file) => file.role === 'macos-app')).toHaveLength(2);
   } finally {
     s.cleanup();
   }

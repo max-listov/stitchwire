@@ -4,7 +4,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   rm,
   stat,
@@ -45,6 +44,7 @@ import {
   serviceTrace,
   serviceTraceRecords,
 } from '../packages/runtime/src/service/trace.ts';
+import { readJournalFiles } from './journal-files.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 class CountingDescriptorStore extends ServiceDescriptorStore {
@@ -94,15 +94,9 @@ function makeDescriptor(revision: string, timeoutMs = 1000, service = 'example.c
 
 /** Read active and rotated journal generations oldest-to-newest so rotation tests verify zero loss. */
 async function readAllJournalEvents(dir: string, fileName: string): Promise<Array<Record<string, unknown>>> {
-  const escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^${escaped}(?:\\.([1-9]\\d*))?$`);
-  const files = (await readdir(dir))
-    .filter((name) => pattern.test(name))
-    .sort((a, b) => Number(pattern.exec(b)?.[1] ?? 0) - Number(pattern.exec(a)?.[1] ?? 0));
   const events: Array<Record<string, unknown>> = [];
-  for (const name of files) {
-    const raw = await readFile(join(dir, name), 'utf8');
-    for (const line of raw.split('\n')) {
+  for (const { content } of await readJournalFiles(join(dir, fileName))) {
+    for (const line of content.toString('utf8').split('\n')) {
       if (line.trim() === '') continue;
       events.push(JSON.parse(line).event as Record<string, unknown>);
     }
@@ -231,7 +225,8 @@ test('ServiceDescriptorStore caches valid descriptors fail-closed across racy-st
       expect((await boundedStore.load(makeBinding(entryPath, socketPath))).state).toBe('loaded');
     }
     expect(boundedStore.reads).toBe(260);
-    capClockMs += 5_000;
+    // Past the racy-stat window of the last file, however long writing them all took.
+    capClockMs = Date.now() + 5_000;
     // Newest entry is still cached (pure stat hit, zero reads).
     const newestPath = paths[259];
     const oldestPath = paths[0];

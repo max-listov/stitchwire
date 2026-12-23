@@ -193,10 +193,10 @@ test('an envelope that is not UTF-8 is refused, and the payload limit counts byt
     body: new Uint8Array([0x7b, 0xff, 0x7d]),
   });
   expect((await ingress(invalidUtf8)).status).toBe(400);
-  // 'ж' is two bytes: 40 of them are 42 characters but 82 bytes of JSON text, past this operation's 64.
-  const wide = JSON.stringify(envelope({ payload: JSON.stringify('ж'.repeat(40)) }));
+  // 'é' is two bytes: 40 of them are 42 characters but 82 bytes of JSON text, past this operation's 64.
+  const wide = JSON.stringify(envelope({ payload: JSON.stringify('é'.repeat(40)) }));
   expect((await ingress(post(wide))).status).toBe(400);
-  const narrow = JSON.stringify(envelope({ payload: JSON.stringify('ж'.repeat(20)) }));
+  const narrow = JSON.stringify(envelope({ payload: JSON.stringify('é'.repeat(20)) }));
   expect((await ingress(post(narrow))).status).toBe(200);
   expect(received).toHaveLength(1);
 });

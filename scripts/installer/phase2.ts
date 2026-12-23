@@ -43,6 +43,8 @@ export async function performPhase2Swap(params: {
   tx: InstallTransaction;
   fsOps: FsOps;
   runner: ProcessRunner;
+  /** Proves the replaced files in use; a failure puts the previous ones back. */
+  confirm: () => Promise<void>;
   signal?: AbortSignal;
 }): Promise<void> {
   const {
@@ -58,6 +60,7 @@ export async function performPhase2Swap(params: {
     tx,
     fsOps,
     runner,
+    confirm,
     signal,
   } = params;
   const appPending = stagedAppState?.pending === true;
@@ -155,6 +158,8 @@ export async function performPhase2Swap(params: {
   }
 
   verifyInstalledFiles(targets, fsOps);
+  throwIfAborted(signal);
+  await confirm();
   throwIfAborted(signal);
   if (
     appPending &&

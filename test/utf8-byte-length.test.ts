@@ -10,7 +10,7 @@ test('the UTF-8 length is what an encoder writes, across slice boundaries and lo
   const cases = [
     '',
     'ascii',
-    'ё',
+    'é',
     '€',
     pair,
     '\ud800',
@@ -20,7 +20,7 @@ test('the UTF-8 length is what an encoder writes, across slice boundaries and lo
     `${'x'.repeat(SLICE - 1)}\ud800`,
     `${'x'.repeat(SLICE)}${pair}`,
     pair.repeat(SLICE),
-    'ё€😀'.repeat(50_000),
+    'é€😀'.repeat(50_000),
   ];
   for (const value of cases)
     expect({ units: value.length, bytes: utf8ByteLength(value) }).toEqual({

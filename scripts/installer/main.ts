@@ -1,9 +1,11 @@
 import { writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { type Brief, readBrief, refuseAboveCeiling } from './brief.ts';
 import {
   buildJsonSummary,
   type CliOptions,
+  compareVersions,
   createLogger,
   InstallerAbortError,
   InstallerError,
@@ -11,6 +13,8 @@ import {
   isDirInPath,
   type OutputStreams,
   parseCliArgs,
+  RefusalError,
+  ReleaseSetError,
   type ResolvedEnv,
   resolveEnvironment,
   USAGE_TEXT,
@@ -40,6 +44,7 @@ import {
   registerLaunchServicesPath,
   unregisterLaunchServicesPath,
 } from './macos-launchservices.ts';
+import { acquireInstallLock } from './lock.ts';
 import { performPhase2Swap } from './phase2.ts';
 import {
   probeExistingVersion,
@@ -47,8 +52,10 @@ import {
   runProcess,
   verifyStagedBinaryVersion,
 } from './process.ts';
+import { confirmServices, findServices, restartService, type SupervisedService } from './services.ts';
+import { folderSource, networkSource, type ReleaseSource } from './source.ts';
 import { InstallTransaction } from './transaction.ts';
-import { fetchToFile, loadCustomCa, resolveReleaseBase, type TransportOptions } from './transport.ts';
+import { loadCustomCa, resolveReleaseBase, type TransportOptions } from './transport.ts';
 import {
   fetchAndVerifyRelease,
   loadExternalPublicKey,
@@ -66,6 +73,8 @@ export type InstallDeps = {
   bunExecPath?: string;
   tempBaseDir?: string;
   appStaging?: InstallerAppStagingOptions;
+  /** How long restarted services may take to prove the upgrade. */
+  confirmDeadlineMs?: number;
 };
 
 export type MainOptions = {
@@ -95,28 +104,40 @@ function signalExitCodeFromReason(reason: unknown): number | null {
   return null;
 }
 
+function releaseSource(params: {
+  cli: CliOptions;
+  resolved: ResolvedEnv;
+  transport?: InstallDeps['transport'];
+  signal?: AbortSignal;
+}): ReleaseSource {
+  const { cli, resolved, transport, signal } = params;
+  if (cli.fromFolder !== null) return folderSource(cli.fromFolder, signal);
+  const baseUrl = resolveReleaseBase({
+    releaseBase: resolved.releaseBase,
+    repo: resolved.repo,
+    pinnedVersion: cli.version,
+  });
+  return networkSource(baseUrl, { ...transport, caPem: loadCustomCa(resolved.curlCaBundle), signal });
+}
+
 export async function runInstall(params: {
   cli: CliOptions;
   resolved: ResolvedEnv;
   embeddedPublicKey: string;
   logger: InstallerLogger;
   tx: InstallTransaction;
+  /** Services restarted onto the new files so far, for the caller to restart again after a rollback. */
+  restarted: SupervisedService[];
   signal?: AbortSignal;
   deps?: InstallDeps;
 }): Promise<void> {
-  const { cli, resolved, embeddedPublicKey, logger, tx, signal, deps } = params;
+  const { cli, resolved, embeddedPublicKey, logger, tx, restarted, signal, deps } = params;
   const fsOps = deps?.fsOps ?? defaultFsOps;
   const runner = deps?.runner ?? runProcess;
   const which = deps?.which ?? ((cmd: string) => Bun.which(cmd));
   const bunExecPath = deps?.bunExecPath ?? process.execPath;
 
-  const baseUrl = resolveReleaseBase({
-    releaseBase: resolved.releaseBase,
-    repo: resolved.repo,
-    pinnedVersion: resolved.pinnedVersion,
-  });
-  const caPem = loadCustomCa(resolved.curlCaBundle);
-  const transport: TransportOptions = { ...deps?.transport, caPem, signal };
+  const source = releaseSource({ cli, resolved, transport: deps?.transport, signal });
 
   const verificationKey =
     cli.pubkeyFile !== null
@@ -136,13 +157,21 @@ export async function runInstall(params: {
   });
 
   tx.tmpDir = fsOps.mkdtempSync(join(deps?.tempBaseDir ?? tmpdir(), 'stitchwire-install-'));
-  const { version, candidateFile, sums } = await fetchAndVerifyRelease({
-    baseUrl,
-    pinnedVersion: resolved.pinnedVersion,
+  const { version, candidateFile, minBunVersion, sums } = await fetchAndVerifyRelease({
+    source,
+    pinnedVersion: cli.version,
     verificationKey,
-    transport,
     logger,
   });
+  if (previousVersion !== null && (compareVersions(version, previousVersion) ?? 0) < 0) {
+    throw new RefusalError(`${previousVersion} is installed and is newer than ${version}; not downgrading`);
+  }
+
+  if (minBunVersion !== null && Bun.semver.order(Bun.version, minBunVersion) < 0) {
+    throw new RefusalError(
+      `stitchwire ${version} needs Bun ${minBunVersion} or newer, and this is Bun ${Bun.version} (${bunExecPath})`,
+    );
+  }
 
   const rawTargets: Array<Omit<InstallTarget, 'wantSha'>> = [
     {
@@ -180,7 +209,7 @@ export async function runInstall(params: {
     const spec = rawTargets[i];
     if (spec === undefined) continue;
     const wantSha = sums.get(spec.remote);
-    if (wantSha === undefined) throw new InstallerError(`SHA256SUMS does not list ${spec.remote}`);
+    if (wantSha === undefined) throw new ReleaseSetError(`SHA256SUMS does not list ${spec.remote}`);
     const target: InstallTarget = { ...spec, wantSha };
     targets.push(target);
     fsOps.mkdirSync(dirname(target.staged), { recursive: true, mode: 0o700 });
@@ -192,9 +221,9 @@ export async function runInstall(params: {
       continue;
     }
     logger.say(`downloading ${target.remote}…`);
-    const downloaded = await fetchToFile(`${baseUrl}/${target.remote}`, target.staged, transport);
+    const downloaded = await source.saveArtifact(target.remote, target.staged);
     if (downloaded.sha256 !== wantSha) {
-      throw new InstallerError(
+      throw new ReleaseSetError(
         `${target.remote} checksum mismatch (expected ${wantSha}, got ${downloaded.sha256}); existing installation untouched`,
       );
     }
@@ -206,14 +235,14 @@ export async function runInstall(params: {
     stagedAppState = await stageMacosApp({
       version,
       arch: resolved.arch,
-      baseUrl,
+      source,
       sums,
       tmpDir: tx.tmpDir,
       appDir: resolved.appDir,
       logger,
       runner,
       fsOps,
-      transport,
+      signal,
     });
     tx.appDest = stagedAppState.appDest;
     tx.appOrigPath = stagedAppState.appOrigPath;
@@ -231,6 +260,34 @@ export async function runInstall(params: {
 
   const appPending = stagedAppState?.pending === true;
   const changed = pendingIndices.length > 0 || appPending;
+  const configured =
+    resolved.configDir.length > 0 &&
+    (tryStat(fsOps, join(resolved.configDir, 'node.json'))?.isFile() === true ||
+      tryStat(fsOps, join(resolved.configDir, 'broker.json'))?.isFile() === true);
+  const askBrief = (binary: string): Promise<Brief | null> =>
+    readBrief({
+      binary,
+      bunExecPath,
+      env: {
+        ...process.env,
+        STITCHWIRE_CONFIG_DIR: resolved.configDir,
+        ...(resolved.home === '' ? {} : { HOME: resolved.home }),
+      },
+      runner,
+      signal,
+    });
+
+  // Another release is about to run here: the node's brokers bound it, and its services pick it up.
+  let before: Brief | null = null;
+  let services: SupervisedService[] = [];
+  if (changed && previousVersion !== version) {
+    if (configured) {
+      before = await askBrief(binTarget.staged);
+      refuseAboveCeiling(before, version);
+    }
+    // Asked even when no previous version is known: a service may run this path through a symlink.
+    services = await findServices({ platform: resolved.platform, runtime: binDest, runner, signal });
+  }
   if (changed) {
     await performPhase2Swap({
       targets,
@@ -245,6 +302,23 @@ export async function runInstall(params: {
       tx,
       fsOps,
       runner,
+      async confirm() {
+        for (const service of services) {
+          logger.say(`restarting ${service.name}…`);
+          restarted.push(service);
+          await restartService(service, runner, signal);
+        }
+        if (services.length > 0 && before !== null)
+          await confirmServices({
+            services,
+            before,
+            version,
+            read: () => askBrief(binDest),
+            logger,
+            signal,
+            deadlineMs: deps?.confirmDeadlineMs,
+          });
+      },
       signal,
     });
   } else {
@@ -274,25 +348,31 @@ export async function runInstall(params: {
   }
   logger.say(`ready: stitchwire ${version} (${resolved.platform}-${resolved.arch})`);
 
-  let pathWarning: string | null = null;
-  if (!isDirInPath(resolved.pathEnv, resolved.binDir)) {
-    pathWarning = `add ${resolved.binDir} to your PATH to invoke \`stitchwire\` directly`;
-    logger.say(`note: ${pathWarning}`);
-  }
+  const warnings: string[] = [];
+  if (!isDirInPath(resolved.pathEnv, resolved.binDir))
+    warnings.push(`add ${resolved.binDir} to your PATH to invoke \`stitchwire\` directly`);
+  for (const { role, running } of before?.daemons ?? [])
+    if (running && !services.some((service) => service.role === role))
+      warnings.push(
+        `the running ${role} is no service this installer can restart: restart it to run ${version}`,
+      );
+  for (const { name, role } of services)
+    if (!before?.daemons.some((daemon) => daemon.role === role))
+      warnings.push(
+        `${name} restarted, but its configuration is not in ${resolved.configDir}: version not confirmed`,
+      );
+  for (const warning of warnings) logger.say(`note: ${warning}`);
   if (cli.jsonMode) {
-    const configured =
-      resolved.configDir.length > 0 &&
-      (tryStat(fsOps, join(resolved.configDir, 'node.json'))?.isFile() === true ||
-        tryStat(fsOps, join(resolved.configDir, 'broker.json'))?.isFile() === true);
     logger.stdoutLine(
       JSON.stringify(
         buildJsonSummary({
           previousVersion,
-          installedVersion: version,
+          version,
           changed,
           binPath: binDest,
           configured,
-          pathWarning,
+          restarted: restarted.map((service) => service.name),
+          warnings,
         }),
       ),
     );
@@ -344,6 +424,8 @@ export async function runInstallerMain(
   const tempBaseDir =
     options.deps?.tempBaseDir ?? (env.TMPDIR && env.TMPDIR.length > 0 ? env.TMPDIR : undefined);
   let resolved: ResolvedEnv | null = null;
+  let releaseLock: (() => void) | null = null;
+  const restarted: SupervisedService[] = [];
 
   try {
     const embeddedPublicKey = validateEmbeddedPublicKey(rawEmbeddedKey);
@@ -359,12 +441,14 @@ export async function runInstallerMain(
       options.arch ?? process.arch,
       cli.withMacosApp,
     );
+    releaseLock = acquireInstallLock(resolved.prefix, tx.suffix);
     await runInstall({
       cli,
       resolved,
       embeddedPublicKey,
       logger: createLogger(cli.jsonMode, streams),
       tx,
+      restarted,
       signal: shutdownController.signal,
       deps: { ...options.deps, tempBaseDir },
     });
@@ -372,11 +456,6 @@ export async function runInstallerMain(
   } catch (err) {
     const isSignalAbort =
       interruptedExitCode !== null || err instanceof InstallerAbortError || shutdownController.signal.aborted;
-    if (!isSignalAbort) {
-      const message =
-        err instanceof InstallerError ? err.message : err instanceof Error ? err.message : String(err);
-      streams.writeStderr(`stitchwire-install: error: ${message}\n`);
-    }
     const runner = options.deps?.runner ?? runProcess;
     const stagedCopy = tx.appStageDir !== null ? join(tx.appStageDir, MACOS_APP_NAME) : null;
     if (
@@ -407,11 +486,32 @@ export async function runInstallerMain(
         bestEffort: true,
       });
     }
+    // The files are the previous ones again; what already restarted onto the new ones goes back too.
+    if (!tx.rollbackFailed) {
+      for (const service of restarted) {
+        try {
+          await restartService(service, runner);
+          streams.writeStderr(`stitchwire-install: ${service.name}: restarted on the previous version\n`);
+        } catch (cause) {
+          const detail = cause instanceof Error ? cause.message : String(cause);
+          streams.writeStderr(
+            `stitchwire-install: error: ${detail}; it runs the previous files once restarted\n`,
+          );
+        }
+      }
+    }
+    // Written after the rollback has said its part and without a prefix: an application shows the last
+    // stderr line to a person as it is.
+    if (!isSignalAbort) {
+      const message = err instanceof Error ? err.message : String(err);
+      streams.writeStderr(`${message}\n`);
+    }
     if (interruptedExitCode !== null) return interruptedExitCode;
     if (err instanceof InstallerError) return err.exitCode;
     return 1;
   } finally {
     tx.rollbackAndCleanupSync((line) => streams.writeStderr(`${line}\n`));
+    releaseLock?.();
     if (options.signal !== undefined) options.signal.removeEventListener('abort', onExternalAbort);
     if (attachSignals) {
       process.off('SIGINT', onSigint);

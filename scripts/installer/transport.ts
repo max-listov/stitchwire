@@ -9,7 +9,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { InstallerAbortError, InstallerError } from './cli.ts';
+import { InstallerAbortError, InstallerError, ReleaseSetError } from './cli.ts';
 
 /** Maximum HTTP redirect hops allowed per download to stop redirect loops cleanly. */
 export const MAX_REDIRECTS = 10;
@@ -105,8 +105,7 @@ export function resolveReleaseBase(params: {
     return validateReleaseBase(params.releaseBase);
   }
   if (params.pinnedVersion !== null) {
-    const version = params.pinnedVersion.replace(/^v/, '');
-    return `https://github.com/${params.repo}/releases/download/v${version}`;
+    return `https://github.com/${params.repo}/releases/download/v${params.pinnedVersion}`;
   }
   return `https://github.com/${params.repo}/releases/latest/download`;
 }
@@ -158,13 +157,18 @@ function combineSignals(timeoutMs: number, shutdownSignal?: AbortSignal): AbortS
   return shutdownSignal ? AbortSignal.any([timeoutSignal, shutdownSignal]) : timeoutSignal;
 }
 
+const LOCAL_SYSCALLS = new Set(['open', 'write', 'fsync', 'close']);
+
 function classifyFetchFailure(initialUrl: string, err: unknown, shutdownSignal?: AbortSignal): Error {
   if (shutdownSignal?.aborted) {
     return new InstallerAbortError('download interrupted', { cause: shutdownSignal.reason });
   }
   if (err instanceof InstallerError || err instanceof InstallerAbortError) return err;
   const detail = err instanceof Error ? err.message : String(err);
-  return new InstallerError(`cannot fetch ${initialUrl}: ${detail}`, { cause: err });
+  // A full disk or an unwritable staging directory is this machine's fault, not the release's.
+  if (err instanceof Error && LOCAL_SYSCALLS.has(String(Reflect.get(err, 'syscall'))))
+    return new InstallerError(`cannot store ${initialUrl}: ${detail}`, { cause: err });
+  return new ReleaseSetError(`cannot fetch ${initialUrl}: ${detail}`, { cause: err });
 }
 
 async function cancelBodySafely(body: ReadableStream<Uint8Array> | null): Promise<void> {
@@ -187,7 +191,7 @@ async function openResponse(
   try {
     currentUrl = new URL(initialUrl);
   } catch (cause) {
-    throw new InstallerError(`cannot fetch ${initialUrl}: invalid URL`, { cause });
+    throw new ReleaseSetError(`cannot fetch ${initialUrl}: invalid URL`, { cause });
   }
 
   for (let redirects = 0; ; redirects += 1) {
@@ -210,11 +214,11 @@ async function openResponse(
     if (REDIRECT_STATUSES.has(response.status)) {
       await cancelBodySafely(response.body);
       if (redirects >= MAX_REDIRECTS) {
-        throw new InstallerError(`cannot fetch ${initialUrl}: too many redirects (limit ${MAX_REDIRECTS})`);
+        throw new ReleaseSetError(`cannot fetch ${initialUrl}: too many redirects (limit ${MAX_REDIRECTS})`);
       }
       const location = response.headers.get('location');
       if (!location) {
-        throw new InstallerError(
+        throw new ReleaseSetError(
           `cannot fetch ${initialUrl}: redirect ${response.status} missing Location header`,
         );
       }
@@ -222,18 +226,18 @@ async function openResponse(
       try {
         nextUrl = new URL(location, currentUrl);
       } catch (cause) {
-        throw new InstallerError(`cannot fetch ${initialUrl}: invalid redirect Location '${location}'`, {
+        throw new ReleaseSetError(`cannot fetch ${initialUrl}: invalid redirect Location '${location}'`, {
           cause,
         });
       }
       // Check credentials BEFORE protocol check on every redirect hop.
       if (nextUrl.username !== '' || nextUrl.password !== '') {
-        throw new InstallerError(`cannot fetch ${initialUrl}: redirect target must not carry credentials`);
+        throw new ReleaseSetError(`cannot fetch ${initialUrl}: redirect target must not carry credentials`);
       }
       // Every redirect hop must stay on https (parity with curl --proto-redir '=https').
       if (nextUrl.protocol !== 'https:') {
         const proto = nextUrl.protocol.replace(/:$/, '');
-        throw new InstallerError(
+        throw new ReleaseSetError(
           `cannot fetch ${initialUrl}: redirect to protocol "${proto}" is not supported (redirects must use https)`,
         );
       }
@@ -243,7 +247,7 @@ async function openResponse(
 
     if (!response.ok) {
       await cancelBodySafely(response.body);
-      throw new InstallerError(`cannot fetch ${initialUrl}: HTTP ${response.status}`);
+      throw new ReleaseSetError(`cannot fetch ${initialUrl}: HTTP ${response.status}`);
     }
 
     return { response, combinedSignal };
@@ -260,7 +264,7 @@ async function checkDeclaredLengthOrCancel(
   const declared = Number(header);
   if (Number.isFinite(declared) && declared > maxBytes) {
     await cancelBodySafely(response.body);
-    throw new InstallerError(
+    throw new ReleaseSetError(
       `cannot fetch ${initialUrl}: response exceeds maximum size of ${maxBytes} bytes`,
     );
   }
@@ -313,7 +317,7 @@ export async function fetchBytes(url: string, options: TransportOptions = {}): P
       if (value.byteLength === 0) continue;
       total += value.byteLength;
       if (total > maxBytes) {
-        throw new InstallerError(`cannot fetch ${url}: response exceeds maximum size of ${maxBytes} bytes`);
+        throw new ReleaseSetError(`cannot fetch ${url}: response exceeds maximum size of ${maxBytes} bytes`);
       }
       chunks.push(value);
     }
@@ -379,7 +383,7 @@ export async function fetchToFile(
           if (value.byteLength === 0) continue;
           total += value.byteLength;
           if (total > maxBytes) {
-            throw new InstallerError(
+            throw new ReleaseSetError(
               `cannot fetch ${url}: response exceeds maximum size of ${maxBytes} bytes`,
             );
           }

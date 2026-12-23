@@ -24,6 +24,7 @@ export const JournalAnomalySchema = z
       'invalid-frame',
       'invalid-event',
       'oversized-line',
+      'damaged-archive',
     ]),
     position: z.enum(['tail', 'interior']),
     terminated: z.boolean(),
@@ -69,6 +70,10 @@ export const AuditJournalSchema = z
     maxBytes: z.number().int().positive(),
     keep: z.number().int().nonnegative(),
     rotations: z.number().int().nonnegative(),
+    /** What the journal takes on the disk: the active file and every generation as it is stored. */
+    totalBytes: ByteCountSchema,
+    /** Generations that could not be compressed since the start; each stays readable as plain text. */
+    compressionFailures: z.number().int().nonnegative(),
   })
   .strict();
 

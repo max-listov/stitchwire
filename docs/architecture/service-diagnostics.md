@@ -66,8 +66,8 @@ the consumer keeps onTrace itself.
 ## Bounded journal
 
 The agent writes `${agentSocket}.service-audit.jsonl` separately from publication history:
-8 MiB per file, two rolled generations, 2048 pending frames and a shared byte ceiling
-of the diagnostic journal. `status.serviceAudit` shows drops/write failures and counts both
+8 MiB per file, two rolled generations kept compressed, 2048 pending frames and a shared byte
+ceiling of the diagnostic journal. `status.serviceAudit` shows drops/write failures and counts both
 queued journal frames and buffered trace phases in `queued` (and all logical phases of any
 refused batch in `dropped`). Only fixed identifiers, phases, durations, outcome code and
 `cancellationOrigin` are projected; payload, arbitrary headers and `AbortSignal.reason` are
@@ -91,6 +91,26 @@ exceed the active file or event byte limit is split into smaller frames or indiv
 batching so per-record refusal bounds remain directly observable.
 The broker service audit contains traceId, requestId and its own terminal observation.
 
+### Size on the disk
+
+Every audit journal keeps its active file as plain JSONL and its rolled generations as gzip,
+`<path>.<n>.gz`, about an eighth of the text they hold. The broker's journal is bounded by
+`auditRotate`: `maxBytes` of the active file (default 32 MiB) and `keep` rolled generations
+(default 15), so 512 MiB of history takes under 100 MiB. A config that states its own
+`auditRotate` keeps it.
+
+A generation is compressed after the rotation that closed it, beside the writer; for that moment it
+stands on the disk twice. A directory written by an earlier release opens as it is, and its plain
+generations are compressed in place. A generation that cannot be compressed stays plain and
+readable, is tried again after the next rotation and is counted in `journal.compressionFailures`;
+doctor shows it as the warning `audit.compression`, not as a write failure.
+`journal.totalBytes` is what the journal takes on the disk now. A broker or agent of an earlier
+release writes neither field, and the client reads them as absent.
+
+Read the files with `listDiagnosticJournalFiles` and `readDiagnosticJournal` of
+`stitchkit/application/diagnostic-journal`; both take either form. By hand, `zcat` prints a
+generation.
+
 ### Journal recovery and reading
 
 StitchKit owns startup recovery and the bounded `readDiagnosticJournal`. Corrupted bytes
@@ -102,7 +122,8 @@ The optional `AuditStatus.recovery` is a bounded startup observation: filesCheck
 anomalies, skippedBytes, first/last anomaly and the files set aside (`quarantined`,
 `quarantinedUnlisted`). A clean journal does not contain this field. Startup checks only the last
 line of each file (`startupScan: 'tails'`): a corrupted line in the middle of a file is not searched
-for on open, otherwise every restart would parse up to 64 MiB per generation.
+for on open, otherwise every restart would parse the whole history. The end of a compressed
+generation is reached by unpacking it, without parsing its rows.
 Doctor shows recovery as a warning separately from dropped/writeFailures. It is not a current
 counter of write failures and not a promise to recover damaged facts. The observation may
 repeat after a restart while a retained corrupted generation stays on disk.

@@ -442,15 +442,15 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
     }
   });
 
-  test('pinning STITCHWIRE_VERSION=0.58.0 without SHA256SUMS.sig is refused fail-closed, nested JSON manifest parses, and --version timeout refuses before swap', async () => {
+  test('pinning --version 0.58.0 without SHA256SUMS.sig is refused fail-closed, nested JSON manifest parses, and --version timeout refuses before swap', async () => {
     const unsigned0580 = release('0.58.0');
     delete unsigned0580.files['/SHA256SUMS.sig'];
     s.published = unsigned0580;
 
     for (const pin of ['0.58.0', 'v0.58.0']) {
       const prefix = join(s.work, `unsigned-0580-${pin}`);
-      const refused = await invokeInstallerDirect(s, { prefix, env: { STITCHWIRE_VERSION: pin } });
-      expect({ pin, exitCode: refused.exitCode }).toEqual({ pin, exitCode: 1 });
+      const refused = await invokeInstallerDirect(s, { prefix, args: ['--version', pin] });
+      expect({ pin, exitCode: refused.exitCode }).toEqual({ pin, exitCode: 3 });
       expect(refused.stderr).toContain('cannot fetch release checksum signature');
       expect(existsSync(prefix)).toBe(false);
     }
@@ -458,9 +458,11 @@ describe('standalone installer file/sidecar rollback and fault injection', () =>
     const nestedPrefix = join(s.work, 'nested-manifest-prefix');
     s.published = resealed(release('0.99.4'), (text) => {
       const parsed = JSON.parse(text) as Record<string, unknown>;
-      const candidate = parsed.candidate as Record<string, unknown>;
-      parsed.candidate = { metadata: { build: { nested: true } }, ...candidate, extra: { notes: ['ok'] } };
-      return JSON.stringify(parsed);
+      return JSON.stringify({
+        metadata: { version: '9.9.9', build: { nested: true } },
+        ...parsed,
+        extra: { notes: ['ok'] },
+      });
     });
     const ok = await invokeInstallerDirect(s, { prefix: nestedPrefix });
     expect({ exitCode: ok.exitCode, stderr: ok.stderr }).toEqual({ exitCode: 0, stderr: '' });

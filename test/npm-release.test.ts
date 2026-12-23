@@ -74,17 +74,15 @@ test('anonymous registry checks distinguish absence, failed reads and occupied m
   });
 });
 
-test('buildReleasePublishSource enforces signed schema-4 manifest and GitHub OIDC context', () => {
+test('buildReleasePublishSource enforces a signed manifest and GitHub OIDC context', () => {
   const digest = 'a'.repeat(64);
   const sha = '1'.repeat(40);
   const release = {
     directory: '/tmp/release',
     digest,
     listed: new Map(),
-    manifest: {
-      schema: 4 as const,
-      candidate: { version: '0.60.0' },
-    },
+    signed: true,
+    manifest: { version: '0.60.0' },
   } as unknown as Parameters<typeof buildReleasePublishSource>[0];
   const validEnv = {
     EXPECTED_MANIFEST: digest,
@@ -127,7 +125,7 @@ test('stitchdevkit stays in root devDependencies only and passes publication bou
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.312.0');
+  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.325.0');
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
 });

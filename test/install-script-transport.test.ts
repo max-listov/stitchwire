@@ -223,7 +223,7 @@ describe('contrib/install.sh transport', () => {
       STITCHWIRE_RELEASE_BASE: `https://127.0.0.1:${tls?.port}/to-http`,
       CURL_CA_BUNDLE: caBundle,
     });
-    expect(httpsToHttp.exitCode).toBe(1);
+    expect(httpsToHttp.exitCode).toBe(3);
     expect(httpsToHttp.stderr).toContain('cannot fetch');
     expect(httpsToHttp.stderr).toMatch(/redirect to protocol "http" is not supported/i);
     expect(s.requests).toEqual([]);
@@ -233,7 +233,7 @@ describe('contrib/install.sh transport', () => {
     const httpToHttp = await s.run(join(s.work, 'redir-http-http'), {
       STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${redirectServer?.port}`,
     });
-    expect(httpToHttp.exitCode).toBe(1);
+    expect(httpToHttp.exitCode).toBe(3);
     expect(httpToHttp.stderr).toContain('cannot fetch');
     expect(httpToHttp.stderr).toContain('not supported');
     expect(s.requests).toEqual([]);
@@ -243,7 +243,7 @@ describe('contrib/install.sh transport', () => {
       STITCHWIRE_RELEASE_BASE: `https://127.0.0.1:${tls?.port}/to-file`,
       CURL_CA_BUNDLE: caBundle,
     });
-    expect(httpsToFile.exitCode).toBe(1);
+    expect(httpsToFile.exitCode).toBe(3);
     expect(httpsToFile.stderr).toContain('cannot fetch');
     expect(httpsToFile.stderr).toContain('not supported');
 
@@ -262,7 +262,7 @@ describe('contrib/install.sh transport', () => {
       STITCHWIRE_RELEASE_BASE: `https://127.0.0.1:${tls?.port}/loop`,
       CURL_CA_BUNDLE: caBundle,
     });
-    expect(loop.exitCode).toBe(1);
+    expect(loop.exitCode).toBe(3);
     expect(loop.stderr).toContain('too many redirects');
   });
 });
