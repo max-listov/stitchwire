@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bindUnixSocket, writeFileAtomicSync } from 'stitchkit/files';
@@ -81,6 +81,22 @@ async function run(argv: string[], id = 'reader', expectedExit = 0): Promise<voi
       `Isolated command ${argv[1] ?? 'script'} ${verdict}; output withheld to protect config`,
     );
 }
+/** The command as a shell starts it on a machine where Bun is installed and not on PATH. */
+async function startWithoutBunOnPath(): Promise<void> {
+  const home = join(scratch, 'home');
+  await mkdir(join(home, '.bun/bin'), { recursive: true });
+  await symlink(process.execPath, join(home, '.bun/bin/bun'));
+  const started = Bun.spawnSync([artifact, '--version'], {
+    env: { HOME: home, PATH: '/usr/bin:/bin' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+    // The same margin as the watchdog of `run`: a version is one line, a hung command is not.
+    timeout: 10_000,
+  });
+  const said = started.stderr.toString().trim();
+  if (started.exitCode !== 0 || said !== '')
+    throw new Error(`Command without Bun on PATH failed (${started.exitCode}): ${said}`);
+}
 const credentials: string[] = [];
 function redact(text: string): string {
   return credentials.reduce(
@@ -95,6 +111,7 @@ try {
   installRuntimeAssets(join(root, 'dist/stitchwire'), artifact);
   for (const id of Object.keys(paths)) await mkdir(directory(id), { mode: 0o700 });
   await run([artifact, '--version']);
+  await startWithoutBunOnPath();
   const ports = [freePort(), freePort()];
   const nodes: Array<{ id: string; digest: string }> = [];
   for (const id of ['reader', 'worker']) {

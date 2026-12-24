@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { inspectNativeArtifact } from 'stitchkit/files/packaging';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 import { nativeSidecar, RUNTIME_ENTRY_PATH } from './runtime-assets.ts';
+import { withRuntimeHeader } from './runtime-header.ts';
 import { createRuntimeNativePackaging } from './runtime-native-packaging.ts';
 import { assertSocketIoPresent } from './standalone-socket-io.ts';
 
@@ -49,7 +50,7 @@ if (result.outputs.length !== 1 || entry?.kind !== 'entry-point')
   throw new Error('Runtime build must emit exactly its JS entry');
 const built = (await entry.text()).replaceAll(root, '<stitchwire-source>');
 assertSocketIoPresent(built);
-await Bun.write(path, built.startsWith('#!') ? built : `#!/usr/bin/env bun\n${built}`);
+await Bun.write(path, withRuntimeHeader(built));
 await chmod(path, 0o755);
 // The plugin is only proven by what it left in the artifact: an unpackaged bundle starts, then
 // loses the process identity the first time a call needs the native module.

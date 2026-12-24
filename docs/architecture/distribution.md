@@ -4,13 +4,16 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-12 17:39 +04:00
+updated: 2026-12-25 02:55 +04:00
 ---
 
 ## Artifacts
 
-`dist/stitchwire` is JavaScript with a Bun shebang, not a native executable. Install Bun 1.4.4
-or a separately verified compatible version first. Runtime requires Linux or macOS Unix sockets.
+`dist/stitchwire` is JavaScript that Bun runs, not a native executable. Install Bun 1.4.4
+or a separately verified compatible version first. Bun does not have to be on `PATH`: the first two
+lines of the file are read by `sh`, which takes Bun from `PATH`, else `~/.bun/bin`, `/usr/local/bin`
+or `/opt/homebrew/bin`, and hands the same file over to it. The command stays one file with one
+checksum (`scripts/runtime-header.ts`). Runtime requires Linux or macOS Unix sockets.
 On macOS the runtime also needs StitchKit's native module, which reads a process's boot and start
 identity for journal locks. The build writes it beside the artifact as
 `dist/stitchwire.darwin-arm64.node` and `dist/stitchwire.darwin-x64.node`; install the one for the
