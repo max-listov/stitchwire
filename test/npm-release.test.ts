@@ -132,7 +132,7 @@ test('stitchdevkit stays in root devDependencies only and passes publication bou
       devDependencies: z.record(z.string(), z.string()).optional(),
     })
     .parse(await Bun.file(join(root, 'package.json')).json());
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.328.0');
+  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.329.0');
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
 });

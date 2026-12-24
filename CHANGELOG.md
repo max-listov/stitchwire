@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.66.1 — 2026-12-24
+
+The signed macOS app declares macOS 13 as its minimum, and the app is built, signed and notarized by StitchKit.
+
+### Changed
+
+- Build, sign, replace and notarize `StitchWire.app` with StitchKit. Building it from source no longer needs `rsvg-convert` ([distribution](docs/architecture/distribution.md)).
+- Publish `@stitchwire/client` 0.38.1 from the same sources. Its exported names are those of 0.38.0 ([client guide](packages/client/README.md)).
+- Build with StitchKit 0.150.1 and StitchDevKit 0.329.0.
+
+### Fixed
+
+- Start the launcher of `StitchWire.app` on macOS 13 and newer. It used to require the macOS version of the machine that built the release.
+- Name an Apple notarization refusal as the reason when a signed macOS app is built. The refusal used to surface only at the next step.
+
 ## 0.66.0 — 2026-12-23
 
 One command installs and upgrades with a rollback of its own, and audit history takes about an eighth of the disk.

@@ -1,6 +1,6 @@
 {
   "name": "stitchwire",
-  "version": "0.66.0",
+  "version": "0.66.1",
   "description": "Broker-mediated typed RPC, bounded streams and volatile events between machines that cannot reach each other directly.",
   "license": "MIT",
   "author": "Max Listov",
@@ -83,7 +83,7 @@
     "@biomejs/biome": "^2.6.12",
     "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "stitchdevkit": "0.328.0",
+    "stitchdevkit": "0.329.0",
     "typescript": "^7.1.2"
   },
   "releaseUnits": [
