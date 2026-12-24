@@ -223,16 +223,22 @@ test('absolute deadline covers a response that keeps dripping bytes', async () =
       request.on('aborted', () => clearInterval(timer));
     },
     async (socketPath) => {
-      using client = createWireClient({ socketPath, openTimeoutMs: 40 });
-      const failure = await client.status().catch((error: unknown) => error);
-      expect(failure).toMatchObject({
-        code: 'timeout',
-        delivery: 'unknown',
-        metadata: { timing: { phase: 'body', timeoutMs: 40, callerAborted: false } },
-      });
-      if (!(failure instanceof WireClientError)) throw new Error('missing typed failure');
-      expect(failure.metadata.timing?.headersMs).not.toBeNull();
-      expect(failure.metadata.timing?.elapsedMs ?? 0).toBeGreaterThanOrEqual(30);
+      // The body phase exists only once the headers are in, and a loaded machine can take longer than
+      // a short deadline to deliver them. Only that premise gets a longer deadline; a deadline that
+      // does not cover the body never fires, and the hang bound of the suite fails the test.
+      for (const timeoutMs of [40, 400, 4_000]) {
+        using client = createWireClient({ socketPath, openTimeoutMs: timeoutMs });
+        const failure = await client.status().catch((error: unknown) => error);
+        if (!(failure instanceof WireClientError))
+          throw new Error('missing typed failure');
+        const { timing } = failure.metadata;
+        if (timing?.headersMs === null && timeoutMs < 4_000) continue;
+        expect(failure).toMatchObject({ code: 'timeout', delivery: 'unknown' });
+        expect(timing).toMatchObject({ phase: 'body', timeoutMs, callerAborted: false });
+        expect(timing?.headersMs).not.toBeNull();
+        expect(timing?.elapsedMs ?? 0).toBeGreaterThanOrEqual(timeoutMs - 10);
+        return;
+      }
     },
   );
 });
