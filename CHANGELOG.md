@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.67.1 — 2026-12-25
+
+The installer no longer reports a macOS service it has just confirmed as unconfirmed.
+
+### Fixed
+
+- Stop warning that the version of the macOS service is not confirmed when `install.sh` changes only its app. The runtime had already waited for the service to answer ([macOS service](docs/architecture/distribution.md#macos-service)).
+
 ## 0.67.0 — 2026-12-25
 
 On macOS the agent becomes a service with an app of its own that is not listed among the programs of the Mac.

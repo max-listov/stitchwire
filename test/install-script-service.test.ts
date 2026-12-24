@@ -129,7 +129,10 @@ describe('the installer and the macOS service', () => {
       writeFileSync(join(configDir, 'service-calls'), '');
       machine({ status: status(state) });
       const { runner, restarts } = launchd(true);
-      expect((await run(runner)).exitCode).toBe(0);
+      const repaired = await run(runner);
+      expect(repaired.exitCode).toBe(0);
+      // The runtime waited for its own service, so nothing about it is left unconfirmed.
+      expect(repaired.stdout).not.toContain('version not confirmed');
       expect(calls()).toEqual([asked('0.99.2'), installed('0.99.2', false)]);
       expect(asksArchive()).toBe(0);
       expect(restarts).toEqual([]);

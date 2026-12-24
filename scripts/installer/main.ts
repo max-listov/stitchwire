@@ -318,6 +318,8 @@ async function runInstall(params: {
         ? found.filter((service) => service === ownService)
         : found;
   }
+  /** The runtime said that its own service runs this release: nothing else has to confirm it. */
+  let ownServiceRuns = false;
   /** The runtime moves, updates and restarts its own service, and waits until it answers. */
   const changeOwnService = async (): Promise<void> => {
     logger.say('installing the macOS service…');
@@ -331,7 +333,10 @@ async function runInstall(params: {
       logger.say(
         'the macOS service starts once this node is configured: `stitchwire service install`',
       );
-    else logger.say(`${MACOS_SERVICE_LABEL}: runs ${version}`);
+    else {
+      ownServiceRuns = true;
+      logger.say(`${MACOS_SERVICE_LABEL}: runs ${version}`);
+    }
   };
   if (changed) {
     await performPhase2Swap({
@@ -390,11 +395,13 @@ async function runInstall(params: {
       warnings.push(
         `the running ${role} is no service this installer can restart: restart it to run ${version}`,
       );
-  for (const { name, role } of services)
-    if (!before?.daemons.some((daemon) => daemon.role === role))
+  for (const service of services) {
+    if (service === ownService && ownServiceRuns) continue;
+    if (!before?.daemons.some((daemon) => daemon.role === service.role))
       warnings.push(
-        `${name} restarted, but its configuration is not in ${resolved.configDir}: version not confirmed`,
+        `${service.name} restarted, but its configuration is not in ${resolved.configDir}: version not confirmed`,
       );
+  }
   for (const warning of warnings) logger.say(`note: ${warning}`);
   if (cli.jsonMode) {
     logger.stdoutLine(
