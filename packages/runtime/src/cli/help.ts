@@ -7,6 +7,11 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
 
   stitchwire broker                     run the router (reads ${paths.brokerConfig})
   stitchwire agent                      hold this node's connection and serve inbound calls
+  stitchwire service install [--app <signed app>]
+                                        macOS: run the agent as a launchd service, or move and update
+                                        the one that runs; the machine is left as it was on failure
+  stitchwire service status             macOS: the service, its app and what stands in the way
+  stitchwire service uninstall          macOS: remove the service and its app, keep configuration and state
   stitchwire call <node> -- <argv...>   run an allowed command on <node>
   stitchwire stream <node> <profile> [--cursor <opaque>] [--stdin] [-- <args...>]
                                         read a live bounded stream

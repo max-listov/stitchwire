@@ -2,7 +2,6 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const DARWIN_ARCHITECTURES = ['arm64', 'x64'] as const;
-export type DarwinArchitecture = (typeof DARWIN_ARCHITECTURES)[number];
 
 /** The installed layout, relative to its root: the runtime in `bin/`, native modules in `native/`.
  *  Packaging binds the entry to these paths and installation writes them; neither spells them twice. */
@@ -16,9 +15,9 @@ export function nativeSidecar(binary: string, arch: string): string {
   return `${binary}.darwin-${arch}.node`;
 }
 
-/** Signed macOS launcher app archive published per Darwin architecture alongside the release. */
-export function macosAppArchive(version: string, arch: DarwinArchitecture): string {
-  return `stitchwire-app-${version}.darwin-${arch}.tar.gz`;
+/** The signed app of the macOS service; its launcher runs on both architectures. */
+export function macosAppArchive(version: string): string {
+  return `stitchwire-app-${version}.darwin.tar.gz`;
 }
 
 /** Preserve StitchKit's supported bin/ + native/ layout in each isolated installation. */

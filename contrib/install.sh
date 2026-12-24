@@ -6,10 +6,11 @@
 #
 # Installs the standalone `stitchwire` runtime into $STITCHWIRE_PREFIX/bin/stitchwire
 # (default ~/.local/bin/stitchwire) and, on macOS, places its native lock-identity sidecar at
-# $STITCHWIRE_PREFIX/native/darwin-<arch>.node. With `--with-macos-app` on macOS, also verifies and
-# installs the signed `StitchWire.app` bundle into $STITCHWIRE_APP_DIR/StitchWire.app
-# (default ~/Applications/StitchWire.app). Re-running on an up-to-date machine fetches only
-# the signed checksum list and manifest and changes no files.
+# $STITCHWIRE_PREFIX/native/darwin-<arch>.node. On macOS it also runs `stitchwire service install`:
+# the agent becomes a launchd service with a signed app of its own in ~/.local/libexec, where it is
+# not listed among the programs a person opens, and a service of an earlier release is moved there.
+# Re-running on an up-to-date machine fetches only the signed checksum list and manifest and changes
+# no files.
 #
 # The release signer authenticates SHA256SUMS with Ed25519. Its public key ships in this installer,
 # independently of the asset mirror; `--pubkey <file>` verifies against an external SPKI PEM Ed25519
@@ -27,7 +28,6 @@
 # the node is back on its broker; otherwise the previous files and services are put back.
 #
 # Requires bash and Bun (https://bun.sh); this script never installs Bun.
-# `--with-macos-app` on macOS additionally requires tar, codesign, plutil and ditto.
 #
 # Options:
 #   --version <X.Y.Z>        Install exactly this release (default: latest)
@@ -35,7 +35,6 @@
 #   --no-install-bun         Accepted for callers that install several tools; Bun is never installed
 #   --json                   Emit machine-readable JSON on stdout (progress messages go to stderr)
 #   --pubkey <file>          Verify SHA256SUMS.sig with an Ed25519 SPKI PEM public key file
-#   --with-macos-app         On macOS, install the signed StitchWire.app archive to $STITCHWIRE_APP_DIR
 #   -h, --help               Print this usage summary
 #
 # Exit codes: 0 done, 1 error, 2 refused by a rule (downgrade, second installer, version above the
@@ -46,8 +45,6 @@
 #   STITCHWIRE_REPO          GitHub owner/repo (default: max-listov/stitchwire)
 #   STITCHWIRE_RELEASE_BASE  Override release asset base URL (for mirrors or isolated tests)
 #   STITCHWIRE_PREFIX        Installation prefix (default: $HOME/.local)
-#   STITCHWIRE_APP_DIR       macOS .app install directory for --with-macos-app (default: $HOME/Applications)
-#   STITCHWIRE_SKIP_LAUNCHSERVICES  Set to 1 to skip macOS LaunchServices registration after --with-macos-app (0|1, default: 0)
 #   STITCHWIRE_CONFIG_DIR    Config directory of this machine's node or broker (default: $HOME/.config/stitchwire)
 #   STITCHWIRE_BUN           Explicit path to bun executable (default: `bun` on PATH, then ~/.bun/bin/bun)
 set -euo pipefail
@@ -72,35 +69,7 @@ var processEnv = process.env;
 // scripts/installer/main.ts
 import { writeSync as writeSync3 } from "fs";
 import { tmpdir } from "os";
-import { dirname as dirname6, join as join7 } from "path";
-
-// scripts/installer/app-files.ts
-function errnoCode(error) {
-  if (typeof error !== "object" || error === null || !("code" in error))
-    return;
-  return typeof error.code === "string" ? error.code : undefined;
-}
-var MACOS_APP_NAME = "StitchWire.app";
-function tryLstat(fsOps, path) {
-  try {
-    return fsOps.lstatSync(path);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === "ENOENT" || code === "ENOTDIR")
-      return null;
-    throw err;
-  }
-}
-function tryStat(fsOps, path) {
-  try {
-    return fsOps.statSync(path);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === "ENOENT" || code === "ENOTDIR")
-      return null;
-    throw err;
-  }
-}
+import { dirname as dirname4, join as join5 } from "path";
 
 // scripts/installer/cli.ts
 import { join } from "path";
@@ -109,14 +78,13 @@ var REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 var VERSION_PIN_PATTERN = /^v?[0-9]+\.[0-9]+\.[0-9]+$/;
 var SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 var USAGE_TEXT = `Usage: install.sh [--version <X.Y.Z>] [--from <folder>] [--pubkey <spki-pem-file>] [--json]
-                  [--with-macos-app] [--no-install-bun] [--help]
+                  [--no-install-bun] [--help]
 
 Options:
   --version <X.Y.Z>  Install exactly this release (default: the latest one)
   --from <folder>    Take the release files from a local folder instead of the network
   --pubkey <file>    Verify SHA256SUMS.sig with an external Ed25519 SPKI PEM public key file
   --json             Emit one JSON summary line on stdout (progress goes to stderr)
-  --with-macos-app   On macOS, install signed StitchWire.app into $STITCHWIRE_APP_DIR
   --no-install-bun   Accepted for callers that install several tools; this installer never installs Bun
   -h, --help         Show this help text
 
@@ -189,7 +157,7 @@ function parseCliArgs(argv) {
       if (values.has(name))
         throw new InstallerError(`${name} is given twice`);
       values.set(name, value);
-    } else if (["--json", "--with-macos-app", "--no-install-bun", "-h", "--help"].includes(arg)) {
+    } else if (["--json", "--no-install-bun", "-h", "--help"].includes(arg)) {
       flags.add(arg);
     } else {
       throw new InstallerError(`unknown option: ${arg}`);
@@ -201,7 +169,6 @@ function parseCliArgs(argv) {
     version: version === undefined ? null : parseVersionOption(version),
     fromFolder: values.get("--from") ?? null,
     pubkeyFile: values.get("--pubkey") ?? null,
-    withMacosApp: flags.has("--with-macos-app"),
     help: flags.has("-h") || flags.has("--help")
   };
 }
@@ -233,14 +200,7 @@ function compareVersions(left, right) {
   }
   return 0;
 }
-function parseSkipLaunchServices(raw) {
-  if (raw === undefined || raw === "" || raw === "0")
-    return false;
-  if (raw === "1")
-    return true;
-  throw new InstallerError(`STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${raw}')`);
-}
-function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
+function resolveEnvironment(env, platformRaw, archRaw) {
   let platform;
   if (platformRaw === "darwin") {
     platform = "darwin";
@@ -257,9 +217,6 @@ function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
   } else {
     throw new RefusalError(`unsupported architecture '${archRaw}' (supported: arm64, x64)`);
   }
-  if (withMacosApp && platform !== "darwin") {
-    throw new InstallerError("--with-macos-app is supported on macOS (darwin) only");
-  }
   const repoRaw = env.STITCHWIRE_REPO && env.STITCHWIRE_REPO.length > 0 ? env.STITCHWIRE_REPO : DEFAULT_REPO;
   const repo = validateRepo(repoRaw);
   if (env.STITCHWIRE_VERSION) {
@@ -271,13 +228,8 @@ function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
   if (prefix.length === 0) {
     throw new InstallerError("STITCHWIRE_PREFIX or HOME must be set");
   }
-  const appDir = env.STITCHWIRE_APP_DIR && env.STITCHWIRE_APP_DIR.length > 0 ? env.STITCHWIRE_APP_DIR : home ? join(home, "Applications") : "";
-  if (withMacosApp && appDir.length === 0) {
-    throw new InstallerError("STITCHWIRE_APP_DIR or HOME must be set for --with-macos-app");
-  }
   const configDir = env.STITCHWIRE_CONFIG_DIR && env.STITCHWIRE_CONFIG_DIR.length > 0 ? env.STITCHWIRE_CONFIG_DIR : home ? join(home, ".config", "stitchwire") : "";
   const curlCaBundle = env.CURL_CA_BUNDLE && env.CURL_CA_BUNDLE.length > 0 ? env.CURL_CA_BUNDLE : null;
-  const skipLaunchServices = parseSkipLaunchServices(env.STITCHWIRE_SKIP_LAUNCHSERVICES);
   return {
     platform,
     arch,
@@ -287,10 +239,8 @@ function resolveEnvironment(env, platformRaw, archRaw, withMacosApp) {
     prefix,
     binDir: join(prefix, "bin"),
     nativeDir: join(prefix, "native"),
-    appDir,
     configDir,
     curlCaBundle,
-    skipLaunchServices,
     pathEnv: env.PATH ?? ""
   };
 }
@@ -317,11 +267,6 @@ function buildJsonSummary(params) {
 import { constants as fsConstants } from "fs";
 var EXISTING_VERSION_TIMEOUT_MS = 1e4;
 var STAGED_VERSION_TIMEOUT_MS = 15000;
-var TAR_EXTRACT_TIMEOUT_MS = 60000;
-var CODESIGN_VERIFY_TIMEOUT_MS = 30000;
-var PLUTIL_TIMEOUT_MS = 1e4;
-var DITTO_COPY_TIMEOUT_MS = 60000;
-var LSREGISTER_TIMEOUT_MS = 15000;
 var CHILD_KILL_GRACE_MS = 2000;
 var DEFAULT_MAX_OUTPUT_BYTES = 1 * 1024 * 1024;
 async function readBoundedStream(stream, maxBytes, abortSignal) {
@@ -565,121 +510,35 @@ function refuseAboveCeiling(brief, version) {
     throw new RefusalError(`not upgrading to ${version}: ${update.reason}; the highest version is ${update.maxVersion} (--version ${update.maxVersion})`);
 }
 
-// scripts/installer/install.ts
-import { createHash } from "crypto";
-import nodeFs from "fs";
-
-// scripts/installer/macos-app.ts
-import { constants as fsConstants3 } from "fs";
-import { dirname as dirname2, join as join3 } from "path";
-
-// scripts/installer/macos-launchservices.ts
-import { constants as fsConstants2 } from "fs";
-import { dirname, join as join2, resolve } from "path";
-var LSREGISTER_PATH = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
-var MACOS_APP_BUNDLE_ID = "com.stitchwire.app";
-function canonicalFsPath(fsOps, targetPath) {
-  const resolved = resolve(targetPath);
-  if (fsOps.realpathSync === undefined || tryLstat(fsOps, resolved) === null)
-    return resolved;
-  try {
-    return fsOps.realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-function existingAncestorFs(fsOps, targetPath) {
-  let current = resolve(targetPath);
-  while (tryLstat(fsOps, current) === null) {
-    const parent = dirname(current);
-    if (parent === current)
-      break;
-    current = parent;
-  }
-  return current;
-}
-function resolveInstallerAppStagingRoot(appDir, fsOps, options = {}) {
-  const home = options.home ?? "";
-  const watchedRaw = options.watchedDirs ?? (home.length > 0 ? [join2(home, "Applications"), "/Applications"] : ["/Applications"]);
-  const watched = watchedRaw.map((dir) => canonicalFsPath(fsOps, dir));
-  const normalizedAppDir = canonicalFsPath(fsOps, appDir);
-  const isWatched = watched.some((dir) => normalizedAppDir === dir || normalizedAppDir.startsWith(dir.endsWith("/") ? dir : `${dir}/`));
-  if (!isWatched)
-    return appDir;
-  const cachesDir = options.cachesDir ?? (home.length > 0 ? join2(home, "Library", "Caches") : "");
-  if (cachesDir.length === 0)
-    return appDir;
-  const preferred = join2(cachesDir, MACOS_APP_BUNDLE_ID, "install.noindex");
-  const deviceId = options.deviceId ?? ((targetPath) => fsOps.statSync(targetPath).dev);
-  try {
-    if (deviceId(existingAncestorFs(fsOps, preferred)) === deviceId(existingAncestorFs(fsOps, appDir))) {
-      return preferred;
-    }
-  } catch {
-    return appDir;
-  }
-  return appDir;
-}
-function resolveLaunchServicesTarget(appPath, fsOps) {
-  const { lstatSync, realpathSync } = fsOps;
-  if (realpathSync === undefined)
-    return appPath;
-  if (lstatSync !== undefined && tryLstat({ lstatSync }, appPath) === null) {
-    return appPath;
-  }
-  try {
-    return realpathSync(appPath);
-  } catch {
-    return appPath;
-  }
-}
-async function runLaunchServicesFlag(params) {
-  const { flag, appPath, runner, fsOps, signal, bestEffort = false } = params;
-  if (!bestEffort)
-    throwIfAborted(signal);
-  try {
-    fsOps.accessSync(LSREGISTER_PATH, fsConstants2.X_OK);
-  } catch {
+// scripts/installer/files.ts
+import { dirname } from "path";
+function errnoCode(error) {
+  if (typeof error !== "object" || error === null || !("code" in error))
     return;
-  }
-  const target = resolveLaunchServicesTarget(appPath, fsOps);
+  return typeof error.code === "string" ? error.code : undefined;
+}
+function tryLstat(fsOps, path) {
   try {
-    const res = await runner([LSREGISTER_PATH, flag, target], {
-      timeoutMs: LSREGISTER_TIMEOUT_MS,
-      signal: bestEffort ? undefined : signal
-    });
-    if (!bestEffort && (res.aborted || signal?.aborted)) {
-      throw new InstallerAbortError("lsregister interrupted");
-    }
+    return fsOps.lstatSync(path);
   } catch (err) {
-    if (!bestEffort && (err instanceof InstallerAbortError || signal?.aborted))
-      throw err;
+    const code = errnoCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return null;
+    throw err;
   }
 }
-async function unregisterLaunchServicesPath(params) {
-  await runLaunchServicesFlag({ ...params, flag: "-u" });
-}
-async function registerLaunchServicesPath(params) {
-  await runLaunchServicesFlag({ ...params, flag: "-f" });
-}
-async function registerLaunchServices(params) {
-  const { appDir, appDest, existingAppName, runner, fsOps, signal } = params;
-  throwIfAborted(signal);
-  if (existingAppName !== null && existingAppName !== MACOS_APP_NAME) {
-    await unregisterLaunchServicesPath({
-      appPath: join2(appDir, existingAppName),
-      runner,
-      fsOps,
-      signal
-    });
+function tryStat(fsOps, path) {
+  try {
+    return fsOps.statSync(path);
+  } catch (err) {
+    const code = errnoCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return null;
+    throw err;
   }
-  await registerLaunchServicesPath({ appPath: appDest, runner, fsOps, signal });
 }
-
-// scripts/installer/macos-app.ts
-var REQUIRED_MACOS_TOOLS = ["tar", "codesign", "plutil", "ditto"];
 function checkAncestorDirs(targetPath, fsOps) {
-  let current = dirname2(targetPath);
+  let current = dirname(targetPath);
   while (true) {
     const linfo = tryLstat(fsOps, current);
     if (linfo !== null) {
@@ -691,194 +550,17 @@ function checkAncestorDirs(targetPath, fsOps) {
       }
       throw new InstallerError(`destination parent ${current} is not a directory`);
     }
-    const next = dirname2(current);
+    const next = dirname(current);
     if (next === current)
       return;
     current = next;
   }
 }
-function checkMacosAppTools(which = (cmd) => Bun.which(cmd)) {
-  for (const tool of REQUIRED_MACOS_TOOLS) {
-    if (which(tool) === null) {
-      throw new InstallerError(`${tool} is required for --with-macos-app`);
-    }
-  }
-}
-function findAppEntry(appDir, expectedName, fsOps) {
-  let entries;
-  try {
-    entries = fsOps.readdirSync(appDir);
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === "ENOENT" || code === "ENOTDIR")
-      return null;
-    throw err;
-  }
-  const expectedLower = expectedName.toLowerCase();
-  for (const entry of entries) {
-    if (entry.toLowerCase() === expectedLower) {
-      return entry;
-    }
-  }
-  return null;
-}
-function checkAppSlot(appDir, fsOps) {
-  checkAncestorDirs(join3(appDir, MACOS_APP_NAME), fsOps);
-  const existingName = findAppEntry(appDir, MACOS_APP_NAME, fsOps);
-  if (existingName !== null) {
-    const existingPath = join3(appDir, existingName);
-    const info = tryLstat(fsOps, existingPath);
-    if (info !== null && !info.isDirectory()) {
-      throw new InstallerError(`destination ${existingPath} is not a directory; refusing to overwrite`);
-    }
-  }
-}
-async function verifyCodesign(appPath, runner, signal) {
-  throwIfAborted(signal);
-  const result = await runner(["codesign", "--verify", "--deep", "--strict", appPath], {
-    timeoutMs: CODESIGN_VERIFY_TIMEOUT_MS,
-    signal
-  });
-  if (result.aborted || signal?.aborted) {
-    throw new InstallerAbortError("codesign verification interrupted");
-  }
-  return result.exitCode === 0 && !result.timedOut;
-}
-async function bundleFingerprint(appPath, runner, fsOps, signal) {
-  const plistPath = join3(appPath, "Contents", "Info.plist");
-  const info = tryLstat(fsOps, plistPath);
-  if (info === null || !info.isFile())
-    return null;
-  const result = await runner(["plutil", "-extract", "StitchWireBuildFingerprint", "raw", "-o", "-", plistPath], { timeoutMs: PLUTIL_TIMEOUT_MS, signal });
-  if (result.aborted || signal?.aborted) {
-    throw new InstallerAbortError("plutil interrupted");
-  }
-  if (result.exitCode !== 0 || result.timedOut)
-    return null;
-  const trimmed = result.stdout.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-async function stageMacosApp(params) {
-  const { version, arch, source, sums, tmpDir, appDir, logger, runner, fsOps, signal } = params;
-  const archiveName = `stitchwire-app-${version}.darwin-${arch}.tar.gz`;
-  const wantApp = sums.get(archiveName);
-  if (wantApp === undefined) {
-    throw new ReleaseSetError(`SHA256SUMS does not list ${archiveName}`);
-  }
-  const appTar = join3(tmpDir, archiveName);
-  logger.say(`downloading ${archiveName}\u2026`);
-  const downloaded = await source.saveArtifact(archiveName, appTar);
-  if (downloaded.sha256 !== wantApp) {
-    throw new ReleaseSetError(`${archiveName} checksum mismatch (expected ${wantApp}, got ${downloaded.sha256}); existing installation untouched`);
-  }
-  const appExtract = join3(tmpDir, "app-extract.noindex");
-  fsOps.mkdirSync(appExtract, { recursive: true, mode: 448 });
-  const extracted = await runner(["tar", "-xzf", appTar, "-C", appExtract], {
-    timeoutMs: TAR_EXTRACT_TIMEOUT_MS,
-    signal
-  });
-  if (extracted.aborted || signal?.aborted) {
-    throw new InstallerAbortError("tar extraction interrupted");
-  }
-  if (extracted.exitCode !== 0 || extracted.timedOut) {
-    throw new InstallerError(`cannot extract ${archiveName}`);
-  }
-  const stagedApp = join3(appExtract, MACOS_APP_NAME);
-  const stagedInfo = tryLstat(fsOps, stagedApp);
-  if (stagedInfo === null || !stagedInfo.isDirectory()) {
-    throw new InstallerError(`${archiveName} does not contain ${MACOS_APP_NAME}`);
-  }
-  const launcherPath = join3(stagedApp, "Contents", "MacOS", "stitchwire-launcher");
-  const launcherInfo = tryLstat(fsOps, launcherPath);
-  if (launcherInfo === null || !launcherInfo.isFile()) {
-    throw new InstallerError("extracted StitchWire.app lacks executable stitchwire-launcher");
-  }
-  try {
-    fsOps.accessSync(launcherPath, fsConstants3.R_OK | fsConstants3.X_OK);
-  } catch (cause) {
-    throw new InstallerError("extracted StitchWire.app lacks executable stitchwire-launcher", {
-      cause
-    });
-  }
-  const stagedSigned = await verifyCodesign(stagedApp, runner, signal);
-  if (!stagedSigned) {
-    throw new InstallerError("extracted StitchWire.app failed codesign verification");
-  }
-  const appDest = join3(appDir, MACOS_APP_NAME);
-  const existingAppName = findAppEntry(appDir, MACOS_APP_NAME, fsOps);
-  const appOrigPath = existingAppName === null ? null : join3(appDir, existingAppName);
-  const wantFp = await bundleFingerprint(stagedApp, runner, fsOps, signal);
-  const gotFp = existingAppName === MACOS_APP_NAME ? await bundleFingerprint(appDest, runner, fsOps, signal) : null;
-  if (existingAppName === MACOS_APP_NAME && wantFp !== null && gotFp === wantFp && await verifyCodesign(appDest, runner, signal)) {
-    logger.say(`${appDest}: already ${version} (unchanged)`);
-    return { pending: false, appDest, appOrigPath, existingAppName, stagedApp };
-  }
-  return { pending: true, appDest, appOrigPath, existingAppName, stagedApp };
-}
-function tryRmdirEmpty(fsOps, targetPath) {
-  try {
-    fsOps.rmdirSync(targetPath);
-  } catch {}
-}
-async function copyAppBesideDestination(params) {
-  const {
-    stagedApp,
-    appDir,
-    stagingRoot,
-    suffix,
-    runner,
-    fsOps,
-    signal,
-    skipLaunchServices = false,
-    onStageDirCreated
-  } = params;
-  fsOps.mkdirSync(appDir, { recursive: true });
-  const stageParent = stagingRoot ?? appDir;
-  if (stageParent !== appDir) {
-    fsOps.mkdirSync(stageParent, { recursive: true, mode: 448 });
-  }
-  const appStageDir = join3(stageParent, `${MACOS_APP_NAME}.install.${suffix}.noindex`);
-  fsOps.mkdirSync(appStageDir, { mode: 448 });
-  onStageDirCreated?.(appStageDir);
-  const stagedCopy = join3(appStageDir, MACOS_APP_NAME);
-  try {
-    const copied = await runner(["ditto", stagedApp, stagedCopy], {
-      timeoutMs: DITTO_COPY_TIMEOUT_MS,
-      signal
-    });
-    if (copied.aborted || signal?.aborted) {
-      throw new InstallerAbortError("ditto staging interrupted");
-    }
-    if (copied.exitCode !== 0 || copied.timedOut) {
-      throw new InstallerError("cannot stage StitchWire.app");
-    }
-    const verified = await verifyCodesign(stagedCopy, runner, signal);
-    if (!verified) {
-      throw new InstallerError("staged StitchWire.app failed codesign verification");
-    }
-    return appStageDir;
-  } catch (err) {
-    if (!skipLaunchServices && tryLstat(fsOps, stagedCopy) !== null) {
-      await unregisterLaunchServicesPath({
-        appPath: stagedCopy,
-        runner,
-        fsOps,
-        bestEffort: true
-      });
-    }
-    try {
-      fsOps.rmSync(appStageDir, { recursive: true, force: true });
-    } catch {}
-    if (stageParent !== appDir) {
-      tryRmdirEmpty(fsOps, stageParent);
-      tryRmdirEmpty(fsOps, dirname2(stageParent));
-    }
-    throw err;
-  }
-}
 
 // scripts/installer/install.ts
-var fsConstants4 = nodeFs.constants;
+import { createHash } from "crypto";
+import nodeFs from "fs";
+var fsConstants2 = nodeFs.constants;
 var defaultFsOps = {
   lstatSync: nodeFs.lstatSync,
   statSync: nodeFs.statSync,
@@ -924,7 +606,7 @@ function copyOpenFdExclusive(inFd, dstPath, mode, fsOps) {
   let outFd = null;
   let created = false;
   try {
-    outFd = fsOps.openSync(dstPath, fsConstants4.O_WRONLY | fsConstants4.O_CREAT | fsConstants4.O_EXCL | fsConstants4.O_NOFOLLOW, 384);
+    outFd = fsOps.openSync(dstPath, fsConstants2.O_WRONLY | fsConstants2.O_CREAT | fsConstants2.O_EXCL | fsConstants2.O_NOFOLLOW, 384);
     created = true;
     const buf = Buffer.allocUnsafe(64 * 1024);
     while (true) {
@@ -954,7 +636,7 @@ function copyOpenFdExclusive(inFd, dstPath, mode, fsOps) {
   }
 }
 function writeExclusiveCopy(srcPath, dstPath, mode, fsOps) {
-  const inFd = fsOps.openSync(srcPath, fsConstants4.O_RDONLY | fsConstants4.O_NOFOLLOW);
+  const inFd = fsOps.openSync(srcPath, fsConstants2.O_RDONLY | fsConstants2.O_NOFOLLOW);
   try {
     copyOpenFdExclusive(inFd, dstPath, mode, fsOps);
   } finally {
@@ -973,7 +655,7 @@ function backupExistingDestination(dest, prevPath, fsOps) {
     return false;
   let inFd;
   try {
-    inFd = fsOps.openSync(dest, fsConstants4.O_RDONLY | fsConstants4.O_NOFOLLOW);
+    inFd = fsOps.openSync(dest, fsConstants2.O_RDONLY | fsConstants2.O_NOFOLLOW);
   } catch (err) {
     const code = errnoCode(err);
     if (code === "ENOENT")
@@ -1003,7 +685,7 @@ function inspectRegularFile(path, fsOps) {
     return null;
   let fd;
   try {
-    fd = fsOps.openSync(path, fsConstants4.O_RDONLY | fsConstants4.O_NOFOLLOW);
+    fd = fsOps.openSync(path, fsConstants2.O_RDONLY | fsConstants2.O_NOFOLLOW);
   } catch (err) {
     const code = errnoCode(err);
     if (code === "ENOENT" || code === "EACCES" || code === "ELOOP" || code === "ENOTDIR")
@@ -1048,13 +730,13 @@ function verifyInstalledFiles(targets, fsOps) {
       throw new InstallerError(`installed file ${target.dest} has mode ${formatOctalMode(gotMode)}, expected ${formatOctalMode(target.mode)}`);
     }
     try {
-      fsOps.accessSync(target.dest, target.executable ? fsConstants4.R_OK | fsConstants4.X_OK : fsConstants4.R_OK);
+      fsOps.accessSync(target.dest, target.executable ? fsConstants2.R_OK | fsConstants2.X_OK : fsConstants2.R_OK);
     } catch (cause) {
       throw new InstallerError(target.executable ? `installed runtime ${target.dest} is not readable and executable` : `installed file ${target.dest} is not readable`, { cause });
     }
     let fd;
     try {
-      fd = fsOps.openSync(target.dest, fsConstants4.O_RDONLY | fsConstants4.O_NOFOLLOW);
+      fd = fsOps.openSync(target.dest, fsConstants2.O_RDONLY | fsConstants2.O_NOFOLLOW);
     } catch (cause) {
       throw new InstallerError(`installed file ${target.dest} is missing or not a regular file`, { cause });
     }
@@ -1089,7 +771,7 @@ import {
   unlinkSync,
   writeFileSync
 } from "fs";
-import { dirname as dirname3, join as join4 } from "path";
+import { dirname as dirname2, join as join2 } from "path";
 var LOCK_FILE = ".stitchwire-install.lock";
 var MAX_TAKEOVERS = 3;
 function startedAt(pid) {
@@ -1154,7 +836,7 @@ function linkExclusively(source, path) {
 function removeCreated(created, prefix) {
   if (created === undefined)
     return;
-  for (let path = prefix;path.startsWith(created); path = dirname3(path)) {
+  for (let path = prefix;path.startsWith(created); path = dirname2(path)) {
     try {
       rmdirSync(path);
     } catch {
@@ -1174,7 +856,7 @@ function hold(path, mine, prefix, depth = 0) {
   if (isAlive(owner))
     throw new RefusalError(`another installation into ${prefix} is running (pid ${owner.pid})`);
   const digest = createHash2("sha256").update(seen).digest("hex").slice(0, 16);
-  const claim = join4(prefix, `${LOCK_FILE}.claim.${digest}`);
+  const claim = join2(prefix, `${LOCK_FILE}.claim.${digest}`);
   hold(claim, mine, prefix, depth + 1);
   try {
     if (readText(path) !== seen)
@@ -1187,8 +869,8 @@ function hold(path, mine, prefix, depth = 0) {
   }
 }
 function acquireInstallLock(prefix, suffix) {
-  const lock = join4(prefix, LOCK_FILE);
-  const mine = join4(prefix, `${LOCK_FILE}.${suffix}`);
+  const lock = join2(prefix, LOCK_FILE);
+  const mine = join2(prefix, `${LOCK_FILE}.${suffix}`);
   let created;
   try {
     created = mkdirSync(prefix, { recursive: true });
@@ -1225,74 +907,112 @@ function acquireInstallLock(prefix, suffix) {
   };
 }
 
-// scripts/installer/phase2.ts
-import { dirname as dirname4, join as join5 } from "path";
-async function performPhase2Swap(params) {
-  const {
-    targets,
-    pendingIndices,
-    destPaths,
-    stagedAppState,
-    withMacosApp,
-    appDir,
-    home,
-    skipLaunchServices,
-    appStaging,
-    tx,
-    fsOps,
-    runner,
-    confirm,
+// scripts/installer/macos-service.ts
+import { join as join3 } from "path";
+var MACOS_SERVICE_LABEL = "com.stitchwire.agent";
+var MACOS_APP_NAME = "StitchWire Service.app";
+var STATUS_TIMEOUT_MS = 30000;
+var TAR_EXTRACT_TIMEOUT_MS = 60000;
+var CHANGE_TIMEOUT_MS = 300000;
+var field2 = (value, name) => typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+var lastLine = (text) => text.trim().split(`
+`).at(-1) ?? "";
+async function planMacosService(params) {
+  const { binary, bunExecPath, env, runner, runtime, version, signal } = params;
+  const asked = await runner([
+    ...[bunExecPath, "--no-install", binary],
+    ...["service", "status", "--runtime", runtime, "--json"]
+  ], { timeoutMs: STATUS_TIMEOUT_MS, env, signal });
+  throwIfAborted(signal);
+  const status = asked.exitCode === 0 ? parseJson(asked.stdout) : null;
+  const app = field2(status, "app");
+  const obstacle = field2(status, "obstacle");
+  const untouched = { needsApp: false, needsInstall: false, existed: true };
+  if (app === undefined || obstacle === undefined)
+    return {
+      ...untouched,
+      leftAlone: `stitchwire ${version} did not say how its macOS service stands${asked.stderr.trim() === "" ? "" : `: ${lastLine(asked.stderr)}`}`
+    };
+  if (obstacle !== null)
+    return { ...untouched, leftAlone: String(field2(obstacle, "detail")) };
+  const service = field2(status, "service");
+  const existed = field2(service, "installed") === true;
+  const needsApp = field2(app, "version") !== version;
+  return {
+    needsApp,
+    needsInstall: needsApp || field2(app, "registered") !== true || field2(status, "configured") === true && (!existed || field2(service, "movePending") === true),
+    existed,
+    leftAlone: null
+  };
+}
+async function stageMacosApp(params) {
+  const { version, source, sums, tmpDir, logger, runner, fsOps, signal } = params;
+  const archiveName = `stitchwire-app-${version}.darwin.tar.gz`;
+  const wanted = sums.get(archiveName);
+  if (wanted === undefined)
+    throw new ReleaseSetError(`SHA256SUMS does not list ${archiveName}`);
+  const archive = join3(tmpDir, archiveName);
+  logger.say(`downloading ${archiveName}\u2026`);
+  const { sha256 } = await source.saveArtifact(archiveName, archive);
+  if (sha256 !== wanted)
+    throw new ReleaseSetError(`${archiveName} checksum mismatch (expected ${wanted}, got ${sha256}); existing installation untouched`);
+  const unpacked = join3(tmpDir, "app.noindex");
+  fsOps.mkdirSync(unpacked, { recursive: true, mode: 448 });
+  const extracted = await runner(["tar", "-xzf", archive, "-C", unpacked], {
+    timeoutMs: TAR_EXTRACT_TIMEOUT_MS,
     signal
-  } = params;
-  const appPending = stagedAppState?.pending === true;
+  });
+  throwIfAborted(signal);
+  if (extracted.exitCode !== 0 || extracted.timedOut)
+    throw new InstallerError(`cannot extract ${archiveName}`);
+  const app = join3(unpacked, MACOS_APP_NAME);
+  if (tryLstat(fsOps, app)?.isDirectory() !== true)
+    throw new InstallerError(`${archiveName} does not contain ${MACOS_APP_NAME}`);
+  return app;
+}
+async function installMacosService(params) {
+  const { binary, bunExecPath, env, runner, app } = params;
+  const ran = await runner([
+    ...[bunExecPath, "--no-install", binary, "service", "install", "--json"],
+    ...app === null ? [] : ["--app", app]
+  ], { timeoutMs: CHANGE_TIMEOUT_MS, env });
+  const result = parseJson(ran.stdout);
+  const state = field2(result, "state");
+  if (state === "refused")
+    return { state, detail: String(field2(field2(result, "obstacle"), "detail")) };
+  if (ran.exitCode === 0 && (state === "running" || state === "app-only"))
+    return { state };
+  throw new InstallerError(`the macOS service was not installed: ${lastLine(ran.stderr) || `exit ${ran.exitCode}`}`);
+}
+async function removeMacosService(params) {
+  const { binary, bunExecPath, env, runner } = params;
+  const removed = await runner([bunExecPath, "--no-install", binary, "service", "uninstall", "--json"], { timeoutMs: CHANGE_TIMEOUT_MS, env });
+  return removed.exitCode === 0;
+}
+
+// scripts/installer/phase2.ts
+import { dirname as dirname3 } from "path";
+async function performPhase2Swap(params) {
+  const { targets, pendingIndices, destPaths, tx, fsOps, confirm, signal } = params;
   checkDestSlots(destPaths, fsOps);
-  if (withMacosApp)
-    checkAppSlot(appDir, fsOps);
   for (const index of pendingIndices) {
     const target = targets[index];
     const paths = tx.targets[index];
     if (target === undefined || paths === undefined)
       continue;
-    fsOps.mkdirSync(dirname4(target.dest), { recursive: true });
+    fsOps.mkdirSync(dirname3(target.dest), { recursive: true });
     writeExclusiveCopy(target.staged, paths.installPath, target.mode, fsOps);
     backupExistingDestination(target.dest, paths.prevPath, fsOps);
   }
-  if (appPending && stagedAppState !== null) {
-    const appStagingRoot = resolveInstallerAppStagingRoot(appDir, fsOps, {
-      home,
-      ...appStaging
-    });
-    tx.appStagingRoot = appStagingRoot !== appDir ? appStagingRoot : null;
-    tx.appStageDir = await copyAppBesideDestination({
-      stagedApp: stagedAppState.stagedApp,
-      appDir,
-      stagingRoot: appStagingRoot,
-      suffix: tx.suffix,
-      runner,
-      fsOps,
-      signal,
-      skipLaunchServices,
-      onStageDirCreated(stageDir) {
-        tx.appStageDir = stageDir;
-      }
-    });
-    if (stagedAppState.appOrigPath !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
-      tx.appPrev = join5(appStagingRoot, `${MACOS_APP_NAME}.prev.${tx.suffix}.noindex`);
-    }
-  }
   checkDestSlots(destPaths, fsOps);
-  if (withMacosApp)
-    checkAppSlot(appDir, fsOps);
   throwIfAborted(signal);
-  if (appPending && !skipLaunchServices && stagedAppState !== null && stagedAppState.appOrigPath !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
-    tx.appUnregisteredPath = stagedAppState.appOrigPath;
-    await unregisterLaunchServicesPath({
-      appPath: stagedAppState.appOrigPath,
-      runner,
-      fsOps,
-      signal
-    });
-  }
   tx.replacing = true;
   for (const index of pendingIndices) {
     const target = targets[index];
@@ -1306,35 +1026,10 @@ async function performPhase2Swap(params) {
     tx.replacedIndices.push(index);
     fsOps.renameSync(paths.installPath, target.dest);
   }
-  if (appPending && stagedAppState !== null && tx.appStageDir !== null) {
-    if (stagedAppState.appOrigPath !== null && tx.appPrev !== null && tryLstat(fsOps, stagedAppState.appOrigPath)?.isDirectory()) {
-      fsOps.renameSync(stagedAppState.appOrigPath, tx.appPrev);
-      tx.appBackedUp = true;
-    }
-    throwIfAborted(signal);
-    tx.appReplaced = true;
-    fsOps.renameSync(join5(tx.appStageDir, MACOS_APP_NAME), stagedAppState.appDest);
-    const postSwapSigned = await verifyCodesign(stagedAppState.appDest, runner, signal);
-    throwIfAborted(signal);
-    if (!postSwapSigned) {
-      throw new InstallerError("installed StitchWire.app failed post-swap codesign verification");
-    }
-    if (findAppEntry(appDir, MACOS_APP_NAME, fsOps) !== MACOS_APP_NAME) {
-      throw new InstallerError("installed bundle directory casing is not StitchWire.app");
-    }
-  }
   verifyInstalledFiles(targets, fsOps);
   throwIfAborted(signal);
   await confirm();
   throwIfAborted(signal);
-  if (appPending && !skipLaunchServices && tx.appPrev !== null && tryLstat(fsOps, tx.appPrev)?.isDirectory()) {
-    await unregisterLaunchServicesPath({
-      appPath: tx.appPrev,
-      runner,
-      fsOps,
-      signal
-    });
-  }
   tx.commit();
 }
 
@@ -1502,7 +1197,7 @@ async function confirmServices(params) {
 import { createHash as createHash4 } from "crypto";
 import {
   closeSync as closeSync2,
-  constants as fsConstants6,
+  constants as fsConstants4,
   fstatSync,
   fsyncSync as fsyncSync2,
   openSync as openSync2,
@@ -1510,13 +1205,13 @@ import {
   unlinkSync as unlinkSync3,
   writeSync as writeSync2
 } from "fs";
-import { join as join6, resolve as resolve2 } from "path";
+import { join as join4, resolve } from "path";
 
 // scripts/installer/transport.ts
 import { createHash as createHash3, X509Certificate } from "crypto";
 import {
   closeSync,
-  constants as fsConstants5,
+  constants as fsConstants3,
   fsyncSync,
   openSync,
   readFileSync as readFileSync3,
@@ -1786,7 +1481,7 @@ async function fetchToFile(url, destPath, options = {}) {
   await checkDeclaredLengthOrCancel(url, response, maxBytes);
   let fd;
   try {
-    fd = openSync(destPath, fsConstants5.O_WRONLY | fsConstants5.O_CREAT | fsConstants5.O_EXCL | fsConstants5.O_NOFOLLOW, 384);
+    fd = openSync(destPath, fsConstants3.O_WRONLY | fsConstants3.O_CREAT | fsConstants3.O_EXCL | fsConstants3.O_NOFOLLOW, 384);
   } catch (err) {
     await cancelBodySafely(response.body);
     throw classifyFetchFailure(url, err, options.signal);
@@ -1867,10 +1562,10 @@ var CHUNK_BYTES = 1024 * 1024;
 function openMember(folder, name, maxBytes) {
   if (!FILE_NAME_PATTERN.test(name))
     throw new ReleaseSetError(`release file name '${name}' is not a plain name`);
-  const path = join6(folder, name);
+  const path = join4(folder, name);
   let fd;
   try {
-    fd = openSync2(path, fsConstants6.O_RDONLY | fsConstants6.O_NOFOLLOW);
+    fd = openSync2(path, fsConstants4.O_RDONLY | fsConstants4.O_NOFOLLOW);
   } catch (cause) {
     throw new ReleaseSetError(`${path} cannot be opened as a regular file`, { cause });
   }
@@ -1886,7 +1581,7 @@ function openMember(folder, name, maxBytes) {
   return { fd, size: stat.size };
 }
 function folderSource(folder, signal) {
-  const root = resolve2(folder);
+  const root = resolve(folder);
   const checkAbort = () => {
     if (signal?.aborted)
       throw new InstallerAbortError("copy interrupted", { cause: signal.reason });
@@ -1906,7 +1601,7 @@ function folderSource(folder, signal) {
           offset += read;
         }
         if (offset !== size)
-          throw new ReleaseSetError(`${join6(root, name)} changed while it was read`);
+          throw new ReleaseSetError(`${join4(root, name)} changed while it was read`);
         return bytes;
       } finally {
         closeSync2(fd);
@@ -1940,7 +1635,7 @@ function folderSource(folder, signal) {
       const { fd, size } = openMember(root, name, MAX_ARTIFACT_BYTES);
       let out = null;
       try {
-        out = openSync2(dest, fsConstants6.O_WRONLY | fsConstants6.O_CREAT | fsConstants6.O_EXCL | fsConstants6.O_NOFOLLOW, 384);
+        out = openSync2(dest, fsConstants4.O_WRONLY | fsConstants4.O_CREAT | fsConstants4.O_EXCL | fsConstants4.O_NOFOLLOW, 384);
         const hash = createHash4("sha256");
         const buffer = new Uint8Array(CHUNK_BYTES);
         let total = 0;
@@ -1951,7 +1646,7 @@ function folderSource(folder, signal) {
             break;
           total += read;
           if (total > MAX_ARTIFACT_BYTES)
-            throw new ReleaseSetError(`${join6(root, name)} exceeds the maximum size of ${MAX_ARTIFACT_BYTES} bytes`);
+            throw new ReleaseSetError(`${join4(root, name)} exceeds the maximum size of ${MAX_ARTIFACT_BYTES} bytes`);
           const chunk = buffer.subarray(0, read);
           hash.update(chunk);
           let written = 0;
@@ -1959,7 +1654,7 @@ function folderSource(folder, signal) {
             written += writeSync2(out, chunk, written, read - written);
         }
         if (total !== size)
-          throw new ReleaseSetError(`${join6(root, name)} changed while it was copied`);
+          throw new ReleaseSetError(`${join4(root, name)} changed while it was copied`);
         fsyncSync2(out);
         closeSync2(out);
         out = null;
@@ -1983,12 +1678,6 @@ function folderSource(folder, signal) {
 
 // scripts/installer/transaction.ts
 import { randomBytes } from "crypto";
-import { dirname as dirname5 } from "path";
-function tryRemoveDirIfEmpty(fsOps, path) {
-  try {
-    fsOps.rmdirSync(path);
-  } catch {}
-}
 function tryRemove2(fsOps, path, recursive) {
   try {
     fsOps.rmSync(path, recursive ? { recursive: true, force: true } : { force: true });
@@ -2017,14 +1706,6 @@ class InstallTransaction {
   targets = [];
   replacing = false;
   replacedIndices = [];
-  appDest = null;
-  appOrigPath = null;
-  appStagingRoot = null;
-  appStageDir = null;
-  appPrev = null;
-  appUnregisteredPath = null;
-  appBackedUp = false;
-  appReplaced = false;
   rollbackFailed = false;
   failedTargets = [];
   keptBackups = new Set;
@@ -2043,7 +1724,6 @@ class InstallTransaction {
     if (this.finalized)
       return;
     this.replacing = false;
-    this.appUnregisteredPath = null;
     this.cleanupStagingSync();
     this.finalized = true;
   }
@@ -2102,86 +1782,12 @@ class InstallTransaction {
         this.keptBackups.add(target.prevPath);
       }
     }
-    let appPrevTriggered = false;
-    if (this.appPrev !== null) {
-      try {
-        appPrevTriggered = tryLstat(this.fsOps, this.appPrev)?.isDirectory() === true;
-      } catch {
-        appPrevTriggered = true;
-      }
-    }
-    if (this.appReplaced || this.appBackedUp || appPrevTriggered) {
-      this.restoreAppSync();
-    }
-  }
-  restoreAppSync() {
-    const appTarget = this.appOrigPath ?? this.appDest;
-    let appDestClear = true;
-    if (this.appReplaced && this.appDest !== null) {
-      let destFailed = false;
-      try {
-        if (tryLstat(this.fsOps, this.appDest) !== null) {
-          destFailed = !tryRemoveAndConfirmGone(this.fsOps, this.appDest, true);
-        }
-      } catch {
-        destFailed = true;
-      }
-      if (destFailed) {
-        this.rollbackFailed = true;
-        appDestClear = false;
-        this.recordFailedTarget(this.appDest);
-        if (this.appPrev !== null) {
-          let keepPrev = true;
-          try {
-            keepPrev = tryLstat(this.fsOps, this.appPrev)?.isDirectory() === true;
-          } catch {
-            keepPrev = true;
-          }
-          if (keepPrev)
-            this.keptBackups.add(this.appPrev);
-        }
-      }
-    }
-    if (!appDestClear || this.appPrev === null || appTarget === null || this.appDest === null) {
-      return;
-    }
-    let prevIsDir = false;
-    try {
-      prevIsDir = tryLstat(this.fsOps, this.appPrev)?.isDirectory() === true;
-    } catch {
-      this.rollbackFailed = true;
-      this.recordFailedTarget(appTarget);
-      this.keptBackups.add(this.appPrev);
-      return;
-    }
-    if (!prevIsDir)
-      return;
-    let destOccupied = true;
-    try {
-      destOccupied = tryLstat(this.fsOps, this.appDest) !== null || tryLstat(this.fsOps, appTarget) !== null || findAppEntry(dirname5(this.appDest), MACOS_APP_NAME, this.fsOps) !== null;
-    } catch {
-      destOccupied = true;
-    }
-    if (destOccupied || !tryMoveAndConfirmGone(this.fsOps, this.appPrev, appTarget)) {
-      this.rollbackFailed = true;
-      this.recordFailedTarget(appTarget);
-      this.keptBackups.add(this.appPrev);
-    }
   }
   cleanupStagingSync() {
     for (const target of this.targets) {
       tryRemove2(this.fsOps, target.installPath, false);
       if (!this.keptBackups.has(target.prevPath))
         tryRemove2(this.fsOps, target.prevPath, false);
-    }
-    if (this.appStageDir !== null)
-      tryRemove2(this.fsOps, this.appStageDir, true);
-    if (this.appPrev !== null && !this.keptBackups.has(this.appPrev)) {
-      tryRemove2(this.fsOps, this.appPrev, true);
-    }
-    if (this.appStagingRoot !== null) {
-      tryRemoveDirIfEmpty(this.fsOps, this.appStagingRoot);
-      tryRemoveDirIfEmpty(this.fsOps, dirname5(this.appStagingRoot));
     }
     if (this.tmpDir !== null)
       tryRemove2(this.fsOps, this.tmpDir, true);
@@ -2190,7 +1796,7 @@ class InstallTransaction {
 
 // scripts/installer/verify.ts
 import { createHash as createHash5, createPublicKey, verify } from "crypto";
-import { accessSync, constants as fsConstants7, readFileSync as readFileSync4, statSync as statSync2 } from "fs";
+import { accessSync, constants as fsConstants5, readFileSync as readFileSync4, statSync as statSync2 } from "fs";
 var EMBEDDED_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 var SPKI_PEM_PATTERN = /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/;
 var SIGNATURE_BYTES = 64;
@@ -2216,7 +1822,7 @@ function loadExternalPublicKey(pubkeyFile) {
     throw new InstallerError(`public key file not found: ${pubkeyFile}`);
   }
   try {
-    accessSync(pubkeyFile, fsConstants7.R_OK);
+    accessSync(pubkeyFile, fsConstants5.R_OK);
   } catch (cause) {
     throw new InstallerError(`public key file is not readable: ${pubkeyFile}`, { cause });
   }
@@ -2406,13 +2012,10 @@ async function runInstall(params) {
   const { cli, resolved, embeddedPublicKey, logger, tx, restarted, signal, deps } = params;
   const fsOps = deps?.fsOps ?? defaultFsOps;
   const runner = deps?.runner ?? runProcess;
-  const which = deps?.which ?? ((cmd) => Bun.which(cmd));
   const bunExecPath = deps?.bunExecPath ?? process.execPath;
   const source = releaseSource({ cli, resolved, transport: deps?.transport, signal });
   const verificationKey = cli.pubkeyFile !== null ? loadExternalPublicKey(cli.pubkeyFile) : parseEmbeddedEd25519Key(embeddedPublicKey);
-  if (cli.withMacosApp)
-    checkMacosAppTools(which);
-  const binDest = join7(resolved.binDir, "stitchwire");
+  const binDest = join5(resolved.binDir, "stitchwire");
   const previousVersion = await probeExistingVersion({
     binDest,
     bunExecPath,
@@ -2421,7 +2024,7 @@ async function runInstall(params) {
     runner,
     signal
   });
-  tx.tmpDir = fsOps.mkdtempSync(join7(deps?.tempBaseDir ?? tmpdir(), "stitchwire-install-"));
+  tx.tmpDir = fsOps.mkdtempSync(join5(deps?.tempBaseDir ?? tmpdir(), "stitchwire-install-"));
   const { version, candidateFile, minBunVersion, sums } = await fetchAndVerifyRelease({
     source,
     pinnedVersion: cli.version,
@@ -2437,7 +2040,7 @@ async function runInstall(params) {
   const rawTargets = [
     {
       remote: candidateFile,
-      staged: join7(tx.tmpDir, "install", "bin", "stitchwire"),
+      staged: join5(tx.tmpDir, "install", "bin", "stitchwire"),
       dest: binDest,
       mode: 493,
       executable: true
@@ -2446,8 +2049,8 @@ async function runInstall(params) {
   if (resolved.platform === "darwin") {
     rawTargets.push({
       remote: `${candidateFile}.darwin-${resolved.arch}.node`,
-      staged: join7(tx.tmpDir, "install", "native", `darwin-${resolved.arch}.node`),
-      dest: join7(resolved.nativeDir, `darwin-${resolved.arch}.node`),
+      staged: join5(tx.tmpDir, "install", "native", `darwin-${resolved.arch}.node`),
+      dest: join5(resolved.nativeDir, `darwin-${resolved.arch}.node`),
       mode: 420,
       executable: false
     });
@@ -2459,8 +2062,6 @@ async function runInstall(params) {
     prevPath: `${dest}.prev.${tx.suffix}`
   }));
   checkDestSlots(destPaths, fsOps);
-  if (cli.withMacosApp)
-    checkAppSlot(resolved.appDir, fsOps);
   const targets = [];
   const pendingIndices = [];
   for (let i = 0;i < rawTargets.length; i += 1) {
@@ -2472,7 +2073,7 @@ async function runInstall(params) {
       throw new ReleaseSetError(`SHA256SUMS does not list ${spec.remote}`);
     const target = { ...spec, wantSha };
     targets.push(target);
-    fsOps.mkdirSync(dirname6(target.staged), { recursive: true, mode: 448 });
+    fsOps.mkdirSync(dirname4(target.staged), { recursive: true, mode: 448 });
     const existing = inspectRegularFile(target.dest, fsOps);
     if (existing !== null && existing.mode === target.mode && existing.sha256 === wantSha) {
       logger.say(`${target.dest}: already ${version} (unchanged)`);
@@ -2486,23 +2087,6 @@ async function runInstall(params) {
     }
     pendingIndices.push(i);
   }
-  let stagedAppState = null;
-  if (cli.withMacosApp) {
-    stagedAppState = await stageMacosApp({
-      version,
-      arch: resolved.arch,
-      source,
-      sums,
-      tmpDir: tx.tmpDir,
-      appDir: resolved.appDir,
-      logger,
-      runner,
-      fsOps,
-      signal
-    });
-    tx.appDest = stagedAppState.appDest;
-    tx.appOrigPath = stagedAppState.appOrigPath;
-  }
   const binTarget = targets[0];
   if (binTarget === undefined)
     throw new InstallerError("missing runtime installation target");
@@ -2513,10 +2097,8 @@ async function runInstall(params) {
     runner,
     signal
   });
-  const appPending = stagedAppState?.pending === true;
-  const changed = pendingIndices.length > 0 || appPending;
-  const configured = resolved.configDir.length > 0 && (tryStat(fsOps, join7(resolved.configDir, "node.json"))?.isFile() === true || tryStat(fsOps, join7(resolved.configDir, "broker.json"))?.isFile() === true);
-  const askBrief = (binary) => readBrief({
+  const configured = resolved.configDir.length > 0 && (tryStat(fsOps, join5(resolved.configDir, "node.json"))?.isFile() === true || tryStat(fsOps, join5(resolved.configDir, "broker.json"))?.isFile() === true);
+  const callOf = (binary) => ({
     binary,
     bunExecPath,
     env: {
@@ -2524,72 +2106,106 @@ async function runInstall(params) {
       STITCHWIRE_CONFIG_DIR: resolved.configDir,
       ...resolved.home === "" ? {} : { HOME: resolved.home }
     },
-    runner,
-    signal
+    runner
   });
+  const askBrief = (binary) => readBrief({ ...callOf(binary), signal });
+  let macos = null;
+  let app = null;
+  if (resolved.platform === "darwin") {
+    macos = await planMacosService({
+      ...callOf(binTarget.staged),
+      runtime: binDest,
+      version,
+      signal
+    });
+    if (macos.needsApp)
+      app = await stageMacosApp({
+        version,
+        source,
+        sums,
+        tmpDir: tx.tmpDir,
+        logger,
+        runner,
+        fsOps,
+        signal
+      });
+  }
+  const ownsService = macos?.needsInstall === true;
+  const changed = pendingIndices.length > 0 || ownsService;
   let before = null;
   let services = [];
-  if (changed && previousVersion !== version) {
-    if (configured) {
+  let ownService;
+  const warnings = [];
+  if (macos !== null && macos.leftAlone !== null)
+    warnings.push(macos.leftAlone);
+  if (changed && (previousVersion !== version || ownsService)) {
+    if (configured && previousVersion !== version) {
       before = await askBrief(binTarget.staged);
       refuseAboveCeiling(before, version);
     }
-    services = await findServices({
+    const found = await findServices({
       platform: resolved.platform,
       runtime: binDest,
       runner,
       signal
     });
+    ownService = ownsService ? found.find((service) => service.name === MACOS_SERVICE_LABEL) : undefined;
+    services = previousVersion === version ? found.filter((service) => service === ownService) : found;
   }
+  const changeOwnService = async () => {
+    logger.say("installing the macOS service\u2026");
+    if (ownService !== undefined)
+      restarted.push(ownService);
+    const result = await installMacosService({ ...callOf(binDest), app });
+    throwIfAborted(signal);
+    if (result.state === "refused") {
+      warnings.push(result.detail);
+      if (ownService !== undefined)
+        await restartService(ownService, runner, signal);
+    } else if (result.state === "app-only")
+      logger.say("the macOS service starts once this node is configured: `stitchwire service install`");
+    else
+      logger.say(`${MACOS_SERVICE_LABEL}: runs ${version}`);
+  };
   if (changed) {
     await performPhase2Swap({
       targets,
       pendingIndices,
       destPaths,
-      stagedAppState,
-      withMacosApp: cli.withMacosApp,
-      appDir: resolved.appDir,
-      home: resolved.home,
-      skipLaunchServices: resolved.skipLaunchServices,
-      appStaging: deps?.appStaging,
       tx,
       fsOps,
-      runner,
       async confirm() {
         for (const service of services) {
+          if (service === ownService)
+            continue;
           logger.say(`restarting ${service.name}\u2026`);
           restarted.push(service);
           await restartService(service, runner, signal);
         }
-        if (services.length > 0 && before !== null)
-          await confirmServices({
-            services,
-            before,
-            version,
-            read: () => askBrief(binDest),
-            logger,
-            signal,
-            deadlineMs: deps?.confirmDeadlineMs
-          });
+        try {
+          if (ownsService)
+            await changeOwnService();
+          if (services.length > 0 && before !== null)
+            await confirmServices({
+              services,
+              before,
+              version,
+              read: () => askBrief(binDest),
+              logger,
+              signal,
+              deadlineMs: deps?.confirmDeadlineMs
+            });
+        } catch (error) {
+          if (ownsService && macos?.existed === false)
+            await removeMacosService(callOf(binDest));
+          throw error;
+        }
       },
       signal
     });
   } else {
     verifyInstalledFiles(targets, fsOps);
     tx.commit();
-  }
-  if (appPending && stagedAppState !== null) {
-    if (!resolved.skipLaunchServices) {
-      await registerLaunchServices({
-        appDir: resolved.appDir,
-        appDest: stagedAppState.appDest,
-        existingAppName: null,
-        runner,
-        fsOps,
-        signal
-      });
-    }
-    logger.say(`${stagedAppState.appDest}: installed ${version} (checksum and codesign verified)`);
   }
   for (const index of pendingIndices) {
     const target = targets[index];
@@ -2598,7 +2214,6 @@ async function runInstall(params) {
     }
   }
   logger.say(`ready: stitchwire ${version} (${resolved.platform}-${resolved.arch})`);
-  const warnings = [];
   if (!isDirInPath(resolved.pathEnv, resolved.binDir))
     warnings.push(`add ${resolved.binDir} to your PATH to invoke \`stitchwire\` directly`);
   for (const { role, running } of before?.daemons ?? [])
@@ -2667,7 +2282,7 @@ async function runInstallerMain(argv, env, options = {}) {
       streams.writeStdout(USAGE_TEXT);
       return 0;
     }
-    resolved = resolveEnvironment(env, options.platform ?? process.platform, options.arch ?? process.arch, cli.withMacosApp);
+    resolved = resolveEnvironment(env, options.platform ?? process.platform, options.arch ?? process.arch);
     releaseLock = acquireInstallLock(resolved.prefix, tx.suffix);
     await runInstall({
       cli,
@@ -2683,25 +2298,8 @@ async function runInstallerMain(argv, env, options = {}) {
   } catch (err) {
     const isSignalAbort = interruptedExitCode !== null || err instanceof InstallerAbortError || shutdownController.signal.aborted;
     const runner = options.deps?.runner ?? runProcess;
-    const stagedCopy = tx.appStageDir !== null ? join7(tx.appStageDir, MACOS_APP_NAME) : null;
-    if (resolved !== null && !resolved.skipLaunchServices && stagedCopy !== null && tryLstat(fsOps, stagedCopy) !== null) {
-      await unregisterLaunchServicesPath({
-        appPath: stagedCopy,
-        runner,
-        fsOps,
-        bestEffort: true
-      });
-    }
     tx.rollbackAndCleanupSync((line) => streams.writeStderr(`${line}
 `));
-    if (resolved !== null && !resolved.skipLaunchServices && tx.appUnregisteredPath !== null && !tx.rollbackFailed && tryLstat(fsOps, tx.appUnregisteredPath)?.isDirectory() === true) {
-      await registerLaunchServicesPath({
-        appPath: tx.appUnregisteredPath,
-        runner,
-        fsOps,
-        bestEffort: true
-      });
-    }
     if (!tx.rollbackFailed) {
       for (const service of restarted) {
         try {

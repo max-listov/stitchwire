@@ -1,6 +1,6 @@
 {
   "name": "@stitchwire/client",
-  "version": "0.38.1",
+  "version": "0.38.2",
   "description": "Bounded typed client for the StitchWire local Unix door; no daemon or broker credentials.",
   "private": true,
   "type": "module",
@@ -64,7 +64,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "stitchkit": "0.150.1",
+    "stitchkit": "0.151.0",
     "zod": "^4.6.7"
   },
   "scripts": {

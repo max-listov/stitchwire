@@ -1,16 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { dirname } from 'node:path';
-import { MACOS_APP_NAME, tryLstat } from './app-files.ts';
+import { tryLstat } from './files.ts';
 import { defaultFsOps, type FsOps, type TargetPaths } from './install.ts';
-import { findAppEntry } from './macos-app.ts';
-
-function tryRemoveDirIfEmpty(fsOps: Pick<FsOps, 'rmdirSync'>, path: string): void {
-  try {
-    fsOps.rmdirSync(path);
-  } catch {
-    // Keep non-empty sibling staging directories or missing directories untouched.
-  }
-}
 
 function tryRemove(fsOps: FsOps, path: string, recursive: boolean): void {
   try {
@@ -43,8 +33,8 @@ function tryRemoveAndConfirmGone(
 }
 
 /**
- * Tracks Phase 2 replacement state so any failure or signal rolls back replaced files and macOS
- * `.app` bundles atomically, preserves backups whenever restoration fails, and cleans staging.
+ * Tracks Phase 2 replacement state so any failure or signal rolls back replaced files atomically,
+ * preserves backups whenever restoration fails, and cleans staging.
  */
 export class InstallTransaction {
   readonly suffix: string;
@@ -54,20 +44,8 @@ export class InstallTransaction {
   replacing = false;
   /** Target indices whose swap has started (`push` before `renameSync`). */
   replacedIndices: number[] = [];
-  appDest: string | null = null;
-  appOrigPath: string | null = null;
-  /** Non-null when staging/backup live in a cache root outside `appDir`, so empty cache dirs are pruned on cleanup. */
-  appStagingRoot: string | null = null;
-  appStageDir: string | null = null;
-  appPrev: string | null = null;
-  /** Original installed bundle path unregistered before Phase 2 swap so rollback can best-effort re-register it. */
-  appUnregisteredPath: string | null = null;
-  /** True once `appOrigPath` has been moved to `appPrev`, before `appReplaced` becomes true. */
-  appBackedUp = false;
-  /** True once Phase 2 begins moving the staged `.app` bundle into `appDest`. */
-  appReplaced = false;
 
-  /** True if any file or `.app` rollback step failed or could not inspect destination state. */
+  /** True if any rollback step failed or could not inspect destination state. */
   rollbackFailed = false;
   readonly failedTargets: string[] = [];
   readonly keptBackups = new Set<string>();
@@ -90,7 +68,6 @@ export class InstallTransaction {
   commit(): void {
     if (this.finalized) return;
     this.replacing = false;
-    this.appUnregisteredPath = null;
     this.cleanupStagingSync();
     this.finalized = true;
   }
@@ -154,86 +131,6 @@ export class InstallTransaction {
         this.keptBackups.add(target.prevPath);
       }
     }
-
-    // Enter .app rollback if the swap started, backup completed, or `appPrev` exists/cannot be inspected
-    // (closing the window right after moving `appOrigPath -> appPrev` before `appBackedUp = true`).
-    let appPrevTriggered = false;
-    if (this.appPrev !== null) {
-      try {
-        appPrevTriggered = tryLstat(this.fsOps, this.appPrev)?.isDirectory() === true;
-      } catch {
-        appPrevTriggered = true;
-      }
-    }
-    if (this.appReplaced || this.appBackedUp || appPrevTriggered) {
-      this.restoreAppSync();
-    }
-  }
-
-  private restoreAppSync(): void {
-    const appTarget = this.appOrigPath ?? this.appDest;
-    let appDestClear = true;
-    if (this.appReplaced && this.appDest !== null) {
-      let destFailed = false;
-      try {
-        if (tryLstat(this.fsOps, this.appDest) !== null) {
-          destFailed = !tryRemoveAndConfirmGone(this.fsOps, this.appDest, true);
-        }
-      } catch {
-        destFailed = true;
-      }
-      if (destFailed) {
-        this.rollbackFailed = true;
-        appDestClear = false;
-        this.recordFailedTarget(this.appDest);
-        if (this.appPrev !== null) {
-          let keepPrev = true;
-          try {
-            keepPrev = tryLstat(this.fsOps, this.appPrev)?.isDirectory() === true;
-          } catch {
-            keepPrev = true;
-          }
-          if (keepPrev) this.keptBackups.add(this.appPrev);
-        }
-      }
-    }
-
-    if (
-      !appDestClear ||
-      this.appPrev === null ||
-      appTarget === null ||
-      this.appDest === null
-    ) {
-      return;
-    }
-
-    let prevIsDir = false;
-    try {
-      prevIsDir = tryLstat(this.fsOps, this.appPrev)?.isDirectory() === true;
-    } catch {
-      this.rollbackFailed = true;
-      this.recordFailedTarget(appTarget);
-      this.keptBackups.add(this.appPrev);
-      return;
-    }
-    if (!prevIsDir) return;
-
-    // On case-insensitive APFS, renaming a backup bundle onto an existing directory (even with
-    // different casing) nests the backup inside it; treat unreadable appDir fail-closed as occupied.
-    let destOccupied = true;
-    try {
-      destOccupied =
-        tryLstat(this.fsOps, this.appDest) !== null ||
-        tryLstat(this.fsOps, appTarget) !== null ||
-        findAppEntry(dirname(this.appDest), MACOS_APP_NAME, this.fsOps) !== null;
-    } catch {
-      destOccupied = true;
-    }
-    if (destOccupied || !tryMoveAndConfirmGone(this.fsOps, this.appPrev, appTarget)) {
-      this.rollbackFailed = true;
-      this.recordFailedTarget(appTarget);
-      this.keptBackups.add(this.appPrev);
-    }
   }
 
   private cleanupStagingSync(): void {
@@ -241,14 +138,6 @@ export class InstallTransaction {
       tryRemove(this.fsOps, target.installPath, false);
       if (!this.keptBackups.has(target.prevPath))
         tryRemove(this.fsOps, target.prevPath, false);
-    }
-    if (this.appStageDir !== null) tryRemove(this.fsOps, this.appStageDir, true);
-    if (this.appPrev !== null && !this.keptBackups.has(this.appPrev)) {
-      tryRemove(this.fsOps, this.appPrev, true);
-    }
-    if (this.appStagingRoot !== null) {
-      tryRemoveDirIfEmpty(this.fsOps, this.appStagingRoot);
-      tryRemoveDirIfEmpty(this.fsOps, dirname(this.appStagingRoot));
     }
     if (this.tmpDir !== null) tryRemove(this.fsOps, this.tmpDir, true);
   }

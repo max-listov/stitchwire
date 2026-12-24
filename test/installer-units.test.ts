@@ -14,12 +14,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LSREGISTER_PATH } from 'stitchkit/service-host/macos';
 import {
   buildJsonSummary,
-  InstallerAbortError,
   parseCliArgs,
-  parseSkipLaunchServices,
   parseVersionOption,
   resolveEnvironment,
   validateRepo,
@@ -30,16 +27,6 @@ import {
   type FsOps,
   writeExclusiveCopy,
 } from '../scripts/installer/install.ts';
-import {
-  checkAppSlot,
-  checkMacosAppTools,
-  findAppEntry,
-} from '../scripts/installer/macos-app.ts';
-import {
-  MACOS_APP_BUNDLE_ID,
-  registerLaunchServices,
-  resolveInstallerAppStagingRoot,
-} from '../scripts/installer/macos-launchservices.ts';
 import { EMBEDDED_PUBLIC_KEY_ENV, runInstallerMain } from '../scripts/installer/main.ts';
 import { runProcess } from '../scripts/installer/process.ts';
 import {
@@ -65,24 +52,15 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       version: null,
       fromFolder: null,
       pubkeyFile: null,
-      withMacosApp: false,
       help: false,
     });
     expect(
-      parseCliArgs([
-        '--json',
-        '--version',
-        'v1.2.3',
-        '--pubkey',
-        '/tmp/a.pem',
-        '--with-macos-app',
-      ]),
+      parseCliArgs(['--json', '--version', 'v1.2.3', '--pubkey', '/tmp/a.pem']),
     ).toEqual({
       jsonMode: true,
       version: '1.2.3',
       fromFolder: null,
       pubkeyFile: '/tmp/a.pem',
-      withMacosApp: true,
       help: false,
     });
     expect(
@@ -92,7 +70,6 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       version: null,
       fromFolder: '/tmp/set',
       pubkeyFile: '/tmp/b.pem',
-      withMacosApp: false,
       help: true,
     });
 
@@ -109,6 +86,10 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
     expect(() => parseCliArgs(['--json=1'])).toThrow('unknown option: --json=1');
     expect(() => parseCliArgs(['--'])).toThrow('unknown option: --');
     expect(() => parseCliArgs(['--nope'])).toThrow('unknown option: --nope');
+    // The macOS service is no choice any more: a caller that still asks for it is told so.
+    expect(() => parseCliArgs(['--with-macos-app'])).toThrow(
+      'unknown option: --with-macos-app',
+    );
 
     expect(validateRepo('owner-1/repo_2.js')).toBe('owner-1/repo_2.js');
     for (const badRepo of [
@@ -128,60 +109,15 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
       expect(() => parseVersionOption(badVer)).toThrow('--version must be of the form');
     }
 
-    expect(() =>
-      resolveEnvironment({ HOME: '/tmp/home' }, 'win32', 'x64', false),
-    ).toThrow('unsupported OS');
-    expect(() =>
-      resolveEnvironment({ HOME: '/tmp/home' }, 'linux', 'ia32', false),
-    ).toThrow('unsupported architecture');
-    expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'linux', 'x64', true)).toThrow(
-      'macOS (darwin) only',
+    expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'win32', 'x64')).toThrow(
+      'unsupported OS',
     );
-    expect(() => resolveEnvironment({}, 'linux', 'x64', false)).toThrow(
+    expect(() => resolveEnvironment({ HOME: '/tmp/home' }, 'linux', 'ia32')).toThrow(
+      'unsupported architecture',
+    );
+    expect(() => resolveEnvironment({}, 'linux', 'x64')).toThrow(
       'STITCHWIRE_PREFIX or HOME',
     );
-
-    expect(parseSkipLaunchServices(undefined)).toBe(false);
-    expect(parseSkipLaunchServices('')).toBe(false);
-    expect(parseSkipLaunchServices('0')).toBe(false);
-    expect(parseSkipLaunchServices('1')).toBe(true);
-    for (const badSkip of ['true', 'false', 'yes', '2', ' 1 ']) {
-      expect(() => parseSkipLaunchServices(badSkip)).toThrow(
-        `STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${badSkip}')`,
-      );
-      expect(() =>
-        resolveEnvironment(
-          { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: badSkip },
-          'linux',
-          'x64',
-          false,
-        ),
-      ).toThrow('STITCHWIRE_SKIP_LAUNCHSERVICES');
-      expect(() =>
-        resolveEnvironment(
-          { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: badSkip },
-          'darwin',
-          'arm64',
-          false,
-        ),
-      ).toThrow('STITCHWIRE_SKIP_LAUNCHSERVICES');
-    }
-    expect(
-      resolveEnvironment(
-        { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '1' },
-        'linux',
-        'x64',
-        false,
-      ).skipLaunchServices,
-    ).toBe(true);
-    expect(
-      resolveEnvironment(
-        { HOME: '/tmp/home', STITCHWIRE_SKIP_LAUNCHSERVICES: '0' },
-        'darwin',
-        'arm64',
-        true,
-      ).skipLaunchServices,
-    ).toBe(false);
 
     expect(
       buildJsonSummary({
@@ -549,158 +485,22 @@ describe('installer unit controls (cli, verify, transport, process, install, mac
     }
   });
 
-  test('macos-app slot/tool helpers and main embedded key scrubbing work fail-closed', async () => {
-    const work = mkdtempSync(join(tmpdir(), 'stitchwire-macos-unit-'));
-    try {
-      const appDir = join(work, 'Apps');
-      mkdirSync(appDir);
-      mkdirSync(join(appDir, 'stitchwire.app'));
-      expect(findAppEntry(appDir, 'StitchWire.app', defaultFsOps)).toBe('stitchwire.app');
-      expect(() => checkAppSlot(appDir, defaultFsOps)).not.toThrow();
-
-      const badAppDir = join(work, 'BadApps');
-      mkdirSync(badAppDir);
-      symlinkSync(join(appDir, 'stitchwire.app'), join(badAppDir, 'StitchWire.app'));
-      expect(() => checkAppSlot(badAppDir, defaultFsOps)).toThrow('not a directory');
-
-      expect(() =>
-        checkMacosAppTools((cmd) => (cmd === 'ditto' ? null : `/usr/bin/${cmd}`)),
-      ).toThrow('ditto is required for --with-macos-app');
-
-      const env: Record<string, string | undefined> = {
-        [EMBEDDED_PUBLIC_KEY_ENV]: 'A'.repeat(43),
-      };
-      let out = '';
-      const code = await runInstallerMain(['--help'], env, {
-        attachProcessSignals: false,
-        streams: {
-          writeStdout(text) {
-            out += text;
-          },
-          writeStderr() {},
+  test('the embedded release key never stays in the environment', async () => {
+    const env: Record<string, string | undefined> = {
+      [EMBEDDED_PUBLIC_KEY_ENV]: 'A'.repeat(43),
+    };
+    let out = '';
+    const code = await runInstallerMain(['--help'], env, {
+      attachProcessSignals: false,
+      streams: {
+        writeStdout(text) {
+          out += text;
         },
-      });
-      expect(code).toBe(0);
-      expect(out).toContain('Usage: install.sh');
-      expect(EMBEDDED_PUBLIC_KEY_ENV in env).toBe(false);
-
-      // registerLaunchServices unit controls (mock runner/fsOps, never touches host LaunchServices).
-      const calls: Array<readonly string[]> = [];
-      const okAccess = { accessSync() {} };
-      const spyRunner = async (argv: readonly string[]) => {
-        calls.push([...argv]);
-        return {
-          exitCode: 0,
-          signalCode: null,
-          stdout: '',
-          stderr: '',
-          timedOut: false,
-          aborted: false,
-        };
-      };
-      await registerLaunchServices({
-        appDir: '/tmp/Apps',
-        appDest: '/tmp/Apps/StitchWire.app',
-        existingAppName: null,
-        runner: spyRunner,
-        fsOps: okAccess,
-      });
-      await registerLaunchServices({
-        appDir: '/tmp/Apps',
-        appDest: '/tmp/Apps/StitchWire.app',
-        existingAppName: 'stitchwire.app',
-        runner: spyRunner,
-        fsOps: okAccess,
-      });
-      expect(calls).toEqual([
-        [LSREGISTER_PATH, '-f', '/tmp/Apps/StitchWire.app'],
-        [LSREGISTER_PATH, '-u', '/tmp/Apps/stitchwire.app'],
-        [LSREGISTER_PATH, '-f', '/tmp/Apps/StitchWire.app'],
-      ]);
-
-      // Missing lsregister executable is a clean no-op.
-      calls.length = 0;
-      await registerLaunchServices({
-        appDir: '/tmp/Apps',
-        appDest: '/tmp/Apps/StitchWire.app',
-        existingAppName: 'stitchwire.app',
-        runner: spyRunner,
-        fsOps: {
-          accessSync() {
-            throw Object.assign(new Error('missing'), { code: 'ENOENT' });
-          },
-        },
-      });
-      expect(calls).toEqual([]);
-
-      // Non-abort errors are ignored (best-effort), while abort signals propagate InstallerAbortError.
-      await expect(
-        registerLaunchServices({
-          appDir: '/tmp/Apps',
-          appDest: '/tmp/Apps/StitchWire.app',
-          existingAppName: 'stitchwire.app',
-          runner: async () => {
-            throw new Error('transient lsregister failure');
-          },
-          fsOps: okAccess,
-        }),
-      ).resolves.toBeUndefined();
-
-      await expect(
-        registerLaunchServices({
-          appDir: '/tmp/Apps',
-          appDest: '/tmp/Apps/StitchWire.app',
-          existingAppName: null,
-          runner: async () => ({
-            exitCode: null,
-            signalCode: 'SIGTERM',
-            stdout: '',
-            stderr: '',
-            timedOut: false,
-            aborted: true,
-          }),
-          fsOps: okAccess,
-        }),
-      ).rejects.toBeInstanceOf(InstallerAbortError);
-
-      // resolveInstallerAppStagingRoot selects $HOME/Library/Caches/<bundle-id>/install.noindex
-      // for watched Applications dirs on matching st_dev without pre-creating directories.
-      const fakeHome = join(work, 'ls-home');
-      const fakeApps = join(fakeHome, 'Applications');
-      const fakeCaches = join(fakeHome, 'Library', 'Caches');
-      mkdirSync(fakeApps, { recursive: true });
-      mkdirSync(fakeCaches, { recursive: true });
-      expect(
-        resolveInstallerAppStagingRoot(fakeApps, defaultFsOps, {
-          home: fakeHome,
-          deviceId: () => 99,
-        }),
-      ).toBe(join(fakeCaches, MACOS_APP_BUNDLE_ID, 'install.noindex'));
-      expect(existsSync(join(fakeCaches, MACOS_APP_BUNDLE_ID))).toBe(false);
-
-      // Mismatched st_dev, unwatched appDir, or missing home falls back to appDir.
-      expect(
-        resolveInstallerAppStagingRoot(fakeApps, defaultFsOps, {
-          home: fakeHome,
-          deviceId: (targetPath) => (targetPath.startsWith(fakeCaches) ? 1 : 2),
-        }),
-      ).toBe(fakeApps);
-      expect(existsSync(join(fakeCaches, MACOS_APP_BUNDLE_ID))).toBe(false);
-      expect(
-        resolveInstallerAppStagingRoot(join(work, 'other-apps'), defaultFsOps, {
-          home: fakeHome,
-          deviceId: () => 99,
-        }),
-      ).toBe(join(work, 'other-apps'));
-      expect(
-        resolveInstallerAppStagingRoot(fakeApps, defaultFsOps, {
-          watchedDirs: [fakeApps],
-          home: '',
-          deviceId: () => 99,
-        }),
-      ).toBe(fakeApps);
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
+        writeStderr() {},
+      },
+    });
+    expect(code).toBe(0);
+    expect(out).toContain('Usage: install.sh');
+    expect(EMBEDDED_PUBLIC_KEY_ENV in env).toBe(false);
   });
 });

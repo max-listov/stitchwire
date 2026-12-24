@@ -89,8 +89,8 @@ export type CandidateInputs = {
   notice: (entry: (typeof CANDIDATE_NOTICES)[number]) => string;
   /** Standalone installer script sealed into the release set; defaults to `contrib/install.sh`. */
   installer?: string;
-  /** Optional directory containing signed `stitchwire-app-<version>.darwin-{arm64,x64}.tar.gz` archives. */
-  macosAppDir?: string;
+  /** The signed app of the macOS service, packed; a set built where nothing can sign has none. */
+  macosApp?: string;
   /** The candidate directory; it must not exist. */
   target: string;
   /** The version the source declares; the built runtime must report it. */
@@ -183,16 +183,10 @@ export async function createCandidate(inputs: CandidateInputs, publicKey?: strin
     const sealedInstaller = join(releaseDir, INSTALLER_ASSET);
     releaseFiles.push(await seal(installerSource, sealedInstaller, 'installer', 0o555));
     await assertArtifactPrivacy(sealedInstaller);
-    if (inputs.macosAppDir !== undefined) {
-      for (const arch of DARWIN_ARCHITECTURES) {
-        const archiveName = macosAppArchive(candidateVersion, arch);
-        const source = join(inputs.macosAppDir, archiveName);
-        if (!existsSync(source))
-          throw new Error(`Missing macOS app archive: ${archiveName}`);
-        const target = join(releaseDir, archiveName);
-        releaseFiles.push(await seal(source, target, 'macos-app', 0o444));
-        await assertArtifactPrivacy(target);
-      }
+    if (inputs.macosApp !== undefined) {
+      const target = join(releaseDir, macosAppArchive(candidateVersion));
+      releaseFiles.push(await seal(inputs.macosApp, target, 'macos-app', 0o444));
+      await assertArtifactPrivacy(target);
     }
 
     const release = releaseManifest({
@@ -264,10 +258,10 @@ if (import.meta.main) {
   };
   const baseline = argument('--baseline');
   const signingKey = argument('--signing-key');
-  const macosAppDir = argument('--macos-app-dir');
+  const macosApp = argument('--macos-app');
   if (baseline === undefined || signingKey === undefined)
     throw new Error(
-      'usage: bun scripts/create-candidate.ts --baseline <approved-prior-artifact> --signing-key <private-key-file> [--macos-app-dir <dir>] [--out <dir>]',
+      'usage: bun scripts/create-candidate.ts --baseline <approved-prior-artifact> --signing-key <private-key-file> [--macos-app <archive>] [--out <dir>]',
     );
   const root = resolve(import.meta.dir, '..');
   const clientName = `stitchwire-client-${ArtifactVersionSchema.parse(clientManifest.version)}.tgz`;
@@ -289,7 +283,7 @@ if (import.meta.main) {
     notice: (entry) =>
       entry.role === 'license' ? join(root, entry.file) : join(root, 'dist', entry.file),
     installer: join(root, 'contrib', 'install.sh'),
-    ...(macosAppDir === undefined ? {} : { macosAppDir: resolve(macosAppDir) }),
+    ...(macosApp === undefined ? {} : { macosApp: resolve(macosApp) }),
     target: resolve(
       argument('--out') ?? join(root, 'dist', 'candidates', `v${RELEASE_VERSION}`),
     ),

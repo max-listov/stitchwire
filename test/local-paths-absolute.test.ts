@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -148,16 +148,6 @@ describe('local path discovery', () => {
       // State is never on a tmpfs runtime directory.
       expect(defaultStateDir(options).startsWith('/run/')).toBe(false);
     }
-    // The macOS LaunchAgent example names the same two directories.
-    const plist = readFileSync(
-      join(import.meta.dir, '../contrib/launchd/com.stitchwire.agent.plist'),
-      'utf8',
-    );
-    expect(plist).toContain('/Users/USERNAME/.config/stitchwire/node.json');
-    expect(plist).toContain('/Users/USERNAME/.local/state/stitchwire/');
-    expect(defaultNodeConfigPath({ homeDir: '/Users/USERNAME', env: {} })).toBe(
-      '/Users/USERNAME/.config/stitchwire/node.json',
-    );
   });
 
   test('environment overrides are verbatim, an empty one is unset, and the runtime reads them the same way', () => {

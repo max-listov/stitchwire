@@ -1,14 +1,6 @@
-import type {
-  accessSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  rmdirSync,
-  rmSync,
-  Stats,
-  statSync,
-} from 'node:fs';
+import type { lstatSync, Stats, statSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { InstallerError } from './cli.ts';
 
 /**
  * The system error code a failed filesystem call carries. The installer is built into one script
@@ -20,21 +12,10 @@ export function errnoCode(error: unknown): string | undefined {
   return typeof error.code === 'string' ? error.code : undefined;
 }
 
-export const MACOS_APP_NAME = 'StitchWire.app';
-
-export type MacosAppFsOps = {
-  lstatSync: typeof lstatSync;
-  statSync: typeof statSync;
-  mkdirSync: typeof mkdirSync;
-  readdirSync: typeof readdirSync;
-  realpathSync: typeof realpathSync;
-  rmdirSync: typeof rmdirSync;
-  rmSync: typeof rmSync;
-  accessSync: typeof accessSync;
-};
+export type FileLookup = { lstatSync: typeof lstatSync; statSync: typeof statSync };
 
 export function tryLstat(
-  fsOps: Pick<MacosAppFsOps, 'lstatSync'>,
+  fsOps: Pick<FileLookup, 'lstatSync'>,
   path: string,
 ): Stats | null {
   try {
@@ -46,15 +27,29 @@ export function tryLstat(
   }
 }
 
-export function tryStat(
-  fsOps: Pick<MacosAppFsOps, 'statSync'>,
-  path: string,
-): Stats | null {
+export function tryStat(fsOps: Pick<FileLookup, 'statSync'>, path: string): Stats | null {
   try {
     return fsOps.statSync(path);
   } catch (err) {
     const code = errnoCode(err);
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     throw err;
+  }
+}
+
+export function checkAncestorDirs(targetPath: string, fsOps: FileLookup): void {
+  let current = dirname(targetPath);
+  while (true) {
+    const linfo = tryLstat(fsOps, current);
+    if (linfo !== null) {
+      if (linfo.isDirectory()) return;
+      if (linfo.isSymbolicLink()) {
+        if (tryStat(fsOps, current)?.isDirectory()) return;
+      }
+      throw new InstallerError(`destination parent ${current} is not a directory`);
+    }
+    const next = dirname(current);
+    if (next === current) return;
+    current = next;
   }
 }

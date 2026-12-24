@@ -19,7 +19,6 @@ async function fixture(run: (root: string, output: string) => Promise<void>) {
       'scripts',
       'test',
       'examples',
-      'contrib/launchd',
       'contrib/systemd',
       'contrib/nginx',
       'docs/architecture',
@@ -48,12 +47,8 @@ async function fixture(run: (root: string, output: string) => Promise<void>) {
     await Bun.write(join(root, 'packages/entry.ts'), 'export const value = 1;\n');
     await Bun.write(join(root, '.devkit/plugins/rule.grit'), 'language js\n');
     await Bun.write(
-      join(root, 'contrib/launchd/stitchwire-launcher.c'),
-      'int main(void) { return 0; }\n',
-    );
-    await Bun.write(
-      join(root, 'contrib/launchd/com.stitchwire.agent.plist'),
-      '<string>/Users/USERNAME/bin</string>\n',
+      join(root, 'contrib/systemd/stitchwire-agent.service'),
+      'ExecStart=%h/.bun/bin/bun\n',
     );
     await Bun.write(
       join(root, 'docs/assets/mark.svg'),
@@ -78,12 +73,9 @@ test('public snapshot excludes private roots, history and build outputs and veri
     ])
       await Bun.write(join(root, path), 'not a publication input');
     const manifest = await preparePublicSource(root, output);
-    expect(manifest.files).toHaveLength(18);
+    expect(manifest.files).toHaveLength(17);
     expect(manifest.files.map((entry) => entry.path)).toContain(
-      'contrib/launchd/stitchwire-launcher.c',
-    );
-    expect(manifest.files.map((entry) => entry.path)).toContain(
-      'contrib/launchd/com.stitchwire.agent.plist',
+      'contrib/systemd/stitchwire-agent.service',
     );
     expect(manifest.files.map((entry) => entry.path)).toContain('docs/assets/mark.svg');
     // `biome.json` names these plugins: without them the snapshot cannot run its own lint.
@@ -173,23 +165,15 @@ test('the client build leaves nothing in the source tree: a stray copy there is 
   });
 });
 
-test('the launchd placeholder home is allowed only as a whole path segment', async () => {
+test('an artifact that names a macOS home directory is refused', async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'stitchwire-artifact-privacy-'));
   try {
-    const check = async (text: string) => {
-      const path = join(scratch, 'artifact.txt');
-      await Bun.write(path, text);
-      return assertArtifactPrivacy(path);
-    };
-    await expect(
-      check('<string>/Users/USERNAME/.local/bin</string>\n'),
-    ).resolves.toBeUndefined();
-    await expect(check('home is /Users/USERNAME\n')).resolves.toBeUndefined();
-    // Assembled at runtime: written out, these homes would stop the snapshot of this very file.
-    for (const user of ['USERNAME-real', 'USERNAMES', 'someone'])
-      await expect(check(`${['', 'Users', user, 'bin'].join('/')}\n`)).rejects.toThrow(
-        'macOS user-home path',
-      );
+    const path = join(scratch, 'artifact.txt');
+    await Bun.write(path, 'installed in ~/.local/bin\n');
+    await expect(assertArtifactPrivacy(path)).resolves.toBeUndefined();
+    // Assembled at runtime: written out, this home would stop the snapshot of this very file.
+    await Bun.write(path, `${['', 'Users', 'someone', 'bin'].join('/')}\n`);
+    await expect(assertArtifactPrivacy(path)).rejects.toThrow('macOS user-home path');
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

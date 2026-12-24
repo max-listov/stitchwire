@@ -6,16 +6,6 @@ import { processEnv } from './env.ts';
 const EXISTING_VERSION_TIMEOUT_MS = 10_000;
 /** Mandatory `--version` check of the newly staged binary before replacing any installed files. */
 const STAGED_VERSION_TIMEOUT_MS = 15_000;
-/** Extracting a signed macOS `.app` `.tar.gz` archive into temporary staging. */
-export const TAR_EXTRACT_TIMEOUT_MS = 60_000;
-/** Running `codesign --verify --deep --strict` on the staged or installed macOS bundle. */
-export const CODESIGN_VERIFY_TIMEOUT_MS = 30_000;
-/** Extracting `StitchWireBuildFingerprint` from `Info.plist` via `plutil`. */
-export const PLUTIL_TIMEOUT_MS = 10_000;
-/** Copying the extracted `.app` bundle beside `$STITCHWIRE_APP_DIR` via `ditto`. */
-export const DITTO_COPY_TIMEOUT_MS = 60_000;
-/** Best-effort post-commit LaunchServices registration via `lsregister`. */
-export const LSREGISTER_TIMEOUT_MS = 15_000;
 /** Grace window after sending `SIGTERM` to a timed-out or aborted subprocess before escalating to `SIGKILL`. */
 const CHILD_KILL_GRACE_MS = 2_000;
 /** Default ceiling on captured stdout/stderr bytes per subprocess to prevent unbounded memory growth. */

@@ -1,7 +1,6 @@
 import { writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { MACOS_APP_NAME, tryLstat, tryStat } from './app-files.ts';
 import { type Brief, readBrief, refuseAboveCeiling } from './brief.ts';
 import {
   buildJsonSummary,
@@ -21,6 +20,7 @@ import {
   USAGE_TEXT,
 } from './cli.ts';
 import { processEnv } from './env.ts';
+import { tryStat } from './files.ts';
 import {
   checkDestSlots,
   defaultFsOps,
@@ -32,23 +32,19 @@ import {
 } from './install.ts';
 import { acquireInstallLock } from './lock.ts';
 import {
-  checkAppSlot,
-  checkMacosAppTools,
-  type StagedMacosApp,
+  installMacosService,
+  MACOS_SERVICE_LABEL,
+  type MacosServicePlan,
+  planMacosService,
+  removeMacosService,
   stageMacosApp,
-  type WhichFn,
-} from './macos-app.ts';
-import {
-  type InstallerAppStagingOptions,
-  registerLaunchServices,
-  registerLaunchServicesPath,
-  unregisterLaunchServicesPath,
-} from './macos-launchservices.ts';
+} from './macos-service.ts';
 import { performPhase2Swap } from './phase2.ts';
 import {
   type ProcessRunner,
   probeExistingVersion,
   runProcess,
+  throwIfAborted,
   verifyStagedBinaryVersion,
 } from './process.ts';
 import {
@@ -72,11 +68,9 @@ export const EMBEDDED_PUBLIC_KEY_ENV = 'STITCHWIRE_RELEASE_PUBLIC_KEY';
 export type InstallDeps = {
   fsOps?: FsOps;
   runner?: ProcessRunner;
-  which?: WhichFn;
   transport?: Omit<TransportOptions, 'caPem' | 'signal'>;
   bunExecPath?: string;
   tempBaseDir?: string;
-  appStaging?: InstallerAppStagingOptions;
   /** How long restarted services may take to prove the upgrade. */
   confirmDeadlineMs?: number;
 };
@@ -144,7 +138,6 @@ async function runInstall(params: {
     params;
   const fsOps = deps?.fsOps ?? defaultFsOps;
   const runner = deps?.runner ?? runProcess;
-  const which = deps?.which ?? ((cmd: string) => Bun.which(cmd));
   const bunExecPath = deps?.bunExecPath ?? process.execPath;
 
   const source = releaseSource({ cli, resolved, transport: deps?.transport, signal });
@@ -153,8 +146,6 @@ async function runInstall(params: {
     cli.pubkeyFile !== null
       ? loadExternalPublicKey(cli.pubkeyFile)
       : parseEmbeddedEd25519Key(embeddedPublicKey);
-
-  if (cli.withMacosApp) checkMacosAppTools(which);
 
   const binDest = join(resolved.binDir, 'stitchwire');
   const previousVersion = await probeExistingVersion({
@@ -214,7 +205,6 @@ async function runInstall(params: {
   }));
 
   checkDestSlots(destPaths, fsOps);
-  if (cli.withMacosApp) checkAppSlot(resolved.appDir, fsOps);
 
   // Phase 1: download and verify every changed file; nothing installed is touched yet.
   const targets: InstallTarget[] = [];
@@ -249,24 +239,6 @@ async function runInstall(params: {
     pendingIndices.push(i);
   }
 
-  let stagedAppState: StagedMacosApp | null = null;
-  if (cli.withMacosApp) {
-    stagedAppState = await stageMacosApp({
-      version,
-      arch: resolved.arch,
-      source,
-      sums,
-      tmpDir: tx.tmpDir,
-      appDir: resolved.appDir,
-      logger,
-      runner,
-      fsOps,
-      signal,
-    });
-    tx.appDest = stagedAppState.appDest;
-    tx.appOrigPath = stagedAppState.appOrigPath;
-  }
-
   const binTarget = targets[0];
   if (binTarget === undefined)
     throw new InstallerError('missing runtime installation target');
@@ -278,71 +250,121 @@ async function runInstall(params: {
     signal,
   });
 
-  const appPending = stagedAppState?.pending === true;
-  const changed = pendingIndices.length > 0 || appPending;
   const configured =
     resolved.configDir.length > 0 &&
     (tryStat(fsOps, join(resolved.configDir, 'node.json'))?.isFile() === true ||
       tryStat(fsOps, join(resolved.configDir, 'broker.json'))?.isFile() === true);
+  const callOf = (binary: string) => ({
+    binary,
+    bunExecPath,
+    env: {
+      ...processEnv,
+      STITCHWIRE_CONFIG_DIR: resolved.configDir,
+      ...(resolved.home === '' ? {} : { HOME: resolved.home }),
+    },
+    runner,
+  });
   const askBrief = (binary: string): Promise<Brief | null> =>
-    readBrief({
-      binary,
-      bunExecPath,
-      env: {
-        ...processEnv,
-        STITCHWIRE_CONFIG_DIR: resolved.configDir,
-        ...(resolved.home === '' ? {} : { HOME: resolved.home }),
-      },
-      runner,
+    readBrief({ ...callOf(binary), signal });
+
+  let macos: MacosServicePlan | null = null;
+  let app: string | null = null;
+  if (resolved.platform === 'darwin') {
+    macos = await planMacosService({
+      ...callOf(binTarget.staged),
+      runtime: binDest,
+      version,
       signal,
     });
+    if (macos.needsApp)
+      app = await stageMacosApp({
+        version,
+        source,
+        sums,
+        tmpDir: tx.tmpDir,
+        logger,
+        runner,
+        fsOps,
+        signal,
+      });
+  }
+  const ownsService = macos?.needsInstall === true;
+  const changed = pendingIndices.length > 0 || ownsService;
 
   // Another release is about to run here: the node's brokers bound it, and its services pick it up.
   let before: Brief | null = null;
   let services: SupervisedService[] = [];
-  if (changed && previousVersion !== version) {
-    if (configured) {
+  let ownService: SupervisedService | undefined;
+  const warnings: string[] = [];
+  if (macos !== null && macos.leftAlone !== null) warnings.push(macos.leftAlone);
+  if (changed && (previousVersion !== version || ownsService)) {
+    if (configured && previousVersion !== version) {
       before = await askBrief(binTarget.staged);
       refuseAboveCeiling(before, version);
     }
     // Asked even when no previous version is known: a service may run this path through a symlink.
-    services = await findServices({
+    const found = await findServices({
       platform: resolved.platform,
       runtime: binDest,
       runner,
       signal,
     });
+    ownService = ownsService
+      ? found.find((service) => service.name === MACOS_SERVICE_LABEL)
+      : undefined;
+    // The same release under a service that already runs it needs no restart of the others.
+    services =
+      previousVersion === version
+        ? found.filter((service) => service === ownService)
+        : found;
   }
+  /** The runtime moves, updates and restarts its own service, and waits until it answers. */
+  const changeOwnService = async (): Promise<void> => {
+    logger.say('installing the macOS service…');
+    if (ownService !== undefined) restarted.push(ownService);
+    const result = await installMacosService({ ...callOf(binDest), app });
+    throwIfAborted(signal);
+    if (result.state === 'refused') {
+      warnings.push(result.detail);
+      if (ownService !== undefined) await restartService(ownService, runner, signal);
+    } else if (result.state === 'app-only')
+      logger.say(
+        'the macOS service starts once this node is configured: `stitchwire service install`',
+      );
+    else logger.say(`${MACOS_SERVICE_LABEL}: runs ${version}`);
+  };
   if (changed) {
     await performPhase2Swap({
       targets,
       pendingIndices,
       destPaths,
-      stagedAppState,
-      withMacosApp: cli.withMacosApp,
-      appDir: resolved.appDir,
-      home: resolved.home,
-      skipLaunchServices: resolved.skipLaunchServices,
-      appStaging: deps?.appStaging,
       tx,
       fsOps,
-      runner,
       async confirm() {
         for (const service of services) {
+          if (service === ownService) continue;
           logger.say(`restarting ${service.name}…`);
           restarted.push(service);
           await restartService(service, runner, signal);
         }
-        if (services.length > 0 && before !== null)
-          await confirmServices({
-            services,
-            before,
-            version,
-            read: () => askBrief(binDest),
-            logger,
-            signal,
-            deadlineMs: deps?.confirmDeadlineMs,
-          });
+        try {
+          if (ownsService) await changeOwnService();
+          if (services.length > 0 && before !== null)
+            await confirmServices({
+              services,
+              before,
+              version,
+              read: () => askBrief(binDest),
+              logger,
+              signal,
+              deadlineMs: deps?.confirmDeadlineMs,
+            });
+        } catch (error) {
+          // Asked of the new runtime while it is still there: the previous one may not know the command.
+          if (ownsService && macos?.existed === false)
+            await removeMacosService(callOf(binDest));
+          throw error;
+        }
       },
       signal,
     });
@@ -351,22 +373,6 @@ async function runInstall(params: {
     tx.commit();
   }
 
-  if (appPending && stagedAppState !== null) {
-    if (!resolved.skipLaunchServices) {
-      await registerLaunchServices({
-        appDir: resolved.appDir,
-        appDest: stagedAppState.appDest,
-        // Any pre-existing bundle (including mismatched casing) was already unregistered before swap.
-        existingAppName: null,
-        runner,
-        fsOps,
-        signal,
-      });
-    }
-    logger.say(
-      `${stagedAppState.appDest}: installed ${version} (checksum and codesign verified)`,
-    );
-  }
   for (const index of pendingIndices) {
     const target = targets[index];
     if (target !== undefined) {
@@ -375,7 +381,6 @@ async function runInstall(params: {
   }
   logger.say(`ready: stitchwire ${version} (${resolved.platform}-${resolved.arch})`);
 
-  const warnings: string[] = [];
   if (!isDirInPath(resolved.pathEnv, resolved.binDir))
     warnings.push(
       `add ${resolved.binDir} to your PATH to invoke \`stitchwire\` directly`,
@@ -469,7 +474,6 @@ export async function runInstallerMain(
       env,
       options.platform ?? process.platform,
       options.arch ?? process.arch,
-      cli.withMacosApp,
     );
     releaseLock = acquireInstallLock(resolved.prefix, tx.suffix);
     await runInstall({
@@ -489,36 +493,7 @@ export async function runInstallerMain(
       err instanceof InstallerAbortError ||
       shutdownController.signal.aborted;
     const runner = options.deps?.runner ?? runProcess;
-    const stagedCopy =
-      tx.appStageDir !== null ? join(tx.appStageDir, MACOS_APP_NAME) : null;
-    if (
-      resolved !== null &&
-      !resolved.skipLaunchServices &&
-      stagedCopy !== null &&
-      tryLstat(fsOps, stagedCopy) !== null
-    ) {
-      await unregisterLaunchServicesPath({
-        appPath: stagedCopy,
-        runner,
-        fsOps,
-        bestEffort: true,
-      });
-    }
     tx.rollbackAndCleanupSync((line) => streams.writeStderr(`${line}\n`));
-    if (
-      resolved !== null &&
-      !resolved.skipLaunchServices &&
-      tx.appUnregisteredPath !== null &&
-      !tx.rollbackFailed &&
-      tryLstat(fsOps, tx.appUnregisteredPath)?.isDirectory() === true
-    ) {
-      await registerLaunchServicesPath({
-        appPath: tx.appUnregisteredPath,
-        runner,
-        fsOps,
-        bestEffort: true,
-      });
-    }
     // The files are the previous ones again; what already restarted onto the new ones goes back too.
     if (!tx.rollbackFailed) {
       for (const service of restarted) {

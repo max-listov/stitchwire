@@ -6,14 +6,13 @@ const VERSION_PIN_PATTERN = /^v?[0-9]+\.[0-9]+\.[0-9]+$/;
 export const SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 
 export const USAGE_TEXT = `Usage: install.sh [--version <X.Y.Z>] [--from <folder>] [--pubkey <spki-pem-file>] [--json]
-                  [--with-macos-app] [--no-install-bun] [--help]
+                  [--no-install-bun] [--help]
 
 Options:
   --version <X.Y.Z>  Install exactly this release (default: the latest one)
   --from <folder>    Take the release files from a local folder instead of the network
   --pubkey <file>    Verify SHA256SUMS.sig with an external Ed25519 SPKI PEM public key file
   --json             Emit one JSON summary line on stdout (progress goes to stderr)
-  --with-macos-app   On macOS, install signed StitchWire.app into $STITCHWIRE_APP_DIR
   --no-install-bun   Accepted for callers that install several tools; this installer never installs Bun
   -h, --help         Show this help text
 
@@ -58,7 +57,6 @@ export type CliOptions = {
   version: string | null;
   fromFolder: string | null;
   pubkeyFile: string | null;
-  withMacosApp: boolean;
   help: boolean;
 };
 
@@ -74,10 +72,8 @@ export type ResolvedEnv = {
   prefix: string;
   binDir: string;
   nativeDir: string;
-  appDir: string;
   configDir: string;
   curlCaBundle: string | null;
-  skipLaunchServices: boolean;
   pathEnv: string;
 };
 
@@ -128,9 +124,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         throw new InstallerError(`${name} requires ${wanted}`);
       if (values.has(name)) throw new InstallerError(`${name} is given twice`);
       values.set(name, value);
-    } else if (
-      ['--json', '--with-macos-app', '--no-install-bun', '-h', '--help'].includes(arg)
-    ) {
+    } else if (['--json', '--no-install-bun', '-h', '--help'].includes(arg)) {
       flags.add(arg);
     } else {
       throw new InstallerError(`unknown option: ${arg}`);
@@ -142,7 +136,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     version: version === undefined ? null : parseVersionOption(version),
     fromFolder: values.get('--from') ?? null,
     pubkeyFile: values.get('--pubkey') ?? null,
-    withMacosApp: flags.has('--with-macos-app'),
     help: flags.has('-h') || flags.has('--help'),
   };
 }
@@ -184,19 +177,10 @@ export function compareVersions(left: string, right: string): number | null {
   return 0;
 }
 
-export function parseSkipLaunchServices(raw: string | undefined): boolean {
-  if (raw === undefined || raw === '' || raw === '0') return false;
-  if (raw === '1') return true;
-  throw new InstallerError(
-    `STITCHWIRE_SKIP_LAUNCHSERVICES must be '0' or '1' (got '${raw}')`,
-  );
-}
-
 export function resolveEnvironment(
   env: Record<string, string | undefined>,
   platformRaw: string,
   archRaw: string,
-  withMacosApp: boolean,
 ): ResolvedEnv {
   let platform: SupportedPlatform;
   if (platformRaw === 'darwin') {
@@ -218,10 +202,6 @@ export function resolveEnvironment(
     throw new RefusalError(
       `unsupported architecture '${archRaw}' (supported: arm64, x64)`,
     );
-  }
-
-  if (withMacosApp && platform !== 'darwin') {
-    throw new InstallerError('--with-macos-app is supported on macOS (darwin) only');
   }
 
   const repoRaw =
@@ -251,18 +231,6 @@ export function resolveEnvironment(
     throw new InstallerError('STITCHWIRE_PREFIX or HOME must be set');
   }
 
-  const appDir =
-    env.STITCHWIRE_APP_DIR && env.STITCHWIRE_APP_DIR.length > 0
-      ? env.STITCHWIRE_APP_DIR
-      : home
-        ? join(home, 'Applications')
-        : '';
-  if (withMacosApp && appDir.length === 0) {
-    throw new InstallerError(
-      'STITCHWIRE_APP_DIR or HOME must be set for --with-macos-app',
-    );
-  }
-
   const configDir =
     env.STITCHWIRE_CONFIG_DIR && env.STITCHWIRE_CONFIG_DIR.length > 0
       ? env.STITCHWIRE_CONFIG_DIR
@@ -272,7 +240,6 @@ export function resolveEnvironment(
 
   const curlCaBundle =
     env.CURL_CA_BUNDLE && env.CURL_CA_BUNDLE.length > 0 ? env.CURL_CA_BUNDLE : null;
-  const skipLaunchServices = parseSkipLaunchServices(env.STITCHWIRE_SKIP_LAUNCHSERVICES);
 
   return {
     platform,
@@ -283,10 +250,8 @@ export function resolveEnvironment(
     prefix,
     binDir: join(prefix, 'bin'),
     nativeDir: join(prefix, 'native'),
-    appDir,
     configDir,
     curlCaBundle,
-    skipLaunchServices,
     pathEnv: env.PATH ?? '',
   };
 }

@@ -3,12 +3,7 @@
 import { basename } from 'node:path';
 
 const ForbiddenPathPatterns = [
-  // Allow the documented launchd plist placeholder `/Users/USERNAME` as a whole path segment; refuse
-  // any real or synthetic user home, including one that merely starts with the placeholder.
-  {
-    label: 'macOS user-home path',
-    pattern: /\/Users\/(?!USERNAME(?=[/\s"'`<\\]|$))[^/\s"'`]+/g,
-  },
+  { label: 'macOS user-home path', pattern: /\/Users\/[^/\s"'`]+/g },
   { label: 'Linux user-home path', pattern: /\/home\/[^/\s"'`]+/g },
   { label: 'Linux root-home path', pattern: /\/root\/[^/\s"'`]+/g },
   { label: 'Windows user-home path', pattern: /[A-Za-z]:\\Users\\[^\\\s"'`]+/g },

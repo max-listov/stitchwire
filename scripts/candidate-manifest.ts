@@ -126,10 +126,9 @@ function machineOf(
   version: string,
   file: string,
 ): Pick<z.infer<typeof ReleaseAssetSchema>, 'platform' | 'arch'> {
+  if (file === macosAppArchive(version)) return { platform: 'darwin', arch: 'any' };
   const arch = DARWIN_ARCHITECTURES.find(
-    (entry) =>
-      file === nativeSidecar(runtimeFile(version), entry) ||
-      file === macosAppArchive(version, entry),
+    (entry) => file === nativeSidecar(runtimeFile(version), entry),
   );
   return arch === undefined
     ? { platform: 'any', arch: 'any' }
@@ -292,11 +291,7 @@ function releaseRequired(
 function releaseRoleOf(manifest: CandidateManifest, file: string): string | undefined {
   const required = releaseRequired(manifest).find((entry) => entry.file === file);
   if (required !== undefined) return required.role;
-  if (
-    DARWIN_ARCHITECTURES.some((arch) => macosAppArchive(manifest.version, arch) === file)
-  )
-    return 'macos-app';
-  return undefined;
+  return file === macosAppArchive(manifest.version) ? 'macos-app' : undefined;
 }
 
 export type SealedRelease = SealedSet<CandidateManifest, CandidateFile> & {

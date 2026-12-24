@@ -59,7 +59,6 @@ export async function invokeInstallerDirect(
     HOME: stand.work,
     STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
     STITCHWIRE_PREFIX: params.prefix,
-    STITCHWIRE_SKIP_LAUNCHSERVICES: '1',
     [EMBEDDED_PUBLIC_KEY_ENV]: signerPublicKey,
     ...params.env,
   };
@@ -89,14 +88,6 @@ export function leftovers(prefix: string): string[] {
     .flatMap((dir) => readdirSync(dir).filter((name) => /\.(install|prev)\./.test(name)));
 }
 
-/** Staging or backup bundle directories the installer leaves inside STITCHWIRE_APP_DIR. */
-export function appLeftovers(appDir: string): string[] {
-  if (!existsSync(appDir)) return [];
-  return readdirSync(appDir).filter((name) =>
-    /\.(install|prev)\.[^.]+\.noindex$/.test(name),
-  );
-}
-
 export function soleEntry(entries: string[], label: string): string {
   if (entries.length !== 1 || entries[0] === undefined) {
     throw new Error(
@@ -106,57 +97,20 @@ export function soleEntry(entries: string[], label: string): string {
   return entries[0];
 }
 
-/** Builds a minimal ad-hoc signed StitchWire.app bundle and packs it into the expected release archive. */
-export function buildSignedAppArchive(
+/** The archive of the service's app as a release carries it; the installer leaves its signature to the runtime. */
+export function appArchive(
   work: string,
-  label: string,
   version: string,
-  fingerprint: string,
+  name = 'StitchWire Service.app',
 ) {
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const archiveName = macosAppArchive(version, arch);
-  const buildDir = join(work, `${label}.noindex`);
-  const fakeApp = join(buildDir, 'StitchWire.app');
-  mkdirSync(join(fakeApp, 'Contents/MacOS'), { recursive: true });
-  writeFileSync(
-    join(fakeApp, 'Contents/MacOS/stitchwire-launcher'),
-    '#!/bin/sh\nexec "$@"\n',
-    {
-      mode: 0o755,
-    },
-  );
-  writeFileSync(
-    join(fakeApp, 'Contents/Info.plist'),
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.stitchwire.app</string>
-  <key>CFBundleExecutable</key><string>stitchwire-launcher</string>
-  <key>CFBundleName</key><string>StitchWire</string>
-  <key>StitchWireBuildFingerprint</key><string>${fingerprint}</string>
-</dict></plist>
-`,
-  );
-  const signed = Bun.spawnSync(['codesign', '--force', '--sign', '-', fakeApp], {
-    stdout: 'pipe',
-    stderr: 'pipe',
+  const staged = mkdtempSync(join(work, 'app-'));
+  mkdirSync(join(staged, name, 'Contents'), { recursive: true });
+  writeFileSync(join(staged, name, 'Contents/Info.plist'), version);
+  const packed = Bun.spawnSync(['tar', '-czf', '-', '-C', staged, name], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
   });
-  if (signed.exitCode !== 0) {
-    throw new Error(`codesign failed: ${signed.stderr.toString()}`);
-  }
-  const tarPath = join(work, `${label}-${archiveName}`);
-  const packed = Bun.spawnSync(
-    ['tar', '-czf', tarPath, '-C', buildDir, 'StitchWire.app'],
-    {
-      env: { ...process.env, COPYFILE_DISABLE: '1' },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
-  );
-  if (packed.exitCode !== 0) {
-    throw new Error(`tar failed: ${packed.stderr.toString()}`);
-  }
-  return { fakeApp, archiveName, archiveBytes: readFileSync(tarPath) };
+  if (packed.exitCode !== 0) throw new Error(`tar failed: ${packed.stderr.toString()}`);
+  return { [macosAppArchive(version)]: packed.stdout };
 }
 
 /** What `stitchwire status --brief --json` prints for a node with these broker releases; null is silent. */
@@ -198,7 +152,9 @@ export type Release = {
 /**
  * One release as the server publishes it: the release set create-candidate seals, with a runtime that
  * answers `--version` (with `reports`, when it should lie), repeats `brief.json` of its configuration
- * directory for `status --brief`, and a synthetic native module.
+ * directory for `status --brief`, and a synthetic native module. Asked about the macOS service it
+ * answers from `service.json` there, without one as a machine where nothing is left to do, and writes
+ * every such call to `service-calls`.
  */
 export function release(
   version: string,
@@ -211,6 +167,30 @@ if (Bun.argv.includes('--brief')) {
   const brief = Bun.file(process.env.STITCHWIRE_CONFIG_DIR + '/brief.json');
   if (await brief.exists()) console.log(await brief.text());
   else process.exitCode = 1;
+}
+if (process.argv[2] === 'service') {
+  const { appendFileSync, existsSync } = require('node:fs');
+  const [verb, ...rest] = process.argv.slice(3);
+  const dir = process.env.STITCHWIRE_CONFIG_DIR;
+  const file = Bun.file(dir + '/service.json');
+  const said = (await file.exists()) ? await file.json() : {};
+  const app = rest.includes('--app') ? rest[rest.indexOf('--app') + 1] : null;
+  const call = { by: '${version}', verb, rest: rest.filter((arg) => arg !== app), app: app !== null && existsSync(app + '/Contents') };
+  if (existsSync(dir)) appendFileSync(dir + '/service-calls', JSON.stringify(call) + '\\n');
+  if (verb === 'install' && said.signalParent) {
+    // As the real command: interrupted together with the installer, it still finishes what it began.
+    process.on('SIGTERM', () => {});
+    process.kill(process.ppid, 'SIGTERM');
+    process.kill(process.pid, 'SIGTERM');
+    await Bun.sleep(300);
+    appendFileSync(dir + '/service-calls', JSON.stringify({ finished: true }) + '\\n');
+  }
+  const settled = { app: { version: '${version}', registered: true }, service: null, configured: false, obstacle: null };
+  const answer = { status: settled, install: { state: 'running' }, uninstall: { removed: true }, ...said }[verb];
+  if (answer.fails) {
+    console.error(answer.fails);
+    process.exitCode = 1;
+  } else console.log(JSON.stringify(answer));
 }
 `;
   const native = `synthetic-darwin-native-sidecar-bytes-${version}`;
@@ -295,7 +275,6 @@ export function installStand() {
     STITCHWIRE_RELEASE_BASE: `http://127.0.0.1:${stand.server.port}`,
     STITCHWIRE_PREFIX: prefix,
     STITCHWIRE_BUN: process.execPath,
-    STITCHWIRE_SKIP_LAUNCHSERVICES: '1',
     ...env,
   });
   const stand = {

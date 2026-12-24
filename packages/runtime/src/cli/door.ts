@@ -55,3 +55,20 @@ export function agentSocketPath(): string {
     return validateAgentSocketPath(config.agentSocket, paths.nodeConfig);
   return validateAgentSocketPath(paths.agentSocket, 'default state directory');
 }
+
+/** An agent on this machine answers in milliseconds; a door nobody holds refuses at once. */
+const RELEASE_DEADLINE_MS = 3_000;
+
+/** The release of the agent that runs behind the door, or null when none answers. */
+export async function runningRelease(signal: AbortSignal): Promise<string | null> {
+  try {
+    using wire = createNodeDefaultWireClient({ socketPath: agentSocketPath() });
+    const { version } = await wire.status({
+      signal: AbortSignal.any([signal, AbortSignal.timeout(RELEASE_DEADLINE_MS)]),
+    });
+    return version;
+  } catch {
+    // An unusable configuration, a dead socket and a silent agent are one answer here: none runs.
+    return null;
+  }
+}

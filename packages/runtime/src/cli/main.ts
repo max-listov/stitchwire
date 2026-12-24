@@ -16,6 +16,7 @@ import { runEvents } from './commands/events.ts';
 import { runInit } from './commands/init.ts';
 import { runPruneRollbacks } from './commands/rollbacks.ts';
 import { runAgent, runBroker } from './commands/serve.ts';
+import { runService } from './commands/service.ts';
 import { runStatus } from './commands/status.ts';
 import { runBriefStatus } from './commands/status-brief.ts';
 import { runStream } from './commands/stream.ts';
@@ -56,6 +57,8 @@ async function main(): Promise<number> {
       return runBroker(argv);
     case 'agent':
       return runAgent(argv);
+    case 'service':
+      return runService(argv.slice(1));
     case 'fleet':
       return runFleet(argv.slice(1));
     case 'enroll':

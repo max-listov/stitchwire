@@ -45,7 +45,7 @@ function stand() {
     writeFileSync(join(inputs, name), `${name} text`);
   const target = join(work, 'candidates', 'v1.2.3');
   const signer = generateSigningKey();
-  const create = (extra: { macosAppDir?: string } = {}) =>
+  const create = (extra: { macosApp?: string } = {}) =>
     createCandidate(
       {
         candidate: join(inputs, 'stitchwire'),
@@ -184,31 +184,22 @@ test('a baseline without native modules is packed as it was released; a refused 
   }
 });
 
-test('macosAppDir seals both darwin app archives into SHA256SUMS and refuses a partial pair', async () => {
+test('the app of the macOS service is sealed as one asset for every Mac', async () => {
   const s = stand();
   try {
-    const appDir = join(s.inputs, 'macos-app');
-    mkdirSync(appDir);
-    writeFileSync(
-      join(appDir, macosAppArchive('1.2.3', 'arm64')),
-      'synthetic arm64 app tar.gz',
-    );
-    await expect(s.create({ macosAppDir: appDir })).rejects.toThrow(
-      'Missing macOS app archive: stitchwire-app-1.2.3.darwin-x64.tar.gz',
-    );
-    writeFileSync(
-      join(appDir, macosAppArchive('1.2.3', 'x64')),
-      'synthetic x64 app tar.gz',
-    );
-    await s.create({ macosAppDir: appDir });
+    const app = join(s.inputs, 'app.tar.gz');
+    await expect(s.create({ macosApp: app })).rejects.toThrow('ENOENT');
+    writeFileSync(app, 'synthetic app tar.gz');
+    await s.create({ macosApp: app });
     const packet = verifyCandidate(s.target, s.signer.publicKey);
     const names = publishedAssets(packet).map((path) => basename(path));
     expect(names).toContain('install.sh');
-    expect(names).toContain('stitchwire-app-1.2.3.darwin-arm64.tar.gz');
-    expect(names).toContain('stitchwire-app-1.2.3.darwin-x64.tar.gz');
-    expect(packet.release.files.filter((file) => file.role === 'macos-app')).toHaveLength(
-      2,
-    );
+    expect(names).toContain(macosAppArchive('1.2.3'));
+    expect(
+      packet.release.manifest.assets.filter((asset) => asset.kind === 'macos-app'),
+    ).toMatchObject([
+      { name: 'stitchwire-app-1.2.3.darwin.tar.gz', platform: 'darwin', arch: 'any' },
+    ]);
   } finally {
     s.cleanup();
   }

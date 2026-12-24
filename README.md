@@ -142,7 +142,7 @@ Runnable examples: [service](examples/service/README.md) · [stream](examples/st
 
 Service templates live in `contrib/`:
 - **Linux (`systemd`):** `contrib/systemd/stitchwire-agent.service`, `contrib/systemd/stitchwire-broker.service`
-- **macOS (`launchd`):** `contrib/launchd/com.stitchwire.agent.plist` starts the agent through a `StitchWire.app` launcher (`contrib/launchd/stitchwire-launcher.c`), so macOS attributes local-network access to StitchWire. `bun scripts/macos-bundle.ts` builds that bundle from a source checkout and signs it only with your own Apple **Developer ID Application** identity. Without one, delete the launcher line from `ProgramArguments` and launchd runs Bun directly; macOS then attributes the agent's network access to Bun.
+- **macOS (`launchd`):** no template: `install.sh` sets the agent up as a service with its own signed app, and `stitchwire service install|status|uninstall` manages it ([macOS service](docs/architecture/distribution.md#macos-service))
 - **Broker TLS reverse proxy:** `contrib/nginx/stitchwire-broker.conf`
 
 ## Guarantees and deliberate limits
@@ -169,7 +169,7 @@ bun run check:client-package # pack @stitchwire/client and verify on Node & Bun
 bun run verify               # full local verification gate
 ```
 
-On macOS, `bun run check` also compiles the launcher and builds the app icon, which needs `clang` (Xcode Command Line Tools); everything else it uses is part of macOS.
+On macOS, `bun run check` also builds the app of the service, which needs the Xcode Command Line Tools; everything else it uses is part of macOS.
 
 ## Documentation
 

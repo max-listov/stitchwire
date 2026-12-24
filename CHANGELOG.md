@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.67.0 — 2026-12-25
+
+On macOS the agent becomes a service with an app of its own that is not listed among the programs of the Mac.
+
+### ⚠️ Breaking changes
+
+**Who must act:** scripts that call `install.sh --with-macos-app`, set its app variables, download the app archives, or copy the launchd template.
+
+- Drop `--with-macos-app`, `STITCHWIRE_APP_DIR` and `STITCHWIRE_SKIP_LAUNCHSERVICES`. The installer keeps the macOS service without being asked, and the option is refused as unknown.
+- Take the app from `stitchwire-app-<version>.darwin.tar.gz`. One archive with `StitchWire Service.app` replaces the two per architecture.
+- Use `stitchwire service install` instead of the launchd template and the launcher source in `contrib/launchd`, which are gone ([macOS service](docs/architecture/distribution.md#macos-service)).
+
+### Added
+
+- Run the agent as a macOS service with `stitchwire service install`, read it with `status` and remove it with `uninstall`.
+
+### Changed
+
+- Keep the app of the service in `~/.local/libexec`. An upgrade moves the service there, removes `~/Applications/StitchWire.app` once nothing runs from it, and restores the earlier service if the new one does not answer.
+- Move a launchd job that runs the agent through `~/.bun/bin/bun` without an app into the service as well.
+- Show the new envelope icon in Login Items. An app built from a source checkout has a DEV badge on it.
+- Publish `@stitchwire/client` 0.38.2 from the same sources. Its exported names are those of 0.38.1 ([client guide](packages/client/README.md)).
+- Build with StitchKit 0.151.0 and StitchDevKit 0.331.0.
+
 ## 0.66.1 — 2026-12-24
 
 The signed macOS app declares macOS 13 as its minimum, and the app is built, signed and notarized by StitchKit.

@@ -98,10 +98,11 @@ function renderShim(bundleJs: string): string {
 #
 # Installs the standalone \`stitchwire\` runtime into $STITCHWIRE_PREFIX/bin/stitchwire
 # (default ~/.local/bin/stitchwire) and, on macOS, places its native lock-identity sidecar at
-# $STITCHWIRE_PREFIX/native/darwin-<arch>.node. With \`--with-macos-app\` on macOS, also verifies and
-# installs the signed \`StitchWire.app\` bundle into $STITCHWIRE_APP_DIR/StitchWire.app
-# (default ~/Applications/StitchWire.app). Re-running on an up-to-date machine fetches only
-# the signed checksum list and manifest and changes no files.
+# $STITCHWIRE_PREFIX/native/darwin-<arch>.node. On macOS it also runs \`stitchwire service install\`:
+# the agent becomes a launchd service with a signed app of its own in ~/.local/libexec, where it is
+# not listed among the programs a person opens, and a service of an earlier release is moved there.
+# Re-running on an up-to-date machine fetches only the signed checksum list and manifest and changes
+# no files.
 #
 # The release signer authenticates SHA256SUMS with Ed25519. Its public key ships in this installer,
 # independently of the asset mirror; \`--pubkey <file>\` verifies against an external SPKI PEM Ed25519
@@ -119,7 +120,6 @@ function renderShim(bundleJs: string): string {
 # the node is back on its broker; otherwise the previous files and services are put back.
 #
 # Requires bash and Bun (https://bun.sh); this script never installs Bun.
-# \`--with-macos-app\` on macOS additionally requires tar, codesign, plutil and ditto.
 #
 # Options:
 #   --version <X.Y.Z>        Install exactly this release (default: latest)
@@ -127,7 +127,6 @@ function renderShim(bundleJs: string): string {
 #   --no-install-bun         Accepted for callers that install several tools; Bun is never installed
 #   --json                   Emit machine-readable JSON on stdout (progress messages go to stderr)
 #   --pubkey <file>          Verify SHA256SUMS.sig with an Ed25519 SPKI PEM public key file
-#   --with-macos-app         On macOS, install the signed StitchWire.app archive to $STITCHWIRE_APP_DIR
 #   -h, --help               Print this usage summary
 #
 # Exit codes: 0 done, 1 error, 2 refused by a rule (downgrade, second installer, version above the
@@ -138,8 +137,6 @@ function renderShim(bundleJs: string): string {
 #   STITCHWIRE_REPO          GitHub owner/repo (default: max-listov/stitchwire)
 #   STITCHWIRE_RELEASE_BASE  Override release asset base URL (for mirrors or isolated tests)
 #   STITCHWIRE_PREFIX        Installation prefix (default: $HOME/.local)
-#   STITCHWIRE_APP_DIR       macOS .app install directory for --with-macos-app (default: $HOME/Applications)
-#   STITCHWIRE_SKIP_LAUNCHSERVICES  Set to 1 to skip macOS LaunchServices registration after --with-macos-app (0|1, default: 0)
 #   STITCHWIRE_CONFIG_DIR    Config directory of this machine's node or broker (default: $HOME/.config/stitchwire)
 #   STITCHWIRE_BUN           Explicit path to bun executable (default: \`bun\` on PATH, then ~/.bun/bin/bun)
 set -euo pipefail

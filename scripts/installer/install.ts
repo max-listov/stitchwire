@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import nodeFs from 'node:fs';
-import { errnoCode, tryLstat, tryStat } from './app-files.ts';
 import { InstallerError } from './cli.ts';
-import { checkAncestorDirs } from './macos-app.ts';
+import { checkAncestorDirs, errnoCode, tryLstat, tryStat } from './files.ts';
 
 const fsConstants = nodeFs.constants;
 
