@@ -61,6 +61,7 @@ describe.if(process.platform === 'darwin')('the node as a macOS service', () => 
       AssociatedBundleIdentifiers: ['com.stitchwire.app'],
       WorkingDirectory: '/',
       Umask: 0o077,
+      ProcessType: 'Interactive',
       KeepAlive: true,
       RunAtLoad: true,
     });

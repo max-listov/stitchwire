@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.67.2 — 2026-12-25
+
+The macOS service answers in time on a busy Mac: launchd no longer limits its processor use.
+
+### Fixed
+
+- Run the agent on macOS with the launchd process type `Interactive`. Under the default limits a busy Mac left the agent almost no processor time: local calls waited for seconds and brokers dropped the node ([macOS service](docs/architecture/distribution.md#macos-service)).
+  - `install.sh` rewrites the job. After an upgrade from npm, run `stitchwire service install`.
+
 ## 0.67.1 — 2026-12-25
 
 The installer no longer reports a macOS service it has just confirmed as unconfirmed.

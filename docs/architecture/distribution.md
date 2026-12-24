@@ -257,6 +257,8 @@ it, and there it is not listed among the programs of the Mac.
   and so is an agent that runs outside launchd.
 - The launcher starts only programs signed by its own team or by the authors of Bun, so Bun has to be
   the official build.
+- The job has the launchd process type `Interactive`: under the default limits a busy Mac leaves the
+  agent almost no processor time, so calls wait and the brokers drop the node.
 - The job runs with `umask` `077`: what the agent and the commands it runs for callers write is readable
   by this account only, unless they set a mode themselves.
 

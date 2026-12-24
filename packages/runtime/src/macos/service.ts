@@ -187,6 +187,9 @@ export function createNodeService(options: NodeServiceOptions) {
       teamIdentifier: BUN_TEAM_ID,
     })),
     environment: options.environment,
+    // Without it launchd holds the agent back on a busy Mac: calls wait for seconds and the brokers
+    // take the silent node for a lost one.
+    processType: 'Interactive',
     // The agent runs commands for its callers: what those write stays with this account.
     umask: '0077',
     // Bun reads `bunfig.toml` and `.env` of the directory it starts in: the home directory may hold
