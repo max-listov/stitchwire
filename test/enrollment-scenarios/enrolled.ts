@@ -10,6 +10,7 @@ import { checkSupervisor, ownedUnit } from '../enrollment-controls/systemd.ts';
 import { refusalOf, runtimeOf } from '../enrollment-results.ts';
 import {
   enrollmentEntry,
+  enrollmentLimits,
   enrollmentStand,
   type ProvenRequest,
 } from '../enrollment-stand.ts';
@@ -85,7 +86,7 @@ export async function enrolled(
         revision: '1',
         operation,
         payload: '{}',
-        timeoutMs: 1000,
+        timeoutMs: enrollmentLimits.timeoutMs,
       }),
     async close() {
       for (const feed of feeds) feed.close();

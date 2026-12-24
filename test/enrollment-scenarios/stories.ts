@@ -24,6 +24,7 @@ import { remoteProofControls } from '../enrollment-controls/proof-route.ts';
 import { systemdOf } from '../enrollment-controls/systemd.ts';
 import { enrollmentEvents } from '../enrollment-events.ts';
 import { refusalOf, runtimeOf } from '../enrollment-results.ts';
+import { enrollmentLimits } from '../enrollment-stand.ts';
 import {
   type Check,
   credentialStaysPrivate,
@@ -230,7 +231,7 @@ export function owners(env: ScenarioEnv): Promise<void> {
           revision: '1',
           operation: 'read',
           payload: '{}',
-          timeoutMs: 1000,
+          timeoutMs: enrollmentLimits.timeoutMs,
         })
       ).outcome,
     };
