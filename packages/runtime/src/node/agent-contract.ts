@@ -92,6 +92,8 @@ export type LaneAgent = Omit<Agent, 'observePeer' | 'brokerHealth' | 'publishEve
 
 export interface ConfigOrigin {
   path: string;
+  /** The digest of the bytes that were loaded. */
+  sha256?: string;
 }
 
 /** How many of this node's lanes are up, out of how many it declared. */

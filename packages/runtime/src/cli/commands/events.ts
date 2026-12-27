@@ -4,9 +4,14 @@ import { flagValue } from '../configuration.ts';
 import { localClient } from '../door.ts';
 import { fail, out, readAllStdin } from '../io.ts';
 import { refusalLine } from '../render.ts';
+import { type CliStepRecorder, classifyWireFailure } from '../step-outcome.ts';
 
 /** `stitchwire events <subscribe|publish> <topic>`. */
-export async function runEvents(argv: string[], json: boolean): Promise<number> {
+export async function runEvents(
+  argv: string[],
+  json: boolean,
+  record?: CliStepRecorder,
+): Promise<number> {
   const action = argv[1];
   const topic = argv[2];
   if (
@@ -31,6 +36,8 @@ export async function runEvents(argv: string[], json: boolean): Promise<number> 
     if (json) await out(`${JSON.stringify(result)}\n`);
     else if (result.ok) console.error('[wire] event accepted');
     else console.error(`publish refused (${refusalLine(result)})`);
+    if (result.ok) record?.({ state: 'succeeded' });
+    else record?.(classifyWireFailure(result));
     return result.ok ? 0 : 1;
   }
   // The agent keeps its own cursor across reconnects; this flag is for a CONSUMER that restarted

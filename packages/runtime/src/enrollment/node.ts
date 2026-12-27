@@ -20,6 +20,7 @@ import { writePrivate } from './files.ts';
 import {
   type Installation,
   installationReserved,
+  keptSupervision,
   requestedInstallation,
   reserveInstallation,
   type Supervision,
@@ -37,8 +38,8 @@ import {
 } from './observe.ts';
 import { OwnersLedger } from './owners.ts';
 import type { Outcome, Steps } from './steps.ts';
-import { supervisorIdentity } from './supervisor-identity.ts';
-import { checkUnit, publishUnit, startUnit, unitActive } from './systemd.ts';
+import { checkDoorInspection, supervisorIdentity } from './supervisor-identity.ts';
+import { checkUnit, installUnit } from './systemd.ts';
 import {
   AT_ONCE,
   KEPT_EDITION,
@@ -87,22 +88,42 @@ async function supervised(
 }
 
 /**
- * What cannot change while one operation waits: the installation the request names, and whether its
- * delivered runtime is the requested bytes at the fleet's version. The check is measured once and
- * its verdict remembered, so a repeated observation neither hashes nor runs the runtime again.
+ * What cannot change while one operation waits: the installation the request names, whether its
+ * delivered runtime is the requested bytes at the fleet's version, and whether this machine can tell who
+ * owns the node's door. Each check is measured once and its verdict remembered, so a repeated observation
+ * neither hashes nor runs the runtime again.
  */
-type Fixed = { installation: Installation | null; artifactChecked(): Promise<void> };
-export function fixedFacts(request: EnrollmentNodeRequest, check = checkArtifact): Fixed {
+type Fixed = {
+  installation: Installation | null;
+  /** The version the delivered runtime gives itself; null when the request delivers none. */
+  artifactChecked(): Promise<string | null>;
+  doorInspectable(): Promise<void>;
+};
+export function fixedFacts(
+  request: EnrollmentNodeRequest,
+  check = checkArtifact,
+  inspect = checkDoorInspection,
+): Fixed {
   const installation = requestedInstallation(request);
-  let checked: Promise<void> | undefined;
+  let checked: Promise<string | null> | undefined;
+  let inspectable: Promise<void> | undefined;
   return {
     installation,
     artifactChecked() {
       checked ??=
         installation === null
-          ? Promise.resolve()
+          ? Promise.resolve(null)
           : check(installation, request.expectedVersion);
       return checked;
+    },
+    doorInspectable() {
+      // Only a supervised node is judged by its door, and only Linux has the supervisor enrollment knows.
+      inspectable ??=
+        process.platform === 'linux' &&
+        (installation !== null || keptSupervision(request.config) !== null)
+          ? inspect()
+          : Promise.resolve();
+      return inspectable;
     },
   };
 }
@@ -133,8 +154,8 @@ async function observe(request: EnrollmentNodeRequest, fixed: Fixed, detached: b
       config.agentSocket !== request.agentSocket ||
       !sameTables(config.fleet?.trust, trust) ||
       !sameTables(
-        config.brokers.map(({ id, url }) => ({ id, url })),
-        request.brokers,
+        config.brokers.map(({ id, url, certificate }) => ({ id, url, certificate })),
+        request.brokers.map(({ id, url, certificate }) => ({ id, url, certificate })),
       )
     )
       throw new EnrollmentError('runtime-conflict');
@@ -155,10 +176,11 @@ async function observe(request: EnrollmentNodeRequest, fixed: Fixed, detached: b
   }
   if (installation === null && config === null)
     throw new EnrollmentError('runtime-unavailable');
+  await fixed.doorInspectable();
   if (!detached) {
     await fixed.artifactChecked();
     if (running !== null) await supervised(request, installation);
-    else if (installation !== null) await checkUnit(installation.supervision);
+    else if (installation !== null) await checkUnit(request, installation.supervision);
   }
   const tables = tablesFor(opened, request.nodeId);
   if (tables === null) throw new EnrollmentError('bundle-invalid');
@@ -375,8 +397,10 @@ export const nodeFlow = {
         return { kind: 'node', status: 'prepared', credentials };
       if (!detached && installation !== null) {
         await steps.record('artifact', () => installArtifact(installation.artifact));
-        await steps.record('supervisor-unit', () => publishUnit(installation));
-        await steps.record('supervisor', () => startUnit(installation.supervision));
+        const version = (await fixed.artifactChecked()) ?? request.expectedVersion;
+        await steps.record('supervisor', () =>
+          installUnit(request, installation.supervision, version),
+        );
       }
       return steps.record('verification', async () => {
         const { status, supervision } = await settled(
@@ -388,7 +412,7 @@ export const nodeFlow = {
           if (
             !detached &&
             installation !== null &&
-            !(await unitActive(installation.supervision))
+            !(await checkUnit(request, installation.supervision)).running
           )
             throw new EnrollmentError('supervisor-failed', { cause });
           throw cause;

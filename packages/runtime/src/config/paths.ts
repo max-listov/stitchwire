@@ -8,21 +8,22 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  defaultConfigDir,
-  defaultStateDir,
-  envPath,
-} from '../../../local-client/src/paths.ts';
+import { defaultProgramFolders, envPath } from '../../../local-client/src/paths.ts';
 
 export const HOME = homedir();
-const CONFIG_DIR = defaultConfigDir();
-const STATE_DIR = defaultStateDir();
+const FOLDERS = defaultProgramFolders();
+const CONFIG_DIR = FOLDERS.config;
+const STATE_DIR = FOLDERS.state;
 
 export const paths = {
+  folders: FOLDERS,
   configDir: CONFIG_DIR,
   brokerConfig: join(CONFIG_DIR, 'broker.json'),
   nodeConfig: join(CONFIG_DIR, 'node.json'),
+  settings: join(CONFIG_DIR, 'settings.json'),
+  dataDir: FOLDERS.data,
   stateDir: STATE_DIR,
+  cacheDir: FOLDERS.cache,
   /** The agent's local door. Short by construction: a Unix socket path is capped near 104 bytes on
    *  macOS, and a long state root would fail at bind() with a message that names neither. */
   agentSocket: join(STATE_DIR, 'agent.sock'),

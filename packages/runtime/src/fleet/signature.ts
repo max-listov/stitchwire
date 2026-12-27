@@ -5,7 +5,7 @@ import {
   sign,
   verify,
 } from 'node:crypto';
-import { readRegularFileSync } from 'stitchkit/files';
+import { isOwnerOnly, readRegularFileSync } from 'stitchkit/files';
 import type { FleetSigned, FleetTrust } from '../../../contracts/src/fleet/bundle.ts';
 import { sortedDeep } from '../json.ts';
 
@@ -47,10 +47,9 @@ export function readSigningKey(path: string): string {
   const key = readRegularFileSync(path, {
     limit: MAX_SIGNING_KEY_BYTES,
     accept: (info) => {
-      const mode = info.mode & 0o777;
-      if ((mode & 0o077) !== 0)
+      if (!isOwnerOnly(info))
         throw new Error(
-          `${path} is mode ${mode.toString(8)}; a signing key must be readable by its owner only (600)`,
+          `${path} is mode ${(info.mode & 0o777).toString(8)}; a signing key must belong to this account and be readable by it only (600)`,
         );
       return true;
     },

@@ -45,6 +45,7 @@ import { generateSigningKey, publicKeyOf, readSigningKey } from '../fleet/signat
 import type { Json } from '../json.ts';
 import { flagValue, positional } from './configuration.ts';
 import { fail } from './io.ts';
+import type { CliStepRecorder } from './step-outcome.ts';
 
 const USAGE = `usage:
   stitchwire fleet keygen --id <key-id> [--key <path>]
@@ -161,7 +162,10 @@ function install(bundle: unknown, configPath: string, source: string): number {
   return 0;
 }
 
-export async function runFleet(argv: string[]): Promise<number> {
+export async function runFleet(
+  argv: string[],
+  record?: CliStepRecorder,
+): Promise<number> {
   const action = argv[0];
   const rest = argv.slice(1);
   const configPath = flagValue(rest, '--config');
@@ -224,12 +228,19 @@ export async function runFleet(argv: string[]): Promise<number> {
     const path = positional(rest)[0] ?? config?.fleet?.copy ?? paths.fleetCopy;
     const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
     if (reading.state !== 'read')
-      fail(`${path}: ${reading.state === 'missing' ? 'no such file' : reading.detail}`);
+      fail(
+        `${path}: ${reading.state === 'missing' ? 'no such file' : reading.detail}`,
+        reading.state === 'missing' ? 'NOT_FOUND' : 'READ_FAILED',
+        reading.state === 'missing' ? 'refused' : 'failed',
+      );
     const trust = config?.fleet?.trust;
     if (trust === undefined)
-      fail(`${node} names no fleet.trust, so ${path} cannot be verified here`);
+      fail(
+        `${node} names no fleet.trust, so ${path} cannot be verified here`,
+        'FLEET_UNCONFIGURED',
+      );
     const opening = openBundle(reading.value, trust, { requireFull: false });
-    if (!opening.ok) fail(`${path} is refused: ${opening.detail}`);
+    if (!opening.ok) fail(`${path} is refused: ${opening.detail}`, 'BUNDLE_REFUSED');
     const opened = opening.opened;
     console.log(`bundle      ${path}`);
     console.log(
@@ -244,6 +255,17 @@ export async function runFleet(argv: string[]): Promise<number> {
           .map(([id, member]) => `${id} (${member.copy})`)
           .join(', ')}`,
       );
+    record?.({
+      state: 'succeeded',
+      output: {
+        serial: opened.serial,
+        copy: opened.manifest === null ? 'slice' : 'full',
+        members:
+          opened.manifest === null
+            ? opened.slices.size
+            : Object.keys(opened.manifest.members).length,
+      },
+    });
     return 0;
   }
 
@@ -253,9 +275,14 @@ export async function runFleet(argv: string[]): Promise<number> {
     const fleet = inspectConfig(broker ? 'broker' : 'node', path).fleet;
     if (fleet === null) {
       console.log('unknown: no fleet configuration');
+      record?.({ state: 'refused', code: 'FLEET_UNKNOWN' });
       return 2;
     }
     console.log(`${fleet.state}: ${fleet.detail}`);
+    if (fleet.state === 'aligned') record?.({ state: 'succeeded' });
+    else if (fleet.state === 'drifted')
+      record?.({ state: 'failed', code: 'FLEET_DRIFTED' });
+    else record?.({ state: 'refused', code: 'FLEET_UNKNOWN' });
     return { aligned: 0, drifted: 1, unknown: 2 }[fleet.state];
   }
 
@@ -308,6 +335,7 @@ export async function runFleet(argv: string[]): Promise<number> {
     });
     if (applied.state === 'refused') {
       console.error(`refused: ${applied.detail}`);
+      record?.({ state: 'refused', code: 'APPLY_REFUSED' });
       return 2;
     }
     if (applied.state === 'aligned')

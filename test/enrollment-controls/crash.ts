@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { EnrollmentNodeRequestSchema } from '../../packages/contracts/src/enrollment/request.ts';
 import { fileDigest } from '../../packages/runtime/src/enrollment/artifact.ts';
 import { runEnrollmentCrash } from '../enrollment-crash-runner.ts';
 import { credentialsOf, refusalOf } from '../enrollment-results.ts';
-import { enrollmentStand } from '../enrollment-stand.ts';
-import { checkSupervisor, ownedUnit, systemdOf } from './systemd.ts';
+import { enrollmentStand, startedBy } from '../enrollment-stand.ts';
+import { checkSupervisor, mainPidOf, ownedUnit, systemdOf } from './systemd.ts';
 
 export async function crashControls(
   binary: string,
@@ -20,7 +20,7 @@ export async function crashControls(
   unlinkSync(join(stand.root, `${stand.request.nodeId}-fleet.json`));
   const request = EnrollmentNodeRequestSchema.parse({
     ...stand.request,
-    supervisor: checkSupervisor(realpathSync(process.execPath), {
+    supervisor: checkSupervisor({
       source: binary,
       destination: join(stand.root, 'installed/bin/stitchwire'),
       sha256: fileDigest(binary),
@@ -34,6 +34,20 @@ export async function crashControls(
     const result = await runEnrollmentCrash(runner, file, operation, cut);
     check(result.exitCode === 73, `abrupt child exit after ${cut}`);
   }
+  /** A real kill: the operation ends the moment `reached` holds, wherever its writes are then. */
+  async function killedWhile(reached: () => boolean) {
+    const file = join(stand.root, 'killed-request.json');
+    stand.write(file, request);
+    const child = Bun.spawn(
+      [...startedBy(binary), 'enroll', 'apply', '--request', file],
+      { stdout: 'ignore', stderr: 'ignore' },
+    );
+    while (!reached() && child.exitCode === null) await Bun.sleep(1);
+    check(child.exitCode === null, 'the installation is cut off before it ends');
+    child.kill('SIGKILL');
+    await child.exited;
+  }
+  const mainPid = () => mainPidOf(unit.name);
   try {
     check(!existsSync(request.config), 'fresh credential control starts without config');
     await crash('prepare', 'credential');
@@ -60,12 +74,13 @@ export async function crashControls(
       existsSync(artifact.destination) && !existsSync(unit.file),
       'real artifact installed before unit',
     );
-    await crash('apply', 'supervisor-unit');
-    check(
-      existsSync(unit.file) && !existsSync(request.agentSocket),
-      'unit published before agent starts',
-    );
+    await killedWhile(() => existsSync(unit.file));
+    check(existsSync(unit.file), 'an installation cut off halfway leaves its unit');
+    await crash('apply', 'supervisor');
+    const pid = await mainPid();
+    check(Number(pid) > 0, 'an installation cut off halfway is finished by the next one');
     const result = (await stand.cli(request, 'apply')).result;
+    check((await mainPid()) === pid, 'a finished service is not started again');
     check(
       result.status === 'ready' &&
         result.runtime.installation?.sha256 === artifact.sha256,

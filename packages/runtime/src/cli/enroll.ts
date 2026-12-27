@@ -3,6 +3,7 @@ import { EnrollmentOperationSchema } from '../../../contracts/src/enrollment/req
 import { ENROLLMENT_REQUEST_BYTES } from '../enrollment/files.ts';
 import { executeEnrollment } from '../enrollment/operation.ts';
 import { out, readStdinBytes } from './io.ts';
+import type { CliStepRecorder } from './step-outcome.ts';
 
 /** `-` reads the request from stdin, so a remote administrator needs no request file on disk. */
 async function requestValue(file: string): Promise<unknown> {
@@ -20,7 +21,10 @@ async function requestValue(file: string): Promise<unknown> {
 }
 
 /** One JSON result on stdout; exit 0 when the operation succeeded and 2 when it was refused. */
-export async function runEnroll(argv: string[]): Promise<number> {
+export async function runEnroll(
+  argv: string[],
+  record?: CliStepRecorder,
+): Promise<number> {
   const [operation, flag, file, ...extra] = argv;
   const parsed = EnrollmentOperationSchema.safeParse(operation);
   const usable =
@@ -30,5 +34,10 @@ export async function runEnroll(argv: string[]): Promise<number> {
     parsed.success ? parsed.data : null,
   );
   await out(`${JSON.stringify(result)}\n`);
-  return result.status === 'failed' ? 2 : 0;
+  if (result.status === 'failed') {
+    record?.({ state: 'refused', code: 'ENROLLMENT_REFUSED' });
+    return 2;
+  }
+  record?.({ state: 'succeeded' });
+  return 0;
 }

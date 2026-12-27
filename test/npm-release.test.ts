@@ -84,7 +84,7 @@ test('anonymous registry checks distinguish absence, failed reads and occupied m
 test('buildReleasePublishSource enforces a signed manifest and GitHub OIDC context', () => {
   const digest = 'a'.repeat(64);
   const sha = '1'.repeat(40);
-  const release = { digest, signed: true, manifest: { version: '0.60.0' } };
+  const release = { digest, signedWith: ['key'], version: '0.60.0' };
   const validEnv = {
     EXPECTED_MANIFEST: digest,
     GITHUB_ACTIONS: 'true',
@@ -103,6 +103,9 @@ test('buildReleasePublishSource enforces a signed manifest and GitHub OIDC conte
     workflowPath: RELEASE_WORKFLOW_PATH,
   });
 
+  expect(() =>
+    buildReleasePublishSource({ ...release, signedWith: [] }, validEnv),
+  ).toThrow('signed, smoke-approved manifest');
   expect(() =>
     buildReleasePublishSource(release, {
       ...validEnv,
@@ -132,7 +135,9 @@ test('stitchdevkit stays in root devDependencies only and passes publication bou
       devDependencies: z.record(z.string(), z.string()).optional(),
     })
     .parse(await Bun.file(join(root, 'package.json')).json());
-  expect(rootManifest.devDependencies?.stitchdevkit).toBe('0.331.0');
+  expect(rootManifest.devDependencies?.stitchdevkit).toMatch(
+    /^(\d+\.\d+\.\d+|file:\.\/vendor\/stitchdevkit\/.+\.tgz)$/,
+  );
   expect(rootManifest.dependencies?.stitchdevkit).toBeUndefined();
   await assertPublicationBoundaries(root);
 });

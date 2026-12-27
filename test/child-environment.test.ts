@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { dirname } from 'node:path';
-import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
+import { CommandProfileSchema } from '../packages/contracts/src/node/profiles.ts';
 import { ExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
 import { childEnv, execute } from '../packages/runtime/src/node/exec.ts';
 
@@ -30,6 +30,19 @@ test('explicit profile PATH wins over inheritance and retains the runtime direct
     env: { set: { PATH: `${runtime}:/usr/bin` } },
   });
   expect(childEnv('caller', already).PATH).toBe(`${runtime}:/usr/bin`);
+});
+
+test('a compiled program names the Bun of its installation, and none when it was given none', () => {
+  const profile = CommandProfileSchema.parse({
+    bin: '/usr/bin/env',
+    env: { set: { PATH: '/usr/bin:/bin' } },
+  });
+  const pathIn = (source: Record<string, string>) =>
+    childEnv('caller', profile, source, true).PATH;
+  expect(pathIn({ STITCHWIRE_BUN: '/opt/bun/bin/bun' })).toBe(
+    '/opt/bun/bin:/usr/bin:/bin',
+  );
+  expect(pathIn({})).toBe('/usr/bin:/bin');
 });
 
 test('the actual spawned executable receives the profile-selected headless PATH', async () => {

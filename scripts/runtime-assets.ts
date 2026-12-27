@@ -15,11 +15,6 @@ export function nativeSidecar(binary: string, arch: string): string {
   return `${binary}.darwin-${arch}.node`;
 }
 
-/** The signed app of the macOS service; its launcher runs on both architectures. */
-export function macosAppArchive(version: string): string {
-  return `stitchwire-app-${version}.darwin.tar.gz`;
-}
-
 /** Preserve StitchKit's supported bin/ + native/ layout in each isolated installation. */
 export function installRuntimeAssets(source: string, binary: string): void {
   mkdirSync(dirname(binary), { recursive: true });

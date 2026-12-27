@@ -46,8 +46,10 @@ if (result.outcome.status === 'failure') {
 }
 ```
 
-`defaultWireSocketPath()` resolves `~/.local/state/stitchwire/agent.sock` unless
-`STITCHWIRE_AGENT_SOCKET` or `STITCHWIRE_STATE_DIR` is set; it does not probe for a running agent.
+`defaultWireSocketPath()` resolves `~/.local/state/stitchwire/agent.sock` for account
+installations (macOS and non-root Linux) or `/var/lib/stitchwire/state/agent.sock` for Linux
+machine services (`kind: 'machine'`) unless `STITCHWIRE_AGENT_SOCKET` or `STITCHWIRE_STATE_DIR`
+is set; it does not probe for a running agent.
 The service above is an example, not an install command.
 The agent, owner binding and service-read or exact operation grants must already be provisioned by
 the operator.
@@ -206,7 +208,7 @@ of the serialized data, including any application framing.
 - **Broker `/health` reader:** `brokerHealthUrl(laneUrl)` converts `ws://`/`wss://`/`http://`/`https://` lane URLs to `/health` under the one lane rule the agent and enrollment apply: no credentials, query or fragment, and plain `http:`/`ws:` only to loopback (`127.0.0.0/8`, `::1`, `localhost`), so `readBrokerHealth` does not read a remote broker over plain text. `readBrokerHealth(laneUrl, options?)` performs a bounded GET (`8s` default timeout, `8 MiB` default cap, `redirect: 'error'`, strict UTF-8) validated by `BrokerHealthSchema`; a body that is not JSON is `invalid-response` with the parse error as its cause. A broker gives the whole snapshot only to a reader on its own machine that no proxy relayed; anyone else is answered `{ ok, withheld: true, brokerVersion, fleet: { latest }, bundle: { serial } }`, which `readBrokerHealth` refuses as `permission` — read the snapshot with `brokerHealth({ lane })` instead. `readBrokerLiveness(laneUrl, options?)` reads either answer under the same rules and returns only `{ ok, withheld, brokerVersion, fleet: { latest }, bundle? }`. A broker of an earlier release that writes no `transport`, `application`, `bundle` or `admission` block is read without it: those fields are optional in `BrokerHealth`.
 - **Browser-safe contracts (`@stitchwire/client/contracts`):** zero `node:*`, `stitchkit`, `process` or `Buffer` dependencies — exports forward-compatible Zod readers of `/status` and `/health` (`StatusResultSchema`, `BrokerHealthSchema`, `AuditStatusSchema`, `LaneStatusSchema`, `FleetNodeStatusSchema`, `FleetEditionStatusSchema`, `FleetConfigStateSchema`), `PeerResultSchema` (it drops fields it does not know, while its values stay closed), authoring schemas (`ServiceDeclarationSchema`, `TopicDescriptorSchema`, `TopicProfileSchema`, `ServiceBindingSchema`, `ServiceDescriptorSchema`), failure code enums (`ClientErrorCodeSchema`, `ServiceFailureCodeSchema`) and pure helpers (`brokerHealthUrl`, `parseServiceDeclaration`, `parseTopicDescriptor`, `isTopicInNamespace`, `isTopicAuthorized`).
 - **Error chain inspection:** `extractWireServiceError(error)` and `extractWireClientError(error)` walk `.cause` safely — cycle-guarded, 16 links deep by default (the outermost error included; the optional second argument changes it), ignoring `AggregateError.errors`, matched by `instanceof`, so an error from a second copy of the package is not recognised, and never throwing: a link whose property or prototype traps throw ends the walk with no match; `wireErrorCode(error)` returns `{ source: 'service' | 'client', code }` of the nearest one — the two code spaces overlap (`timeout`, `cancelled`, `unavailable`, …), and `source` tells a service's refusal from a local failure.
-- **Local path discovery:** `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve the one layout StitchWire installs on macOS and Linux — `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock`, a system unit included (pass its user's home as `homeDir`). There is no second, system-wide door such as `/run/stitchwire/wire.sock`: a unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths without embedded NUL bytes (a relative path or embedded NUL is a `RangeError`: a relative path would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
+- **Local path discovery:** `defaultProgramFolders(options?)`, `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve StitchWire's `programFolders` layout: `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock` for account installations (`kind: 'user'`), and `/etc/stitchwire/node.json` and `/var/lib/stitchwire/state/agent.sock` for Linux machine services (`kind: 'machine'`, the default for a root process on Linux with its own home). Pass `kind: 'machine'` or `homeDir` to select either explicitly. A unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths without embedded NUL bytes (a relative path or embedded NUL is a `RangeError`: a relative path would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
 - **Drop-in declarations without touching `node.json`:** `writeServiceDeclarationFile`, `removeServiceDeclarationFile`, `writeTopicDescriptorFile` and `removeTopicDescriptorFile` validate the owner's value against the agent's exact schemas and atomically write it as given (no defaults filled in) as a `0600` file in the `services.d/` or `events.d/` directory. A directory the SDK creates is `0700`; an existing one is used as it is and must be owned by the writer and not writable by group or others, or the write is refused; the agent reads it on its next poll, with no `node.json` edit and no restart. Requirements: an agent of runtime 0.57.0 or newer (an older one reads no drop-in directory); the writer runs as the agent's user (the agent reads only files owned by its own uid and writable by nobody else); a `node.json` that sets `services.dropInDir`/`events.dropInDir` must be matched by passing `dropInDir`; `dropInDir` and `configPath` must be absolute paths (a relative one is `invalid-request`). A written file is not yet a loaded declaration: confirm it in `status()` — `services.declarations.descriptors` / `events.declarations.descriptors` list each file by `path` with its `state`, and `refused` names one the node will not serve. Failures: `invalid-request` (bad name or value), `limit` (size), `permission` (access denied, or a directory/file the agent would refuse), `transport` (any other filesystem failure: no space, read-only filesystem, I/O).
 
 ## Node identity
@@ -216,6 +218,34 @@ machine: `(await wire.status()).nodeId`. From another machine, run the CLI there
 `stitchwire status --json` prints the running agent's status, `nodeId` included; with the agent
 stopped, `stitchwire config inspect node <path>` prints the file's `nodeId` with credentials as
 digests only. Neither answer carries a token.
+
+## Connect the machines of one person
+
+`@stitchwire/client/connect` is a separate entry for an application that already reaches the machines of
+its user, as a rule over SSH. One call gives them a fleet of their own, without a domain, a certificate or
+a file to carry, and the rights that the application needs between them. Every call may be repeated, and a
+further machine is added by the same call.
+
+```ts
+import { connectMachines } from '@stitchwire/client/connect';
+
+const outcome = await connectMachines({
+  here: { name: 'laptop', run: runHere },
+  others: [{ name: 'server', addresses: ['server.example'], run: runOverSsh }],
+  access: { commands: { app: { bin: '~/.local/bin/app' } } },
+});
+```
+
+- `run({ script, signal, onOutput })` executes a `bash` script given on stdin and resolves with
+  `{ exitCode }`. It rejects when the way to the machine breaks.
+- `access` holds `commands`, `streams`, `serviceNamespaces` and `serviceDeclarations`, checked by
+  `ConnectAccessSchema`. They hold in both directions, and a call only adds to what is there.
+- The outcome is `connected` when each machine answered every other, else `incomplete`. A connected machine
+  carries `runtime` with `agentSocket` and `agentProcess`: the file and the first argument of the process
+  every incoming command descends from. A failed one carries `failure` with a code of `ConnectCodeSchema`
+  and a sentence for a person.
+- `onEvent` reports each step on each machine. Aborting `signal` ends the call as `cancelled`; the next one
+  goes on from there.
 
 ## Enrollment contract
 

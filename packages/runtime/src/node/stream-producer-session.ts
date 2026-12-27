@@ -3,6 +3,7 @@ import {
   type NativeCommandStream,
   streamNativeCommand,
 } from 'stitchkit/process';
+import type { StreamProfile } from '../../../contracts/src/node/profiles.ts';
 import { MAX_STDIN_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import {
   type Refused,
@@ -17,7 +18,6 @@ import type {
   StreamInvoke,
   StreamTerminalReason,
 } from '../../../contracts/src/protocol/stream.ts';
-import type { StreamProfile } from '../config/profiles.ts';
 import { wireLogger } from '../logger.ts';
 import type { ServiceExecutor } from '../service/executor.ts';
 import { validateCallerArgs } from './caller-args.ts';
@@ -148,9 +148,11 @@ export class ProducerSession {
       this.command = streamNativeCommand({
         executable: this.profile.bin,
         args: [...this.profile.argv, ...source.args],
+        env,
+        // As in `execute`: a caller's command has no right of the service.
+        rights: 'own',
         cwd: this.profile.cwd,
         envPolicy: 'declared-only',
-        env,
         ...(source.stdin === null
           ? {}
           : { stdin: new TextEncoder().encode(source.stdin) }),

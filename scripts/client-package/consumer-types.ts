@@ -41,9 +41,13 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     type TopicDescriptor,
     type WireFeed,
   } from '@stitchwire/client';
+  import { connectMachines, type ConnectMachine, type ConnectOutcome } from '@stitchwire/client/connect';
   const client = createWireClient({ socketPath: defaultWireSocketPath() });
   const call: Promise<CallResult> = client.call({ to: 'worker', argv: ['read'] });
   const stream: WireFeed<StreamItem> = client.stream({ to: 'worker', profile: 'logs' });
+  const here: ConnectMachine = { name: 'laptop', run: async () => ({ exitCode: 0 }) };
+  const connecting: Promise<ConnectOutcome> = connectMachines({ here, others: [] });
+  void connecting;
   // @ts-expect-error argv must be an array
   client.call({ to: 'worker', argv: 'shell string' });
   // @ts-expect-error no caller-selected executable path

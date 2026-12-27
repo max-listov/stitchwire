@@ -1,17 +1,32 @@
-import { homedir } from 'node:os';
+import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { type ProgramFolders, type ProgramKind, programFolders } from 'stitchkit/program';
 import { processEnv } from './env.ts';
 
 /**
- * The one local layout StitchWire installs, on macOS and Linux alike: configuration under
- * `<home>/.config/stitchwire`, the agent's door and journals under `<home>/.local/state/stitchwire`.
- * A system unit runs the same layout under its own user's home; there is no second, system-wide one.
+ * Local folder layout of StitchWire via `programFolders`:
+ * - Account (`kind: 'user'`, macOS and non-root Linux): `<home>/.config/stitchwire` and
+ *   `<home>/.local/state/stitchwire`.
+ * - Linux machine service (`kind: 'machine'`, Linux root): `/etc/stitchwire` and
+ *   `/var/lib/stitchwire/state` (with persistent data in `/var/lib/stitchwire`).
  */
 export interface WirePathOptions {
-  /** Home directory the layout is rooted in; defaults to `os.homedir()`. */
+  /**
+   * Explicit layout kind (`'user'` or `'machine'`). When omitted: `'user'` whenever `homeDir` is
+   * given or on non-Linux systems; on Linux without `homeDir`, `'machine'` when running as root
+   * with the account's own home, `'user'` otherwise.
+   */
+  kind?: ProgramKind;
+  /** Alternate root (`/` for `'machine'`, or home directory for `'user'`). */
+  root?: string;
+  /** Home directory the user layout is rooted in; implies `kind: 'user'` when `kind` is omitted. */
   homeDir?: string;
   /** Environment map inspected at call time; defaults to `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** Platform override for deterministic callers and tests; defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
+  /** Effective UID override for deterministic callers and tests; defaults to `process.geteuid?.()`. */
+  euid?: number;
 }
 
 export interface WireDropInPathOptions extends WirePathOptions {
@@ -21,6 +36,14 @@ export interface WireDropInPathOptions extends WirePathOptions {
 
 /** The configuration file whose directory also holds the default drop-in directories. */
 const NODE_CONFIG_FILE = 'node.json';
+
+function accountHomeDir(): string | undefined {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * A path named for the agent's layout, which more than one process resolves: it must be absolute
@@ -49,31 +72,87 @@ export function envPath(
   return value === undefined || value === '' ? undefined : absolutePath(name, value);
 }
 
-function home(options: WirePathOptions): string {
-  return options.homeDir === undefined || options.homeDir === ''
-    ? homedir()
-    : options.homeDir;
+/** Resolves whether StitchWire uses the account (`'user'`) or Linux machine (`'machine'`) layout. */
+export function defaultWireProgramKind(options: WirePathOptions = {}): ProgramKind {
+  if (options.kind !== undefined) return options.kind;
+  if (options.homeDir !== undefined && options.homeDir !== '') return 'user';
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'linux') return 'user';
+  const euid = options.euid ?? process.geteuid?.();
+  if (euid !== 0) return 'user';
+  const env = options.env ?? processEnv;
+  const envHome = env.HOME;
+  if (envHome !== undefined && envHome !== '') {
+    const accountHome = accountHomeDir();
+    if (accountHome !== undefined && resolve(envHome) !== resolve(accountHome)) {
+      return 'user';
+    }
+  }
+  return 'machine';
 }
 
-/** Default directory holding `node.json` and drop-in subdirectories, evaluated at call time. */
+function baseWireFolders(options: WirePathOptions): ProgramFolders {
+  const kind = defaultWireProgramKind(options);
+  if (kind === 'machine') {
+    const root =
+      options.root === undefined || options.root === '' ? undefined : options.root;
+    return programFolders({
+      name: 'stitchwire',
+      kind: 'machine',
+      ...(root !== undefined && { root }),
+    });
+  }
+  const env = options.env ?? processEnv;
+  const explicit =
+    options.homeDir !== undefined && options.homeDir !== ''
+      ? options.homeDir
+      : options.root !== undefined && options.root !== ''
+        ? options.root
+        : env.HOME !== undefined && env.HOME !== '' && options.env !== undefined
+          ? env.HOME
+          : undefined;
+  return programFolders({
+    name: 'stitchwire',
+    kind: 'user',
+    ...(explicit !== undefined && { root: explicit }),
+  });
+}
+
+/**
+ * StitchWire's `ProgramFolders` with `STITCHWIRE_CONFIG_DIR` and `STITCHWIRE_STATE_DIR` applied
+ * when present, evaluated at call time.
+ */
+export function defaultProgramFolders(options: WirePathOptions = {}): ProgramFolders {
+  const base = baseWireFolders(options);
+  const configOverride = envPath('STITCHWIRE_CONFIG_DIR', options.env);
+  const stateOverride = envPath('STITCHWIRE_STATE_DIR', options.env);
+  if (configOverride === undefined && stateOverride === undefined) return base;
+  const config = configOverride ?? base.config;
+  const state = stateOverride ?? base.state;
+  return Object.freeze({
+    ...base,
+    config,
+    state,
+    socket(file: string): string {
+      return join(state, file);
+    },
+  });
+}
+
+/** Default directory holding `node.json`, `settings.json` and drop-in subdirectories, evaluated at call time. */
 export function defaultConfigDir(options: WirePathOptions = {}): string {
-  return (
-    envPath('STITCHWIRE_CONFIG_DIR', options.env) ??
-    join(home(options), '.config', 'stitchwire')
-  );
+  return defaultProgramFolders(options).config;
 }
 
-/** Default directory holding `agent.sock` and the agent's local journals, evaluated at call time. */
+/** Default directory holding `agent.sock`, settings journals and local state, evaluated at call time. */
 export function defaultStateDir(options: WirePathOptions = {}): string {
-  return (
-    envPath('STITCHWIRE_STATE_DIR', options.env) ??
-    join(home(options), '.local', 'state', 'stitchwire')
-  );
+  return defaultProgramFolders(options).state;
 }
 
 /**
  * Default local Unix door socket path (`agent.sock`), evaluated at call time.
- * Precedence: `STITCHWIRE_AGENT_SOCKET` > `STITCHWIRE_STATE_DIR/agent.sock` > `<home>/.local/state/stitchwire/agent.sock`.
+ * Precedence: `STITCHWIRE_AGENT_SOCKET` > `STITCHWIRE_STATE_DIR/agent.sock` >
+ * `<state>/agent.sock` (`~/.local/state/stitchwire/agent.sock` for user, `/var/lib/stitchwire/state/agent.sock` for Linux machine).
  * An agent whose `node.json` names another `agentSocket` is reached only at that path.
  */
 export function defaultWireSocketPath(options: WirePathOptions = {}): string {

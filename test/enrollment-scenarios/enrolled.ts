@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { EnrollmentNodeRequestSchema } from '../../packages/contracts/src/enrollment/request.ts';
 import type { EnrollmentResult } from '../../packages/contracts/src/enrollment/result.ts';
@@ -14,9 +14,6 @@ import {
   enrollmentStand,
   type ProvenRequest,
 } from '../enrollment-stand.ts';
-
-/** A variable reference as systemd reads it in a unit: a path that holds one must stay literal. */
-const unitVariable = (name: string): string => `\${${name}}`;
 
 /** One named observation of a scenario; a false one ends the scenario with its name. */
 export type Check = (condition: unknown, label: string) => asserts condition;
@@ -49,12 +46,9 @@ export async function enrolled(
       ...stand.request,
       ...(env.systemd
         ? {
-            supervisor: checkSupervisor(realpathSync(process.execPath), {
+            supervisor: checkSupervisor({
               source: binary,
-              destination: join(
-                stand.root,
-                `installed-${unitVariable('WIRE_ENROLL_UNSET')}/bin/stitchwire`,
-              ),
+              destination: join(stand.root, 'installed/bin/stitchwire'),
               sha256: fileDigest(binary),
             }),
           }
@@ -125,18 +119,6 @@ export async function madeReady(context: Enrolled, env: ScenarioEnv) {
 /** The unit that manages the node, as the ready result names it; an orchestrator knows no other name. */
 export function serviceUnitOf(ready: EnrollmentResult): string {
   return runtimeOf(ready)?.installation?.service.unit ?? '';
-}
-
-export async function mainPidOf(serviceUnit: string): Promise<string> {
-  return (
-    await command('/usr/bin/systemctl', [
-      'show',
-      serviceUnit,
-      '--property',
-      'MainPID',
-      '--value',
-    ])
-  ).text;
 }
 
 /** Nothing enrollment leaves behind holds the node's token: journals, request files, unit, logs. */

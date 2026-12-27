@@ -19,7 +19,6 @@ async function fixture(run: (root: string, output: string) => Promise<void>) {
       'scripts',
       'test',
       'examples',
-      'contrib/systemd',
       'contrib/nginx',
       'docs/architecture',
       'docs/decisions',
@@ -46,10 +45,7 @@ async function fixture(run: (root: string, output: string) => Promise<void>) {
       await Bun.write(join(root, file), 'synthetic fixture\n');
     await Bun.write(join(root, 'packages/entry.ts'), 'export const value = 1;\n');
     await Bun.write(join(root, '.devkit/plugins/rule.grit'), 'language js\n');
-    await Bun.write(
-      join(root, 'contrib/systemd/stitchwire-agent.service'),
-      'ExecStart=%h/.bun/bin/bun\n',
-    );
+    await Bun.write(join(root, 'contrib/nginx/site.conf'), 'server_name example;\n');
     await Bun.write(
       join(root, 'docs/assets/mark.svg'),
       '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
@@ -75,7 +71,7 @@ test('public snapshot excludes private roots, history and build outputs and veri
     const manifest = await preparePublicSource(root, output);
     expect(manifest.files).toHaveLength(17);
     expect(manifest.files.map((entry) => entry.path)).toContain(
-      'contrib/systemd/stitchwire-agent.service',
+      'contrib/nginx/site.conf',
     );
     expect(manifest.files.map((entry) => entry.path)).toContain('docs/assets/mark.svg');
     // `biome.json` names these plugins: without them the snapshot cannot run its own lint.

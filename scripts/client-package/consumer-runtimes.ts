@@ -12,6 +12,7 @@ const packedFixtures = [
   'client-contracts-browser.mjs',
   'client-stream-lifetime.mjs',
   'client-composition.mjs',
+  'client-connect.mjs',
   'client-service-diagnostics.mjs',
   'client-empty-service.mjs',
   'client-service-ingress.mjs',

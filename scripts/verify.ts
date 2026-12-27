@@ -6,8 +6,9 @@
  *   2. Wave 2 (parallel): sharded `bun run test` alongside the independent post-build runtime,
  *      package, boundary, and security checks (keeping `dependency-inventory` strictly before
  *      `check:runtime-package` because the latter packs `dist/THIRD_PARTY_NOTICES.txt`).
- *      The `bun run test` output is flushed last so `check-clean-build.ts` (`parseBunTestReceipt`)
- *      always sees the aggregated Bun summary block at the end of stdout with no trailing blocks.
+ *      `bun run test` starts at most six shards: more brokers and agents beside each other contend for
+ *      the loopback and the disk. Its output is flushed last so `check-clean-build.ts`
+ *      (`parseBunTestReceipt`) reads the summary of the whole suite and not that of another check.
  */
 import { resolve } from 'node:path';
 
@@ -138,9 +139,6 @@ const [testResult, postBuildResults] = await Promise.all([
       ],
       async () => [
         await runBuffered('bun run audit:content', ['bun', 'run', 'audit:content']),
-      ],
-      async () => [
-        await runBuffered('bun run check:installer', ['bun', 'run', 'check:installer']),
       ],
     ],
     POST_BUILD_CONCURRENCY,

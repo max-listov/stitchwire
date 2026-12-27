@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { z } from 'zod';
 import {
   type EnrollmentArtifact,
@@ -8,32 +8,31 @@ import {
   EnrollmentUnitSchema,
 } from '../../../contracts/src/enrollment/request.ts';
 import { Sha256Schema } from '../../../contracts/src/protocol/paths.ts';
-import { sha256 } from '../config/io.ts';
+import { unitNameOf } from '../systemd/service.ts';
 import { EnrollmentError } from './failure.ts';
 import { ENROLLMENT_REQUEST_BYTES, readValue, writePrivate } from './files.ts';
 import { enrollmentRoot } from './journal.ts';
-import { AGENT_UNIT, renderUnit } from './unit.ts';
 
-/** The installation enrollment made for one configuration: its reservation and later its evidence. */
-const InstallationRecordSchema = z.strictObject({
+/**
+ * The installation enrollment made for one configuration: its reservation and later its evidence. Up
+ * to 0.67 it also named a Bun and the digest of the unit; both are read over, because an update of
+ * the node changes them.
+ */
+const InstallationRecordSchema = z.object({
   v: z.literal(1),
-  bun: EnrollmentPathSchema,
   scope: z.enum(['system', 'user']),
   unit: EnrollmentUnitSchema,
-  /** The unit file as enrollment wrote it: a later release may render units differently. */
-  unitSha256: Sha256Schema,
   destination: EnrollmentPathSchema,
   sha256: Sha256Schema,
 });
 
-/** Which unit runs which Bun and runtime file, in which scope. */
+/** Which unit runs which program, in which scope. */
 export type Supervision = Omit<z.infer<typeof InstallationRecordSchema>, 'v' | 'sha256'>;
 
 /** A supervised installation a request asks for, resolved once: every later step reads these facts. */
 export type Installation = {
   supervision: Supervision;
   artifact: EnrollmentArtifact;
-  unitText: string;
 };
 
 function recordFile(config: string): string {
@@ -46,33 +45,10 @@ export function requestedInstallation(
 ): Installation | null {
   const { supervisor } = request;
   if (supervisor.kind === 'existing') return null;
-  let bun: string;
-  try {
-    bun = realpathSync(supervisor.bun);
-  } catch (cause) {
-    // No Bun where the request says is a Bun that does not meet the request.
-    throw new EnrollmentError('version-mismatch', { cause });
-  }
-  const { artifact, scope } = supervisor;
-  const unitText = renderUnit({
-    role: 'agent',
-    scope,
-    bun,
-    runtime: artifact.destination,
-    config: request.config,
-    configDir: dirname(request.config),
-    stateDir: dirname(request.agentSocket),
-  });
+  const { artifact, scope, unit = unitNameOf('agent') } = supervisor;
   return {
-    supervision: {
-      bun,
-      scope,
-      unit: supervisor.unit ?? AGENT_UNIT,
-      unitSha256: sha256(unitText),
-      destination: artifact.destination,
-    },
+    supervision: { scope, unit, destination: artifact.destination },
     artifact,
-    unitText,
   };
 }
 

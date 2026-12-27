@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { FleetBundleSchema, FleetTrustSchema } from '../fleet/bundle.ts';
+import { BrokerCertificateSchema, certificateRefusal } from '../protocol/certificate.ts';
 import {
   IpAddressesSchema,
   MAX_NODE_BROKERS,
@@ -11,21 +12,12 @@ import {
   Sha256Schema,
   UnixSocketPathSchema,
 } from '../protocol/paths.ts';
-import { compareVersions, SEMVER } from '../protocol/release.ts';
 import { MAX_TOPIC_DESCRIPTOR_FILES } from '../protocol/topic.ts';
 import { ServiceCallSchema } from '../service/contracts.ts';
 import { MAX_DECLARED_SERVICES } from '../service/declaration.ts';
 
-/** A source runtime is a bounded regular artifact, never a stream or device. */
-export const MAX_ENROLLMENT_ARTIFACT_BYTES = 64 * 1024 * 1024;
-
-/** The oldest Bun an installed runtime runs under. */
-export const MINIMUM_BUN_VERSION = '1.4.4';
-
-/** Whether a `bun --version` answer is exactly three numbers and at least the minimum. */
-export function supportsBun(version: string): boolean {
-  return SEMVER.test(version) && compareVersions(version, MINIMUM_BUN_VERSION) >= 0;
-}
+/** A source runtime is a bounded regular file, never a stream or device: a whole program is about 110 MiB. */
+export const MAX_ENROLLMENT_ARTIFACT_BYTES = 256 * 1024 * 1024;
 
 /** A path that enters a node configuration, whose entries hold at most 1024 characters. */
 export const EnrollmentPathSchema = AbsoluteFilePathSchema.max(1024);
@@ -40,10 +32,18 @@ export const EnrollmentMaterialSchema = z.strictObject({
 });
 export type EnrollmentMaterial = z.infer<typeof EnrollmentMaterialSchema>;
 
-const EnrollmentEndpointSchema = z.strictObject({
-  id: NodeIdSchema,
-  url: LaneUrlSchema,
-});
+const EnrollmentEndpointSchema = z
+  .strictObject({
+    id: NodeIdSchema,
+    url: LaneUrlSchema,
+    /** The certificate of a broker without a public name. */
+    certificate: BrokerCertificateSchema.optional(),
+  })
+  .superRefine((endpoint, ctx) => {
+    const message = certificateRefusal(endpoint);
+    if (message !== null)
+      ctx.addIssue({ code: 'custom', path: ['certificate'], message });
+  });
 export type EnrollmentEndpoint = z.infer<typeof EnrollmentEndpointSchema>;
 /** The brokers a node dials: each named once and reached at its own address. */
 export const EnrollmentBrokersSchema = z
@@ -84,7 +84,6 @@ export const EnrollmentUnitSchema = z
 export const EnrollmentSystemdLayoutSchema = z.strictObject({
   kind: z.literal('systemd'),
   scope: z.enum(['system', 'user']),
-  bun: EnrollmentPathSchema,
   /** Absent means the canonical `stitchwire-agent.service`; a second agent on a host names its own. */
   unit: EnrollmentUnitSchema.optional(),
   artifact: EnrollmentInstalledArtifactSchema,

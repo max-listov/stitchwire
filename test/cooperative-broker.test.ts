@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
-import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+import { brokerConfig, freePort, until, untilGone, waitConnected } from './support.ts';
 
 /*
  * Cooperative cancellation through a broker, as a caller meets it (ADR 0013): the caller's answer
@@ -98,11 +98,9 @@ test('a withdrawn caller is answered at once while the target keeps the slot unt
     expect(await first).toMatchObject({ failure: 'cancelled' });
     // The owner is finishing its child transaction (1200 ms); the profile's single slot is still
     // held on the target, so the broker admits and the target refuses.
-    expect(stillRunning(owner.childPid)).toBe(true);
+    expect(isProcessRunning(owner.childPid)).toBe(true);
     expect(await caller.call(call)).toMatchObject({ refusal: 'capacity' });
-    expect(
-      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
-    ).toBe(true);
+    expect(await untilGone(owner.pid, owner.childPid)).toBe(true);
   } finally {
     await stop();
   }
@@ -116,9 +114,7 @@ test('a stopping agent ends a long cooperative grace instead of outliving it', a
     const owner = await ready();
     // A ten-minute grace waited out would trip the suite's hang bound; drain must force it.
     await worker.stop();
-    expect(
-      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
-    ).toBe(true);
+    expect(await untilGone(owner.pid, owner.childPid)).toBe(true);
     expect(await running).toMatchObject({ failure: 'cancelled' });
   } finally {
     await stop();
@@ -133,9 +129,7 @@ test('a caller that leaves mid-command makes the broker cancel it on the target'
     // The caller's connection ends with the command running; nothing else asks for a cancel, so only
     // the broker's disconnect handling can reach the target before the profile's 60 s timeout.
     await caller.stop();
-    expect(
-      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
-    ).toBe(true);
+    expect(await untilGone(owner.pid, owner.childPid)).toBe(true);
   } finally {
     await stop();
   }

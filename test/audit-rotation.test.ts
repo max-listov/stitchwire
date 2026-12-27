@@ -325,7 +325,7 @@ const audit = await createAudit(${JSON.stringify(path)}, 4_096, { maxBytes: 64 *
 audit.write({ kind: 'connect', nodeId: 'before-the-kill', serves: true, version: '0.0.0' });
 await audit.flush();
 console.log('ready');
-await new Promise(() => {});
+setInterval(() => {}, 60_000);
 `,
   );
   const child = Bun.spawn(['bun', script], { stdout: 'pipe', stderr: 'ignore' });

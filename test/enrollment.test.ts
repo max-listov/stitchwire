@@ -31,9 +31,9 @@ test(
     const publisher = createWireClient({ socketPath: stand.worker.socket });
     const feeds: Array<{ close(): void }> = [];
     const connection = async () =>
-      (await brokerObservation(stand.url, stand.request.expectedVersion)).nodes.find(
-        (node) => node.nodeId === 'worker',
-      )?.since;
+      (
+        await brokerObservation({ url: stand.url }, stand.request.expectedVersion)
+      ).nodes.find((node) => node.nodeId === 'worker')?.since;
     try {
       const alias = join(stand.root, 'config-alias.json');
       symlinkSync(stand.worker.config, alias);

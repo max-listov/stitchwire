@@ -9,7 +9,7 @@ import {
 } from '../packages/contracts/src/fleet/bundle.ts';
 import { FleetManifestSchema } from '../packages/contracts/src/fleet/manifest.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
-import { supervise } from '../packages/runtime/src/cli/supervise.ts';
+import { startReloaded } from '../packages/runtime/src/cli/reloaded.ts';
 import {
   parseBrokerConfigBytes,
   parseNodeConfigBytes,
@@ -56,7 +56,7 @@ const manifest = FleetManifestSchema.parse({
 });
 
 describe('a signed bundle installed on one node configures the fleet and repairs it', () => {
-  const stops: Array<() => Promise<void>> = [];
+  const stops: Array<() => Promise<unknown>> = [];
   afterAll(async () => {
     for (const stop of stops.reverse()) {
       // tolerates: a part the test already stopped or broke must not keep the others running
@@ -82,7 +82,7 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     writeFileSync(brokerPath, JSON.stringify(bareBroker), { mode: 0o600 });
     // Exactly what `stitchwire broker` and `stitchwire agent` run: restart in place on a changed file.
     const brokerProcess = () =>
-      supervise({
+      startReloaded({
         what: 'broker',
         path: brokerPath,
         load: parseBrokerConfigBytes,
@@ -91,7 +91,7 @@ describe('a signed bundle installed on one node configures the fleet and repairs
         watchMs: 300,
       });
     const broker = await brokerProcess();
-    stops.push(() => broker.stop());
+    stops.push(() => broker.shutdown());
 
     const node = (id: string, token: string, extra: Record<string, unknown>) => {
       const path = join(root, `${id}.json`);
@@ -123,15 +123,27 @@ describe('a signed bundle installed on one node configures the fleet and repairs
         },
       },
     });
-    const agent = (path: string) =>
-      supervise({
-        what: 'agent',
-        path,
-        load: parseNodeConfigBytes,
-        start: (config, reload): Agent =>
-          createAgent(config, { path }, undefined, undefined, reload),
-        watchMs: 300,
+    const agent = async (path: string) => {
+      const started: Agent[] = [];
+      const running = await startReloaded({
+        ...{ what: 'agent', path, load: parseNodeConfigBytes, watchMs: 300 },
+        start(config, reload) {
+          const agent = createAgent(config, { path }, undefined, undefined, reload);
+          started.push(agent);
+          return agent;
+        },
       });
+      return {
+        /** The one that runs now: a reload replaces it. */
+        get current() {
+          const last = started.at(-1);
+          if (last === undefined) throw new Error('no agent was started');
+          return last;
+        },
+        reloads: () => running.status().reloads,
+        stop: () => running.shutdown(),
+      };
+    };
     const holder = await agent(holderPath);
     const client = await agent(clientPath);
     stops.push(
@@ -179,7 +191,7 @@ describe('a signed bundle installed on one node configures the fleet and repairs
       serial: 1,
       signer: 'signer',
     });
-    expect(client.reloads).toBeGreaterThanOrEqual(1);
+    expect(client.reloads()).toBeGreaterThanOrEqual(1);
     expect((await holder.current.status()).bundle).toMatchObject({
       copy: 'full',
       serial: 1,
@@ -199,13 +211,13 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     expect(said).not.toContain('holder');
 
     // A broker that lost its copy and its tables is repaired by the node that keeps the full bundle.
-    await broker.stop();
+    await broker.shutdown();
     rmSync(brokerCopy, { force: true });
     writeFileSync(brokerPath, JSON.stringify(bareBroker), { mode: 0o600 });
     const repaired = await brokerProcess();
-    stops.push(() => repaired.stop());
+    stops.push(() => repaired.shutdown());
     expect(await until(echo, 25_000, CALL_POLL_MS)).toBe(true);
-    expect(repaired.reloads).toBeGreaterThanOrEqual(1);
+    expect(repaired.status().reloads).toBeGreaterThanOrEqual(1);
     expect(JSON.parse(readFileSync(brokerCopy, 'utf8')).serial).toBe(1);
 
     // A deleted copy is written again from the edition the node keeps.

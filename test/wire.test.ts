@@ -11,13 +11,13 @@ import { existsSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
+import { CommandProfileSchema } from '../packages/contracts/src/node/profiles.ts';
 import {
   type AuditEvent,
   AuditRecordSchema,
 } from '../packages/runtime/src/broker/audit-schema.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { childEnv } from '../packages/runtime/src/node/exec.ts';
@@ -312,9 +312,10 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
     // cleanly on the same Unix door.
     const liveDoor = await fetch('http://localhost/wire/status', { unix: socketPath });
     expect(liveDoor.status).toBe(200);
+    // `ready` also asks for a broker, which the first agent may still be dialing.
     expect(LocalStatusSchema.parse(await liveDoor.json())).toMatchObject({
       nodeId: 'alpha',
-      application: { ready: true },
+      application: { lifecycle: 'ready' },
     });
   } finally {
     await first.stop();
@@ -323,7 +324,7 @@ test('a second agent refuses to steal a live agent’s socket', async () => {
   // silently would be worse than failing. The framework's isSocket() guard is stricter than the
   // hand-rolled claim it replaced, which would have deleted this file without asking.
   await Bun.write(socketPath, '');
-  expect(startAgent(cfg)).rejects.toThrow('not a socket');
+  await expect(startAgent(cfg)).rejects.toThrow('not a socket');
   unlinkSync(socketPath);
 
   // A genuinely stale SOCKET — left by a SIGKILLed process — must be reclaimed without manual help.

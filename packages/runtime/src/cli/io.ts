@@ -2,10 +2,32 @@
 
 import { MAX_STDIN_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 
+export type CliExitKind = 'refused' | 'failed';
+
+/**
+ * Terminates a CLI command without calling `process.exit()` directly, so the central dispatcher
+ * prints the exact message, records a classified step (`refused` vs `failed` with a code), and
+ * lets buffered output drain before exiting.
+ */
+export class CliExitError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly kind: CliExitKind = 'refused',
+    readonly exitCode = 1,
+  ) {
+    super(message);
+    this.name = 'CliExitError';
+  }
+}
+
 /** One rendering of "no", shared by every command, so a refusal reads the same everywhere. */
-export function fail(message: string): never {
-  console.error(message);
-  process.exit(1);
+export function fail(
+  message: string,
+  code = 'INVALID_ARGUMENTS',
+  kind: CliExitKind = 'refused',
+): never {
+  throw new CliExitError(message, code, kind, 1);
 }
 
 /** Stdin above a command's own ceiling; the command decides how to refuse it. */

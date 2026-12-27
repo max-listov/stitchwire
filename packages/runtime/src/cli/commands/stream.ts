@@ -2,6 +2,7 @@ import { MAX_STREAM_TIMEOUT_MS } from '../../../../contracts/src/protocol/bounds
 import { localClient } from '../door.ts';
 import { fail, out, readAllStdin } from '../io.ts';
 import { refusalLine } from '../render.ts';
+import { type CliStepRecorder, classifyWireFailure } from '../step-outcome.ts';
 
 /** Matches `LocalProfileStreamRequestSchema.timeoutMs` floor for profile streams. */
 const MIN_STREAM_TIMEOUT_MS = 1_000;
@@ -161,7 +162,11 @@ export function parseStreamArgs(argv: string[]): StreamArgsResult {
 }
 
 /** `stitchwire stream <node> <profile>`: read a declared stream profile of a node. */
-export async function runStream(argv: string[], json: boolean): Promise<number> {
+export async function runStream(
+  argv: string[],
+  json: boolean,
+  record?: CliStepRecorder,
+): Promise<number> {
   // Parse and validate every CLI flag before reading stdin or opening the Unix door so an invalid
   // invocation with `--stdin` fails immediately instead of blocking on an open stdin pipe.
   const parsed = parseStreamArgs(argv);
@@ -194,8 +199,17 @@ export async function runStream(argv: string[], json: boolean): Promise<number> 
         `[wire] stream ended: ${item.frame.reason}${item.frame.cursor == null ? '' : ` (cursor ${item.frame.cursor})`}`,
       );
     }
-    if (item.kind === 'error') exitCode = 1;
-    else if (item.kind === 'end') exitCode = item.frame.code;
+    if (item.kind === 'error') {
+      exitCode = 1;
+      record?.(classifyWireFailure(item.frame));
+    } else if (item.kind === 'end') {
+      exitCode = item.frame.code;
+      record?.(
+        item.frame.code === 0
+          ? { state: 'succeeded' }
+          : { state: 'failed', code: 'REMOTE_EXIT_NONZERO' },
+      );
+    }
   }
   return exitCode;
 }

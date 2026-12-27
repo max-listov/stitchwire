@@ -21,6 +21,7 @@ import {
   NodeIdSchema,
   NodeZoneSchema,
 } from '../../../contracts/src/protocol/identity.ts';
+import { AbsoluteFilePathSchema } from '../../../contracts/src/protocol/paths.ts';
 import {
   isTopicInNamespace,
   MAX_DECLARED_TOPICS,
@@ -133,80 +134,104 @@ export type TopicNamespaceGrant = z.infer<typeof TopicNamespaceGrantSchema>;
  * 100 MiB of the disk. The active file is not compressed, which is why it is small and many
  * generations stand behind it rather than the other way round.
  */
+const AUDIT_ROTATION_FIELD_SCHEMAS = {
+  /** The active file never exceeds this: the switch happens BEFORE the line that would. */
+  maxBytes: z
+    .number()
+    .int()
+    .min(64 * 1024)
+    .max(MAX_AUDIT_FILE_BYTES),
+  /** Rolled generations kept beside the active file. At least one: after a crash the torn active
+   *  file is moved aside into a generation before writing resumes, and with nowhere to move it
+   *  the journal refuses to open — a broker that cannot start is worse than one rolled file. */
+  keep: z.number().int().min(1).max(MAX_AUDIT_GENERATIONS),
+} as const;
+
+export const AuditRotationOverridesSchema = z
+  .strictObject(AUDIT_ROTATION_FIELD_SCHEMAS)
+  .partial();
+
 export const AuditRotationSchema = z
   .object({
-    /** The active file never exceeds this: the switch happens BEFORE the line that would. */
-    maxBytes: z
-      .number()
-      .int()
-      .min(64 * 1024)
-      .max(MAX_AUDIT_FILE_BYTES)
-      .default(32 * 1024 * 1024),
-    /** Rolled generations kept beside the active file. At least one: after a crash the torn active
-     *  file is moved aside into a generation before writing resumes, and with nowhere to move it
-     *  the journal refuses to open — a broker that cannot start is worse than one rolled file. */
-    keep: z.number().int().min(1).max(MAX_AUDIT_GENERATIONS).default(15),
+    maxBytes: AUDIT_ROTATION_FIELD_SCHEMAS.maxBytes.default(32 * 1024 * 1024),
+    keep: AUDIT_ROTATION_FIELD_SCHEMAS.keep.default(15),
   })
   .strict()
   .prefault({});
 export type AuditRotation = z.infer<typeof AuditRotationSchema>;
 
+const BROKER_ADMISSION_FIELD_SCHEMAS = {
+  maxInflightPerNode: z.number().int().min(1).max(1_024),
+  maxCallsPerMinutePerNode: z.number().int().min(1).max(60_000),
+  maxFrameBytes: z
+    .number()
+    .int()
+    .min(64 * 1024)
+    .max(MAX_FRAME_BYTES),
+  maxStreamsTotal: z.number().int().min(1).max(4_096),
+  maxStreamsPerCaller: z.number().int().min(1).max(1_024),
+  maxStreamsPerProducer: z.number().int().min(1).max(1_024),
+  maxStreamOpensPerMinute: z.number().int().min(1).max(60_000),
+  maxStreamChunkBytes: z.number().int().min(1_024).max(MAX_STREAM_CHUNK_BYTES),
+  maxStreamWindowBytes: z.number().int().min(1_024).max(MAX_STREAM_WINDOW_BYTES),
+  maxStreamBytes: z.number().int().min(1_024).max(MAX_STREAM_TOTAL_BYTES),
+  streamSlowConsumerTimeoutMs: z.number().int().min(1_000).max(300_000),
+  maxTopics: z.number().int().min(1).max(4_096),
+  maxEventSubscriptionsTotal: z.number().int().min(1).max(65_536),
+  /** How often one node may OPEN a subscription, as opposed to how many it may hold. Sized
+   *  against measured fleet behaviour — a live node sits near 180/min — so the ceiling bounds a
+   *  runaway without refusing anything real on the day it ships. */
+  maxEventSubscribesPerMinute: z.number().int().min(1).max(60_000),
+  /** Broker-wide cap on concurrent in-flight unary service calls across the fleet. */
+  maxServiceCallsTotal: z.number().int().min(1).max(4_096),
+  /** Per-caller cap on concurrent in-flight unary service calls so one node cannot starve others. */
+  maxServiceCallsPerCaller: z.number().int().min(1).max(1_024),
+  /** The ceiling on every topic ring added together — the one place that answers "how much memory
+   *  can retention cost this broker" without reading every topic. */
+  maxRetainedBytesTotal: z.number().int().min(0).max(MAX_RETAINED_BYTES_TOTAL),
+} as const;
+
+export const BrokerAdmissionOverridesSchema = z
+  .strictObject(BROKER_ADMISSION_FIELD_SCHEMAS)
+  .partial();
+
 const BrokerAdmissionSchema = z
   .object({
-    maxInflightPerNode: z.number().int().min(1).max(1_024).default(32),
-    maxCallsPerMinutePerNode: z.number().int().min(1).max(60_000).default(600),
-    maxFrameBytes: z
-      .number()
-      .int()
-      .min(64 * 1024)
-      .max(MAX_FRAME_BYTES)
-      .default(MAX_FRAME_BYTES),
-    maxStreamsTotal: z.number().int().min(1).max(4_096).default(128),
-    maxStreamsPerCaller: z.number().int().min(1).max(1_024).default(8),
-    maxStreamsPerProducer: z.number().int().min(1).max(1_024).default(16),
-    maxStreamOpensPerMinute: z.number().int().min(1).max(60_000).default(120),
-    maxStreamChunkBytes: z
-      .number()
-      .int()
-      .min(1_024)
-      .max(MAX_STREAM_CHUNK_BYTES)
-      .default(32 * 1024),
-    maxStreamWindowBytes: z
-      .number()
-      .int()
-      .min(1_024)
-      .max(MAX_STREAM_WINDOW_BYTES)
-      .default(MAX_STREAM_WINDOW_BYTES),
-    maxStreamBytes: z
-      .number()
-      .int()
-      .min(1_024)
-      .max(MAX_STREAM_TOTAL_BYTES)
-      .default(64 * 1024 * 1024),
-    streamSlowConsumerTimeoutMs: z
-      .number()
-      .int()
-      .min(1_000)
-      .max(300_000)
-      .default(DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS),
-    maxTopics: z.number().int().min(1).max(4_096).default(256),
-    maxEventSubscriptionsTotal: z.number().int().min(1).max(65_536).default(1_024),
-    /** How often one node may OPEN a subscription, as opposed to how many it may hold. Sized
-     *  against measured fleet behaviour — a live node sits near 180/min — so the ceiling bounds a
-     *  runaway without refusing anything real on the day it ships. */
-    maxEventSubscribesPerMinute: z.number().int().min(1).max(60_000).default(600),
-    /** Broker-wide cap on concurrent in-flight unary service calls across the fleet. */
-    maxServiceCallsTotal: z.number().int().min(1).max(4_096).default(256),
-    /** Per-caller cap on concurrent in-flight unary service calls so one node cannot starve others. */
-    maxServiceCallsPerCaller: z.number().int().min(1).max(1_024).default(64),
-    /** The ceiling on every topic ring added together — the one place that answers "how much memory
-     *  can retention cost this broker" without reading every topic. */
-    maxRetainedBytesTotal: z
-      .number()
-      .int()
-      .min(0)
-      .max(MAX_RETAINED_BYTES_TOTAL)
-      .default(64 * 1024 * 1024),
+    maxInflightPerNode: BROKER_ADMISSION_FIELD_SCHEMAS.maxInflightPerNode.default(32),
+    maxCallsPerMinutePerNode:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxCallsPerMinutePerNode.default(600),
+    maxFrameBytes: BROKER_ADMISSION_FIELD_SCHEMAS.maxFrameBytes.default(MAX_FRAME_BYTES),
+    maxStreamsTotal: BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamsTotal.default(128),
+    maxStreamsPerCaller: BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamsPerCaller.default(8),
+    maxStreamsPerProducer:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamsPerProducer.default(16),
+    maxStreamOpensPerMinute:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamOpensPerMinute.default(120),
+    maxStreamChunkBytes: BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamChunkBytes.default(
+      32 * 1024,
+    ),
+    maxStreamWindowBytes: BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamWindowBytes.default(
+      MAX_STREAM_WINDOW_BYTES,
+    ),
+    maxStreamBytes: BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamBytes.default(
+      64 * 1024 * 1024,
+    ),
+    streamSlowConsumerTimeoutMs:
+      BROKER_ADMISSION_FIELD_SCHEMAS.streamSlowConsumerTimeoutMs.default(
+        DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS,
+      ),
+    maxTopics: BROKER_ADMISSION_FIELD_SCHEMAS.maxTopics.default(256),
+    maxEventSubscriptionsTotal:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxEventSubscriptionsTotal.default(1_024),
+    maxEventSubscribesPerMinute:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxEventSubscribesPerMinute.default(600),
+    maxServiceCallsTotal:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxServiceCallsTotal.default(256),
+    maxServiceCallsPerCaller:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxServiceCallsPerCaller.default(64),
+    maxRetainedBytesTotal: BROKER_ADMISSION_FIELD_SCHEMAS.maxRetainedBytesTotal.default(
+      64 * 1024 * 1024,
+    ),
   })
   .strict()
   .prefault({});
@@ -233,6 +258,13 @@ export const BrokerConfigSchema = z
      *  already renews certificates for everything else on that box. */
     host: z.string().default('127.0.0.1'),
     port: z.number().int().min(1).max(65_535).default(8790),
+    /**
+     * The broker encrypts by itself with this certificate, for a machine without a public name and a
+     * proxy. Its nodes name the same certificate. Absent, it speaks plain HTTP to the proxy in front.
+     */
+    tls: z
+      .strictObject({ certificate: AbsoluteFilePathSchema, key: AbsoluteFilePathSchema })
+      .optional(),
     nodes: z.array(BrokerNodeSchema).min(1).max(MAX_NODES),
     /**
      * Token digests this broker refuses whoever presents them, whatever the roster says. Revoking is

@@ -67,7 +67,6 @@ export const admissionResultExample = {
       supervisor: {
         kind: 'systemd',
         scope: 'system',
-        bun: '/usr/local/bin/bun',
         unit: 'stitchwire-agent.service',
         artifact: {
           destination: '/srv/stitchwire/bin/stitchwire',

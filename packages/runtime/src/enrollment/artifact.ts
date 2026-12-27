@@ -4,8 +4,8 @@ import { readRegularFileSync } from 'stitchkit/files';
 import {
   type EnrollmentArtifact,
   MAX_ENROLLMENT_ARTIFACT_BYTES,
-  supportsBun,
 } from '../../../contracts/src/enrollment/request.ts';
+import { sameRelease } from '../../../contracts/src/protocol/release.ts';
 import { sha256 } from '../config/io.ts';
 import { EnrollmentError } from './failure.ts';
 import { readOwnedRegularFileSync, writeOnce } from './files.ts';
@@ -51,23 +51,22 @@ export function verifyArtifactPath(artifact: EnrollmentArtifact): string {
 }
 
 /**
- * The delivered runtime is the requested bytes, runs under a supported Bun and reports the fleet's
- * exact version. These facts do not change while one operation waits, so they are measured once.
+ * The delivered runtime is the requested bytes, runs on this host and is of the fleet's release. Answers
+ * the version it gives itself, build metadata included: its service is running once it reports that one.
+ * These facts do not change while one operation waits, so they are measured once.
  */
 export async function checkArtifact(
   installation: Installation,
   expectedVersion: string,
-): Promise<void> {
+): Promise<string> {
   if (process.platform !== 'linux') throw new EnrollmentError('supervisor-failed');
-  const { artifact, supervision } = installation;
   try {
-    const bun = await command(supervision.bun, ['--version']);
-    if (bun.code !== 0 || !supportsBun(bun.text))
+    const version = await command(verifyArtifactPath(installation.artifact), [
+      '--version',
+    ]);
+    if (version.code !== 0 || !sameRelease(version.text, expectedVersion))
       throw new EnrollmentError('version-mismatch');
-    const source = verifyArtifactPath(artifact);
-    const version = await command(supervision.bun, [source, '--version']);
-    if (version.code !== 0 || version.text !== expectedVersion)
-      throw new EnrollmentError('version-mismatch');
+    return version.text;
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;
     throw new EnrollmentError('artifact-mismatch', { cause });

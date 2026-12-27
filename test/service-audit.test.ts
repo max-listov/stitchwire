@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
+import { IntegerCallerOptionSchema } from '../packages/contracts/src/node/profiles.ts';
 import { MAX_RETRY_AFTER_MS } from '../packages/contracts/src/protocol/failure.ts';
 import {
   ServiceFailureCodeSchema,
@@ -14,7 +15,6 @@ import {
   ServiceAuditBatcher,
   serviceAuditRecords,
 } from '../packages/runtime/src/broker/service-audit.ts';
-import { IntegerCallerOptionSchema } from '../packages/runtime/src/config/profiles.ts';
 import {
   type ServiceAuditBatch,
   ServiceAuditBatchSchema,

@@ -18,6 +18,7 @@ import {
   type NativeCommandStopPolicy,
   runNativeCommand,
 } from 'stitchkit/process';
+import type { CommandProfile } from '../../../contracts/src/node/profiles.ts';
 import { MAX_STDIN_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import {
   policyRefusal,
@@ -27,7 +28,7 @@ import {
 } from '../../../contracts/src/protocol/failure.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { Invocation, Result } from '../../../contracts/src/protocol/rpc.ts';
-import type { CommandProfile } from '../config/profiles.ts';
+import { SERVICE_BUN } from '../service/bun.ts';
 import type { ExecutionAdmission } from './admission.ts';
 import { validateCallerArgs } from './caller-args.ts';
 import { CappedOutput } from './capped-output.ts';
@@ -44,9 +45,9 @@ import { CappedOutput } from './capped-output.ts';
  * A wrapper with an absolute path to the runtime can hide this; a shebang command cannot.
  *
  * It is fixed in the agent and not in the units on the machines: the agent knows what started it
- * (`process.execPath`) and that is enough. The fix travels with the binary, works the same under
- * systemd and launchd, and a new node gets it by upgrading, not by a hand-written line in someone
- * else's unit.
+ * (`process.execPath`) and that is enough. The fix travels with the binary, and a new node gets it by
+ * upgrading, not by a hand-written line in someone else's unit. The compiled program has no Bun beside
+ * it, so `stitchwire service install` names the one of the machine, when there is one.
  *
  * The runtime's directory is PREPENDED to PATH, not substituted for it: the machine's own paths
  * stay, or a command that relies on `/usr/local/bin` would break in place of the one being fixed.
@@ -55,8 +56,10 @@ export function childEnv(
   caller: string,
   profile: Pick<CommandProfile, 'env'>,
   source: Readonly<Record<string, string | undefined>> = processEnv,
+  compiled = Bun.isStandaloneExecutable,
 ): Record<string, string> {
-  const runtimeDir = dirname(process.execPath);
+  const bun = compiled ? source[SERVICE_BUN] : process.execPath;
+  const runtimeDir = bun === undefined ? null : dirname(bun);
   const inherited: Record<string, string> = {};
   for (const name of profile.env.inherit) {
     const value = source[name];
@@ -65,11 +68,12 @@ export function childEnv(
   const basePath = profile.env.set.PATH ?? inherited.PATH ?? '';
   // Already on PATH — not duplicated: on a developer's Mac the runtime's directory is usually there,
   // and a second entry would only make the environment harder to read.
-  const path = basePath.split(':').includes(runtimeDir)
-    ? basePath
-    : basePath === ''
-      ? runtimeDir
-      : `${runtimeDir}:${basePath}`;
+  const path =
+    runtimeDir === null || basePath.split(':').includes(runtimeDir)
+      ? basePath
+      : basePath === ''
+        ? runtimeDir
+        : `${runtimeDir}:${basePath}`;
   return {
     ...inherited,
     ...profile.env.set,
@@ -224,9 +228,12 @@ export async function execute(
     const finished = await runNativeCommand({
       executable: profile.bin,
       args: [...profile.argv, ...invocation.argv.slice(1)],
+      env: childEnv(invocation.from, profile),
+      // What a remote node asked for must not reach the local network, or anything else a person allows
+      // StitchWire on a Mac, under StitchWire's name.
+      rights: 'own',
       cwd: profile.cwd,
       envPolicy: 'declared-only',
-      env: childEnv(invocation.from, profile),
       ...(invocation.stdin === null
         ? {}
         : { stdin: new TextEncoder().encode(invocation.stdin) }),

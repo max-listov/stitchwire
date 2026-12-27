@@ -72,7 +72,8 @@ existing Unix door; no access or no answer is a named refusal.
 # Requests
 
 Common fields: `v: 1`, a UUID `requestId`, `kind`, `nodeId`, the exact `expectedVersion` and an
-absolute `config`. A new `requestId` names a new desired operation. `prepare` and the `apply` that
+absolute `config`. `expectedVersion` names a release: a build of it such as `0.68.0+dev.1` answers to
+`0.68.0`, on the node and at the broker, and a prerelease does not. A new `requestId` names a new desired operation. `prepare` and the `apply` that
 follows share one `requestId`; `detach` takes a new one. Other inputs under a recorded `requestId`,
 or turning its attach into a detach, are `request-conflict`. `material` is not part of the
 fingerprint: it is evidence of an edition, not desired state, so a later operation of the same
@@ -107,11 +108,12 @@ A node request adds:
 | `agentSocket` | Absolute path of the Unix door, at most 103 bytes |
 | `owner` | `{ id, descriptors: [{ kind: "service" or "topic", path }], adopt? }` |
 | `proof` | Optional. `{ descriptor, call, responseSha256 }`: the owner's descriptor, a service call and the digest of the expected answer |
-| `supervisor` | `{ kind: "existing" }`, or `{ kind: "systemd", scope: "system" or "user", bun, unit?, artifact: { source, destination, sha256 } }` |
+| `supervisor` | `{ kind: "existing" }`, or `{ kind: "systemd", scope: "system" or "user", unit?, artifact: { source, destination, sha256 } }` |
 
 A new supervised installation always names its runtime and an existing agent never does: the
 artifact is part of the systemd supervisor, so a request that names one without the other does not
-parse.
+parse. The artifact is the compiled program of a release, `stitchwire-linux-<arch>`, with its Bun inside;
+the host needs none.
 
 One edition judges a request. A node without a kept copy is judged by the delivered `material`
 (strictly a single own slice with `full: null`); without that it is `material-required`. A node with
@@ -134,7 +136,7 @@ fleet `pollMs` (5 s) and a lane's `reconnect.maxDelayMs` (10 s) — not a measur
 configured with longer periods can need more. The service proof waits the same 20 seconds for a
 route that is still settling (`offline`, `unavailable`); any other answer is final. Each ceiling bounds the
 start of the last attempt, so a wait ends at most one attempt later. What cannot change during one
-operation — the bytes of the artifact and the versions it and Bun report — is measured once and
+operation — the bytes of the artifact and the version it reports — is measured once and
 remembered; a repeated attempt reads observations only. `status` writes nothing while it waits.
 
 A proof chooses what `ready` certifies. Without `proof` no service call is made, the result's
@@ -223,8 +225,7 @@ in node status and `doctor`, and never refuses this request.
 
 # Installation and retry
 
-A new installation supports Linux with systemd and Bun at least the minimum the contract exports
-(`MINIMUM_BUN_VERSION`). A systemd request over an existing configuration needs the matching
+A new installation supports Linux with systemd. A systemd request over an existing configuration needs the matching
 reservation whether or not the Unix door answers: an unreachable door is no proof that an external
 agent stopped. A fresh `prepare`, under the configuration lock, first stores the reservation of the
 validated installation and then creates the configuration; a crash after either write resumes with
@@ -233,36 +234,28 @@ birth, executable, argv, the listening door and the remote proof are verified se
 unmanaged existing configuration is not taken over by a new systemd installation; an explicit
 `supervisor: existing` keeps its own contract.
 
-An installed agent has one shape: `packages/runtime/src/enrollment/unit.ts` renders it, and the
-example `contrib/systemd/stitchwire-agent.service` is the same render for the user scope with `%h`,
-which a test compares. The unit is `stitchwire-agent.service` by default; `supervisor.unit` names
-another only for a second agent on a host or an isolated stand beside a live agent. The unit, of
-`Type=exec`, starts the absolute Bun and the exact artifact with `agent --config`. A unit of that
-name that systemd loads from elsewhere, a masked one, or one with a drop-in for that name is
-`runtime-conflict` before any write: enrollment does not override what it did not write. A drop-in
-for the name is looked for in the manager's search path too, because systemd lists none for a unit
-it cannot find. Drop-ins every service loads (`service.d/`) belong to the host.
+The installed agent is the same service that `stitchwire service` keeps, so a later update by
+`install.sh` recognises and renews it ([Linux service](distribution.md#linux-service)). The unit is
+`stitchwire-agent.service` by default; `supervisor.unit` names another only for a second agent on a host or
+an isolated stand beside a live agent. It starts the program under the name `stitchwire-agent` with
+`agent --config`. A unit of that name that systemd loads from elsewhere, a masked one, one whose drop-in
+replaces the command, or one that runs another program or configuration is `runtime-conflict` before any
+write: enrollment does not override what it did not write. Other settings in a drop-in belong to the owner
+of the host and stay in force.
 
-The installation record keeps the SHA-256 of the unit as it was written. Verifying an installation
-that exists — a request with `supervisor: existing`, and the verification of a running node —
-compares the file with that digest, so a release that renders units differently still recognises an
-installation made by an earlier one. A systemd request is compared with the render of the running
-release and with the recorded artifact digest: other bytes are refused before any write.
-The bytes the renderer writes for a layout are pinned by a test (`test/installed-unit-bytes.test.ts`):
-a change of renderer changes the recorded digest of every installed node, whose repeated systemd
-request is then refused, so it is made together with what those nodes need.
+The installation record names the unit, the program and the digest of the artifact it was made from. It
+holds no digest of the unit, because an update of the node writes the unit anew.
 
 Configuration and state locations are passed explicitly, without reliance on an interactive PATH.
-An existing unit with other bytes is not overwritten. A retry makes an idempotent start and keeps
+A retry makes an idempotent start and keeps
 the MainPID. `existing` reuses a compatible agent on macOS or Linux and does not change what
 supervises it. Supervised readiness verifies the MainPID, the birth identity of the process, its
 executable and argv, and its descriptor on the node's own Unix door; another healthy door does not
-prove that the new unit started. In `ExecStart` a literal `$` is written as `$$`, separately from
-environment assignments, per the
-[systemd rules](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Command%20lines).
+prove that the new unit started.
 StitchKit `verifySupervisedProcess` checks the listening descriptor against the filesystem node
 using procfs and iproute2 `ss`; enrollment re-reads systemd's MainPID after verification.
-Without `ss` the listener cannot be certified (`runtime-unavailable`).
+Without `ss` the listener cannot be certified, so a machine that lacks it is refused in preflight, before
+anything is written: `supervisor-failed` with `systemCode` `SS_UNAVAILABLE`. Install `iproute2` and repeat.
 A listener that is missing or replaced during a configuration reload is a temporary
 `runtime-unavailable` for the bounded read-back; a stable listener of another process is
 `runtime-conflict`.
@@ -271,23 +264,20 @@ The `runtime` of a `ready` or `detached` result is a measurement, not an echo of
 `version` the running agent reports, and `installation` — the `path` and `sha256` of the live
 runtime file and the `service` (`manager`, `scope`, `unit`) that manages the agent. `installation`
 is measured by the record enrollment left for this configuration; where it installed nothing it is
-`null`. An orchestrator reads the state of the service only by the returned unit name. A Bun that is
-missing at the requested path is `version-mismatch`.
+`null`. An orchestrator reads the state of the service only by the returned unit name.
 
 After the runtime was updated in place (for example by a fleet rollout) the owner asks with a new
 `requestId` (the fingerprint includes `expectedVersion`), `supervisor: { "kind": "existing" }` and
 the CLI of the new version.
 
 Before any change the exact runtime version in every broker's health, the version of the executing
-CLI, the artifact's SHA-256 and its real `--version`, Bun, the trust, the signed edition for the node
+CLI, the artifact's SHA-256 and its real `--version`, the trust, the signed edition for the node
 (own slice for delivered material and `copy: own` nodes, or kept full bundle for a `copy: full`
 member) and the declarations are checked; every broker is asked at once and the refusal reported is
 the first in the request's own order. An incompatible runtime is not used to change a live network. Bootstrap updates
-no broker and is no upgrade mechanism for an installed runtime. An artifact or unit already present
-at its destination is reused only when it is a regular non-symlink file with the exact private mode
-(`0700` for the runtime artifact, `0600` for the systemd unit) and the exact expected bytes; any
-other file type, symlink, permission mode or byte mismatch is refused before launch
-(`artifact-mismatch` or `runtime-conflict`) without overwriting the existing path.
+no broker and is no upgrade mechanism for an installed runtime. An artifact already present at its
+destination is reused only when it is a regular non-symlink file of mode `0700` with the exact expected
+bytes; anything else is refused before launch (`artifact-mismatch`) without overwriting the path.
 
 The token is created directly in a configuration of mode 0600. Private directories are created
 0700, atomic writes 0600, the artifact 0700. Rewriting an existing regular private file
@@ -365,25 +355,26 @@ before any write. A roster that holds an active digest while the running broker 
 node is refused at once as `runtime-unavailable`. `completed` is the history of a mutation and no
 substitute for the
 current reading: it lists the steps that ran, so an `existing` supervisor, for which enrollment
-installs and starts nothing, never lists `artifact`, `supervisor-unit` or `supervisor`. The first
+installs and starts nothing, never lists `artifact` or `supervisor`. The first
 refusal of a mutation is kept after a successful resume.
 
 A `failure` names the `code`, the `phase` — the innermost step that was running when the operation
 refused, whichever check refused — the time, and `systemCode`: the code of the refusal underneath,
-wherever it was measured — the operating system's, the runtime's, a lock's or a proof check's. Parser errors and
+wherever it was measured — the operating system's, the runtime's, a lock's, a proof check's, or that of a
+tool the machine lacks. Parser errors and
 subprocess output are never returned.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid-request` | The request does not parse, or cannot have this operation |
-| `version-mismatch` | A measured runtime or Bun version is not the requested one |
+| `version-mismatch` | The runtime or a broker is not of the requested release |
 | `artifact-mismatch` | The artifact is missing, unreadable, or its SHA-256 differs |
 | `admission-denied` | The fleet does not admit the node: no trust, or no membership in the signed edition |
 | `permission-denied` | The operating system refused access to a local file and no step names it more exactly; under a step's own code (`artifact-mismatch`, `declaration-invalid`, `runtime-conflict`) the denial is read in `systemCode` |
 | `credential-conflict` | The broker's own records hold another digest, or the requested digest is revoked |
 | `broker-unavailable` | A broker's health or a required lane is unreachable |
 | `handshake-refused` | A broker refused the handshake; the node cannot observe why |
-| `supervisor-failed` | An unsupported platform, or systemd refused |
+| `supervisor-failed` | An unsupported platform, systemd refused, or the machine cannot tell who owns a Unix door (`systemCode` `SS_UNAVAILABLE`: install `iproute2`) |
 | `runtime-unavailable` / `runtime-conflict` | The door is absent, or belongs to another configuration, identity or supervisor |
 | `bundle-invalid` / `bundle-stale` / `bundle-conflict` | The signature, membership or edition does not fit |
 | `owner-conflict` | The path belongs to another owner |
@@ -398,14 +389,15 @@ subprocess output are never returned.
 A handshake reveals no secret and no internal reason: a wrong token is confirmed on the broker by a
 digest conflict; the node does not guess it from a general refusal.
 
-Standalone check: `bun run build && bun run check:enrollment`. On an isolated Linux stand,
-`bun scripts/check-enrollment.ts --artifact <runtime> --systemd` adds a real installation, MainPID
+Standalone check: `bun run check:enrollment`, which compiles the program and runs it. On an isolated Linux
+stand, `bun scripts/check-enrollment.ts --artifact <program> --systemd` adds a real installation, MainPID
 and child bindings, two owners, detach, positive and negative service calls with no dispatch for a
 refusal, an unprivileged user for the operating system's refusal, a foreign unit that is never
-overwritten or run — a unit of the requested name with other bytes, a drop-in for it, or one systemd
+overwritten or run — a unit of the requested name with another configuration, a drop-in that replaces its command, or one systemd
 loads from another directory of its search path — and recovery of a real installation after an
 abrupt child exit. The crash runner defaults to
-`test/fixtures/enrollment-crash.ts`; a bundled check names it with `--crash-runner <bundle>`. The
+`test/fixtures/enrollment-crash.ts`; a bundled check names it with `--crash-runner <bundle>`, and
+`--part <n>/<m>` runs one share of the scenarios. The
 script uses only the given runtime and synthetic state; no fleet is needed.
 
 The acceptance is one registry of scenarios, `test/enrollment-scenarios/registry.ts`: each scenario

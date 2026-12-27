@@ -9,6 +9,7 @@ import { declarationChecks } from '../declaration-checks.ts';
 import { localClient } from '../door.ts';
 import { out } from '../io.ts';
 import { renderNodes } from '../render.ts';
+import type { CliStepRecorder } from '../step-outcome.ts';
 import { subscriptionChecks } from '../subscription-checks.ts';
 
 /**
@@ -33,9 +34,18 @@ export function formatReleaseStanding(r: ReleaseStanding): string {
 }
 
 /** `stitchwire nodes` and `stitchwire status`: what the local agent reports about itself and the fleet. */
-export async function runStatus(cmd: 'nodes' | 'status', json: boolean): Promise<number> {
+export async function runStatus(
+  cmd: 'nodes' | 'status',
+  json: boolean,
+  record?: CliStepRecorder,
+): Promise<number> {
   using wire = localClient();
   const status = await wire.status();
+  record?.(
+    status.connected
+      ? { state: 'succeeded', output: status }
+      : { state: 'failed', code: 'DISCONNECTED', output: status },
+  );
   if (json) {
     await out(`${JSON.stringify(status)}\n`);
     return status.connected ? 0 : 1;

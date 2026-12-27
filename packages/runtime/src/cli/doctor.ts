@@ -4,8 +4,10 @@ import { localContract } from '../../../contracts/src/door/local-contract.ts';
 import { doorPath } from '../../../contracts/src/door/paths.ts';
 import { laneUrlRefusal } from '../../../contracts/src/protocol/lane-url.ts';
 import { StatusResultSchema } from '../../../local-client/src/contracts.ts';
-import { loadBrokerConfig, loadNodeConfig } from '../config/io.ts';
+import { certificateHere } from '../broker/own-address.ts';
+import { loadNodeConfig } from '../config/io.ts';
 import { paths } from '../config/paths.ts';
+import { loadEffectiveBrokerConfig } from '../config/settings.ts';
 import { brokerChecks } from './doctor-broker.ts';
 import { nodeChecks } from './doctor-node.ts';
 import {
@@ -17,11 +19,12 @@ import {
 import { type DiagnosticCheck, doctorReport } from './doctor-report.ts';
 import { agentSocketPath } from './door.ts';
 import { out } from './io.ts';
+import type { CliStepRecorder } from './step-outcome.ts';
 
 function journalChecks(): DiagnosticCheck[] {
   if (!existsSync(paths.brokerConfig)) return [];
   try {
-    const broker = loadBrokerConfig();
+    const broker = loadEffectiveBrokerConfig();
     const bytes = statSync(broker.auditPath).size;
     return [
       {
@@ -72,7 +75,10 @@ function diagnosticSocket(config: string | undefined): string {
   }
 }
 
-export async function runDoctor(argv: string[]): Promise<number> {
+export async function runDoctor(
+  argv: string[],
+  record?: CliStepRecorder,
+): Promise<number> {
   const checks: DiagnosticCheck[] = [];
   let broker: string | undefined;
   let lane: string | undefined;
@@ -103,7 +109,7 @@ export async function runDoctor(argv: string[]): Promise<number> {
           'diagnostic.input',
           `Refused broker endpoint: ${refusal}`,
         );
-      const health = await readBrokerObservation(broker);
+      const health = await readBrokerObservation(broker, certificateHere(broker));
       brokerVersion = health.brokerVersion;
       checks.push(...brokerChecks(health));
     } else {
@@ -149,5 +155,7 @@ export async function runDoctor(argv: string[]): Promise<number> {
         '',
       ].join('\n'),
     );
+  if (report.verdict === 'ok') record?.({ state: 'succeeded' });
+  else record?.({ state: 'failed', code: `DOCTOR_${report.verdict.toUpperCase()}` });
   return report.exitCode;
 }

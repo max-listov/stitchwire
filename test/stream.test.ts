@@ -20,9 +20,8 @@ import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
 import { fieldsOf } from './narrow.ts';
-import { freePort, until, waitConnected } from './support.ts';
+import { freePort, untilGone, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
 
 const TOKEN_A = 's'.repeat(40);
@@ -487,10 +486,8 @@ describe('end-to-end stream transport', () => {
     expect(childPid).toBeGreaterThan(1);
     await stream.return?.();
 
-    // `stillRunning`, not a bare signal probe: a zombie answers the probe and would keep this wait
+    // `untilGone`, not a bare signal probe: a zombie answers the probe and would keep this wait
     // spinning to its ceiling over a process that has already exited.
-    expect(await until(() => !stillRunning(parentPid) && !stillRunning(childPid))).toBe(
-      true,
-    );
+    expect(await untilGone(parentPid, childPid)).toBe(true);
   });
 });

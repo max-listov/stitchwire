@@ -10,6 +10,7 @@ import {
   resultOf,
 } from '../packages/runtime/src/enrollment/operation.ts';
 import { Steps } from '../packages/runtime/src/enrollment/steps.ts';
+import { checkDoorInspection } from '../packages/runtime/src/enrollment/supervisor-identity.ts';
 import {
   AT_ONCE,
   OWN_EFFECTS,
@@ -59,7 +60,7 @@ test('a refusal belongs to the step it interrupts, whichever function threw it',
   const recorded: string[] = [];
   steps.recordInto((phase) => recorded.push(phase));
   await steps.record('artifact', () => 'installed');
-  await expect(steps.record('supervisor-unit', sharedCheck)).rejects.toBeInstanceOf(
+  await expect(steps.record('supervisor', sharedCheck)).rejects.toBeInstanceOf(
     EnrollmentError,
   );
   expect(recorded).toEqual(['artifact']);
@@ -117,6 +118,27 @@ test('a wait retries only what its patience names, and ends on the first final r
   }, AT_ONCE);
   await expect(atOnce).rejects.toMatchObject({ code: 'broker-unavailable' });
   expect(attempts).toBe(2);
+});
+
+test('a machine that cannot tell who owns a door is refused by name, and nothing waits for it', async () => {
+  let readings = 0;
+  const blind = {
+    readSocketInodesAtPath: async (): Promise<ReadonlySet<string>> => {
+      readings++;
+      throw new Error('ss (iproute2) not found: none of /usr/bin/ss is executable');
+    },
+  };
+  const refusal = await settled(() => checkDoorInspection(blind), OWN_EFFECTS).catch(
+    (thrown: unknown) => thrown,
+  );
+  expect(failureOf(refusal, 'preflight')).toMatchObject({
+    code: 'supervisor-failed',
+    phase: 'preflight',
+    systemCode: 'SS_UNAVAILABLE',
+  });
+  expect(readings).toBe(1);
+  // Negative control: a name nobody listens on is an answer, not a missing tool.
+  await checkDoorInspection({ readSocketInodesAtPath: async () => new Set() });
 });
 
 test('an outcome outside the contract is still answered as one refusal', () => {

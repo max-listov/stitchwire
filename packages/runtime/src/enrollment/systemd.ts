@@ -1,157 +1,96 @@
-import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+/**
+ * The installation of an enrollment as a service of its host. It is the same service that
+ * `stitchwire service` installs and later updates, so an update never turns it into a stranger;
+ * enrollment adds only which refusal each failure is.
+ */
+
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { RegularFileError } from 'stitchkit/files';
+import { dirname, join } from 'node:path';
+import { SystemdUnitError } from 'stitchkit/service-host';
+import type { EnrollmentNodeRequest } from '../../../contracts/src/enrollment/request.ts';
+import type { Half, HalfStatus } from '../service/half.ts';
 import {
-  createDefaultSystemdHostAdapter,
-  systemdMainPid,
-  systemdUnitActive,
-} from 'stitchkit/service-host';
-import { errnoOf } from '../../../local-client/src/errno.ts';
-import { sha256 } from '../config/io.ts';
+  createSystemdHalf,
+  describeUnit,
+  newUnit,
+  unitDirectory,
+} from '../systemd/service.ts';
 import { EnrollmentError } from './failure.ts';
-import { readOwnedRegularFileSync, writeOnce } from './files.ts';
-import type { Installation, Supervision } from './installation.ts';
-import { command } from './native.ts';
+import type { Supervision } from './installation.ts';
 
-const MAX_UNIT_BYTES = 64 * 1024;
-const INSTALLED_UNIT_MODE = 0o600;
+/** What of a request the service of its node depends on. */
+type ServedNode = Pick<
+  EnrollmentNodeRequest,
+  'config' | 'agentSocket' | 'expectedVersion'
+>;
 
-type Unit = Pick<Supervision, 'scope' | 'unit'>;
+/** A unit of this name that is somebody else's: from another place, or with another program or command. */
+const FOREIGN = new Set(['FOREIGN_FRAGMENT', 'FOREIGN_DROP_IN', 'FOREIGN_OWNER']);
 
-export function unitFile(unit: Unit): string {
-  return unit.scope === 'system'
-    ? join('/etc/systemd/system', unit.unit)
-    : join(homedir(), '.config/systemd/user', unit.unit);
+export function unitFile({ scope, unit }: Pick<Supervision, 'scope' | 'unit'>): string {
+  return join(unitDirectory(scope, homedir()), unit);
 }
 
-/** `systemctl` in the manager that owns the unit: the system one, or the calling user's. */
-export function systemctl(unit: Pick<Supervision, 'scope'>, args: string[]) {
-  return command('/usr/bin/systemctl', [
-    ...(unit.scope === 'user' ? ['--user'] : []),
-    ...args,
-  ]);
+function serviceOf(
+  node: ServedNode,
+  { scope, unit, destination }: Supervision,
+  version = node.expectedVersion,
+): Half {
+  return createSystemdHalf(
+    newUnit('agent', {
+      ...{ scope, unit, config: node.config },
+      stateDir: dirname(node.agentSocket),
+    }),
+    { program: destination, version },
+  );
 }
 
-function properties(text: string): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const line of text.split('\n')) {
-    const index = line.indexOf('=');
-    if (index > 0) found.set(line.slice(0, index), line.slice(index + 1));
-  }
-  return found;
-}
-
-/** Drop-ins every service of the manager loads (`service.d/`) are the host's, not a takeover. */
-function foreignDropIns(paths: string): boolean {
-  return paths
-    .split(' ')
-    .filter(Boolean)
-    .some((path) => basename(dirname(path)) !== 'service.d');
-}
-
-/**
- * Verify an existing unit file on disk: regular file (never through a symlink), exact mode `0600`,
- * and matching digest. Missing is accepted because `publishUnit` has not run yet on a fresh install.
- * Operating-system refusals such as `EACCES` propagate unchanged so callers classify them as
- * `permission-denied` rather than `runtime-conflict`.
- */
-export function checkUnitFile(path: string, expectedSha256: string): void {
-  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
-  let bytes: Uint8Array;
+async function refusing<T>(work: () => Promise<T>): Promise<T> {
   try {
-    bytes = readOwnedRegularFileSync(path, INSTALLED_UNIT_MODE, MAX_UNIT_BYTES);
-  } catch (cause) {
-    if (cause instanceof RegularFileError)
-      throw new EnrollmentError('runtime-conflict', { cause });
-    throw cause;
-  }
-  if (sha256(bytes) !== expectedSha256) throw new EnrollmentError('runtime-conflict');
-}
-
-/**
- * The unit file must be the one enrollment wrote, or absent, and systemd must load this name from
- * nowhere else: a vendor unit, a mask or a drop-in for this name would run something enrollment
- * never wrote. The comparison is with the digest recorded when the unit was written, so a release
- * that renders units differently still recognises an installation made by an earlier one.
- */
-export async function checkUnit(supervision: Supervision): Promise<void> {
-  const path = unitFile(supervision);
-  checkUnitFile(path, supervision.unitSha256);
-  const shown = await systemctl(supervision, [
-    'show',
-    supervision.unit,
-    '--property=LoadState,FragmentPath,DropInPaths',
-  ]);
-  if (shown.code !== 0) throw new EnrollmentError('supervisor-failed');
-  const unit = properties(shown.text);
-  if (foreignDropIns(unit.get('DropInPaths') ?? ''))
-    throw new EnrollmentError('runtime-conflict');
-  if (unit.get('LoadState') === 'not-found') {
-    // systemd lists no drop-ins for a unit it cannot find; its search path still holds them.
-    const manager = await systemctl(supervision, ['show', '--property=UnitPath']);
-    const directories = (properties(manager.text).get('UnitPath') ?? '')
-      .split(' ')
-      .filter(Boolean);
-    if (manager.code !== 0 || directories.length === 0)
-      throw new EnrollmentError('supervisor-failed');
-    if (
-      directories.some((directory) =>
-        existsSync(join(directory, `${supervision.unit}.d`)),
-      )
-    )
-      throw new EnrollmentError('runtime-conflict');
-    return;
-  }
-  if (unit.get('LoadState') !== 'loaded' || unit.get('FragmentPath') !== path)
-    throw new EnrollmentError('runtime-conflict');
-}
-
-export function publishUnit(installation: Installation): void {
-  const path = unitFile(installation.supervision);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  try {
-    writeOnce(path, Buffer.from(installation.unitText), INSTALLED_UNIT_MODE);
-  } catch (cause) {
-    if (errnoOf(cause) === 'EEXIST' || cause instanceof RegularFileError)
-      throw new EnrollmentError('runtime-conflict', { cause });
-    throw cause;
-  }
-}
-
-export async function startUnit(supervision: Supervision): Promise<void> {
-  try {
-    await checkUnit(supervision);
-    for (const step of [
-      ['daemon-reload'],
-      ['enable', supervision.unit],
-      ['start', supervision.unit],
-    ])
-      if ((await systemctl(supervision, step)).code !== 0)
-        throw new EnrollmentError('supervisor-failed');
-    if (!(await unitActive(supervision))) throw new EnrollmentError('supervisor-failed');
+    return await work();
   } catch (cause) {
     if (cause instanceof EnrollmentError) throw cause;
-    throw new EnrollmentError('supervisor-failed', { cause });
+    throw new EnrollmentError(
+      cause instanceof SystemdUnitError && FOREIGN.has(cause.code)
+        ? 'runtime-conflict'
+        : 'supervisor-failed',
+      { cause },
+    );
   }
 }
 
-/** Run queries in the same declared environment as enrollment's other manager commands. */
-const adapter = {
-  ...createDefaultSystemdHostAdapter(),
-  async runCommand(executable: string, args: readonly string[]) {
-    const result = await command(executable, [...args]);
-    if (result.code === null) throw new EnrollmentError('supervisor-failed');
-    return { exitCode: result.code, stdout: result.text, stderr: '' };
-  },
-};
-
-export function unitActive(unit: Unit): Promise<boolean> {
-  return systemdUnitActive({ unitName: unit.unit, scope: unit.scope, adapter });
+/**
+ * The unit of this name is absent, or it runs this program with this configuration. Anything else is
+ * refused before a write: a mask, a vendor unit or a drop-in with a command of its own would run what
+ * enrollment never installed. Other settings in a drop-in are the owner's.
+ */
+export function checkUnit(
+  node: ServedNode,
+  supervision: Supervision,
+): Promise<HalfStatus> {
+  return refusing(async () => {
+    const status = await serviceOf(node, supervision).status();
+    if (status.installed) {
+      const { scope, unit, destination } = supervision;
+      const text = readFileSync(unitFile(supervision), 'utf8');
+      const standing = describeUnit(text, { scope, unit }, destination);
+      if (standing?.role !== 'agent' || standing.config !== node.config)
+        throw new EnrollmentError('runtime-conflict');
+    }
+    return status;
+  });
 }
 
-export async function mainPid(unit: Unit): Promise<number> {
-  const pid = await systemdMainPid({ unitName: unit.unit, scope: unit.scope, adapter });
-  if (pid === null) throw new EnrollmentError('supervisor-failed');
-  return pid;
+/**
+ * Installs the service and waits until it answers as `version`, the one its program gives itself: a build
+ * of the requested release never answers with the bare release. Repeated, it changes and restarts nothing.
+ */
+export async function installUnit(
+  node: ServedNode,
+  supervision: Supervision,
+  version: string,
+): Promise<void> {
+  await checkUnit(node, supervision);
+  await refusing(() => serviceOf(node, supervision, version).install());
 }

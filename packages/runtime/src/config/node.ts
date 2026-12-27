@@ -2,7 +2,16 @@
 
 import { z } from 'zod';
 import { FleetTrustSchema } from '../../../contracts/src/fleet/bundle.ts';
+import {
+  CommandProfileSchema,
+  NodeAdmissionSchema,
+  StreamProfileSchema,
+} from '../../../contracts/src/node/profiles.ts';
 import { MAX_STREAM_TIMEOUT_MS } from '../../../contracts/src/protocol/bounds.ts';
+import {
+  BrokerCertificateSchema,
+  certificateRefusal,
+} from '../../../contracts/src/protocol/certificate.ts';
 import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
 import {
   CommandNameSchema,
@@ -29,13 +38,7 @@ import {
   ServiceBindingSchema,
   ServiceGrantsSchema,
 } from '../../../contracts/src/service/policy-schema.ts';
-
 import { paths } from './paths.ts';
-import {
-  CommandProfileSchema,
-  NodeAdmissionSchema,
-  StreamProfileSchema,
-} from './profiles.ts';
 
 const unique = (values: readonly string[]): boolean =>
   new Set(values).size === values.length;
@@ -143,6 +146,9 @@ const BrokerEndpointSchema = z
   .object({
     id: z.string().regex(SLUG_PATTERN),
     url: LaneUrlSchema,
+    /** The one certificate this broker shows, for one without a public name. Absent, the public
+     *  authorities decide. */
+    certificate: BrokerCertificateSchema.optional(),
     token: z.string().min(16).max(256),
     reconnect: z
       .object({
@@ -155,7 +161,12 @@ const BrokerEndpointSchema = z
       })
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((endpoint, ctx) => {
+    const message = certificateRefusal(endpoint);
+    if (message !== null)
+      ctx.addIssue({ code: 'custom', path: ['certificate'], message });
+  });
 export type BrokerEndpoint = z.infer<typeof BrokerEndpointSchema>;
 
 /**

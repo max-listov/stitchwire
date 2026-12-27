@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
@@ -23,6 +24,8 @@ import { openWireSocket } from './wire-socket.ts';
 interface BrokerStartOptions {
   /** The file this configuration was read from; the fleet bundle rewrites its tables there. */
   configPath?: string;
+  /** The digest of the bytes that were loaded from it. */
+  configSha256?: string;
   /** Restart from that file; asked for after a rewrite changed what this broker runs. */
   reload?: SelfReload;
   /** Supported wire protocol window (`[min, current]`); injectable for rolling-upgrade tests. */
@@ -80,6 +83,7 @@ export async function startBroker(
       presence,
       protocolWindow,
       brokerVersion,
+      configSha256: options.configSha256,
     });
     bindConnections({
       realtime,
@@ -99,6 +103,14 @@ export async function startBroker(
         socket,
         port: config.port,
         hostname: config.host,
+        ...(config.tls && {
+          bun: {
+            tls: {
+              cert: readFileSync(config.tls.certificate, 'utf8'),
+              key: readFileSync(config.tls.key, 'utf8'),
+            },
+          },
+        }),
       },
       stopAdmission: parts.stopAdmission,
     };

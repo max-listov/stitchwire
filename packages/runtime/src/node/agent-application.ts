@@ -1,3 +1,6 @@
+import { rmdirSync } from 'node:fs';
+import { userInfo } from 'node:os';
+import { dirname } from 'node:path';
 import {
   type ApplicationShutdownOptions,
   createApplication,
@@ -5,6 +8,7 @@ import {
   managedServerResource,
   projectApplicationStatus,
 } from 'stitchkit/application';
+import { programFolders } from 'stitchkit/program';
 import { createServer, implement } from 'stitchkit/server';
 import {
   localContract,
@@ -26,11 +30,65 @@ import {
   publicationTrace,
 } from './publication-trace.ts';
 import { createStreamDoorService } from './stream-local.ts';
+export interface StartAgentOptions {
+  /**
+   * Explicit legacy compatibility door path for tests. On Linux machine installations (`euid === 0`
+   * serving `/var/lib/stitchwire/state/agent.sock`), this defaults to `<home>/.local/state/stitchwire/agent.sock`
+   * for one release so pre-0.68 `@stitchwire/client` binaries keep reaching the agent without
+   * `STITCHWIRE_AGENT_SOCKET` or `/etc/environment`.
+   */
+  readonly legacyAgentSocket?: string | null;
+}
+
+/**
+ * Resolves the one-release compatibility door socket path for pre-0.68 `@stitchwire/client`
+ * consumers on Linux machine installations, or `undefined` when none is needed.
+ */
+export function legacyAgentDoorPath(
+  agentSocket: string,
+  options: {
+    readonly platform?: NodeJS.Platform;
+    readonly euid?: number;
+    readonly accountHome?: string;
+    readonly explicit?: string | null;
+  } = {},
+): string | undefined {
+  if (options.explicit !== undefined) {
+    return options.explicit !== null && options.explicit !== agentSocket
+      ? options.explicit
+      : undefined;
+  }
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'linux') return undefined;
+  const euid = options.euid ?? process.geteuid?.();
+  if (euid !== 0) return undefined;
+  const machineSocket = programFolders({
+    name: 'stitchwire',
+    kind: 'machine',
+  }).socket('agent.sock');
+  if (agentSocket !== machineSocket) return undefined;
+  let accountHome = options.accountHome;
+  if (accountHome === undefined) {
+    try {
+      accountHome = userInfo().homedir;
+    } catch {
+      return undefined;
+    }
+  }
+  const legacy = programFolders({
+    name: 'stitchwire',
+    kind: 'user',
+    root: accountHome,
+  }).socket('agent.sock');
+  return legacy === agentSocket ? undefined : legacy;
+}
+
 export async function startAgent(
   config: NodeConfig,
   origin?: ConfigOrigin,
   /** Restart from the configuration file; the fleet bundle asks for it after rewriting that file. */
   reload?: SelfReload,
+  options?: StartAgentOptions,
 ): Promise<AgentHandle> {
   // This resource owns the handle, including cleanup after a partially failed start.
   let agent: Agent | undefined;
@@ -194,6 +252,32 @@ export async function startAgent(
     },
   });
 
+  // One-release Linux machine compatibility door for pre-0.68 `@stitchwire/client` callers.
+  // Keeps config, data and audit journals strictly in the machine layout (zero dual-read).
+  const legacyDoorSocket = legacyAgentDoorPath(config.agentSocket, {
+    explicit: options?.legacyAgentSocket,
+  });
+  const legacyDoorServer =
+    legacyDoorSocket === undefined
+      ? undefined
+      : managedServerResource({
+          id: 'legacy-door-server',
+          dependsOn: [doorResource],
+          server: (context) => {
+            const { node, service, trace, serviceTrace } = context.use(doorResource);
+            ensureStateDir(legacyDoorSocket);
+            return createServer({
+              services: [
+                service,
+                createStreamDoorService(node),
+                createEventDoorService(node, trace),
+              ],
+              rawRoutes: [createLocalServiceRoute(node, serviceTrace)],
+              unix: { path: legacyDoorSocket, mode: 0o600 },
+            });
+          },
+        });
+
   const application = createApplication({
     id: 'stitchwire-agent',
     shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 2_000 },
@@ -203,6 +287,7 @@ export async function startAgent(
       lanesResource,
       doorResource,
       doorServer,
+      ...(legacyDoorServer === undefined ? [] : [legacyDoorServer]),
     ],
     onResourceFailure: (failure) => {
       wireLogger.error('[wire] resource failed', {
@@ -226,8 +311,15 @@ export async function startAgent(
     get connected() {
       return startedAgent.connected;
     },
-    stop: async (options?: ApplicationShutdownOptions) => {
-      await application.shutdown(options);
+    stop: async (shutdownOptions?: ApplicationShutdownOptions) => {
+      await application.shutdown(shutdownOptions);
+      if (legacyDoorSocket !== undefined) {
+        try {
+          rmdirSync(dirname(legacyDoorSocket));
+        } catch {
+          // Non-empty or already removed: leave untouched.
+        }
+      }
     },
   };
 }

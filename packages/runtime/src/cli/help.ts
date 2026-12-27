@@ -7,11 +7,16 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
 
   stitchwire broker                     run the router (reads ${paths.brokerConfig})
   stitchwire agent                      hold this node's connection and serve inbound calls
-  stitchwire service install [--app <signed app>]
-                                        macOS: run the agent as a launchd service, or move and update
-                                        the one that runs; the machine is left as it was on failure
-  stitchwire service status             macOS: the service, its app and what stands in the way
-  stitchwire service uninstall          macOS: remove the service and its app, keep configuration and state
+  stitchwire service install [agent|broker]
+                                        run this half as a service of launchd or systemd, or move and
+                                        update the one that stands; on failure the earlier one runs again
+  stitchwire service status             the services of this installation and what is wrong with them
+  stitchwire service settle             for an installer: bring the running services to this version
+  stitchwire service uninstall [agent|broker]
+                                        remove the service, keep configuration and state
+  stitchwire service migrate-folders    one-shot move of Linux machine folders to /etc and /var/lib
+  stitchwire settings [<name> [<key>] [<value>] --why <reason>] [--reset] [--dry-run] [--json]
+                                        inspect or change operational node and broker settings
   stitchwire call <node> -- <argv...>   run an allowed command on <node>
   stitchwire stream <node> <profile> [--cursor <opaque>] [--stdin] [-- <args...>]
                                         read a live bounded stream
@@ -44,8 +49,9 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire enroll <plan|prepare|apply|status|detach> --request <file|->
                                         local versioned enrollment for a trusted orchestrator (JSON;
                                         - reads the request from stdin)
+  stitchwire connect --request -        one step of connecting a person's machines, for
+                                        connectMachines of @stitchwire/client/connect (JSON)
   stitchwire keygen                     print a fresh token and its digest
-  stitchwire prune-rollbacks [--keep N]  remove stale rollback roots, newest N kept
 
 Options
   --timeout <ms>   deadline for one call or stream (default: the node's configured one)

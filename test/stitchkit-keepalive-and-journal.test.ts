@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, chown, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -421,6 +421,11 @@ test('ServiceExecutor maps UNIX_TARGET_REFUSED to denied/policy with force-close
     //    and force-close the pooled transport.
     const groupWritableDir = join(root, 'gw');
     await mkdir(groupWritableDir);
+    // On macOS, temp dirs under `/tmp` inherit `wheel` (gid 0); align gid with the process so
+    // `isPrivateUnixEndpoint` passes as intended and StitchKit's `assertUnixSocketClientTarget` fires.
+    const uid = process.getuid?.();
+    const gid = process.getgid?.();
+    if (uid !== undefined && gid !== undefined) await chown(groupWritableDir, uid, gid);
     await chmod(groupWritableDir, 0o770);
     const socketPath = join(groupWritableDir, 'o.sock');
     const descriptorPath = join(root, 'descriptor.json');

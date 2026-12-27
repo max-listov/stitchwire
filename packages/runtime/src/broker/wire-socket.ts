@@ -39,6 +39,8 @@ export async function openWireSocket(
     // there is no origin to allow. An empty list is the honest expression of that, not a gap.
     cors: { origin: [] },
     serverOptions: {
+      // For the same reason nobody asks this port for the client a browser would load.
+      serveClient: false,
       // Socket.IO defaults to a 1 MB frame. A legitimate answer — a long transcript — is bigger than
       // that, and the default failure mode is a dropped connection rather than an error, so the limit
       // is lifted on both ends and the truncation decision is made explicitly by the executor instead.

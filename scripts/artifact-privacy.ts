@@ -15,14 +15,26 @@ const ForbiddenSecretPatterns = [
   { label: 'AWS access-key shape', pattern: /AKIA[0-9A-Z]{16}/g },
 ];
 
+/** One wrong path in a build repeats in every module: the first ones say which it is. */
+const SHOWN = 5;
+
+/** `compiled`: a program with Bun in it, whose virtual folder is `/$bunfs/root/` and is no home of anybody. */
+export type ArtifactKind = 'built' | 'compiled';
+
+const PATTERNS = {
+  built: [...ForbiddenPathPatterns, ...ForbiddenSecretPatterns],
+  compiled: [
+    ...ForbiddenPathPatterns.filter(({ label }) => label !== 'Linux root-home path'),
+    ...ForbiddenSecretPatterns,
+  ],
+} satisfies Record<ArtifactKind, readonly { label: string; pattern: RegExp }[]>;
+
 export async function assertArtifactPrivacy(
   path: string,
-  rollbackBinary = false,
+  kind: ArtifactKind = 'built',
 ): Promise<void> {
   const contents = await Bun.file(path).text();
-  const patterns = rollbackBinary
-    ? ForbiddenSecretPatterns
-    : [...ForbiddenPathPatterns, ...ForbiddenSecretPatterns];
+  const patterns = PATTERNS[kind];
   const violations = patterns.flatMap(({ label, pattern }) =>
     [...contents.matchAll(pattern)].map(
       (match) => `${label} at byte ${match.index ?? 0}`,
@@ -30,7 +42,7 @@ export async function assertArtifactPrivacy(
   );
   if (violations.length > 0) {
     throw new Error(
-      `${basename(path)} failed artifact privacy: ${violations.join(', ')}`,
+      `${basename(path)} failed artifact privacy: ${violations.slice(0, SHOWN).join(', ')}${violations.length > SHOWN ? ` and ${violations.length - SHOWN} more` : ''}`,
     );
   }
 }
@@ -38,24 +50,8 @@ export async function assertArtifactPrivacy(
 if (import.meta.main) {
   const artifacts = process.argv.slice(2);
   if (artifacts.length === 0) {
-    throw new Error(
-      'usage: bun scripts/artifact-privacy.ts <candidate> [--rollback-binary <rollback>]',
-    );
+    throw new Error('usage: bun scripts/artifact-privacy.ts <file>…');
   }
-  let scanned = 0;
-  for (let index = 0; index < artifacts.length; index += 1) {
-    const value = artifacts[index];
-    if (value === undefined) continue;
-    if (value === '--rollback-binary') {
-      const rollback = artifacts[index + 1];
-      if (rollback === undefined) throw new Error('--rollback-binary needs a path');
-      await assertArtifactPrivacy(rollback, true);
-      index += 1;
-      scanned += 1;
-      continue;
-    }
-    await assertArtifactPrivacy(value);
-    scanned += 1;
-  }
-  console.log(`artifact privacy: ${scanned} file(s) green`);
+  for (const artifact of artifacts) await assertArtifactPrivacy(artifact);
+  console.log(`artifact privacy: ${artifacts.length} file(s) green`);
 }

@@ -1,4 +1,5 @@
 import type { Server } from 'node:net';
+import { isProcessRunning } from 'stitchkit/process';
 import type { z } from 'zod';
 import {
   type BrokerHealth,
@@ -51,6 +52,10 @@ export async function until(
     await Bun.sleep(pollMs);
   }
 }
+
+/** Wait until none of the processes runs; one that has exited and was never reaped does not run. */
+export const untilGone = (...pids: number[]): Promise<boolean> =>
+  until(() => !pids.some(isProcessRunning));
 
 /**
  * Wait until `items` holds `count` entries, then give one more turn, so a delivery landing beside

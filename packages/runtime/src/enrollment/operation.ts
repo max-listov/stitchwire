@@ -13,6 +13,7 @@ import {
   type EnrollmentResult,
   EnrollmentResultSchema,
 } from '../../../contracts/src/enrollment/result.ts';
+import { sameRelease } from '../../../contracts/src/protocol/release.ts';
 import { configIdentity } from '../config/identity.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import { admissionFlow } from './admission.ts';
@@ -48,7 +49,7 @@ function admissible(request: EnrollmentRequest, operation: EnrollmentOperation):
   // Admitting a credential needs its digest; the request alone says whether it brought one.
   else if (operation === 'apply' && request.tokenSha256 === undefined)
     throw new EnrollmentError('invalid-request');
-  if (request.expectedVersion !== RELEASE_VERSION)
+  if (!sameRelease(RELEASE_VERSION, request.expectedVersion))
     throw new EnrollmentError('version-mismatch');
 }
 

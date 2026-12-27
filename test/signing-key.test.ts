@@ -17,7 +17,7 @@ test('a signing key anyone else can read is refused by the mode of the file that
     ] satisfies [number, string][]) {
       chmodSync(path, mode);
       expect(() => readSigningKey(path)).toThrow(
-        `is mode ${named}; a signing key must be readable by its owner only`,
+        `is mode ${named}; a signing key must belong to this account and be readable by it only`,
       );
     }
     // Negative control: the refusal is the mode, not the file; the same bytes owner-only are read.

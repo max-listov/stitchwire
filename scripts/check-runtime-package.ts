@@ -126,7 +126,9 @@ try {
   ].map(([link]) => link);
   // The installer is the one deliberate branch link: it installs the latest release.
   const branchLinks = repositoryLinks.filter(
-    (link) => !link.includes(releaseRef) && !link.endsWith('/main/contrib/install.sh'),
+    (link) =>
+      !link.includes(releaseRef) &&
+      !link.endsWith('/releases/latest/download/install.sh'),
   );
   if (branchLinks.length > 0) {
     throw new Error(

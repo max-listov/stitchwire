@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileDigest } from '../../packages/runtime/src/enrollment/artifact.ts';
 import { brokerObservation } from '../../packages/runtime/src/enrollment/observe.ts';
@@ -21,7 +21,7 @@ import {
 } from '../enrollment-controls/negative.ts';
 import { localSelfCallControl, selfProofRefusals } from '../enrollment-controls/proof.ts';
 import { remoteProofControls } from '../enrollment-controls/proof-route.ts';
-import { systemdOf } from '../enrollment-controls/systemd.ts';
+import { mainPidOf, startedProgram, systemdOf } from '../enrollment-controls/systemd.ts';
 import { enrollmentEvents } from '../enrollment-events.ts';
 import { refusalOf, runtimeOf } from '../enrollment-results.ts';
 import { enrollmentLimits } from '../enrollment-stand.ts';
@@ -31,7 +31,6 @@ import {
   type Enrolled,
   enrolled,
   madeReady,
-  mainPidOf,
   type ScenarioEnv,
   serviceUnitOf,
 } from './enrolled.ts';
@@ -127,7 +126,7 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
     const snapshot = readFileSync(request.config);
     const receipt = readFileSync(`${request.config}.enrollment/owners.json`);
     const connection = async () =>
-      (await brokerObservation(stand.url, request.expectedVersion)).nodes.find(
+      (await brokerObservation({ url: stand.url }, request.expectedVersion)).nodes.find(
         (node) => node.nodeId === workerId,
       )?.since;
     const connectedSince = await connection();
@@ -156,8 +155,7 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
       check(Number(initialPid) > 0, 'systemd child is running');
       const argv = readFileSync(`/proc/${initialPid}/cmdline`, 'utf8').split('\0');
       check(
-        argv.includes(systemdOf(request).artifact.destination) &&
-          argv.includes(request.config),
+        argv[0] === startedProgram(request) && argv.includes(request.config),
         'supervisor starts exact artifact and config',
       );
       const environment = readFileSync(`/proc/${initialPid}/environ`, 'utf8').split('\0');
@@ -175,9 +173,16 @@ export function bootstrap(env: ScenarioEnv): Promise<void> {
         'a matching live unit cannot certify a stable foreign listening door',
       );
     }
+    const programState = () =>
+      systemd ? statSync(systemdOf(request).artifact.destination).ctimeMs : null;
+    const programBefore = programState();
     check(
       (await stand.cli(request, 'apply')).result.status === 'ready',
       'apply converges after lost response',
+    );
+    check(
+      programState() === programBefore,
+      'repeat leaves the program file alone, which another owner may be measuring',
     );
     check(
       snapshot.equals(readFileSync(request.config)) &&

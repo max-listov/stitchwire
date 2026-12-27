@@ -4,7 +4,7 @@ description: One file boundary, one identity and one lock for every reader and w
 type: architecture
 status: active
 created: 2026-11-16 17:20 +07:00
-updated: 2026-12-03 14:24 +08:00
+updated: 2026-12-26 09:29 +04:00
 ---
 
 ## The file boundary
@@ -28,7 +28,7 @@ operator or the fleet writes for the runtime to read whole — a broker or node 
 manifest, bundle or kept copy, a `config update` request — is bounded by `MAX_CONFIG_FILE_BYTES`,
 16 MiB (`config/io.ts`). A contract with a smaller ceiling names its own: an enrollment record or
 request 1 MiB, a service descriptor 256 KiB, a topic descriptor 64 KiB. An enrollment artifact is
-bounded by 64 MiB; a signing key and a supervisor unit by 64 KiB.
+bounded by 256 MiB; a signing key by 64 KiB.
 
 A missing drop-in directory costs no polling timer: `PolledDeclarer` watches for its appearance
 through `waitForDirectory` (`match: 'entry'`, `keepAlive: false`) from `stitchkit/files`, waking as
@@ -47,6 +47,30 @@ target, including a target that does not exist yet, and a Unix socket is its can
 its own name. `config/transaction.ts` gives one lock per canonical configuration. Two paths to one
 configuration make no second lock and no second enrollment record. Ordinary contention answers
 `busy` at once, without a hidden wait.
+
+`stitchwire connect` alone waits up to five seconds: the agent and the broker it has just given a new
+edition rewrite the same file for some milliseconds.
+
+## What runs
+
+A running agent and a running broker name the bytes they loaded: `config.sha256` in the status of the
+agent, `configSha256` in the `/health` that a broker answers on its own machine. A digest other than the
+one of the file means that the change is not taken up yet, or was refused.
+
+## Broker certificate
+
+A broker speaks plain HTTP to a proxy in front of it, which ends TLS with a certificate for a public name.
+Where there is no such name, the broker encrypts by itself.
+
+| File | Field | Value |
+| --- | --- | --- |
+| `broker.json` | `tls: { certificate, key }` | absolute paths of a certificate and its key in PEM, the key readable by its owner only |
+| `node.json` | `brokers[].certificate` | that same certificate, as text |
+
+A node with `certificate` trusts this one certificate and no other. It checks neither a name nor a public
+authority, so the address in `url` may be an IP address. The field needs an `https:` or `wss:` address.
+Such a lane uses WebSocket only: long polling exists for a proxy that lets no WebSocket through.
+[Machines of one person](connected-machines.md) writes all of this by itself.
 
 Enrollment, fleet reconciliation and administrative changes write only inside that lock, from the
 configuration as it reads there. An atomic rename without the shared transaction does not protect
@@ -120,11 +144,12 @@ configuration enrollment writes. An enrollment request's endpoints use the same 
 
 ## Paths and environment
 
-A node's files live in one layout, the client SDK's (`local-client/src/paths.ts`) and the example
-unit's alike: configuration under `<home>/.config/stitchwire`, the door socket and journals under
+A node's files live in one layout, the client SDK's (`local-client/src/paths.ts`) and the
+service's alike: configuration under `<home>/.config/stitchwire`, the door socket and journals under
 `<home>/.local/state/stitchwire`. A system unit uses the same layout under its user's home.
 `STITCHWIRE_CONFIG_DIR`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_AGENT_SOCKET` override it verbatim;
-set to the empty string they count as unset, and nothing is trimmed. The runtime and the SDK read
+set to the empty string they count as unset, and nothing is trimmed. The macOS service always reads the
+default `node.json` ([macOS service](distribution.md#macos-service)). The runtime and the SDK read
 them through one function (`envPath`).
 
 ## Declarations and streams
@@ -164,8 +189,7 @@ A broker and an agent hold their configuration to the edition they keep through 
 it waited for the configuration lock, and followed by a reload only when the tables the process
 runs differ from the file.
 
-A new enrollment artifact and unit are published by create-if-absent of the resource itself.
-Concurrent installations from different configuration roots keep the bytes that won; an existing
-regular file (never a symlink) with equal bytes and the exact expected mode (`0700` for the
-artifact, `0600` for the unit) lets an interrupted installation continue, while any other mode,
-file type or content is refused.
+A new enrollment artifact is published by create-if-absent of the resource itself. Concurrent
+installations from different configuration roots keep the bytes that won; an existing regular file
+(never a symlink) with equal bytes and mode `0700` lets an interrupted installation continue, while any
+other mode, file type or content is refused.

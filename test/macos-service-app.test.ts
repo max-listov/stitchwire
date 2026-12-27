@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -7,26 +7,37 @@ import {
   createDefaultMacosCommandRunner,
   macosServiceAppPath,
 } from 'stitchkit/service-host/macos';
-import { BUN_TEAM_ID, SERVICE_APP_NAME } from '../packages/runtime/src/macos/identity.ts';
-import { packServiceApp } from '../scripts/macos/archive.ts';
-import { runCommand } from '../scripts/macos/command.ts';
-import { buildServiceApp, MINIMUM_MACOS } from '../scripts/macos/service-app.ts';
-import { signingStand } from './macos-signing-stand.ts';
+import { createTestMac } from 'stitchkit/testing/macos';
+import {
+  BUN_TEAM_ID,
+  SERVICE_APP_NAME,
+  SERVICE_PROGRAM_ID,
+} from '../packages/runtime/src/macos/identity.ts';
+import { buildServiceApp, MINIMUM_MACOS, packFolder } from '../scripts/release/macos.ts';
 
 const TEAM = 'TEAM123456';
 
 describe.if(process.platform === 'darwin')('StitchWire Service.app', () => {
   const host = createDefaultMacosCommandRunner();
-  const stand = signingStand([TEAM]);
+  const mac = createTestMac({ team: TEAM });
+  /** What draws and compiles is this machine's; what signs and asks Apple is the test's. */
+  const REAL = new Set(['sips', 'iconutil', 'clang', 'lipo', 'xcrun']);
+  mac.answer = (tool, args) =>
+    REAL.has(tool) ? host.runCommand(`/usr/bin/${tool}`, args) : undefined;
+  async function runs(executable: string, args: readonly string[]): Promise<string> {
+    const { exitCode, stdout, stderr } = await host.runCommand(executable, args);
+    if (exitCode !== 0) throw new Error(`${executable}: ${stderr || stdout}`);
+    return stdout;
+  }
   let work = '';
   let built: BuiltMacosApp;
   beforeAll(async () => {
     work = mkdtempSync(join(tmpdir(), 'stitchwire-service-app-'));
-    built = await buildServiceApp(
-      join(work, 'build.noindex'),
-      { version: '1.0.0', release: false },
-      stand.runner,
-    );
+    built = await buildServiceApp(join(work, 'build.noindex'), {
+      version: '1.0.0',
+      release: false,
+      runner: mac.runner,
+    });
   });
   afterAll(() => rmSync(work, { recursive: true, force: true }));
 
@@ -34,14 +45,7 @@ describe.if(process.platform === 'darwin')('StitchWire Service.app', () => {
   async function shows(app: string, picture: string): Promise<boolean> {
     const scaled = join(work, `scaled-${picture}`);
     const source = join(import.meta.dir, '../docs/assets', picture);
-    await runCommand(host, '/usr/bin/sips', [
-      '-z',
-      '512',
-      '512',
-      source,
-      '--out',
-      scaled,
-    ]);
+    await runs('/usr/bin/sips', ['-z', '512', '512', source, '--out', scaled]);
     const icon = readFileSync(join(app, 'Contents/Resources/AppIcon.icns'));
     return icon.includes(readFileSync(scaled));
   }
@@ -49,7 +53,7 @@ describe.if(process.platform === 'darwin')('StitchWire Service.app', () => {
   test('it is a background app of its own name, with the reason macOS shows for the local network', async () => {
     const value = async (key: string) =>
       (
-        await runCommand(host, '/usr/bin/plutil', [
+        await runs('/usr/bin/plutil', [
           ...['-extract', key, 'raw', '-o', '-'],
           join(built.appPath, 'Contents/Info.plist'),
         ])
@@ -65,13 +69,11 @@ describe.if(process.platform === 'darwin')('StitchWire Service.app', () => {
     expect(await shows(built.appPath, 'stitchwire-app-icon.png')).toBe(false);
   });
 
-  test('its launcher runs on both architectures, starts the Bun of its authors and stands where the service looks', async () => {
-    const archs = await runCommand(host, '/usr/bin/lipo', [
-      '-archs',
-      built.executablePath,
-    ]);
+  test('its launcher is called stitchwire-launcher, runs on both architectures and starts nothing of the authors of Bun', async () => {
+    const archs = await runs('/usr/bin/lipo', ['-archs', built.executablePath]);
     expect(archs.trim().split(' ').sort()).toEqual(['arm64', 'x86_64']);
-    expect(readFileSync(built.executablePath, 'latin1')).toContain(BUN_TEAM_ID);
+    expect(built.executablePath.split('/').at(-1)).toBe('stitchwire-launcher');
+    expect(readFileSync(built.executablePath, 'latin1')).not.toContain(BUN_TEAM_ID);
     const installed = macosServiceAppPath({
       name: SERVICE_APP_NAME,
       homeDirectory: '/h',
@@ -79,45 +81,32 @@ describe.if(process.platform === 'darwin')('StitchWire Service.app', () => {
     expect(built.appPath.split('/').at(-1)).toBe(installed.split('/').at(-1));
   });
 
-  test('the archive is notarized, stapled, packed without AppleDouble entries and verified as unpacked', async () => {
-    const outArchive = join(work, 'out/app.tar.gz');
-    const options = { outArchive, version: '1.0.0', notarizeProfile: 'test-profile' };
-    // A refused ticket leaves no archive.
-    stand.refuse = (argv) => argv[1] === 'stapler' && argv[2] === 'validate';
-    await expect(packServiceApp(options, stand.runner)).rejects.toThrow(
-      'refused by the test',
-    );
-    stand.refuse = () => false;
-    stand.notaryStatus = 'Invalid';
-    await expect(packServiceApp(options, stand.runner)).rejects.toThrow(/Apple refused/);
-    expect(existsSync(outArchive)).toBe(false);
-
-    stand.calls.length = 0;
-    stand.notaryStatus = 'Accepted';
-    expect(await packServiceApp(options, stand.runner)).toMatchObject({
-      notarized: true,
-      teamIdentifier: TEAM,
-      cdHash: built.signature.cdHash,
-      bytes: Bun.file(outArchive).size,
+  test('its launcher takes one program, one command and one configuration file, and names the two variables it passes on', () => {
+    const text = /stitchkit-launcher-v1:([^\0]+)/.exec(
+      readFileSync(built.executablePath, 'latin1'),
+    )?.[1];
+    expect(JSON.parse(text ?? 'null')).toEqual({
+      commands: [['agent', '--config', { home: '.config/stitchwire/node.json' }]],
+      programs: [SERVICE_PROGRAM_ID],
+      variables: ['STITCHWIRE_BUN', 'STITCHWIRE_STATE_DIR'],
+      directory: 'own',
     });
-    expect(stand.calls.map((argv) => argv.slice(0, 3))).toEqual([
-      ['ditto', '-c', '-k'],
-      ['xcrun', 'notarytool', 'submit'],
-      ['xcrun', 'stapler', 'staple'],
-      ['xcrun', 'stapler', 'validate'],
-      ['lsregister', '-u', expect.any(String)],
-      ['tar', '-czf', expect.any(String)],
-      ['tar', '-xzf', expect.any(String)],
-    ]);
-    const unpacked = join(work, 'unpacked');
-    mkdirSync(unpacked);
-    await runCommand(host, '/usr/bin/tar', ['-xzf', outArchive, '-C', unpacked]);
-    const released = join(unpacked, 'StitchWire Service.app');
-    expect(existsSync(join(released, 'Contents/MacOS'))).toBe(true);
-    expect(await shows(released, 'stitchwire-app-icon.png')).toBe(true);
-    expect(await shows(released, 'stitchwire-app-icon-dev.png')).toBe(false);
-    expect(await runCommand(host, '/usr/bin/tar', ['-tzf', outArchive])).not.toContain(
-      '._',
-    );
-  }, 30_000);
+  });
+
+  test('a release has the plain icon, and its archive no AppleDouble entries', async () => {
+    const folder = join(work, 'release.noindex');
+    const released = await buildServiceApp(folder, {
+      ...{ version: '1.0.0', release: true, runner: mac.runner },
+    });
+    expect(await shows(released.appPath, 'stitchwire-app-icon.png')).toBe(true);
+    expect(await shows(released.appPath, 'stitchwire-app-icon-dev.png')).toBe(false);
+    // With such an attribute macOS tar adds a `._*` entry of its own.
+    const picture = join(released.appPath, 'Contents/Resources/AppIcon.icns');
+    await runs('/usr/bin/xattr', ['-w', 'com.example.note', 'x', picture]);
+    const archive = join(work, 'out/app.tar.gz');
+    await packFolder(folder, archive);
+    const listed = await runs('/usr/bin/tar', ['-tzf', archive]);
+    expect(listed).toContain('StitchWire Service.app/Contents/MacOS/stitchwire-launcher');
+    expect(listed).not.toContain('._');
+  });
 });

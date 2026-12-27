@@ -137,7 +137,7 @@ export async function localSelfCallControl(
       'ordinary local SDK self-call keeps working',
     );
     const connected = async () =>
-      (await brokerObservation(stand.url, request.expectedVersion)).nodes.find(
+      (await brokerObservation({ url: stand.url }, request.expectedVersion)).nodes.find(
         (node) => node.nodeId === request.nodeId,
       )?.since;
     const since = await connected();

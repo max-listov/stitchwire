@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CommandProfileSchema } from '../packages/contracts/src/node/profiles.ts';
 import {
   MAX_ARG_BYTES,
   MAX_ARG_COUNT,
@@ -17,15 +18,13 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import { CommandProfileSchema } from '../packages/runtime/src/config/profiles.ts';
 import {
   ExecutionAdmission,
   PublishAdmission,
 } from '../packages/runtime/src/node/admission.ts';
 import { childEnv, execute } from '../packages/runtime/src/node/exec.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
-import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+import { brokerConfig, freePort, untilGone, waitConnected } from './support.ts';
 
 const TOKEN = 't'.repeat(40);
 
@@ -417,7 +416,7 @@ test('timeout terminates the exact process group including descendants', async (
   // an exited process its parent has not reaped — so the bare probe would call a dead descendant
   // alive and fail this assertion on any machine whose supervisor does not reap. The sleep was a
   // duration where a state was needed, which is the same defect one layer up.
-  const gone = await until(() => !stillRunning(childPid));
+  const gone = await untilGone(childPid);
   if (!gone) process.kill(childPid, 'SIGKILL');
   expect(gone).toBe(true);
 });

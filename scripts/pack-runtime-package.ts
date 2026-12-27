@@ -28,6 +28,7 @@ import {
 } from './runtime-assets.ts';
 
 /** The oldest Bun the runtime is supported on; the npm package and the release manifest both state it. */
+// unused-export: acceptance on isolated hosts, kept outside this repository, runs on this Bun
 export const RUNTIME_BUN_FLOOR = '1.4.4';
 
 /** The fields of the root manifest the published runtime repeats. */

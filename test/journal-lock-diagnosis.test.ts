@@ -25,7 +25,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
 import { fieldsOf, instanceOf } from './narrow.ts';
 import { until } from './support.ts';
 
@@ -91,9 +90,7 @@ test('a live pid under another host name is reported as present, not as gone', a
     acquiredAt: '2026-09-02T03:03:26.754Z',
   });
   const message = await refusal();
-  expect(message).toContain(
-    `A process with pid ${process.pid} does exist on this machine`,
-  );
+  expect(message).toContain(`A process with pid ${process.pid} does run on this machine`);
   expect(message).not.toContain('No process with pid');
 });
 
@@ -151,7 +148,7 @@ test('a lock owned by a genuinely different machine is never probed against this
   expect(message).toContain('locked by another machine');
   expect(message).toContain('was not probed and cannot be from here');
   // The pid is live on this host, and the message must still not claim anything about it.
-  expect(message).not.toContain('does exist on this machine');
+  expect(message).not.toContain('does run on this machine');
   expect(message).not.toContain('already in use by a live process');
   expect(message).toContain('Preserve');
 });
@@ -207,7 +204,7 @@ async function zombiePid(): Promise<{ pid: number; release: () => void }> {
   return { pid, release: () => parent.kill() };
 }
 
-test('a zombie owner is named as one, not reported as a live process to hunt for', async () => {
+test('a zombie owner is reported as gone, not as a live process to hunt for', async () => {
   // `process.kill(pid, 0)` SUCCEEDS on a zombie — the probe every liveness check uses reads an
   // already-exited process as present. It holds no descriptor and no lock and cannot be killed, so
   // calling it live sends an operator to find something that is gone and kill something dead.
@@ -223,28 +220,22 @@ test('a zombie owner is named as one, not reported as a live process to hunt for
       acquiredAt: '2026-09-02T03:03:26.754Z',
     });
     const message = await refusal();
-    expect(message).toContain('is a zombie its parent never reaped');
-    expect(message).toContain('there is nothing to kill');
-    // The claim it replaces must be gone: a zombie is not a process that "does exist" to act on.
-    expect(message).not.toContain('does exist on this machine');
+    expect(message).toContain(`No process with pid ${pid} runs on this machine`);
   } finally {
     release();
   }
 });
 
 test('a genuinely running owner is still reported as present', async () => {
-  // The negative control for the branch above: same code path, live pid, and the zombie wording
-  // must not appear. Without this, a reader that called everything a zombie would pass.
+  // The negative control for the branch above: same code path, live pid. Without
+  // this, a reader that called every process gone would pass.
   plantLock({
     pid: process.pid,
     host: 'some-other-name.local',
     acquiredAt: '2026-09-02T03:03:26.754Z',
   });
   const message = await refusal();
-  expect(message).toContain(
-    `A process with pid ${process.pid} does exist on this machine`,
-  );
-  expect(message).not.toContain('zombie');
+  expect(message).toContain(`A process with pid ${process.pid} does run on this machine`);
 });
 
 test('a lock this machine owns whose holder is a zombie is reclaimed, not refused forever', async () => {
@@ -261,23 +252,6 @@ test('a lock this machine owns whose holder is a zombie is reclaimed, not refuse
     writeFileSync(`${path}.lock`, `${JSON.stringify({ ...owner, pid })}\n`);
     const reopened = await createAudit(path);
     await reopened.close();
-  } finally {
-    release();
-  }
-});
-
-test('stillRunning answers "is this doing something", which a zombie is not', async () => {
-  // The predicate two cleanup assertions in this suite depend on. Asserted directly because a
-  // mutation making it ignore the zombie state survived every other test here: the lock branch
-  // reads `processState`, and nothing reached `stillRunning` itself.
-  const { pid, release } = await zombiePid();
-  try {
-    // The signal probe says yes — that is the whole defect — and the predicate says no.
-    expect(() => process.kill(pid, 0)).not.toThrow();
-    expect(stillRunning(pid)).toBe(false);
-    // The negative control: a process that really is running reads as running, so a predicate
-    // that simply always answered false would not pass here.
-    expect(stillRunning(process.pid)).toBe(true);
   } finally {
     release();
   }

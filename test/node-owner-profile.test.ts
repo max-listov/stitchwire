@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { InvocationSchema } from '../packages/contracts/src/protocol/rpc.ts';
 import {
   type CommandProfile,
   CommandProfileSchema,
-} from '../packages/runtime/src/config/profiles.ts';
+} from '../packages/contracts/src/node/profiles.ts';
+import { InvocationSchema } from '../packages/contracts/src/protocol/rpc.ts';
 import { ExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
 import { execute } from '../packages/runtime/src/node/exec.ts';
 

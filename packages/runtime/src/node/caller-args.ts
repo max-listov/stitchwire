@@ -1,4 +1,4 @@
-import type { CallerArgsPolicy } from '../config/profiles.ts';
+import type { CallerArgsPolicy } from '../../../contracts/src/node/profiles.ts';
 import { ownEntry } from '../json.ts';
 
 function callerArgBytes(args: string[]): number {

@@ -1,10 +1,13 @@
 import { hostname } from 'node:os';
 import { readDiagnosticJournalLockDiagnosis } from 'stitchkit/application';
-import { errnoOf } from '../../../local-client/src/errno.ts';
-import { processState } from '../node/process-state.ts';
+import { probeProcessOwner } from 'stitchkit/process';
 
 /** Report the framework's evidence without treating PID presence as owner identity. */
-export function describeLock(path: string, lockPath: string, error: unknown): string {
+export async function describeLock(
+  path: string,
+  lockPath: string,
+  error: unknown,
+): Promise<string> {
   const diagnosis = readDiagnosticJournalLockDiagnosis(error);
   const removal = `Preserve ${lockPath} and verify the recorded process identity and all writers before an operator removes a proven abandoned lock.`;
   if (diagnosis === undefined) {
@@ -31,21 +34,18 @@ export function describeLock(path: string, lockPath: string, error: unknown): st
   }
   // A record may belong to a renamed local host. This probe only describes the
   // local process table; it never authorizes lock reclamation.
-  return `journal ${path} is locked by a record this machine cannot attribute to anyone — ${recorded} under host name "${owner.host}". This host reports its name as "${hostname()}". ${describeLocalPid(owner.pid)} ${removal}`;
+  return `journal ${path} is locked by a record this machine cannot attribute to anyone — ${recorded} under host name "${owner.host}". This host reports its name as "${hostname()}". ${await describeLocalPid(owner.pid)} ${removal}`;
 }
 
-function describeLocalPid(pid: number): string {
-  try {
-    process.kill(pid, 0);
-    return processState(pid) === 'zombie'
-      ? `A process with pid ${pid} is a zombie its parent never reaped; it has exited and there is nothing to kill.`
-      : `A process with pid ${pid} does exist on this machine, though nothing ties it to this lock.`;
-  } catch (error) {
-    const code = errnoOf(error);
-    if (code === 'ESRCH')
-      return `No process with pid ${pid} exists on this machine; the recorded machine's identity must still be established.`;
-    if (code === 'EPERM')
-      return `A process with pid ${pid} exists, but permission to probe it was denied; its ownership is unknown.`;
-    return `Whether pid ${pid} still exists here could not be determined.`;
+async function describeLocalPid(pid: number): Promise<string> {
+  // A process that has exited and was never reaped still answers a signal; StitchKit calls it gone.
+  const { liveness } = await probeProcessOwner(pid, undefined);
+  switch (liveness) {
+    case 'gone':
+      return `No process with pid ${pid} runs on this machine; the recorded machine's identity must still be established.`;
+    case 'alive':
+      return `A process with pid ${pid} does run on this machine, though nothing ties it to this lock.`;
+    case 'not-probed':
+      return `Whether pid ${pid} still runs here could not be determined.`;
   }
 }

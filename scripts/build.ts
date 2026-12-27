@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { inspectNativeArtifact } from 'stitchkit/files/packaging';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 import { nativeSidecar, RUNTIME_ENTRY_PATH } from './runtime-assets.ts';
+import { RUNTIME_EXTERNALS } from './runtime-externals.ts';
 import { withRuntimeHeader } from './runtime-header.ts';
 import { createRuntimeNativePackaging } from './runtime-native-packaging.ts';
 import { assertSocketIoPresent } from './standalone-socket-io.ts';
@@ -26,17 +27,7 @@ const result = await Bun.build({
   splitting: false,
   plugins: [native.plugin],
   minify: false,
-  // Optional stitchkit peers for surfaces this project does not use. Left external so the bundle
-  // does not carry React or the MCP SDK for code that is never reached.
-  external: [
-    '@tanstack/react-query',
-    'react-query-kit',
-    'react',
-    'ai',
-    '@modelcontextprotocol/server',
-    '@modelcontextprotocol/ext-apps',
-    'srvx',
-  ],
+  external: RUNTIME_EXTERNALS,
 });
 
 if (!result.success) {

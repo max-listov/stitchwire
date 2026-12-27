@@ -1,6 +1,6 @@
 {
   "name": "stitchwire",
-  "version": "0.67.2",
+  "version": "0.68.0",
   "description": "Broker-mediated typed RPC, bounded streams and volatile events between machines that cannot reach each other directly.",
   "license": "MIT",
   "author": "Max Listov",
@@ -35,8 +35,7 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "build:installer": "bun scripts/build-installer.ts",
-    "check:installer": "bun scripts/build-installer.ts --check",
+    "build:release": "bun scripts/release/assemble.ts",
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "devkit quality check",
     "format": "bun x --no-install biome check --write .",
@@ -45,7 +44,7 @@
     "pack:runtime": "bun scripts/pack-runtime-package.ts",
     "check:runtime-package": "bun scripts/check-runtime-package.ts",
     "check:runtime": "bun scripts/check-runtime.ts",
-    "check:enrollment": "bun scripts/check-enrollment.ts --artifact dist/stitchwire",
+    "check:enrollment": "bun scripts/check-enrollment.ts",
     "smoke": "bun scripts/release-smoke.ts",
     "observe:publication": "bun scripts/observe-publication.ts",
     "benchmark:client": "bun scripts/benchmark-client.ts",
@@ -68,7 +67,7 @@
     "example:events": "bun examples/events/run.ts",
     "check:client-package": "bun scripts/check-client-package.ts",
     "typecheck": "bun scripts/run-typecheck.ts",
-    "test": "bun scripts/test-shards.ts",
+    "test": "devkit run --label stitchwire-test --kind test --shards auto --max-shards 6 -- bun test --timeout 30000",
     "dev:broker": "bun run packages/runtime/src/cli/main.ts broker",
     "dev:agent": "bun run packages/runtime/src/cli/main.ts agent"
   },
@@ -76,14 +75,14 @@
     "@socket.io/bun-engine": "^0.1.2",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
-    "stitchkit": "0.151.0",
+    "stitchkit": "0.152.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "stitchdevkit": "0.331.0",
+    "stitchdevkit": "0.334.0",
     "typescript": "^7.1.2"
   },
   "releaseUnits": [
@@ -101,6 +100,7 @@
       "targets": [
         "darwin-arm64",
         "darwin-x64",
+        "linux-arm64",
         "linux-x64"
       ],
       "members": [],

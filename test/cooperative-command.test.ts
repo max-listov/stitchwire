@@ -7,6 +7,10 @@ import {
   LocalCallSchema,
   LocalStreamRequestSchema,
 } from '../packages/contracts/src/door/requests.ts';
+import {
+  CommandProfileSchema,
+  StreamProfileSchema,
+} from '../packages/contracts/src/node/profiles.ts';
 import { MAX_COMMAND_TIMEOUT_MS } from '../packages/contracts/src/protocol/bounds.ts';
 import { InvocationSchema } from '../packages/contracts/src/protocol/rpc.ts';
 import { UNARY_HEADERS_TIMEOUT_MS } from '../packages/local-client/src/operation.ts';
@@ -14,18 +18,13 @@ import {
   ClientOptionsSchema,
   COMMAND_RESULT_GRACE_MS,
 } from '../packages/local-client/src/options.ts';
-import {
-  CommandProfileSchema,
-  StreamProfileSchema,
-} from '../packages/runtime/src/config/profiles.ts';
 import { ExecutionAdmission } from '../packages/runtime/src/node/admission.ts';
 import { execute } from '../packages/runtime/src/node/exec.ts';
 import {
   drainLaneRpc,
   type RunningCommand,
 } from '../packages/runtime/src/node/lane-rpc.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
-import { until } from './support.ts';
+import { until, untilGone } from './support.ts';
 
 const fixture = join(import.meta.dir, 'fixtures/cooperative-command.ts');
 const markerSchema = z.strictObject({
@@ -173,8 +172,8 @@ async function scenario({
     const events = readdirSync(root).sort();
     expect(result.failure).toBe(cause === 'cancel' ? 'cancelled' : 'timeout');
     // A SIGKILL is delivered, not awaited: wait on the condition, with the clock only as a ceiling.
-    expect(await until(() => !stillRunning(ready.pid))).toBe(true);
-    expect(await until(() => !stillRunning(ready.childPid))).toBe(true);
+    expect(await untilGone(ready.pid)).toBe(true);
+    expect(await untilGone(ready.childPid)).toBe(true);
     const freed = gate.acquire('transaction');
     expect(freed.accepted).toBe(true);
     if (freed.accepted) freed.release();

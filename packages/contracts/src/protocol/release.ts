@@ -43,8 +43,12 @@ export type ReleaseStanding = z.infer<typeof ReleaseStandingSchema>;
 export const BehindBySchema = z.enum(['patch', 'minor', 'major']).nullable();
 export type BehindBy = z.infer<typeof BehindBySchema>;
 
-/** Strictly three numbers. Anything else is not a version this scheme can rank. */
-export const SEMVER = /^\d+\.\d+\.\d+$/;
+/**
+ * Three numbers, and nothing before the release that they name: a prerelease is not a version this scheme
+ * can rank. Build metadata (`1.2.3+dev.1`) says how that same release was built, so by SemVer it ranks as
+ * the release does, and a development build neither holds its fleet back nor looks behind it.
+ */
+export const SEMVER = /^\d+\.\d+\.\d+(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 const versionParts = (value: string): [number, number, number] => {
   const [major = 0, minor = 0, patch = 0] = value
@@ -106,6 +110,11 @@ export function comparableVersions(
   return (
     current !== null && latest !== null && SEMVER.test(current) && SEMVER.test(latest)
   );
+}
+
+/** Whether two builds are of one release: `1.2.3+dev.1` is a build of `1.2.3`, `1.2.3-rc.1` is not. */
+export function sameRelease(left: string, right: string): boolean {
+  return comparableVersions(left, right) && compareVersions(left, right) === 0;
 }
 
 /** How severe a classification is, so a node seen through two brokers reports the WORSE of them.

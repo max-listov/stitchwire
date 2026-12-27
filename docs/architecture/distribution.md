@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-25 02:55 +04:00
+updated: 2026-12-26 09:28 +04:00
 ---
 
 ## Artifacts
@@ -65,93 +65,106 @@ The enrollment gate runs the installed artifact's CLI through planning, admissio
 independent owner attachment and detach. Its Linux `--systemd` acceptance additionally checks real
 supervision, process ownership, access refusals and fresh-install crash recovery.
 
-Candidate packing is not release publication. `scripts/create-candidate.ts --baseline
-<approved-prior-artifact> --signing-key <key-file> --out <new-directory>` writes one candidate directory with two sealed sets,
-each with its own `manifest.json` and `SHA256SUMS`:
+Building a release is not publishing it. `bun scripts/release/assemble.ts --out <new-folder> --release`
+puts everything into one flat folder: a program for each system, both npm archives, `LICENSE`,
+`THIRD_PARTY_NOTICES.txt` with the license of every package the programs are really made of and of the Bun
+inside them, and `dependency-inventory.json`. A package without a license text stops the build. The
+programs for a Mac are built, signed and notarized on a Mac.
+`devkit installable seal` then writes `install.sh`, `manifest.json`, `SHA256SUMS` and its signature beside
+them, and `devkit installable verify` checks the sealed folder. What a release consists of is declared
+once, in `scripts/release/product.ts`; StitchDevKit makes the installer, the manifest, the proof and the
+publication from it.
 
-| Set | Holds | Leaves the machine |
-| --- | --- | --- |
-| `release/` | runtime, native modules, runtime and SDK npm archives, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `dependency-inventory.json` | yes: it is the release |
-| `rollback/` | the predecessor binary and its native modules, byte for byte | never |
+A build of the working tree for machines of one's own takes `--build <metadata>` in place of `--release`.
+The folder then holds the programs alone, and each calls itself `<version>+<metadata>`. Seal it with
+`--partial` and a key of your own, and give the public half to `install.sh --from <folder> --pubkey <file>`.
+Build metadata does not change the rank of a version, so such a build goes over the release that it names
+and that release goes over the build.
 
-The release manifest has the form every Stitch product release shares, `stitch-release/1`: `tool`,
-`version`, `builtAt`, `requires` (each tool that must be on the machine first, at least at the stated
-version; here Bun) and `assets`, where every file has a `name`, `platform`, `arch`, `kind`, `sha256`
-and `bytes`. What only this product states (`client`, `flagDay`, `runtimeContract`, `privacy`) stands
-beside those fields.
+| File | Holds |
+| --- | --- |
+| `stitchwire-darwin-<arm64\|x64>.tar.gz` | the signed program and the app of the [macOS service](#macos-service) |
+| `stitchwire-linux-<arm64\|x64>` | the program |
+| `install.sh` | the installer, with the public release key written into it |
+| `stitchwire-<version>.tgz`, `stitchwire-client-<version>.tgz` | the npm archives of the runtime and the SDK |
 
-The rollback manifest names the release manifest's digest, so a rollback packet cannot be paired with
-another candidate. Publication, smoke receipts, certification and SDK acceptance use one integrity
-verifier, `verifyCandidate`. The operator must verify the predecessor against its trusted release
-checksum before supplying it; executing `--version` alone is not artifact authentication. Existing
-candidate directories are never overwritten. Rollback is byte-preserving and may contain historical
-metadata unsuitable for public distribution, which is why it is a set of its own.
+The manifest has the form every Stitch product release shares, `stitch-release/1`: `tool`, `version`,
+`builtAt`, `requires` (what must be on the machine first: nothing) and `assets`, where every file has a `name`, `platform`, `arch`, `kind`, `sha256` and `bytes`.
+What only this product states, `client` and `flagDay`, stands beside those fields.
 
 ## Installation and removal
 
 The gates a release passes, and what each one proves, are in the publication checklist's
-[release decision](./publication.md#release-decision) — including the mixed-version smoke gate,
-which needs the previous release's binary beside the candidate.
+[release decision](./publication.md#release-decision), including the mixed-version smoke gate, which
+takes the program of the previous release beside the new one.
 
-Install the runtime from npm
-(`bun add -g stitchwire`, which ships `bin/stitchwire` beside `native/darwin-*.node` with zero external
-runtime dependencies), or via the standalone installer (`contrib/install.sh`, generated from
-`scripts/installer/` by `bun run build:installer` and verified for drift by `bun run check:installer`
-during `bun run verify`). The installer wraps a zero-dependency bundled TypeScript program inside a
-minimal Bash 3.2 shim that locates Bun (never installs it) and runs the bundle over stdin with the
-single embedded `RELEASE_PUBLIC_KEY` trust root; it requires only `bash` and Bun, downloads
-`manifest.json`, `SHA256SUMS`, `SHA256SUMS.sig`, `stitchwire-<version>`, and on macOS its architecture sidecar into `~/.local/bin` and
-`~/.local/native`. The installer authenticates `SHA256SUMS.sig` with Ed25519 before using any checksum;
-every release requires a valid signature with no unsigned fallback. The signed list covers the runtime,
-native modules, and `manifest.json`. Mirrors serve identical signed bytes. Every new release also seals
-`install.sh` into `manifest.json`, `SHA256SUMS`, and `SHA256SUMS.sig`, and may seal the signed app of
-the [macOS service](#macos-service), one archive for both architectures
-(`stitchwire-app-<version>.darwin.tar.gz`).
+There are two ways to install the runtime:
 
-The same command installs and upgrades, and asks nothing. Its options:
+- From npm with `bun add -g stitchwire`: one script that Bun runs, `bin/stitchwire`, beside
+  `native/darwin-*.node`, without external runtime dependencies.
+- From GitHub Releases with `install.sh`: one compiled program with its Bun inside. Nothing has to be on
+  the machine but `sh`, `curl` and `openssl`; on macOS its own Perl checks the signature.
+
+```bash
+curl -fsSL https://github.com/max-listov/stitchwire/releases/latest/download/install.sh | sh
+```
+
+`install.sh` puts the command at `~/.local/bin/stitchwire` and keeps what it needs in
+`~/.local/share/stitchwire/program`. The same command installs and upgrades, and asks nothing. Its options:
 
 | Option | Effect |
 | --- | --- |
-| `--version <X.Y.Z>` | exactly this release instead of the latest |
-| `--from <folder>` | take the release files from a local folder: no request, the same signature, and every file the signed list names has to be there and match it |
-| `--pubkey <spki-pem-file>` | verify `SHA256SUMS.sig` with an independently pinned key instead of the embedded one |
-| `--json` | progress goes to stderr, one summary line to stdout |
-| `--no-install-bun` | accepted for callers that install several tools; Bun is never installed here |
+| `--version <X.Y.Z>` | exactly this release instead of the latest; an older one than the installed is refused |
+| `--from <folder>` | take the release from a local folder: no request, the same checks |
+| `--pubkey <file>` | check the signature with this Ed25519 key (PEM) instead of the one written into the script |
+| `--previous` | return to the version before this one, without a network; once more goes forward again |
+| `--json` | one line of JSON as the last line; everything else goes to stderr |
+| `--no-install-bun` | accepted for callers that install several tools |
 
-The summary has `tool`, `action`, `fromVersion` and `toVersion`, and beside them `changed`, `path`,
-`configured`, `restarted` and `warnings`. `action` is about the version: `installed` when no runtime
-that states a release was there, `updated` when another one was, `noop` when it was this one. A repair
-is a `noop` with `changed: true`.
+`sh ~/.local/share/stitchwire/program/install.sh --previous` is the way back on a machine: a copy of the
+script stays there for it. A release up to 0.67 does not come back this way while a service stands, because
+it cannot take over the service of a later one: the installer keeps the newer version, restarts nothing and
+exits with 1. By hand it comes back like this:
+
+- **macOS:** `stitchwire service uninstall`, then `rm ~/.local/bin/stitchwire`, then the `install.sh` of
+  that release with `--version`. The configuration stays.
+- **Linux:** the first update leaves the earlier unit beside the new one as `<unit>.before`, readable only
+  by its owner. Put the earlier program and that unit back and restart the service:
+
+  ```bash
+  cp -p ~/.local/share/stitchwire/program/previous ~/.local/bin/stitchwire.return
+  mv ~/.local/bin/stitchwire.return ~/.local/bin/stitchwire
+  mv /etc/systemd/system/<unit>.before /etc/systemd/system/<unit>
+  systemctl daemon-reload && systemctl restart <unit>
+  ```
+
+  A service of a user has its unit in `~/.config/systemd/user` and is restarted with `systemctl --user`.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | done |
 | 1 | an error on this machine |
-| 2 | refused by a rule: a downgrade, a second installation into the same prefix, a version above the node's brokers, an unsupported machine, a Bun older than the release requires |
-| 3 | the release did not arrive, or its signature, checksums or manifest do not hold |
+| 2 | refused by a rule, such as a downgrade or an unsupported machine |
+| 3 | the release did not arrive, or its signature or checksums do not hold |
 
-The last line on stderr is the reason, in words for a person and without a prefix: an application
-shows it as it is. The installer reads `stitch-release/1` only; an older release installs with the
-`install.sh` published beside it.
+The last line on stderr is the reason, in words for a person: an application shows it as it is.
 
-A node never runs ahead of its brokers, and the installer keeps that rule itself. On a configured
-machine it asks the staged runtime for `status --brief --json` before replacing anything and refuses a
-version above the oldest broker, or any upgrade while a broker does not state its release. On a
-broker's own machine the person who runs the installer decides, because brokers are upgraded first.
+The installer authenticates `SHA256SUMS` with Ed25519 before it uses any checksum; there is no unsigned
+fallback. The new program answers `--version` before it replaces the installed one. After the replacement
+the installer runs `stitchwire service settle`, and when that fails the previous version is put back and
+settled in its turn.
 
-After the files are replaced, the installer restarts the running systemd or launchd services whose
-command executes the installed runtime, whatever the services are called, and waits until each runs the
-new version and a node that was connected is connected again. This happens inside the replacement
-transaction: a service that does not confirm puts back the previous files and is restarted on them. An
-installer that runs inside such a service is refused, because the restart would kill it. A running
-daemon that no supervisor owns is named in `warnings`.
+`stitchwire service settle` brings the services of this installation to the version of the command:
 
-On macOS the installer also keeps the [macOS service](#macos-service). It asks the staged runtime how
-the service stands, downloads the app when the installed one is of another release, and lets the new
-runtime install, move or restart the service as the last step of the same transaction. A service that
-does not start puts the previous files back; one this run created is removed. When the service cannot
-be kept here (a job of another installation, a foreign home directory, a Bun its authors did not sign)
-the installer names the reason in `warnings` and restarts the running service as it is.
+- Every [service](#services) that is wanted and runs another version is restarted, the broker before the
+  agent, and each has to answer on its own door or port with the new version within 60 seconds. A process
+  that only started is not enough.
+- A node never runs ahead of its brokers. Before the first restart it asks them, and refuses a version
+  above the oldest one, or any change while a broker does not state its release. On a broker's own machine
+  the person who runs the installer decides, because brokers are upgraded first.
+- A service that its owner stopped is brought to this version too and stays stopped. The next start runs it.
+- It refuses to run inside a service it has to restart, because the restart would end it halfway.
+- With nothing to do it changes and restarts nothing, and asks no broker.
 
 `stitchwire status --brief --json` prints one line, needs no credential and exits 0 in every state:
 
@@ -159,12 +172,20 @@ the installer names the reason in `warnings` and restarts the running service as
 - `configured` and `daemonState`: `running`, `stopped` or `unconfigured`;
 - `update`: null, or `maxVersion` with a `reason`. It is the oldest broker's version, or the installed
   version when a broker is silent and on a broker's own machine, where an unattended updater must wait;
-- `daemons` and `brokers`: what each configured half and each broker answered.
+- `daemons` and `brokers`: what each configured half and each broker answered;
+- `build`: `kind` is `release` for a signed release and `development` for a build of a working tree;
+- `servers`: the brokers this node is configured for, each with its address and whether a key is kept. The
+  key itself is never printed;
+- `problem`: one sentence when nothing is configured or a configuration cannot be read, absent otherwise.
+
+An installation puts itself in the list of programs that StitchMux reads, as
+`~/.config/stitchmux/programs/stitchwire.json` with the path of the command, and leaves it with the last
+service. Without StitchMux on the machine nothing is written. A list that cannot be changed is named on
+stderr and does not fail the installation.
 
 An application that installs StitchWire reads the product's description from
 `@stitchwire/client/product`: `product` holds the id, label, repository, command and release public keys,
-as data without imports. The release key is written only there; `scripts/build-installer.ts` embeds it
-into the installer.
+as data without imports. The release key is written only there, and `install.sh` gets it from there.
 
 Release checksum trust root for consumer pinning:
 
@@ -178,44 +199,20 @@ Release checksum trust root for consumer pinning:
   MCowBQYDK2VwAyEA0MFAOg326fFnUfZakiWAzOjZaTZn4iqby+r2mntzB2c=
   -----END PUBLIC KEY-----
   ```
-- **Rotation policy:** a key rotation introduces the new public key in `packages/client/src/product.ts`
-  (rebuilding `contrib/install.sh`) and this document before any release is signed with it; previously
-  published releases remain signed under the key that sealed them, and consumers pinning `--pubkey`
-  update their pinned PEM before accepting releases signed by the successor key.
+- **Rotation policy:** a new public key enters `packages/client/src/product.ts` and this document before
+  any release is signed with it. Published releases remain signed under the key that sealed them, and
+  consumers that pin `--pubkey` update their PEM before they accept releases signed by the successor.
 
-Candidate `manifest.json` retains `flagDay: true` and
-`runtimeContract: "exact release; operator acceptance is separate"` for manifest-schema continuity.
-Brokers expose their exact running release as top-level `brokerVersion` on `/health` — in the whole
+`flagDay: true` in the manifest says that a rollback restores every machine or none. Brokers expose their
+exact running release as top-level `brokerVersion` on `/health` — in the whole
 snapshot (`BrokerHealthSchema`) and in the withheld view any reader gets — and in
 `stitchwire doctor --broker <url> --json`. The full `/health` snapshot also carries the broker's
 supported wire protocol window (`protocol: { current, min }`), allowing rolling upgrades across
 compatible protocol windows while still refusing incompatible protocols and verifying full release
 convergence.
 
-It downloads via native Bun `fetch()` over https only (a `STITCHWIRE_RELEASE_BASE` of plain `http:` is
-accepted on strict loopback `localhost`, `[::1]`, or `127.0.0.0/8` alone), rejects credentials in base
-or redirect URLs, rejects query strings or fragments in `STITCHWIRE_RELEASE_BASE`, and follows redirects
-manually with an https-only policy, hop cap, byte ceilings, and request timeouts (supporting custom CAs
-via `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, and `CURL_CA_BUNDLE`). The runtime's file name is
-`stitchwire-<version>`, and a manifest that does not list it is refused before a download. Before
-downloading or swapping artifacts, the installer refuses any destination slot occupied by a directory,
-symlink-to-directory, non-directory parent or non-regular file (such as a FIFO or socket) without
-modifying its contents. Idempotency (`unchanged` / `changed: false`) requires each installed file to be
-a regular non-symlink file matching both its SHA-256 digest and its exact mode (`0755` for
-`bin/stitchwire`, `0644` for the macOS sidecar); wrong permissions or symlinks are replaced
-(`changed: true`). Staged files are created exclusively with `O_CREAT | O_EXCL | O_NOFOLLOW`, explicit
-descriptor permissions (`fchmodSync`, immune to restrictive `umask`), and `fsyncSync`. The new runtime answers
-`--version` from a staged copy beside its staged native module before any installed file is replaced,
-and external subprocesses run asynchronously with bounded timeouts so `SIGINT`/`SIGTERM` interrupt
-immediately. Before reporting `ready:`, the installer verifies every final installed file's regular-file
-type, exact mode, effective read/execute permissions and SHA-256 digest — inside the replacement
-transaction on updates so any verification failure triggers rollback rather than reporting ready. A run
-stopped during replacement puts the previous files back. If restoring any file
-fails, the installer keeps every backup needed for recovery, names the failed targets and
-exact preserved backup paths on stderr without claiming restoration succeeded, and exits non-zero. The
-installer is for one machine:
-it is not how a fleet rolls back, which is the release's own coordinated procedure over the copies
-each node kept. `bun run check:runtime-package` packs `dist/runtime-package/stitchwire-<version>.tgz`
+The installer is for one machine: it is not how a fleet rolls back, which is the release's own
+coordinated procedure. `bun run check:runtime-package` packs `dist/runtime-package/stitchwire-<version>.tgz`
 and exercises it in an isolated install through the `node_modules/.bin/stitchwire` symlink, verifying
 both runtime health and native lock identity on macOS.
 
@@ -226,50 +223,86 @@ Place private `broker.json` or `node.json` under the operator's `STITCHWIRE_CONF
 nobody else) rather than editing `0600 node.json` or restarting the agent. Do not reuse another
 node's credentials. A broker and an agent can have distinct config/state directories. Run
 `stitchwire broker` or `stitchwire agent` with those explicit environment values. The agent refuses a
-plain `http:` or `ws:` broker URL outside loopback. Production TLS termination and service
-supervision are operator responsibilities, not installed by package import; on macOS
-`stitchwire service install` sets the agent up.
+plain `http:` or `ws:` broker URL outside loopback. TLS ends at the operator's proxy, or at the broker
+itself with a certificate of its own ([configuration](configuration.md#broker-certificate)).
 
-The `contrib/systemd` examples are user units installed under `~/.config/systemd/user`; use
-`systemctl --user`. Their `%h` refers to that user's home and no `User=` template expansion is needed.
-Install Bun in `~/.bun` and the runtime in `~/.local/bin`, and create writable state before enabling.
-The examples name Bun explicitly, because a service's minimal PATH may not find it.
+### Services
 
-### macOS service
-
-On macOS the agent runs as the launchd job `com.stitchwire.agent`, started by a small signed app of
-its own, so macOS shows StitchWire by name and icon in Login Items and attributes local-network access
-to it instead of a bare interpreter. The app is `~/.local/libexec/StitchWire Service.app`: nobody opens
-it, and there it is not listed among the programs of the Mac.
+`stitchwire service` keeps the agent and the broker of a machine as services of its own system, `systemd`
+on Linux and `launchd` on macOS.
 
 | Command | Effect |
 | --- | --- |
-| `stitchwire service install [--app <path>]` | place the app, install or move the service, wait until the agent answers with this release; repeated, it changes nothing |
-| `stitchwire service status` | the app, the job and what stands in the way, if anything |
-| `stitchwire service uninstall` | remove the job and the app; configuration, state and runtime stay |
+| `stitchwire service install [agent\|broker]` | install, update or move the service, and wait until it answers with this release; repeated, it changes nothing |
+| `stitchwire service status` | the services of this installation, and what stands in the way, if anything |
+| `stitchwire service settle` | for an installer: bring the running services to this version |
+| `stitchwire service uninstall [agent\|broker]` | remove the service; configuration, state and the command stay |
 
-- `install.sh` does this by itself. After an installation from npm, `--app` takes the
-  `StitchWire Service.app` unpacked from a release archive.
+These commands need the program that `install.sh` installs. The command from npm is a script that Bun runs,
+so there is no file a service could start under a name of its own, and it refuses.
+
+A service that does not answer with this release puts back the one that stood before. Each process has a
+name of its own in `ps` and in a process monitor: `stitchwire-agent` and `stitchwire-broker` on Linux,
+`stitchwire-service` and `stitchwire-broker` on macOS.
+
+### Linux service
+
+The unit is written whole, by one renderer, for `systemctl` of the system or of the user. The name of the
+process is a second name of the same program file, in `<unit>.programs` beside the program.
+
+- A unit written by hand is recognised by the program it runs, whatever the unit is called. An update
+  keeps what its owner decided: user and group, working directory, environment, umask, limits, priority and
+  the protection of the file system with the paths it leaves writable.
+- A directive that the renderer cannot write again is refused by its name and nothing changes: dropping
+  one, a limit for example, would quietly change what the service may do.
+- A drop-in for the unit stays as it is and in force. Only one that replaces the command is refused, like a
+  mask and a unit of this name from another directory. The folders of the configuration and of the state
+  belong in the unit itself: an update asks the service where the unit says it is.
+
+### macOS service
+
+On macOS the agent runs as the launchd job `com.stitchwire.agent`. Two processes carry it, and both have
+the name of the product in Activity Monitor and `ps`:
+
+- `stitchwire-launcher` is the program of a small signed app, `~/.local/libexec/StitchWire Service.app`.
+  By it macOS shows StitchWire with a name and an icon in Login Items and keeps its local-network access.
+  Nobody opens the app, and there it is not listed among the programs of the Mac.
+- `stitchwire-service` is the agent: the program of the release, copied to
+  `~/.local/libexec/com.stitchwire.agent.programs`.
+
 - An agent started by the `~/Applications/StitchWire.app` of an earlier release is moved, and so is one
   that launchd runs through the Bun of its authors in `~/.bun/bin`, without an app. When the moved
-  service does not answer, the earlier one is put back. The earlier app is removed once no other
+  or updated service does not answer, the earlier one is put back. The earlier app is removed once no other
   launchd job of the account runs from it.
-- Without `node.json` only the app is placed; run `stitchwire service install` once the node is
-  configured.
+- Without `node.json` there is no service; run `stitchwire service install` once the node is configured.
 - A job that runs another installation or a program of its own is left alone and named in the refusal,
   and so is an agent that runs outside launchd.
-- The launcher starts only programs signed by its own team or by the authors of Bun, so Bun has to be
-  the official build.
+- Any program of the account can write a launchd job for the launcher, so what it starts is written into
+  its signed file: `agent --config <home>/.config/stitchwire/node.json`, with the program that its own
+  team signed as the agent. Anything else ends with code 77. The home directory and `PATH` are those the system gives, whatever the
+  job says, and besides the usual variables of a session only `STITCHWIRE_BUN` and
+  `STITCHWIRE_STATE_DIR` pass.
+- The service therefore reads that one configuration file. With `STITCHWIRE_CONFIG_DIR` naming another
+  directory `stitchwire service install` refuses and changes nothing.
+- The program is signed under an identifier of its own, so started without the launcher it has none of the
+  rights of the app.
+- The commands and streams the agent runs for its callers answer for themselves to macOS: they do not
+  inherit the local-network access of the service, and one that needs it asks under its own name. Each
+  gets exactly the environment of its profile. A profile that inherits a variable gets it only when the
+  launcher passes that variable on.
+- A program that recognises the agent by the path in its command line sees the path of
+  `stitchwire-service` here, and `<unit>.programs/stitchwire-agent` beside the program on Linux.
+- A command that is a Bun script finds the Bun of the machine that the service was installed with, first in
+  its `PATH`: the program carries its own Bun for itself alone.
 - The job has the launchd process type `Interactive`: under the default limits a busy Mac leaves the
   agent almost no processor time, so calls wait and the brokers drop the node.
 - The job runs with `umask` `077`: what the agent and the commands it runs for callers write is readable
   by this account only, unless they set a mode themselves.
 
-`bun scripts/macos-service-app.ts --out <dir>` builds the app from a source checkout, and
-`--out-archive <file> --notarize-profile <profile>` the archive of a release. Only the notarized app has
-the plain icon; any other build carries the DEV one. It signs only with a
-Developer ID Application identity of your own: `--identity <SHA-1>` names one, otherwise the keychain
-has to hold exactly one. The launcher, signing, notarization and the move of a service are StitchKit's
+`bun scripts/release/assemble.ts --out <new-folder> --system darwin-arm64` builds the app and the program
+from a source checkout. Only a notarized app has the plain icon; any other build carries the DEV one. It
+signs only with a Developer ID Application identity of your own: `--identity <SHA-1>` names one, otherwise
+the keychain has to hold exactly one. The launcher, signing and the move of a service are StitchKit's
 (`stitchkit/service-host/macos`).
 
 The [service recipe](../../examples/service/README.md) explains grants. For SDK-free reads, POST a
@@ -289,8 +322,7 @@ in the consumer project after its imports are gone. Wire does not deploy or migr
 
 The [publication input contract](publication.md) defines the history-free product snapshot, which
 artifacts may enter a reviewed release packet and what must be true before the repository opens.
-Public releases never attach private rollback packets: release publication uploads only the
-candidate's `release/` set, including the detached signature of its checksum manifest.
+Release publication uploads the sealed folder as it is, with the detached signature of its checksums.
 
 The publisher uploads the sealed assets to a GitHub Release draft. It checks the names and
 versions inside both npm tarballs and dispatches the tagged workflow with the approved manifest digest.

@@ -4,26 +4,21 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NativeCommandError } from 'stitchkit/process';
-import { generateSigningKey } from '../packages/runtime/src/fleet/signature.ts';
+import { isProcessRunning, NativeCommandError } from 'stitchkit/process';
 import {
-  ARTIFACT_VERSION_MAX_OUTPUT_BYTES,
   DIAGNOSTIC_EXCERPT_CHARS,
   probeArtifactVersion,
 } from '../scripts/artifact-version.ts';
-import { CANDIDATE_LAYOUT, verifyCandidate } from '../scripts/candidate-manifest.ts';
-import { createCandidate } from '../scripts/create-candidate.ts';
 import { DARWIN_ARCHITECTURES, nativeSidecar } from '../scripts/runtime-assets.ts';
 import { version } from '../scripts/smoke/harness.ts';
 import { instanceOf } from './narrow.ts';
-import { until } from './support.ts';
+import { untilGone } from './support.ts';
 
 function writeExecutable(path: string, body: string, mode = 0o755): void {
   writeFileSync(path, body);
@@ -37,80 +32,16 @@ function writeValidRuntime(path: string, reportedVersion: string): void {
   }
 }
 
-function createStand(
-  options: {
-    candidateVersion?: string;
-    baselineVersion?: string;
-    expectedVersion?: string;
-  } = {},
-) {
-  const candidateVersion = options.candidateVersion ?? '0.60.1';
-  const baselineVersion = options.baselineVersion ?? '0.60.0';
-  const expectedVersion = options.expectedVersion ?? candidateVersion;
+function createStand() {
   const work = mkdtempSync(join(tmpdir(), 'stitchwire-version-probe-'));
   const inputs = join(work, 'inputs');
   mkdirSync(inputs);
-
   const candidate = join(inputs, 'stitchwire-candidate');
   const baseline = join(inputs, 'stitchwire-baseline');
-  writeValidRuntime(candidate, candidateVersion);
-  writeValidRuntime(baseline, baselineVersion);
-  writeFileSync(
-    join(inputs, `stitchwire-client-${expectedVersion}.tgz`),
-    'client archive',
-  );
-  writeFileSync(join(inputs, `stitchwire-${expectedVersion}.tgz`), 'runtime archive');
-  for (const name of [
-    'LICENSE',
-    'THIRD_PARTY_NOTICES.txt',
-    'dependency-inventory.json',
-  ]) {
-    writeFileSync(join(inputs, name), `${name} text`);
-  }
-
-  const target = join(work, 'candidates', `v${expectedVersion}`);
-  const signer = generateSigningKey();
-  const pack = () =>
-    createCandidate(
-      {
-        candidate,
-        runtimePackage: join(inputs, `stitchwire-${expectedVersion}.tgz`),
-        baseline,
-        client: {
-          path: join(inputs, `stitchwire-client-${expectedVersion}.tgz`),
-          package: '@stitchwire/client',
-          version: expectedVersion,
-          localDoor: 7,
-        },
-        notice: (entry) => join(inputs, entry.file),
-        target,
-        expectedVersion,
-        signingKey: signer.privateKeyPem,
-      },
-      signer.publicKey,
-    );
-
-  const cleanup = () => {
-    for (const directory of [
-      target,
-      ...Object.values(CANDIDATE_LAYOUT).map((set) => join(target, set)),
-    ]) {
-      if (existsSync(directory)) chmodSync(directory, 0o755);
-    }
-    rmSync(work, { recursive: true, force: true });
-  };
-
-  return { work, inputs, candidate, baseline, target, signer, pack, cleanup };
-}
-
-function isProcessGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return true;
-    throw error;
-  }
+  writeValidRuntime(candidate, '0.60.1');
+  writeValidRuntime(baseline, '0.60.0');
+  const cleanup = () => rmSync(work, { recursive: true, force: true });
+  return { work, inputs, candidate, baseline, cleanup };
 }
 
 function readRecordedPid(pidFile: string): number {
@@ -128,7 +59,7 @@ function killIfAlive(pidFile: string): void {
   if (!existsSync(pidFile)) return;
   try {
     const pid = readRecordedPid(pidFile);
-    if (!isProcessGone(pid)) process.kill(pid, 'SIGKILL');
+    if (isProcessRunning(pid)) process.kill(pid, 'SIGKILL');
   } catch {
     // Best-effort safety cleanup for synthetic test children.
   }
@@ -155,7 +86,7 @@ while :; do sleep 1; done
 }
 
 function overflowingScript(pidFile: string): string {
-  // `exec` keeps the recorded PID while streaming far beyond `ARTIFACT_VERSION_MAX_OUTPUT_BYTES`.
+  // `exec` keeps the recorded PID while streaming far beyond any output budget.
   return `#!/bin/sh
 trap '' TERM
 printf '%s\\n' "$$" > ${JSON.stringify(pidFile)}
@@ -163,18 +94,11 @@ exec yes 0123456789abcdef0123456789abcdef
 `;
 }
 
-test('valid semver binary succeeds through probeArtifactVersion, smoke harness version(), and createCandidate()', async () => {
-  const stand = createStand({ candidateVersion: '0.60.1', baselineVersion: '0.60.0' });
+test('valid semver binary succeeds through probeArtifactVersion and the smoke harness', async () => {
+  const stand = createStand();
   try {
     expect(await probeArtifactVersion(stand.candidate)).toBe('0.60.1');
     expect(await version(stand.candidate)).toBe('0.60.1');
-
-    const packed = await stand.pack();
-    expect(packed.candidateVersion).toBe('0.60.1');
-    expect(packed.rollbackVersion).toBe('0.60.0');
-    expect(
-      verifyCandidate(stand.target, stand.signer.publicKey).release.manifest.version,
-    ).toBe('0.60.1');
   } finally {
     stand.cleanup();
   }
@@ -188,7 +112,6 @@ test('invalid version output fails with bounded diagnostic detail across both en
     for (const run of [
       () => probeArtifactVersion(stand.candidate),
       () => version(stand.candidate),
-      () => stand.pack(),
     ]) {
       const error = await captureRejection(run);
       expect(error.message).toContain('stitchwire-candidate');
@@ -207,7 +130,6 @@ test('invalid version output fails with bounded diagnostic detail across both en
     for (const run of [
       () => probeArtifactVersion(stand.candidate),
       () => version(stand.candidate),
-      () => stand.pack(),
     ]) {
       const error = await captureRejection(run);
       expect(error.message).toContain('stitchwire-candidate');
@@ -229,9 +151,6 @@ test('invalid version output fails with bounded diagnostic detail across both en
     expect(emptyError.message).toContain('stitchwire-candidate');
     expect(emptyError.message).toContain('<empty>');
     expect(emptyError.message).toContain('silent-stdout-warning');
-
-    expect(existsSync(stand.target)).toBe(false);
-    expect(existsSync(join(stand.target, '..'))).toBe(false);
   } finally {
     stand.cleanup();
   }
@@ -251,7 +170,6 @@ test('non-zero exit surfaces exit code and bounded tail stderr across both entry
     for (const run of [
       () => probeArtifactVersion(stand.candidate),
       () => version(stand.candidate),
-      () => stand.pack(),
     ]) {
       const error = await captureRejection(run);
       expect(error.message).toContain('stitchwire-candidate');
@@ -261,8 +179,7 @@ test('non-zero exit surfaces exit code and bounded tail stderr across both entry
       expect(error.message.length).toBeLessThanOrEqual(DIAGNOSTIC_EXCERPT_CHARS + 128);
     }
 
-    // When stderr is empty, non-zero exit falls back to bounded stdout detail (also exercising
-    // createCandidate's baseline version probe).
+    // When stderr is empty, non-zero exit falls back to bounded stdout detail.
     writeValidRuntime(stand.candidate, '0.60.1');
     writeExecutable(
       stand.baseline,
@@ -272,7 +189,6 @@ test('non-zero exit surfaces exit code and bounded tail stderr across both entry
     for (const run of [
       () => probeArtifactVersion(stand.baseline),
       () => version(stand.baseline),
-      () => stand.pack(),
     ]) {
       const error = await captureRejection(run);
       expect(error.message).toContain('stitchwire-baseline');
@@ -307,9 +223,9 @@ test('unavailable or non-executable binary fails with COMMAND_UNAVAILABLE and pr
       );
     }
 
-    // Non-executable file passes `existsSync` in `createCandidate` and fails cleanly in the probe.
+    // Non-executable file fails cleanly in the probe.
     chmodSync(stand.candidate, 0o644);
-    const error = await captureRejection(() => stand.pack());
+    const error = await captureRejection(() => probeArtifactVersion(stand.candidate));
     expect(error.message).toContain('stitchwire-candidate');
     expect(error.message).toContain('COMMAND_UNAVAILABLE');
     expect(error.cause).toBeInstanceOf(NativeCommandError);
@@ -341,12 +257,6 @@ test('output-budget overflow terminates the child process and fails with output-
         invoke: () => version(stand.candidate, { maxOutputBytes: 1_024 }),
         expectedLimit: 1_024,
       },
-      {
-        name: 'createCandidate',
-        pidFile: join(stand.work, 'overflow-candidate.pid'),
-        invoke: () => stand.pack(),
-        expectedLimit: ARTIFACT_VERSION_MAX_OUTPUT_BYTES,
-      },
     ];
 
     for (const entry of runCases) {
@@ -362,7 +272,7 @@ test('output-budget overflow terminates the child process and fails with output-
       expect(cause.reason).toBe('output-budget');
 
       const pid = readRecordedPid(entry.pidFile);
-      expect(await until(() => isProcessGone(pid))).toBe(true);
+      expect(await untilGone(pid)).toBe(true);
     }
   } finally {
     for (const pidFile of pidFiles) killIfAlive(pidFile);
@@ -375,8 +285,7 @@ test('hanging binary trapping SIGTERM hits deadline and its child PID terminates
   const pidFiles: string[] = [];
   try {
     // A deadline that passes before the shell has recorded its PID proves nothing about a trapping
-    // binary, so such a try is repeated with twice the time, up to a ceiling. createCandidate takes no
-    // deadline and exercises the real 5s production default.
+    // binary, so such a try is repeated with twice the time, up to a ceiling.
     const MAX_DEADLINE_MS = 8_000;
     const runCases: Array<{
       pidFile: string;
@@ -389,10 +298,6 @@ test('hanging binary trapping SIGTERM hits deadline and its child PID terminates
       {
         pidFile: join(stand.work, 'hang-harness.pid'),
         invoke: (timeoutMs) => version(stand.candidate, { timeoutMs }),
-      },
-      {
-        pidFile: join(stand.work, 'hang-candidate.pid'),
-        invoke: () => stand.pack(),
       },
     ];
 
@@ -412,11 +317,8 @@ test('hanging binary trapping SIGTERM hits deadline and its child PID terminates
       }
 
       const pid = readRecordedPid(entry.pidFile);
-      expect(await until(() => isProcessGone(pid))).toBe(true);
+      expect(await untilGone(pid)).toBe(true);
     }
-
-    expect(existsSync(stand.target)).toBe(false);
-    expect(readdirSync(stand.work)).not.toContain('candidates');
   } finally {
     for (const pidFile of pidFiles) killIfAlive(pidFile);
     stand.cleanup();

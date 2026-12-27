@@ -10,65 +10,33 @@
  */
 
 import { existsSync } from 'node:fs';
-import { z } from 'zod';
+import type { ProductServer } from 'stitchkit/products';
+import type { z } from 'zod';
 import { compareVersions, SEMVER } from '../../../../contracts/src/protocol/release.ts';
 import { readBrokerLiveness } from '../../../../local-client/src/broker-health.ts';
-import { createNodeDefaultWireClient } from '../../../../local-client/src/client.ts';
 import { WireClientError } from '../../../../local-client/src/errors.ts';
-import { loadBrokerConfig, loadNodeConfig } from '../../config/io.ts';
+import { loadNodeConfig } from '../../config/io.ts';
 import type { NodeConfig } from '../../config/node.ts';
 import { paths } from '../../config/paths.ts';
-import { RELEASE_VERSION } from '../../release-version.ts';
+import { loadEffectiveBrokerConfig } from '../../config/settings.ts';
+import { BUILD_INFO, RELEASE_VERSION } from '../../release-version.ts';
+import { agentReading, brokerReading, readingNow } from '../../service/half.ts';
+import { brokerFetch } from '../../transport/pinned.ts';
 import { agentSocketPath } from '../door.ts';
 import { out } from '../io.ts';
+import type { CliStepRecorder } from '../step-outcome.ts';
+import {
+  type BriefStatus,
+  BriefStatusSchema,
+  type BrokerReading,
+  type DaemonReading,
+  type UpdateCeilingSchema,
+} from './status-brief-schema.ts';
+
+export { BriefStatusSchema };
 
 /** A broker across a region answers `/health` in well under a second; five keeps a slow TLS hop in. */
 const BROKER_DEADLINE_MS = 5_000;
-/** A process on this machine that has not answered in three seconds does not run. */
-const LOCAL_DEADLINE_MS = 3_000;
-
-const UpdateCeilingSchema = z.strictObject({
-  /** The highest release this machine may be upgraded to now. */
-  maxVersion: z.string().regex(SEMVER),
-  reason: z.string().min(1),
-});
-
-const BrokerReadingSchema = z.strictObject({
-  lane: z.string(),
-  /** Null when the broker did not answer or did not state a release this scheme can rank. */
-  version: z.string().nullable(),
-  /** Why `version` is null; absent when the broker answered. */
-  error: z.string().optional(),
-});
-
-const DaemonReadingSchema = z.strictObject({
-  role: z.enum(['node', 'broker']),
-  running: z.boolean(),
-  /** The release the process runs, which differs from `version` until it restarts; null when stopped. */
-  version: z.string().nullable(),
-  /** Whether a node holds a lane to a broker; null for a broker and for a stopped node. */
-  connected: z.boolean().nullable(),
-});
-
-export const BriefStatusSchema = z.strictObject({
-  tool: z.literal('stitchwire'),
-  /** The installed files. */
-  version: z.string(),
-  /** The running process; of two that differ, the one still behind. Null when none states a release. */
-  daemonVersion: z.string().regex(SEMVER).nullable(),
-  configured: z.boolean(),
-  /** `running` only when every configured half answers. */
-  daemonState: z.enum(['running', 'stopped', 'unconfigured', 'not-applicable']),
-  /** Null when nothing limits an upgrade: a machine that is neither a node nor a broker yet. */
-  update: UpdateCeilingSchema.nullable(),
-  /** The configured halves of the wire on this machine and what each process answered. */
-  daemons: z.array(DaemonReadingSchema),
-  /** What each of the node's brokers answered, in configuration order. */
-  brokers: z.array(BrokerReadingSchema),
-});
-type BriefStatus = z.infer<typeof BriefStatusSchema>;
-type BrokerReading = z.infer<typeof BrokerReadingSchema>;
-type DaemonReading = z.infer<typeof DaemonReadingSchema>;
 
 /** The kind of a failure, never its message or cause: those may carry a URL. */
 const kindOf = (error: unknown): string =>
@@ -78,6 +46,7 @@ async function readBroker(lane: NodeConfig['brokers'][number]): Promise<BrokerRe
   try {
     const { brokerVersion } = await readBrokerLiveness(lane.url, {
       timeoutMs: BROKER_DEADLINE_MS,
+      fetch: brokerFetch(lane.certificate),
     });
     if (brokerVersion === null)
       return { lane: lane.id, version: null, error: 'states no release' };
@@ -118,53 +87,59 @@ function brokerCeiling(
   };
 }
 
-async function readNodeDaemon(): Promise<DaemonReading> {
-  const stopped = {
-    role: 'node',
-    running: false,
-    version: null,
-    connected: null,
-  } as const;
+const NODE = agentReading(agentSocketPath);
+const BROKER = brokerReading(loadEffectiveBrokerConfig);
+
+async function readDaemon(role: 'node' | 'broker'): Promise<DaemonReading> {
+  const reading = await readingNow(role === 'node' ? NODE : BROKER);
+  return reading === null
+    ? { role, running: false, version: null, connected: null }
+    : { role, running: true, ...reading };
+}
+
+/** Public origin and path of a broker address: never userinfo, query or fragment. */
+function publicUrl(address: string): string | null {
   try {
-    const socketPath = agentSocketPath();
-    if (!existsSync(socketPath)) return stopped;
-    using wire = createNodeDefaultWireClient({ socketPath });
-    const status = await wire.status({ signal: AbortSignal.timeout(LOCAL_DEADLINE_MS) });
-    return {
-      role: 'node',
-      running: true,
-      version: status.version,
-      connected: status.connected,
-    };
+    const { origin, protocol, host, pathname } = new URL(address);
+    const root = origin === 'null' ? `${protocol}//${host}` : origin;
+    return `${root}${pathname === '/' ? '' : pathname}`;
   } catch {
-    // An unusable configuration, a dead socket and a silent agent are one answer here: it does not run.
-    return stopped;
+    return null;
   }
 }
 
-async function readBrokerDaemon(): Promise<DaemonReading> {
+function readNodeConfigSilently(): NodeConfig | null {
   try {
-    const { host, port } = loadBrokerConfig();
-    // A broker bound to every interface is reached on its own machine through loopback.
-    const local = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
-    const url = `http://${local.includes(':') ? `[${local}]` : local}:${port}`;
-    const { brokerVersion } = await readBrokerLiveness(url, {
-      timeoutMs: LOCAL_DEADLINE_MS,
-    });
-    return { role: 'broker', running: true, version: brokerVersion, connected: null };
+    return loadNodeConfig();
   } catch {
-    return { role: 'broker', running: false, version: null, connected: null };
+    // Unreadable or invalid config is reported via `problem` without paths or parser text.
+    return null;
   }
 }
 
-async function readNodeBrokers(): Promise<BrokerReading[]> {
-  let config: NodeConfig;
+function brokerConfigReadable(): boolean {
   try {
-    config = loadNodeConfig();
+    loadEffectiveBrokerConfig();
+    return true;
   } catch {
-    // No list is the honest answer: `brokerCeiling` then holds the version.
-    return [];
+    return false;
   }
+}
+
+function nodeServers(config: NodeConfig | null): ProductServer[] {
+  if (config === null) return [];
+  return config.brokers.map((lane) => ({
+    name: lane.id,
+    url: publicUrl(lane.url),
+    key: lane.token.trim().length > 0 ? 'kept' : 'absent',
+    selected: true,
+  }));
+}
+
+async function readNodeBrokers(
+  config: NodeConfig | null = readNodeConfigSilently(),
+): Promise<BrokerReading[]> {
+  if (config === null) return [];
   return Promise.all(config.brokers.map(readBroker));
 }
 
@@ -175,6 +150,21 @@ function oldestDaemon(daemons: readonly DaemonReading[]): string | null {
   return versions.sort(compareVersions)[0] ?? null;
 }
 
+/**
+ * Why this build may not run on this node, or null: some broker is older or does not say. A machine
+ * with a broker is its operator's to upgrade, in an order only the operator knows.
+ */
+export async function aboveCeiling(): Promise<string | null> {
+  if (!existsSync(paths.nodeConfig) || existsSync(paths.brokerConfig)) return null;
+  const brokers = await readNodeBrokers();
+  const { maxVersion, reason } = brokerCeiling(brokers);
+  const isKnown = brokers.length > 0 && brokers.every(({ version }) => version !== null);
+  if (!isKnown) return reason;
+  return compareVersions(RELEASE_VERSION, maxVersion) > 0
+    ? `${reason}; the highest version is ${maxVersion}`
+    : null;
+}
+
 async function briefStatus(): Promise<BriefStatus> {
   const isNode = existsSync(paths.nodeConfig);
   const isBroker = existsSync(paths.brokerConfig);
@@ -182,6 +172,7 @@ async function briefStatus(): Promise<BriefStatus> {
     tool: 'stitchwire',
     version: RELEASE_VERSION,
     configured: isNode || isBroker,
+    build: BUILD_INFO,
   } as const;
   if (!identity.configured)
     return {
@@ -189,16 +180,27 @@ async function briefStatus(): Promise<BriefStatus> {
       daemonVersion: null,
       daemonState: 'unconfigured',
       update: null,
+      servers: [],
+      problem: 'No node or broker is configured',
       daemons: [],
       brokers: [],
     };
 
+  const nodeConfig = isNode ? readNodeConfigSilently() : null;
+  const brokerOk = isBroker ? brokerConfigReadable() : true;
+  const problem =
+    isNode && nodeConfig === null
+      ? 'The node configuration cannot be read'
+      : isBroker && !brokerOk
+        ? 'The broker configuration cannot be read'
+        : undefined;
+
   const [daemons, brokers] = await Promise.all([
     Promise.all([
-      ...(isNode ? [readNodeDaemon()] : []),
-      ...(isBroker ? [readBrokerDaemon()] : []),
+      ...(isNode ? [readDaemon('node')] : []),
+      ...(isBroker ? [readDaemon('broker')] : []),
     ]),
-    isNode ? readNodeBrokers() : [],
+    isNode ? readNodeBrokers(nodeConfig) : [],
   ]);
   return {
     ...identity,
@@ -212,13 +214,17 @@ async function briefStatus(): Promise<BriefStatus> {
           reason: 'this machine runs a broker, which its operator upgrades',
         }
       : brokerCeiling(brokers),
+    servers: nodeServers(nodeConfig),
+    ...(problem !== undefined && { problem }),
     daemons,
     brokers,
   };
 }
 
 /** Always exit 0: every state is an answer. Only a defect of this command ends any other way. */
-export async function runBriefStatus(): Promise<number> {
-  await out(`${JSON.stringify(BriefStatusSchema.parse(await briefStatus()))}\n`);
+export async function runBriefStatus(record?: CliStepRecorder): Promise<number> {
+  const output = BriefStatusSchema.parse(await briefStatus());
+  record?.({ state: 'succeeded', output });
+  await out(`${JSON.stringify(output)}\n`);
   return 0;
 }

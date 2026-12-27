@@ -108,7 +108,7 @@ test('doctor and enrollment read a broker of the next release without refusing i
   const health = await readBrokerObservation(lane);
   expect(health.fleet.latest).toBe(RELEASE_VERSION);
   expect(Object.hasOwn(health, 'addedByNextRelease')).toBe(false);
-  expect((await brokerObservation(lane, RELEASE_VERSION)).fleet.latest).toBe(
+  expect((await brokerObservation({ url: lane }, RELEASE_VERSION)).fleet.latest).toBe(
     RELEASE_VERSION,
   );
 });
@@ -116,9 +116,23 @@ test('doctor and enrollment read a broker of the next release without refusing i
 test('enrollment against a broker of another release answers version-mismatch, not unavailable', async () => {
   const health = fromNextRelease();
   answer = { ...health, fleet: { ...health.fleet, latest: '999.0.0' } };
-  await expect(brokerObservation(lane, RELEASE_VERSION)).rejects.toMatchObject({
+  await expect(brokerObservation({ url: lane }, RELEASE_VERSION)).rejects.toMatchObject({
     code: 'version-mismatch',
   });
+});
+
+test('enrollment takes a broker that runs another build of the same release, and no prerelease of it', async () => {
+  const health = brokerHealth();
+  const seen = async (latest: string) => {
+    answer = { ...health, fleet: { ...health.fleet, latest } };
+    return await brokerObservation({ url: lane }, RELEASE_VERSION).then(
+      () => 'accepted',
+      (error: unknown) => Reflect.get(Object(error), 'code'),
+    );
+  };
+  expect(await seen(`${RELEASE_VERSION}+dev.1`)).toBe('accepted');
+  expect(await seen(`${RELEASE_VERSION}-rc.1`)).toBe('version-mismatch');
+  expect(await seen('999.0.0+dev.1')).toBe('version-mismatch');
 });
 
 test('an answer without a required field is still refused, with its diagnostic code', async () => {
@@ -127,7 +141,7 @@ test('an answer without a required field is still refused, with its diagnostic c
   const refusal = await readBrokerObservation(lane).catch((error: unknown) => error);
   expect(refusal).toBeInstanceOf(DiagnosticReadError);
   expect(refusal).toMatchObject({ code: 'observation.schema' });
-  await expect(brokerObservation(lane, RELEASE_VERSION)).rejects.toMatchObject({
+  await expect(brokerObservation({ url: lane }, RELEASE_VERSION)).rejects.toMatchObject({
     code: 'broker-unavailable',
   });
 });

@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.68.0 — 2026-12-27
+
+StitchWire is one program for each system with everything inside, and every process of it has a name of its own.
+
+### ⚠️ Breaking changes
+
+**Who must act:** whoever installs with `install.sh`, enrolls Linux nodes, recognises the processes by name or path, or depends on `@stitchwire/client`.
+
+- Take `install.sh` from the release: `releases/latest/download/install.sh`. The copy in `contrib/` is gone, and so are the units in `contrib/systemd`; `stitchwire service install [agent|broker]` writes the service ([services](docs/architecture/distribution.md#services)).
+- Look for `stitchwire-agent` and `stitchwire-broker` on Linux, and for `stitchwire-launcher` and `stitchwire-service` on macOS. No process of the service is `bun` any more.
+- A program that trusts the agent by its path has to name the new one: `<unit>.programs/stitchwire-agent` beside the program on Linux, `~/.local/libexec/com.stitchwire.agent.programs/stitchwire-service` on macOS.
+- Take the programs `stitchwire-linux-<arch>` and `stitchwire-darwin-<arch>.tar.gz` from a release. They replace the script `stitchwire-<version>`, its `.node` files and the archive of the macOS app. `manifest.json` has an empty `requires`, and no `runtimeContract` and `privacy`.
+- Remove `bun` from `supervisor` in an enrollment request, and name the compiled program as its artifact ([enrollment](docs/architecture/enrollment.md)).
+  - `@stitchwire/client/enrollment` no longer exports `MINIMUM_BUN_VERSION` and `supportsBun`, and a result no longer has the phase `supervisor-unit`.
+- Upgrade StitchKit to 0.152.0 or later together with `@stitchwire/client`: its main entry does not load with an earlier one.
+- Before the first update on Linux move a directive such as `CPUQuota` from the unit into a drop-in. A directive that the update could not write again is refused by its name ([Linux service](docs/architecture/distribution.md#linux-service)).
+  - A drop-in stays in force. One that replaces `ExecStart` is refused.
+- Keep the configuration of the macOS service in `~/.config/stitchwire/node.json`. With another `STITCHWIRE_CONFIG_DIR` `stitchwire service install` refuses and changes nothing.
+
+### Security
+
+- Start the agent on macOS only with the command written into its signed app. Before, a launchd job of any program of the account could run code of its own with the Local Network permission of StitchWire ([macOS service](docs/architecture/distribution.md#macos-service)).
+
+### Added
+
+- Connect the machines of one person with one call: `connectMachines` of `@stitchwire/client/connect` ([machines of one person](docs/architecture/connected-machines.md)).
+  - Nobody needs a domain, a certificate or a file to carry. The call uses whatever way to the machines the application has, SSH for example.
+  - It may be repeated, finishes what was interrupted, and adds a further machine to the same fleet. A machine of another fleet is named and not changed.
+- Encrypt at the broker without a proxy: `tls` in `broker.json` and `brokers[].certificate` in `node.json` ([configuration](docs/architecture/configuration.md#broker-certificate)).
+- Keep a broker as a service on macOS too, with `stitchwire service install broker`.
+- Tell which configuration runs: `stitchwire status --json` has the digest of the loaded file as `config.sha256`, and `/health` on the broker's own machine as `configSha256`.
+- Install on a machine without Bun: the program carries its own.
+- Install on Linux arm64.
+- Return to the version before with `sh ~/.local/share/stitchwire/program/install.sh --previous`, without a network.
+  - It does not return to 0.67 or earlier while a service stands: those releases cannot take over its service. The installer then exits with 1 and changes nothing. [By hand](docs/architecture/distribution.md#installation-and-removal) they come back.
+  - The first update on Linux keeps the earlier unit as `<unit>.before`.
+- Read in `stitchwire status --brief --json` where a build came from (`build`), which brokers are configured (`servers`, without keys) and what is wrong (`problem`).
+- Show StitchWire in StitchMux: an installation puts its command in the list of programs that StitchMux reads.
+- Write what a command did to the file that `STITCHKIT_STEPS` names, two lines for each command. Without the variable nothing changes.
+- Keep the agent and the broker as services on Linux with `stitchwire service install`, `status` and `uninstall`.
+- Inspect, dry-run, change and reset operational node and broker settings with `stitchwire settings` (backed by `settings.json`, a change journal, read-back verification and automatic hot-reload).
+- Store Linux machine service files under `/etc/stitchwire` and `/var/lib/stitchwire` (`programFolders` `kind: 'machine'`), with one-shot migration from the legacy root home layout via `stitchwire service migrate-folders`.
+
+### Changed
+
+- An update restarts the services by itself, the broker before the agent, and waits until each answers with the new version. A build that starts and stays silent is replaced by the version before.
+- A service that its owner stopped is updated too, and stays stopped.
+- Commands and streams that the agent runs on macOS have rights of their own. They no longer inherit the Local Network permission of the service, and a command that needs it asks under its own name.
+- The program takes about 90 MB on disk, and starting a command takes about 60 ms longer.
+
+### Removed
+
+- Remove the option to install the macOS service from a separate app: `stitchwire service install --app`.
+- Remove `stitchwire prune-rollbacks`. `install.sh` keeps the version before the current one and removes older ones after a week.
+
+### Fixed
+
+- Return to the service that stood before when an updated one does not answer.
+- Keep an enrolled node recognisable after an update has written its unit anew.
+- Rank a build such as `0.68.0+dev.1` as the release that it names. Before, a node could not be updated while its broker ran such a build.
+- Enroll a node while its broker, or the program delivered to it, is a build such as `0.68.0+dev.1` of the requested release. Before, the answer was `version-mismatch`.
+- Refuse enrollment at once, before anything is written, on a Linux machine without `ss` from `iproute2`. The answer is `supervisor-failed` with `SS_UNAVAILABLE`; before, it was `runtime-unavailable` after a wait of twenty seconds.
+- Notice on Linux that a service has replaced its socket. The new file may take the inode number of the old one, and a node then kept the connections it had opened to the earlier process.
+
 ## 0.67.2 — 2026-12-25
 
 The macOS service answers in time on a busy Mac: launchd no longer limits its processor use.

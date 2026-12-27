@@ -4,7 +4,7 @@
  * and its Unix socket are all that is used.
  */
 
-import { chmodSync } from 'node:fs';
+import { chmodSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { processEnv } from '../../packages/local-client/src/env.ts';
@@ -81,15 +81,20 @@ export async function writeConfig(path: string, value: unknown): Promise<void> {
 }
 
 /**
- * Every artifact here runs with auto-install DISABLED, and that flag is the whole point of this
- * harness being trustworthy.
+ * What starts an artifact: a program is started itself, a script by Bun with auto-install DISABLED, and
+ * that flag is the whole point of this harness being trustworthy.
  *
- * A standalone artifact is deployed with its native sidecars to a machine with no `node_modules` and
+ * A script is deployed with its native sidecars to a machine with no `node_modules` and
  * often no network. Bun, however, will happily resolve a missing peer at runtime from its own
  * install cache — so a binary that forgot to bundle its transport still starts on a developer's
  * laptop and crash-loops on the node. 0.10.0 shipped exactly that: the harness was green because the
  * machine running it could fetch what the artifact lacked.
  */
+function startedBy(binary: string): string[] {
+  const isScript = readFileSync(binary).subarray(0, 2).toString('latin1') === '#!';
+  return isScript ? ['bun', '--no-install', binary] : [binary];
+}
+
 export function start(
   name: string,
   binary: string,
@@ -98,7 +103,7 @@ export function start(
 ): Running {
   return {
     name,
-    process: Bun.spawn(['bun', '--no-install', binary, ...args], {
+    process: Bun.spawn([...startedBy(binary), ...args], {
       stdout: 'ignore',
       stderr: 'ignore',
       env,

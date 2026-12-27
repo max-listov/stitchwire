@@ -1,6 +1,6 @@
 {
   "name": "@stitchwire/client",
-  "version": "0.38.2",
+  "version": "0.39.0",
   "description": "Bounded typed client for the StitchWire local Unix door; no daemon or broker credentials.",
   "private": true,
   "type": "module",
@@ -34,6 +34,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./connect": {
+      "types": "./dist/connect.d.ts",
+      "import": "./dist/connect.js"
+    },
     "./contracts": {
       "types": "./dist/contracts.d.ts",
       "import": "./dist/contracts.js"
@@ -60,11 +64,11 @@
     "bun": ">=1.4.4"
   },
   "peerDependencies": {
-    "stitchkit": ">=0.127.0 <1",
+    "stitchkit": ">=0.152.0 <1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "stitchkit": "0.151.0",
+    "stitchkit": "0.152.0",
     "zod": "^4.6.7"
   },
   "scripts": {

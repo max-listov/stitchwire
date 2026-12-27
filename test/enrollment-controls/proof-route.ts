@@ -77,7 +77,7 @@ export async function remoteProofControls(
   );
   const original = readFileSync(stand.brokerConfig);
   const target = readFileSync(stand.observer.config);
-  const before = (await brokerObservation(stand.url, request.expectedVersion))
+  const before = (await brokerObservation({ url: stand.url }, request.expectedVersion))
     .observingSince;
   await withFixtureConfigLock(stand.brokerConfig, async () => {
     try {
@@ -90,7 +90,10 @@ export async function remoteProofControls(
       check(
         await until(async () => {
           try {
-            const health = await brokerObservation(stand.url, request.expectedVersion);
+            const health = await brokerObservation(
+              { url: stand.url },
+              request.expectedVersion,
+            );
             return (
               health.observingSince !== before &&
               health.nodes.some(

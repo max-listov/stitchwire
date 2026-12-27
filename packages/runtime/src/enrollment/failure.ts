@@ -19,9 +19,19 @@ export class EnrollmentError extends Error {
 }
 
 /**
+ * An error whose `.code` is a closed uppercase code of enrollment's own, which `systemCodeOf` surfaces on
+ * `EnrollmentFailure.systemCode` without the text underneath: a response body, a path or a parser's words.
+ */
+export function codedCause(code: string, cause?: unknown): Error {
+  return Object.assign(new Error(code, cause === undefined ? undefined : { cause }), {
+    code,
+  });
+}
+
+/**
  * The code of the refusal underneath, wherever along the causes it was measured: the operating
- * system's (`EACCES`), the runtime's (`ERR_INVALID_URL`), the lock's (`LOCK_TIMEOUT`), or a proof
- * check's (`PROOF_TIMEOUT`).
+ * system's (`EACCES`), the runtime's (`ERR_INVALID_URL`), the lock's (`LOCK_TIMEOUT`), a proof
+ * check's (`PROOF_TIMEOUT`), or a tool the machine lacks (`SS_UNAVAILABLE`).
  */
 export function systemCodeOf(error: unknown): string | null {
   let current = error;

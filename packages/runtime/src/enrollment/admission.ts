@@ -3,7 +3,8 @@ import { parseJsonBytes, readRegularFileSync } from 'stitchkit/files';
 import type { EnrollmentAdmissionRequest } from '../../../contracts/src/enrollment/request.ts';
 import { sameAddresses } from '../../../contracts/src/fleet/store.ts';
 import type { Sha256 } from '../../../contracts/src/protocol/paths.ts';
-import { type BrokerConfig, BrokerConfigSchema } from '../config/broker.ts';
+import { ownAddress } from '../broker/own-address.ts';
+import { BrokerConfigSchema } from '../config/broker.ts';
 import { loadBrokerConfig, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
 import { withConfigLock } from '../config/transaction.ts';
 import { applyBrokerTables } from '../fleet/projection.ts';
@@ -16,13 +17,6 @@ import { brokerObservation } from './observe.ts';
 import type { Outcome, Steps } from './steps.ts';
 import { OWN_EFFECTS, settled } from './wait.ts';
 
-function localBrokerUrl(config: BrokerConfig): string {
-  const host = ['0.0.0.0', '::', '127.0.0.1'].includes(config.host)
-    ? '127.0.0.1'
-    : config.host;
-  return `http://${host.includes(':') ? `[${host}]` : host}:${config.port}`;
-}
-
 /** What the broker's own files and its running process say about this node, without a write. */
 async function observe(request: EnrollmentAdmissionRequest) {
   // Preserve native access denial before the human-readable config loader formats its error.
@@ -32,7 +26,7 @@ async function observe(request: EnrollmentAdmissionRequest) {
   const opened = verifiedCopy(config.fleet.copy, config.fleet.trust, true);
   const material = materialFor(opened, config.fleet.trust, request.nodeId);
   const health = await brokerObservation(
-    localBrokerUrl(config),
+    ownAddress(config),
     request.expectedVersion,
     opened.serial,
   );

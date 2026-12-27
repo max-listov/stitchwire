@@ -64,7 +64,7 @@ async function waitBrokerAligned(
 ): Promise<void> {
   const aligned = await until(async () => {
     try {
-      const health = await brokerObservation(url, expectedVersion);
+      const health = await brokerObservation({ url: url }, expectedVersion);
       const hasWorker = health.fleet.machines.some((node) => node.nodeId === 'worker');
       return health.bundle.config === 'aligned' && hasWorker === expectWorker;
     } catch {

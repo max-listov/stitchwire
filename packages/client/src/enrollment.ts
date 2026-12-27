@@ -45,8 +45,6 @@ export {
   type EnrollmentRequest,
   EnrollmentRequestSchema,
   type EnrollmentSupervisor,
-  MINIMUM_BUN_VERSION,
-  supportsBun,
 } from '../../contracts/src/enrollment/request.ts';
 export {
   type EnrollmentCode,

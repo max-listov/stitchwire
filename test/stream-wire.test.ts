@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import type {
   StreamChunk,
   StreamEnd,
@@ -10,9 +11,8 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import type { Agent } from '../packages/runtime/src/node/agent-contract.ts';
 import { createAgent } from '../packages/runtime/src/node/multi-home-agent.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
 import { RAW_REQUEST_TIMEOUT_MS, type RawLane, rawLane } from './raw-lane.ts';
-import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+import { brokerConfig, freePort, untilGone, waitConnected } from './support.ts';
 import { temporaryFile } from './temporary.ts';
 
 /**
@@ -187,11 +187,11 @@ async function openTree(
     throw new Error('the process tree did not report its pids');
   const pids = text(first.value).trim().split(':').map(Number);
   expect(pids).toHaveLength(2);
-  for (const pid of pids) expect(stillRunning(pid)).toBe(true);
+  for (const pid of pids) expect(isProcessRunning(pid)).toBe(true);
   return { pids, stream };
 }
 
-const allGone = (pids: number[]) => until(() => pids.every((pid) => !stillRunning(pid)));
+const allGone = (pids: number[]) => untilGone(...pids);
 
 describe('the processes behind a profile stream', () => {
   test('are all stopped when the stream times out, including a child that ignores SIGTERM', async () => {

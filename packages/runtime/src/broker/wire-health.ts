@@ -50,8 +50,10 @@ export function healthService(input: {
   presence: () => Presence[];
   protocolWindow?: ProtocolWindow;
   brokerVersion?: string;
+  configSha256?: string | undefined;
 }) {
   const { config, registry, audit, parts, transportObservation, projection } = input;
+  const { configSha256 } = input;
   const protocolWindow = input.protocolWindow ?? DEFAULT_WIRE_PROTOCOL_WINDOW;
   const brokerVersion = input.brokerVersion ?? RELEASE_VERSION;
   const { fleet, streams, eventsRouter } = parts;
@@ -98,7 +100,9 @@ export function healthService(input: {
     snapshot,
     service: implement(healthContract, {
       get: (ctx) =>
-        readsOnThisMachine(ctx.ipAddress, ctx.req?.headers) ? snapshot() : withheld(),
+        readsOnThisMachine(ctx.ipAddress, ctx.req?.headers)
+          ? { ...snapshot(), ...(configSha256 !== undefined && { configSha256 }) }
+          : withheld(),
     }),
   };
 }

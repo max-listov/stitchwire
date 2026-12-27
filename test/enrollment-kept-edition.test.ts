@@ -36,8 +36,8 @@ test(
       expect(
         await until(
           async () =>
-            (await brokerObservation(stand.url, stand.request.expectedVersion)).bundle
-              .serial === serial,
+            (await brokerObservation({ url: stand.url }, stand.request.expectedVersion))
+              .bundle.serial === serial,
           15_000,
         ),
       ).toBe(true);

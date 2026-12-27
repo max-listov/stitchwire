@@ -5,12 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   type EnrollmentAdmissionRequest,
   EnrollmentNodeRequestSchema,
@@ -24,7 +23,7 @@ import { withFixtureConfigLock } from '../enrollment-lock.ts';
 import { refusalOf } from '../enrollment-results.ts';
 import { enrollmentStand } from '../enrollment-stand.ts';
 import { until } from '../support.ts';
-import { checkSupervisor, ownedUnit, systemdOf } from './systemd.ts';
+import { checkSupervisor, ownedUnit, startedProgram, systemdOf } from './systemd.ts';
 
 export async function externalSupervisorControl(binary: string): Promise<boolean> {
   const stand = await enrollmentStand({
@@ -34,7 +33,7 @@ export async function externalSupervisorControl(binary: string): Promise<boolean
   const destination = join(stand.root, 'second/bin/stitchwire');
   const request = EnrollmentNodeRequestSchema.parse({
     ...stand.request,
-    supervisor: checkSupervisor(realpathSync(process.execPath), {
+    supervisor: checkSupervisor({
       source: binary,
       destination,
       sha256: fileDigest(binary),
@@ -105,24 +104,14 @@ export async function permissionControl(
   const root = mkdtempSync('/tmp/we-unprivileged-');
   try {
     chmodSync(root, 0o755);
-    const bun = join(root, 'bun');
-    const artifact = join(root, 'stitchwire');
+    const program = join(root, 'stitchwire');
     const request = join(root, 'request.json');
-    copyFileSync(realpathSync(process.execPath), bun);
-    chmodSync(bun, 0o755);
-    copyFileSync(binary, artifact);
-    chmodSync(artifact, 0o644);
+    copyFileSync(binary, program);
+    chmodSync(program, 0o755);
     writeFileSync(request, JSON.stringify(admission), { mode: 0o644 });
     const result = await command('/usr/sbin/runuser', [
-      '-u',
-      'nobody',
-      '--',
-      bun,
-      artifact,
-      'enroll',
-      'plan',
-      '--request',
-      request,
+      ...['-u', 'nobody', '--', program],
+      ...['enroll', 'plan', '--request', request],
     ]);
     const report = EnrollmentResultSchema.parse(JSON.parse(result.text));
     return (
@@ -135,7 +124,7 @@ export async function permissionControl(
   }
 }
 
-/** A broken executable accepts version probes but fails the actual supervised agent launch. */
+/** A program that is as requested and yet does not start as a service: a file holds the place of its names. */
 export async function supervisorControl(binary: string): Promise<boolean> {
   const stand = await enrollmentStand({
     entry: binary,
@@ -144,17 +133,9 @@ export async function supervisorControl(binary: string): Promise<boolean> {
   // This control owns a new installation, not a pre-existing configuration with unknown ownership.
   unlinkSync(stand.worker.config);
   unlinkSync(join(stand.root, `${stand.request.nodeId}-fleet.json`));
-  const fakeBun = join(stand.root, 'bun-fails-agent');
-  const realBun = realpathSync(process.execPath);
-  writeFileSync(
-    fakeBun,
-    `#!${realBun}\nif (Bun.argv[3] === 'agent') process.exit(69);\n` +
-      `const child = Bun.spawn([${JSON.stringify(realBun)}, ...Bun.argv.slice(2)], {stdin:'inherit',stdout:'inherit',stderr:'inherit'});\nprocess.exitCode = await child.exited;\n`,
-    { mode: 0o700 },
-  );
   const request = EnrollmentNodeRequestSchema.parse({
     ...stand.request,
-    supervisor: checkSupervisor(fakeBun, {
+    supervisor: checkSupervisor({
       source: binary,
       destination: join(stand.root, 'installed/bin/stitchwire'),
       sha256: fileDigest(binary),
@@ -169,15 +150,16 @@ export async function supervisorControl(binary: string): Promise<boolean> {
       tokenSha256: prepared.credentials[0]?.sha256,
     };
     if ((await stand.cli(admission, 'apply')).result.status !== 'admitted') return false;
+    const names = dirname(startedProgram(request));
+    mkdirSync(dirname(names), { recursive: true });
+    writeFileSync(names, '');
     const result = (await stand.cli(request, 'apply')).result;
     if (
       refusalOf(result)?.code !== 'supervisor-failed' ||
       result.firstFailure?.code !== 'supervisor-failed'
     )
       return false;
-    copyFileSync(realBun, fakeBun);
-    chmodSync(fakeBun, 0o700);
-    await command('/usr/bin/systemctl', ['reset-failed', unit.name]);
+    rmSync(names);
     const resumed = (await stand.cli(request, 'apply')).result;
     return (
       resumed.status === 'ready' && resumed.firstFailure?.code === 'supervisor-failed'
@@ -190,7 +172,8 @@ export async function supervisorControl(binary: string): Promise<boolean> {
 
 /**
  * A unit enrollment did not write is never overwritten or run: one with other bytes under the
- * requested name, a drop-in for that name, or a unit of that name systemd loads from another
+ * requested name, one that runs our program for another configuration, a drop-in that
+ * replaces its command, or a unit of that name systemd loads from another
  * directory of its search path while ours is absent, refuses before any file of the node is created.
  */
 export async function foreignUnitControl(binary: string): Promise<boolean> {
@@ -200,7 +183,7 @@ export async function foreignUnitControl(binary: string): Promise<boolean> {
   });
   unlinkSync(stand.worker.config);
   unlinkSync(join(stand.root, `${stand.request.nodeId}-fleet.json`));
-  const supervisor = checkSupervisor(realpathSync(process.execPath), {
+  const supervisor = checkSupervisor({
     source: binary,
     destination: join(stand.root, 'installed/bin/stitchwire'),
     sha256: fileDigest(binary),
@@ -227,9 +210,25 @@ export async function foreignUnitControl(binary: string): Promise<boolean> {
       !untouched()
     )
       return false;
+    // The same program, but the node of another configuration.
+    const another = `[Service]\nExecStart=${systemdOf(request).artifact.destination} agent --config /srv/another/node.json\n`;
+    writeFileSync(unitPath, another);
+    await command('/usr/bin/systemctl', ['daemon-reload']);
+    const taken = (
+      await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')
+    ).result;
+    if (
+      refusalOf(taken)?.code !== 'runtime-conflict' ||
+      readFileSync(unitPath, 'utf8') !== another ||
+      !untouched()
+    )
+      return false;
     rmSync(unitPath);
     mkdirSync(dropIn, { recursive: true });
-    writeFileSync(join(dropIn, 'override.conf'), '[Service]\nEnvironment=FOREIGN=1\n');
+    writeFileSync(
+      join(dropIn, 'override.conf'),
+      '[Service]\nExecStart=\nExecStart=/bin/true\n',
+    );
     await command('/usr/bin/systemctl', ['daemon-reload']);
     const shadowed = (
       await stand.cli({ ...request, requestId: crypto.randomUUID() }, 'apply')

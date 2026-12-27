@@ -11,7 +11,7 @@ import { NativeCommandError } from 'stitchkit/process';
 import { z } from 'zod';
 import { runBounded, saidLast } from './bounded-command.ts';
 
-export const ArtifactVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
+const ArtifactVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 
 /**
  * Deadline for one `--version` probe: `--version` prints a single semver line and exits
@@ -23,7 +23,7 @@ const ARTIFACT_VERSION_TIMEOUT_MS = 5_000;
  * Combined stdout+stderr byte ceiling for one `--version` probe so a noisy or broken artifact
  * cannot exhaust memory.
  */
-export const ARTIFACT_VERSION_MAX_OUTPUT_BYTES = 8_192;
+const ARTIFACT_VERSION_MAX_OUTPUT_BYTES = 8_192;
 
 /**
  * Maximum characters kept from stdout, stderr, or process error detail in an operator-facing

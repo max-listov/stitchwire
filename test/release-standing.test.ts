@@ -182,6 +182,11 @@ test('a build this scheme cannot rank is not reported as level with the fleet', 
   expect(comparableVersions('0.17.0-rc1', '0.17.0')).toBe(false);
   expect(comparableVersions('0.17.0', '0.17.0')).toBe(true);
   expect(comparableVersions(null, '0.17.0')).toBe(false);
+  // Build metadata names how a release was built, not another release.
+  expect(comparableVersions('0.17.0+dev.7', '0.17.0')).toBe(true);
+  expect(behindBy('0.17.0+dev.7', '0.17.0')).toBeNull();
+  expect(behindBy('0.16.0+dev.7', '0.17.0')).toBe('major');
+  expect(comparableVersions('0.17.0+', '0.17.0')).toBe(false);
   // And the caller can tell the two apart, which is the whole point of the second function.
   expect(behindBy('0.17.0', '0.17.0')).toBeNull();
   expect(comparableVersions('0.17.0', '0.17.0')).toBe(true);

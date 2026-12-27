@@ -1,5 +1,9 @@
 import { resolve } from 'node:path';
 import {
+  type VerifyInstallableReleaseOptions,
+  verifyInstallableRelease,
+} from 'stitchdevkit/release/installable';
+import {
   assertGithubOidcPublishContext,
   inspectRegistryPackage,
   NpmPublicationError,
@@ -9,9 +13,10 @@ import {
   type TrustedNpmSource,
 } from 'stitchdevkit/release/npm';
 import { z } from 'zod';
+import { product } from '../packages/client/src/product.ts';
 import { processEnv } from '../packages/local-client/src/env.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
-import { verifyReleaseSet } from './candidate-manifest.ts';
+import { RELEASE_FILES, release } from './release/product.ts';
 
 export const RELEASE_WORKFLOW_PATH = '.github/workflows/release.yml';
 
@@ -22,31 +27,64 @@ const packageManifest = z.object({
   publishConfig: z.strictObject({ access: z.literal('public') }),
 });
 
-/** Extract and validate the sealed runtime and client npm package subjects from a release set. */
-// unused-export: read by release and operations tooling kept outside this repository
-export async function releasePackages(
-  release: ReturnType<typeof verifyReleaseSet>,
-): Promise<TrustedNpmPackageSubject[]> {
-  const packages: TrustedNpmPackageSubject[] = [];
-  for (const file of release.files) {
-    if (file.role !== 'runtime-package' && file.role !== 'client') continue;
-    const sdk = file.role === 'client';
-    const name = sdk ? release.manifest.client.package : 'stitchwire';
-    const version = sdk ? release.manifest.client.version : release.manifest.version;
-    const archivePath = resolve(release.directory, file.file);
-    const contents = await Bun.file(archivePath).bytes();
-    if (sha256(contents) !== file.sha256)
-      throw new Error(`sealed archive changed: ${file.file}`);
-    const archive = await new Bun.Archive(contents).files();
-    const packed = archive.get('package/package.json');
-    if (!packed || packed.size > 1024 * 1024)
-      throw new Error(`missing or oversized manifest: ${file.file}`);
-    const declared = packageManifest.parse(await packed.json());
-    if (declared.name !== name || declared.version !== version)
-      throw new Error(`archive must declare ${name}@${version}: ${file.file}`);
-    packages.push({ name, version, archivePath, bytes: file.bytes, sha256: file.sha256 });
-  }
-  return packages;
+/** A sealed folder that verifies as the release of this checkout, and the npm archives in it. */
+export type SealedPackages = {
+  /** SHA-256 of `manifest.json`: what smoke accepted and the workflow is started with. */
+  digest: string;
+  /** Ids of the keys that signed it; none for a folder that is only proved. */
+  signedWith: readonly string[];
+  version: string;
+  /** Every file the manifest lists. */
+  files: Awaited<ReturnType<typeof verifyInstallableRelease>>['manifest']['assets'];
+  packages: TrustedNpmPackageSubject[];
+};
+
+/** Both archives, each checked against the name and version it is published under. */
+export async function sealedPackages(
+  directory: string,
+  options: Partial<Pick<VerifyInstallableReleaseOptions, 'unsigned' | 'product'>> = {},
+): Promise<SealedPackages> {
+  const { manifest, signedWith } = await verifyInstallableRelease({
+    ...{ folder: directory, product },
+    ...options,
+  });
+  if (manifest.version !== release.version)
+    throw new Error(
+      `the release is ${manifest.version}, and this source ${release.version}`,
+    );
+  const published = [
+    { name: product.id, version: release.version, file: RELEASE_FILES.runtimePackage },
+    {
+      name: release.fields.client.package,
+      version: release.fields.client.version,
+      file: RELEASE_FILES.clientPackage,
+    },
+  ];
+  const packages = await Promise.all(
+    published.map(async ({ name, version, file }) => {
+      const archivePath = resolve(directory, file);
+      const contents = await Bun.file(archivePath).bytes();
+      const listed = manifest.assets.find((asset) => asset.name === file);
+      if (listed === undefined || listed.sha256 !== sha256(contents))
+        throw new Error(`the release does not list this archive: ${file}`);
+      const packed = (await new Bun.Archive(contents).files()).get(
+        'package/package.json',
+      );
+      if (!packed || packed.size > 1024 * 1024)
+        throw new Error(`missing or oversized manifest: ${file}`);
+      const declared = packageManifest.parse(await packed.json());
+      if (declared.name !== name || declared.version !== version)
+        throw new Error(`archive must declare ${name}@${version}: ${file}`);
+      return { name, version, archivePath, bytes: listed.bytes, sha256: listed.sha256 };
+    }),
+  );
+  return {
+    digest: sha256(await Bun.file(resolve(directory, 'manifest.json')).bytes()),
+    signedWith,
+    version: manifest.version,
+    files: manifest.assets,
+    packages,
+  };
 }
 
 /** Check whether npm already serves byte-identical archive bytes; refuse occupied mismatches. */
@@ -81,24 +119,19 @@ export async function verifyPublishedPackages(
   }
 }
 
-/** What the publication source is built from: the verdict on the manifest and the version it names. */
-type PublishedRelease = Pick<ReturnType<typeof verifyReleaseSet>, 'digest' | 'signed'> & {
-  manifest: { version: string };
-};
-
 /** Build and verify the GitHub Actions OIDC source required by `--publish`. */
 export function buildReleasePublishSource(
-  release: PublishedRelease,
+  sealed: Pick<SealedPackages, 'digest' | 'signedWith' | 'version'>,
   env: Readonly<Record<string, string | undefined>> = processEnv,
 ): TrustedNpmSource {
-  if (!release.signed || release.digest !== env.EXPECTED_MANIFEST) {
+  if (sealed.signedWith.length === 0 || sealed.digest !== env.EXPECTED_MANIFEST) {
     throw new Error(
       'npm publication requires the signed, smoke-approved manifest and its tagged release workflow',
     );
   }
   const source: TrustedNpmSource = {
     repository: env.GITHUB_REPOSITORY ?? '',
-    tag: `v${release.manifest.version}`,
+    tag: `v${sealed.version}`,
     sha: env.GITHUB_SHA ?? '',
     workflowPath: RELEASE_WORKFLOW_PATH,
   };
@@ -112,12 +145,11 @@ if (import.meta.main) {
     throw new Error(
       'usage: npm-release <sealed release directory> --publish|--verify-only',
     );
-  const release = verifyReleaseSet(directory);
-  const packages = await releasePackages(release);
+  const sealed = await sealedPackages(directory);
   if (mode === '--publish') {
-    const source = buildReleasePublishSource(release);
-    await publishTrustedNpmPackages({ packages, source });
+    const source = buildReleasePublishSource(sealed);
+    await publishTrustedNpmPackages({ packages: sealed.packages, source });
   } else {
-    await verifyPublishedPackages(packages);
+    await verifyPublishedPackages(sealed.packages);
   }
 }

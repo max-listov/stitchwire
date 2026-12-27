@@ -10,6 +10,7 @@ import type {
   EnrollmentEndpoint,
   EnrollmentNodeRequest,
 } from '../../../contracts/src/enrollment/request.ts';
+import { sameRelease } from '../../../contracts/src/protocol/release.ts';
 import { SERVICE_MAX_DESCRIPTOR_BYTES } from '../../../contracts/src/service/contracts.ts';
 import { ServiceDescriptorSchema } from '../../../contracts/src/service/policy-schema.ts';
 import { createWireClient, type WireClient } from '../../../local-client/src/client.ts';
@@ -28,7 +29,7 @@ import {
   type OwnedDeclarations,
   ownedDeclarations,
 } from './bindings.ts';
-import { EnrollmentError, systemCodeOf } from './failure.ts';
+import { codedCause, EnrollmentError, systemCodeOf } from './failure.ts';
 import { readValue } from './files.ts';
 import { OWN_EFFECT_MS } from './wait.ts';
 
@@ -38,7 +39,10 @@ function judgeBroker(
   expectedVersion: string,
   serial: number | undefined,
 ): { serial: number | null } {
-  if (health.fleet.latest !== expectedVersion || expectedVersion !== RELEASE_VERSION)
+  if (
+    !sameRelease(health.fleet.latest, expectedVersion) ||
+    !sameRelease(RELEASE_VERSION, expectedVersion)
+  )
     throw new EnrollmentError('version-mismatch');
   // A broker of this release always writes its bundle; one that writes none cannot be certified.
   const { bundle } = health;
@@ -52,15 +56,19 @@ function judgeBroker(
   return bundle;
 }
 
+type BrokerAddress = Pick<EnrollmentEndpoint, 'url' | 'certificate'>;
+
 /** A broker read on its own machine: the whole snapshot, which only that machine is given. */
 export async function brokerObservation(
-  url: string,
+  broker: BrokerAddress,
   expectedVersion: string,
   serial?: number,
 ) {
-  const health = await readBrokerObservation(url).catch((cause: unknown) => {
-    throw new EnrollmentError('broker-unavailable', { cause });
-  });
+  const health = await readBrokerObservation(broker.url, broker.certificate).catch(
+    (cause: unknown) => {
+      throw new EnrollmentError('broker-unavailable', { cause });
+    },
+  );
   return {
     ...health,
     bundle: { ...health.bundle, ...judgeBroker(health, expectedVersion, serial) },
@@ -69,11 +77,14 @@ export async function brokerObservation(
 
 /** A broker a node will dial, read from the node: its release and edition, all it is told. */
 async function brokerLiveness(
-  url: string,
+  broker: BrokerAddress,
   expectedVersion: string,
   serial: number,
 ): Promise<void> {
-  const health = await readBrokerLivenessObservation(url).catch((cause: unknown) => {
+  const health = await readBrokerLivenessObservation(
+    broker.url,
+    broker.certificate,
+  ).catch((cause: unknown) => {
     throw new EnrollmentError('broker-unavailable', { cause });
   });
   judgeBroker(health, expectedVersion, serial);
@@ -86,7 +97,7 @@ export async function brokersObserved(
   serial: number,
 ): Promise<void> {
   const answers = await Promise.allSettled(
-    brokers.map((broker) => brokerLiveness(broker.url, expectedVersion, serial)),
+    brokers.map((broker) => brokerLiveness(broker, expectedVersion, serial)),
   );
   for (const answer of answers) if (answer.status === 'rejected') throw answer.reason;
 }
@@ -147,7 +158,7 @@ export function checkNodeIdentity(
     status.config.mode !== '600'
   )
     throw new EnrollmentError('runtime-conflict');
-  if (status.version !== request.expectedVersion)
+  if (!sameRelease(status.version, request.expectedVersion))
     throw new EnrollmentError('version-mismatch');
 }
 
@@ -306,17 +317,6 @@ export function checkNode(
  */
 const SETTLING_PROOF = new Set(['offline', 'unavailable']);
 
-/**
- * An error whose `.code` is a closed uppercase proof code (`PROOF_*`), surfaced on
- * `EnrollmentFailure.systemCode` by `systemCodeOf` without leaking response bodies, detail
- * strings, or transport parser text.
- */
-function proofCause(code: string, cause?: unknown): Error {
-  return Object.assign(new Error(code, cause === undefined ? undefined : { cause }), {
-    code,
-  });
-}
-
 function proofToken(code: string): string {
   return code.toUpperCase().replaceAll('-', '_');
 }
@@ -346,11 +346,11 @@ export async function serviceProof(
       if (outcome.status === 'response') {
         if (outcome.httpStatus < 200 || outcome.httpStatus >= 300)
           throw new EnrollmentError('proof-failed', {
-            cause: proofCause(`PROOF_HTTP_${outcome.httpStatus}`),
+            cause: codedCause(`PROOF_HTTP_${outcome.httpStatus}`),
           });
         if (sha256(outcome.payload) !== proof.responseSha256)
           throw new EnrollmentError('proof-failed', {
-            cause: proofCause('PROOF_DIGEST_MISMATCH'),
+            cause: codedCause('PROOF_DIGEST_MISMATCH'),
           });
         return { httpStatus: outcome.httpStatus };
       }
@@ -358,7 +358,7 @@ export async function serviceProof(
       // to the proof's own `timeoutMs` before its answer is final.
       if (!SETTLING_PROOF.has(outcome.code) || Date.now() - started >= ceilingMs)
         throw new EnrollmentError('proof-failed', {
-          cause: proofCause(`PROOF_${proofToken(outcome.code)}`),
+          cause: codedCause(`PROOF_${proofToken(outcome.code)}`),
         });
       await Bun.sleep(100);
     }
@@ -368,7 +368,7 @@ export async function serviceProof(
       throw new EnrollmentError('proof-failed', { cause });
     if (cause instanceof WireClientError)
       throw new EnrollmentError('proof-failed', {
-        cause: proofCause(`PROOF_CLIENT_${proofToken(cause.code)}`, cause),
+        cause: codedCause(`PROOF_CLIENT_${proofToken(cause.code)}`, cause),
       });
     throw new EnrollmentError('proof-failed', { cause });
   } finally {

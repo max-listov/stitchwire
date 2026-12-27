@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { bindUnixSocket } from 'stitchkit/files';
 import { z } from 'zod';
 import { createExampleCatalogHandler, descriptor } from '../examples/service/run.ts';
+import * as clientConnect from '../packages/client/src/connect.ts';
 import * as clientContracts from '../packages/client/src/contracts.ts';
 import * as clientEnrollment from '../packages/client/src/enrollment.ts';
 import * as clientFleet from '../packages/client/src/fleet.ts';
@@ -57,6 +58,7 @@ const repository = /github\.com\/([^/]+\/[^/.]+)(?:\.git)?$/.exec(
 )?.[1];
 const clientEntries = new Map<string, object>([
   ['@stitchwire/client', clientSdk],
+  ['@stitchwire/client/connect', clientConnect],
   ['@stitchwire/client/contracts', clientContracts],
   ['@stitchwire/client/enrollment', clientEnrollment],
   ['@stitchwire/client/fleet', clientFleet],
@@ -114,13 +116,10 @@ function commandProblem(line: string): string | undefined {
     return verb === repository?.split('/')[1] ? undefined : `enters ${verb}`;
   if (tool === 'curl') {
     const url = words.find((word) => word.startsWith('https://'));
-    const path = url?.match(
-      /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/[^/]+\/(.+)$/,
-    );
-    if (path?.[1] !== repository) return `fetches ${url} outside ${repository}`;
-    return path?.[2] !== undefined && existsSync(resolve(root, path[2]))
+    // `devkit installable seal` writes `install.sh` into every release under this one name.
+    return url === `https://github.com/${repository}/releases/latest/download/install.sh`
       ? undefined
-      : `no file ${path?.[2]}`;
+      : `fetches ${url} outside ${repository}`;
   }
   return `unchecked command: ${line}`;
 }
@@ -193,7 +192,7 @@ test('a stale script, file, package, export, socket path or method is reported b
     'bun add @stitchwire/clients',
     'bun add @stitchwire/client',
     'npm install @stitchwire/client stitchkit zod undeclared-pkg',
-    'curl -fsSL https://raw.githubusercontent.com/someone/else/main/contrib/install.sh | bash',
+    'curl -fsSL https://github.com/someone/else/releases/latest/download/install.sh | sh',
     'make install',
     '```',
     '```ts',
@@ -208,7 +207,7 @@ test('a stale script, file, package, export, socket path or method is reported b
     `installs @stitchwire/clients, expected ${clientInstallPackages.join(' ')}`,
     `installs @stitchwire/client, expected ${clientInstallPackages.join(' ')}`,
     `installs @stitchwire/client stitchkit zod undeclared-pkg, expected ${clientInstallPackages.join(' ')}`,
-    `fetches https://raw.githubusercontent.com/someone/else/main/contrib/install.sh outside ${repository}`,
+    `fetches https://github.com/someone/else/releases/latest/download/install.sh outside ${repository}`,
     'unchecked command: make install',
     '@stitchwire/client exports no notExported',
     "hard-coded path '/var/run/agent.sock'",

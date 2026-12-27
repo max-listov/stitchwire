@@ -53,27 +53,57 @@ export const enrollmentEntry = resolve(
   '../packages/runtime/src/cli/main.ts',
 );
 
-export async function enrollmentStand(
-  options: {
-    entry?: string;
-    workerId?: string;
-    /**
-     * The worker's configuration is a `node.json` in a directory of its own, so its agent reads the
-     * default drop-in directories beside it; otherwise it is `<id>.json`, which has none.
-     */
-    defaultDropIns?: boolean;
-    /**
-     * The worker's agent is started through `linked/node.json`, a link to its configuration in another
-     * directory, so the agent reads the drop-in directories beside that spelling, not beside the file.
-     */
-    linkedConfig?: boolean;
-  } = {},
-) {
-  const entry = options.entry ?? enrollmentEntry;
+/** What starts an entry: the source needs a Bun, a built program is one. */
+export const startedBy = (entry: string): [string, ...string[]] =>
+  entry.endsWith('.ts') ? [process.execPath, entry] : [entry];
+
+type StandOptions = {
+  entry?: string;
+  workerId?: string;
+  /**
+   * The worker's configuration is a `node.json` in a directory of its own, so its agent reads the
+   * default drop-in directories beside it; otherwise it is `<id>.json`, which has none.
+   */
+  defaultDropIns?: boolean;
+  /**
+   * The worker's agent is started through `linked/node.json`, a link to its configuration in another
+   * directory, so the agent reads the drop-in directories beside that spelling, not beside the file.
+   */
+  linkedConfig?: boolean;
+};
+
+/** What a stand has running and on disk, for whoever takes it down. */
+type Held = {
+  root: string;
+  children: Bun.Subprocess[];
+  owners: Bun.Server<undefined>[];
+};
+
+export async function enrollmentStand(options: StandOptions = {}) {
+  const held: Held = {
+    root: realpathSync(mkdtempSync('/tmp/we-')),
+    children: [],
+    owners: [],
+  };
+  const stop = async () => {
+    for (const child of held.children) child.kill();
+    await Promise.all(held.children.map((child) => child.exited));
+    for (const server of held.owners) await server.stop(true);
+    rmSync(held.root, { recursive: true, force: true });
+  };
+  try {
+    return { ...(await standIn(held, options)), stop };
+  } catch (error) {
+    // Nobody else knows of a stand that was not finished, and its broker would run on for good.
+    await stop();
+    throw error;
+  }
+}
+
+async function standIn({ root, children, owners }: Held, options: StandOptions) {
+  const started = startedBy(options.entry ?? enrollmentEntry);
+  const [program, ...before] = started;
   const workerId = options.workerId ?? 'worker';
-  const root = realpathSync(mkdtempSync('/tmp/we-'));
-  const children: Bun.Subprocess[] = [];
-  const owners: Bun.Server<undefined>[] = [];
   const reached: Array<{ caller: string; service: string; operation: string }> = [];
   const ingressTraces: string[] = [];
   const portHolder = Bun.serve({
@@ -131,7 +161,7 @@ export async function enrollmentStand(
   function start(kind: string, config: string, id: string) {
     const state = join(root, id);
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    const child = Bun.spawn([process.execPath, entry, kind, '--config', config], {
+    const child = Bun.spawn([...started, kind, '--config', config], {
       stdout: 'ignore',
       stderr: 'ignore',
       env: { ...process.env, STITCHWIRE_CONFIG_DIR: state, STITCHWIRE_STATE_DIR: state },
@@ -332,8 +362,8 @@ export async function enrollmentStand(
     const path = join(root, `request-${value.requestId}.json`);
     write(path, value);
     const result = await runNativeCommand({
-      executable: process.execPath,
-      args: [entry, 'enroll', operation, '--request', path],
+      executable: program,
+      args: [...before, 'enroll', operation, '--request', path],
       capture: true,
       maxOutputBytes: 2 * 1024 * 1024,
       timeoutMs: 28_000,
@@ -398,8 +428,8 @@ export async function enrollmentStand(
     cliOnce,
     async fleetApply() {
       const result = await runNativeCommand({
-        executable: process.execPath,
-        args: [entry, 'fleet', 'apply', '--config', worker.config],
+        executable: program,
+        args: [...before, 'fleet', 'apply', '--config', worker.config],
         capture: true,
         maxOutputBytes: 65536,
         timeoutMs: 10_000,
@@ -435,12 +465,6 @@ export async function enrollmentStand(
       };
       write(brokerCopy, signing.edition(edition.manifest, edition.serial));
       return edition.serial;
-    },
-    async stop() {
-      for (const child of children) child.kill();
-      await Promise.all(children.map((child) => child.exited));
-      for (const server of owners) await server.stop(true);
-      rmSync(root, { recursive: true, force: true });
     },
   };
 }

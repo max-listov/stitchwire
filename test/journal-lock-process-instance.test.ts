@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 
@@ -37,7 +38,7 @@ async function ownerRecord() {
 for (const mismatch of ['boot', 'start']) {
   test(`audit reclaims a ${mismatch} mismatch despite an existing PID and preserves history`, async () => {
     const owner = await ownerRecord();
-    expect(() => process.kill(owner.pid, 0)).not.toThrow();
+    expect(isProcessRunning(owner.pid)).toBe(true);
     const processIdentity =
       mismatch === 'boot'
         ? { ...owner.process, bootId: `${owner.process.bootId}-other` }

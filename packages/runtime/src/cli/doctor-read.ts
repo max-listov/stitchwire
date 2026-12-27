@@ -12,6 +12,7 @@ import {
 } from '../../../local-client/src/contracts.ts';
 import { WireClientError } from '../../../local-client/src/errors.ts';
 import { readJson } from '../../../local-client/src/http.ts';
+import { brokerFetch } from '../transport/pinned.ts';
 
 export class DiagnosticReadError extends Error {
   constructor(
@@ -124,9 +125,15 @@ const BROKER_READ_CODES: Readonly<Record<string, string>> = {
  * deadline. Its refusal is restated as a diagnostic code; the message names the failure, never the
  * remote body.
  */
-export async function readBrokerObservation(laneUrl: string): Promise<BrokerHealth> {
+export async function readBrokerObservation(
+  laneUrl: string,
+  certificate?: string,
+): Promise<BrokerHealth> {
   return diagnosed(() =>
-    readBrokerHealth(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }),
+    readBrokerHealth(laneUrl, {
+      timeoutMs: OBSERVATION_DEADLINE_MS,
+      fetch: brokerFetch(certificate),
+    }),
   );
 }
 
@@ -137,9 +144,13 @@ export async function readBrokerObservation(laneUrl: string): Promise<BrokerHeal
  */
 export async function readBrokerLivenessObservation(
   laneUrl: string,
+  certificate?: string,
 ): Promise<BrokerLiveness> {
   return diagnosed(() =>
-    readBrokerLiveness(laneUrl, { timeoutMs: OBSERVATION_DEADLINE_MS }),
+    readBrokerLiveness(laneUrl, {
+      timeoutMs: OBSERVATION_DEADLINE_MS,
+      fetch: brokerFetch(certificate),
+    }),
   );
 }
 

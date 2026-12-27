@@ -211,7 +211,7 @@ test('a disconnected lane is admitted once when it reconnects inside grace', asy
   target.connected = true;
   target.presence.update(row());
   expect(await pending).toEqual({ state: 'selected', lane: target });
-  expect(selector.selectConnected(5)).resolves.toEqual({
+  await expect(selector.selectConnected(5)).resolves.toEqual({
     state: 'selected',
     lanes: [target],
   });

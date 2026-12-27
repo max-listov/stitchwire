@@ -7,6 +7,10 @@
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import {
+  CommandProfileSchema,
+  StreamProfileSchema,
+} from '../packages/contracts/src/node/profiles.ts';
+import {
   type EventFrame,
   EventPublishSchema,
   type EventSubscribe,
@@ -20,10 +24,6 @@ import {
 import { EventRouter, type EventSink } from '../packages/runtime/src/broker/events.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
-import {
-  CommandProfileSchema,
-  StreamProfileSchema,
-} from '../packages/runtime/src/config/profiles.ts';
 import {
   ExecutionAdmission,
   streamExecutionAdmission,

@@ -87,7 +87,7 @@ export function createLaneAgent(
 
   const client = createRealtimeClient(wireContract, {
     url: config.url,
-    peers: { client: loadLanePeer },
+    peers: { client: () => loadLanePeer(config.certificate) },
     auth: () => ({
       nodeId: config.nodeId,
       token: config.token,
@@ -96,7 +96,10 @@ export function createLaneAgent(
       protocolVersion: WIRE_PROTOCOL_VERSION,
     }),
     withCredentials: false,
-    transports: ['websocket', 'polling'],
+    // Polling exists for a proxy that lets no WebSocket through. A broker with a certificate of its own
+    // has no proxy in front, and the polling of Bun cannot be told which certificate to trust.
+    transports:
+      config.certificate === undefined ? ['websocket', 'polling'] : ['websocket'],
     reconnectionDelay: reconnectMinMs,
     reconnectionDelayMax: reconnectMaxMs,
     onRejected: (event) => {

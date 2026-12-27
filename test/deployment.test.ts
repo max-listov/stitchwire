@@ -6,14 +6,7 @@
  */
 
 import { expect, test } from 'bun:test';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
@@ -212,52 +205,4 @@ test('an agent built in-process reports no config origin instead of inventing on
     await agent?.stop();
     await broker.stop();
   }
-});
-
-test('prune-rollbacks keeps the newest roots and never removes the freshest', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'stitchwire-prune-'));
-  const rollback = join(root, 'rollback');
-  for (const stamp of [
-    '20260101-0000',
-    '20260102-0000',
-    '20260103-0000',
-    '20260104-0000',
-  ]) {
-    mkdirSync(join(rollback, stamp), { recursive: true });
-    writeFileSync(join(rollback, stamp, 'stitchwire.prev'), stamp);
-  }
-  const result = await cli(['prune-rollbacks', '--keep', '2'], {
-    STITCHWIRE_STATE_DIR: root,
-  });
-  expect(result.code).toBe(0);
-
-  const left = readdirSync(rollback).sort();
-  expect(left).toEqual(['20260103-0000', '20260104-0000']);
-  // The point of a rollback root is the most recent one; a prune that can touch it is a trap.
-  expect(readFileSync(join(rollback, '20260104-0000', 'stitchwire.prev'), 'utf8')).toBe(
-    '20260104-0000',
-  );
-});
-
-test('prune-rollbacks orders version roots by number, after the timestamp roots that preceded them', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'stitchwire-prune-order-'));
-  const rollback = join(root, 'rollback');
-  for (const name of ['20260827T093625Z', 'v0.43.9', 'v0.43.10', 'v0.43.8'])
-    mkdirSync(join(rollback, name), { recursive: true });
-  const result = await cli(['prune-rollbacks', '--keep', '2'], {
-    STITCHWIRE_STATE_DIR: root,
-  });
-  expect(result.code).toBe(0);
-  expect(readdirSync(rollback).sort()).toEqual(['v0.43.10', 'v0.43.9']);
-});
-
-test('prune-rollbacks refuses a keep count that would leave nothing to roll back to', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'stitchwire-prune-guard-'));
-  mkdirSync(join(root, 'rollback', '20260101-0000'), { recursive: true });
-  const result = await cli(['prune-rollbacks', '--keep', '0'], {
-    STITCHWIRE_STATE_DIR: root,
-  });
-  expect(result.code).toBe(1);
-  expect(result.stderr).toContain('at least 1');
-  expect(readdirSync(join(root, 'rollback'))).toHaveLength(1);
 });

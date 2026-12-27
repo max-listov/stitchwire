@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isProcessRunning } from 'stitchkit/process';
 import { z } from 'zod';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import { stillRunning } from '../packages/runtime/src/node/process-state.ts';
 import { relay } from './relay.ts';
-import { brokerConfig, freePort, until, waitConnected } from './support.ts';
+import { brokerConfig, freePort, until, untilGone, waitConnected } from './support.ts';
 
 /*
  * A command is stopped on its target when the target's lane is lost: the broker has already told the
@@ -87,7 +87,7 @@ test('a command running on a target whose lane is lost is stopped, and the calle
     expect(await until(() => readMarker() !== undefined)).toBe(true);
     const owner = readMarker();
     if (owner === undefined) throw new Error('fixture did not start');
-    expect(stillRunning(owner.pid)).toBe(true);
+    expect(isProcessRunning(owner.pid)).toBe(true);
 
     path.cut();
 
@@ -95,9 +95,7 @@ test('a command running on a target whose lane is lost is stopped, and the calle
       failure: 'transport',
       transportCause: 'lane-lost-after-dispatch',
     });
-    expect(
-      await until(() => !stillRunning(owner.pid) && !stillRunning(owner.childPid)),
-    ).toBe(true);
+    expect(await untilGone(owner.pid, owner.childPid)).toBe(true);
   } finally {
     await caller.stop();
     await worker.stop();

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   EnrollmentNodeRequestSchema,
@@ -29,7 +29,6 @@ test('unknown pre-existing systemd config refuses before effects; fresh config b
     supervisor: {
       kind: 'systemd',
       scope: 'system',
-      bun: realpathSync(process.execPath),
       artifact: {
         source: enrollmentEntry,
         destination: join(stand.root, 'installed/bin/stitchwire'),
@@ -64,10 +63,10 @@ test('unknown pre-existing systemd config refuses before effects; fresh config b
     }
     // What cannot change while an operation waits is measured once, however often it observes.
     let measured = 0;
-    const counting = async () => void measured++;
+    const counting = async () => `9.9.9+dev.${++measured}`;
     const fixed = fixedFacts(request, counting);
     await Promise.all([fixed.artifactChecked(), fixed.artifactChecked()]);
-    await fixed.artifactChecked();
+    expect(await fixed.artifactChecked()).toBe('9.9.9+dev.1');
     expect(measured).toBe(1);
     // Negative control: the verdict belongs to one operation; the next one measures again.
     await fixedFacts(request, counting).artifactChecked();

@@ -13,7 +13,6 @@ import {
 } from '../packages/client/src/index.ts';
 import { dropInDirs } from '../packages/runtime/src/config/drop-in.ts';
 import { agentSocketOverride } from '../packages/runtime/src/config/paths.ts';
-import { exampleUnit } from '../packages/runtime/src/enrollment/unit.ts';
 
 /**
  * A path the writer and the agent both resolve must be absolute: a relative one resolves against each
@@ -116,15 +115,7 @@ describe('paths of the local layout are absolute or refused', () => {
 });
 
 describe('local path discovery', () => {
-  test('the SDK defaults are the layout the installed unit gives the agent, rooted at any home', () => {
-    // The source of the layout: the unit enrollment and the product example install.
-    const unit = exampleUnit('agent');
-    const exec = /^ExecStart=.* "--config" "([^"]+)"$/m.exec(unit)?.[1];
-    const configDir = /"STITCHWIRE_CONFIG_DIR=([^"]+)"/.exec(unit)?.[1];
-    const stateDir = /"STITCHWIRE_STATE_DIR=([^"]+)"/.exec(unit)?.[1];
-    expect([exec, configDir, stateDir].every((value) => value?.startsWith('%h/'))).toBe(
-      true,
-    );
+  test('the defaults are one layout under any home, and a state directory names its own door', () => {
     // Built at run time: a literal home path in source is refused by the artifact privacy scan.
     const homes = [
       ['', 'home', 'operator'],
@@ -132,21 +123,18 @@ describe('local path discovery', () => {
       ['', 'Users', 'someone'],
     ].map((parts) => parts.join('/'));
     for (const home of homes) {
-      const at = (path: string | undefined) => path?.replace('%h', home);
       const options = { homeDir: home, env: {} };
-      expect(defaultNodeConfigPath(options)).toBe(at(exec) ?? '');
-      expect(defaultConfigDir(options)).toBe(at(configDir) ?? '');
-      expect(defaultStateDir(options)).toBe(at(stateDir) ?? '');
-      expect(defaultWireSocketPath(options)).toBe(`${at(stateDir)}/agent.sock`);
-      // The agent's own default socket: its state directory as the unit sets it.
-      expect(
-        defaultWireSocketPath({
-          homeDir: '/elsewhere',
-          env: { STITCHWIRE_STATE_DIR: at(stateDir) },
-        }),
-      ).toBe(`${at(stateDir)}/agent.sock`);
+      expect(defaultConfigDir(options)).toBe(`${home}/.config/stitchwire`);
+      expect(defaultNodeConfigPath(options)).toBe(`${home}/.config/stitchwire/node.json`);
       // State is never on a tmpfs runtime directory.
-      expect(defaultStateDir(options).startsWith('/run/')).toBe(false);
+      const state = `${home}/.local/state/stitchwire`;
+      expect(defaultStateDir(options)).toBe(state);
+      expect(defaultWireSocketPath(options)).toBe(`${state}/agent.sock`);
+      // The agent's own default socket: its state directory as a unit sets it.
+      const env = { STITCHWIRE_STATE_DIR: state };
+      expect(defaultWireSocketPath({ homeDir: '/elsewhere', env })).toBe(
+        `${state}/agent.sock`,
+      );
     }
   });
 

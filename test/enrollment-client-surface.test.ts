@@ -1,15 +1,9 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import * as surface from '../packages/client/src/enrollment.ts';
 import {
   EnrollmentNodeRequestSchema,
   EnrollmentResultSchema,
 } from '../packages/client/src/enrollment.ts';
-import {
-  MINIMUM_BUN_VERSION,
-  supportsBun,
-} from '../packages/contracts/src/enrollment/request.ts';
 
 test('the enrollment entry of the SDK exports exactly its documented names', () => {
   // A name added here becomes a promise to every orchestrator: it is added on purpose, never by `export *`.
@@ -32,26 +26,7 @@ test('the enrollment entry of the SDK exports exactly its documented names', () 
     'FleetAdmissionRequestSchema',
     'FleetAdmissionResultSchema',
     'FleetAdmissionStatusSchema',
-    'MINIMUM_BUN_VERSION',
-    'supportsBun',
   ]);
-});
-
-test('the minimum Bun is one fact: the contract, its predicate and the SDK engines agree', () => {
-  const manifest = JSON.parse(
-    readFileSync(resolve(import.meta.dir, '../packages/client/package.json'), 'utf8'),
-  );
-  expect(manifest.engines.bun).toBe(`>=${MINIMUM_BUN_VERSION}`);
-  const [major = 0, minor = 0, patch = 0] = MINIMUM_BUN_VERSION.split('.').map(Number);
-  expect(supportsBun(MINIMUM_BUN_VERSION)).toBe(true);
-  expect(supportsBun(`${major}.${minor}.${patch + 1}`)).toBe(true);
-  expect(supportsBun(`${major}.${minor + 1}.0`)).toBe(true);
-  expect(supportsBun(`${major + 1}.0.0`)).toBe(true);
-  // Negative controls: one step below in each position, and an answer that is not a version.
-  if (patch > 0) expect(supportsBun(`${major}.${minor}.${patch - 1}`)).toBe(false);
-  if (minor > 0) expect(supportsBun(`${major}.${minor - 1}.99`)).toBe(false);
-  expect(supportsBun(`${major - 1}.99.99`)).toBe(false);
-  expect(supportsBun('bun: command not found')).toBe(false);
 });
 
 const request = {
@@ -70,7 +45,7 @@ const artifact = {
   destination: '/srv/node/bin/stitchwire',
   sha256: '0'.repeat(64),
 };
-const systemd = { kind: 'systemd', scope: 'system', bun: '/usr/bin/bun' };
+const systemd = { kind: 'systemd', scope: 'system' };
 
 test('a request names a runtime exactly when it asks for a new installation', () => {
   const parses = (supervisor: unknown, extra: object = {}) =>
@@ -79,8 +54,27 @@ test('a request names a runtime exactly when it asks for a new installation', ()
   expect(parses({ ...systemd, artifact })).toBe(true);
   // What could only be ignored or refused later is refused by the schema.
   expect(parses(systemd)).toBe(false);
+  expect(parses({ ...systemd, artifact, bun: '/usr/bin/bun' })).toBe(false);
   expect(parses({ kind: 'existing', artifact })).toBe(false);
   expect(parses({ kind: 'existing' }, { artifact })).toBe(false);
+});
+
+test('a unit name is a plain service name', () => {
+  const parses = (unit: string) =>
+    EnrollmentNodeRequestSchema.shape.supervisor.safeParse({ ...systemd, artifact, unit })
+      .success;
+  const names = ['stitchwire-check-1.service', 'a.b:c_d-e.service'];
+  expect(names.filter(parses)).toEqual(names);
+  expect(
+    [
+      '../x.service',
+      'a/b.service',
+      'x@y.service',
+      'x.socket',
+      '%h.service',
+      '-x.service',
+    ].filter(parses),
+  ).toEqual([]);
 });
 
 test('a result carries the fields of its own status and no others', () => {

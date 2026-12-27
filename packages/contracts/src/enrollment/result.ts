@@ -15,7 +15,6 @@ export const EnrollmentPhaseSchema = z.enum([
   'admission',
   'configuration',
   'artifact',
-  'supervisor-unit',
   'supervisor',
   'verification',
   'detach',
@@ -55,7 +54,7 @@ export const EnrollmentFailureSchema = z.strictObject({
   /** The step that was running when the operation refused. */
   phase: EnrollmentPhaseSchema,
   at: z.iso.datetime(),
-  /** The code of the refusal underneath, when one was measured: the operating system's, the runtime's, a lock's, or a proof check's. */
+  /** The code of the refusal underneath, when one was measured: the operating system's, the runtime's, a lock's, a proof check's, or a tool's the machine lacks (`SS_UNAVAILABLE`). */
   systemCode: z.string().max(64).nullable(),
 });
 export type EnrollmentFailure = z.infer<typeof EnrollmentFailureSchema>;

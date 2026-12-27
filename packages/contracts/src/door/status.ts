@@ -3,6 +3,7 @@ import { FleetNodeStatusSchema } from '../fleet/status.ts';
 import { MAX_NODES } from '../protocol/bounds.ts';
 import { TopicNameSchema } from '../protocol/event.ts';
 import { NodeIdSchema } from '../protocol/identity.ts';
+import { Sha256Schema } from '../protocol/paths.ts';
 import { PresenceSchema } from '../protocol/presence.ts';
 import { ReleaseStandingSchema } from '../protocol/release.ts';
 import { EventDeclareRefusalSchema, TopicNamespaceSchema } from '../protocol/topic.ts';
@@ -290,7 +291,12 @@ export const AdmissionStatusSchema = z
  * read X, from here".
  */
 export const ConfigOriginSchema = z
-  .object({ path: z.string(), mode: z.string().nullable() })
+  .object({
+    path: z.string(),
+    mode: z.string().nullable(),
+    /** The bytes it runs. Another digest than the file has now: the file was changed and not taken up yet. */
+    sha256: Sha256Schema.optional(),
+  })
   .strict();
 
 export const ApplicationResourcesSchema = z

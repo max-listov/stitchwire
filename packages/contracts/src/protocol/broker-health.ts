@@ -4,6 +4,7 @@ import { FleetEditionStatusSchema } from '../fleet/status.ts';
 import { MAX_NODES } from './bounds.ts';
 import { NodeIdSchema } from './identity.ts';
 import { laneUrlRefusal } from './lane-url.ts';
+import { Sha256Schema } from './paths.ts';
 import { PresenceSchema } from './presence.ts';
 import { ProtocolWindowSchema } from './protocol-version.ts';
 import { BehindBySchema, ReleaseStandingSchema } from './release.ts';
@@ -178,6 +179,12 @@ export const BrokerHealthContractSchema = z.strictObject({
   events: BrokerEventsHealthSchema,
   topics: z.array(BrokerTopicHealthSchema),
   admission: BrokerAdmissionHealthSchema,
+  /**
+   * The bytes of the configuration file this broker runs, for whoever changes that file on this machine
+   * and waits until it is taken up. Absent over a lane, where nobody can compare it, and in a broker
+   * that was not started from a file.
+   */
+  configSha256: Sha256Schema.optional(),
 });
 export type BrokerHealth = z.infer<typeof BrokerHealthContractSchema>;
 

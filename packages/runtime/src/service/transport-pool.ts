@@ -26,6 +26,9 @@ export type PooledRequestLimits =
  */
 const MAX_CACHED_FETCH_VARIANTS = 64;
 
+/** What tells one socket file from another that took its path. */
+type SocketFile = { dev: number; ino: number; ctimeMs: number };
+
 type PooledTransport = {
   /** Bound Unix socket path served by this pooled transport. */
   socketPath: string;
@@ -47,8 +50,8 @@ type PooledTransport = {
  *
  * One transport (and its underlying keep-alive connection pool) is shared across all unary and
  * streaming operations targeting the same `(socketPath, policyEdition)`, applying per-operation
- * size/timeout/body-mode bounds via `transport.withOptions(...)`. Policy replacements, inode
- * changes, and connect errors retire transports without aborting active unary calls or long
+ * size/timeout/body-mode bounds via `transport.withOptions(...)`. Policy replacements, a
+ * replaced socket file, and connect errors retire transports without aborting active unary calls or long
  * streams; security refusals and executor drain force-close immediately.
  */
 export class UnixTransportPool {
@@ -60,10 +63,11 @@ export class UnixTransportPool {
    */
   private readonly retired = new Set<PooledTransport>();
   /**
-   * Last verified `(dev, ino)` socket inode observed via `lstat` for each bound socket path.
-   * Any inode replacement or private-endpoint refusal retires all pooled transports for that path.
+   * The socket file last verified via `lstat` at each bound socket path. Another file there or a
+   * private-endpoint refusal retires all pooled transports for that path. Linux gives a new file the
+   * inode number of one just removed, so the time of the last status change is a part of the identity.
    */
-  private readonly socketInodes = new Map<string, { dev: number; ino: number }>();
+  private readonly socketFiles = new Map<string, SocketFile>();
 
   /** Terminal flag set by `closeAll()` so post-shutdown calls can never resurrect pooled transports. */
   private closed = false;
@@ -84,19 +88,22 @@ export class UnixTransportPool {
     this.retired.add(entry);
   }
 
-  /** Record the verified `(dev, ino)` of `socketPath`, retiring prior transports if the inode changed. */
-  observeInode(socketPath: string, dev: number, ino: number): void {
-    const previous = this.socketInodes.get(socketPath);
-    if (previous !== undefined && (previous.dev !== dev || previous.ino !== ino)) {
-      // Socket path resolved to a different inode (for example after an owner restart/rebind);
+  /** Record the verified file at `socketPath`, retiring prior transports if it is another one. */
+  observeSocket(socketPath: string, { dev, ino, ctimeMs }: SocketFile): void {
+    const previous = this.socketFiles.get(socketPath);
+    if (
+      previous !== undefined &&
+      (previous.dev !== dev || previous.ino !== ino || previous.ctimeMs !== ctimeMs)
+    ) {
+      // Socket path resolved to a different file (for example after an owner restart/rebind);
       // retire pooled transports for this path non-disruptively before dialing the replacement.
       this.retireSocket(socketPath, false);
     }
-    this.socketInodes.set(socketPath, { dev, ino });
+    this.socketFiles.set(socketPath, { dev, ino, ctimeMs });
   }
 
   retireSocket(socketPath: string, forceClose: boolean): void {
-    this.socketInodes.delete(socketPath);
+    this.socketFiles.delete(socketPath);
     for (const [key, entry] of [...this.pool.entries()]) {
       if (entry.socketPath !== socketPath) continue;
       this.retireEntry(key, entry, forceClose);
@@ -114,7 +121,7 @@ export class UnixTransportPool {
   }
 
   retireAll(): void {
-    this.socketInodes.clear();
+    this.socketFiles.clear();
     for (const [key, entry] of [...this.pool.entries()]) {
       this.retireEntry(key, entry, false);
     }
@@ -122,7 +129,7 @@ export class UnixTransportPool {
 
   async closeAll(): Promise<void> {
     this.closed = true;
-    this.socketInodes.clear();
+    this.socketFiles.clear();
     const toClose = new Set<PooledTransport>();
     for (const [key, entry] of [...this.pool.entries()]) {
       this.pool.delete(key);

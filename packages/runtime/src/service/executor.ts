@@ -337,11 +337,7 @@ export class ServiceExecutor {
         await close();
         return { accepted: false, outcome: serviceFailure('denied') };
       }
-      this.transportPool.observeInode(
-        resolved.binding.socketPath,
-        socket.dev,
-        socket.ino,
-      );
+      this.transportPool.observeSocket(resolved.binding.socketPath, socket);
       trace?.mark('endpoint-end');
       const maxRequestBytes = jsonEnvelopeBytes(resolved.limits.requestBytes);
       // Binding timeout plus grace acts as the transport-level header backstop; per-call opening

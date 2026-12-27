@@ -56,13 +56,15 @@ bun add -g stitchwire
 bunx stitchwire --version
 ```
 
-Or install the standalone bundle from GitHub Releases. It needs Bun already installed (https://bun.sh) and never installs it; it places `~/.local/bin/stitchwire` and, on macOS, `~/.local/native/darwin-<arch>.node`. The installer verifies the Ed25519 signature on `SHA256SUMS` against its embedded public key, checks the runtime and platform files, and runs the staged binary before replacing the current installation.
+Or install the program from GitHub Releases. It is one file with everything inside, so nothing has to be on the machine first, not even Bun. The installer needs `sh`, `curl` and `openssl`, checks the Ed25519 signature of the release against the key written into it, and starts the new program once before it replaces the installed one.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/max-listov/stitchwire/main/contrib/install.sh | bash
+curl -fsSL https://github.com/max-listov/stitchwire/releases/latest/download/install.sh | sh
 ```
 
-The same command upgrades: it never downgrades, keeps a node at or below the version of its brokers, restarts the `systemd` or `launchd` service that runs the installed file and puts the previous version back if the new one does not reconnect. Add `-s -- --version X.Y.Z` after `bash` for one exact release. `stitchwire status --brief --json` says what is installed, whether it runs and how far it may be upgraded. Options and exit codes: [distribution](docs/architecture/distribution.md#installation-and-removal).
+Then make the agent, or the broker, a service of this machine: `stitchwire service install [agent|broker]`.
+
+The same command upgrades. It restarts the services that run the program, keeps a node at or below the version of its brokers, and when a service does not answer with the new version, the previous one is put back and runs. `sh ~/.local/share/stitchwire/program/install.sh --previous` returns to it later. `stitchwire status --brief --json` says what is installed, whether it runs and how far it may be upgraded. Options: [distribution](docs/architecture/distribution.md#installation-and-removal).
 
 > **Platform note:** StitchWire runtime supports **Linux** and **macOS** (Unix domain sockets `0600` + `systemd` / `launchd`). Windows runtime and browser transport are not supported.
 
@@ -136,13 +138,12 @@ Runnable examples: [service](examples/service/README.md) · [stream](examples/st
 
 | Artifact | Source | Distribution |
 | --- | --- | --- |
-| Broker, agent & CLI runtime | `packages/runtime/src` | standalone GitHub Releases (`SHA256SUMS` + `contrib/install.sh`), and `stitchwire` on npm (`bun add -g stitchwire`); requires Bun ≥1.4.4 |
+| Broker, agent & CLI runtime | `packages/runtime/src` | one program for each system on GitHub Releases, with `install.sh`; and `stitchwire` on npm (`bun add -g stitchwire`), which needs Bun ≥1.4.4 |
 | Typed local client SDK | `packages/client/src` | GitHub Releases, and `@stitchwire/client` on npm (ESM + TypeScript declarations; Node ≥22.3.0 / Bun ≥1.4.4; peer `stitchkit` and `zod`) |
 | Shared transport contracts | `packages/contracts/src` | Internal workspace package (`private: true`), bundled into runtime and client |
 
-Service templates live in `contrib/`:
-- **Linux (`systemd`):** `contrib/systemd/stitchwire-agent.service`, `contrib/systemd/stitchwire-broker.service`
-- **macOS (`launchd`):** no template: `install.sh` sets the agent up as a service with its own signed app, and `stitchwire service install|status|uninstall` manages it ([macOS service](docs/architecture/distribution.md#macos-service))
+`stitchwire service install [agent|broker]` writes the service itself, under `systemd` on Linux and `launchd` on macOS ([services](docs/architecture/distribution.md#services)).
+
 - **Broker TLS reverse proxy:** `contrib/nginx/stitchwire-broker.conf`
 
 ## Guarantees and deliberate limits
@@ -176,6 +177,7 @@ On macOS, `bun run check` also builds the app of the service, which needs the Xc
 - [Vision](docs/VISION.md) — product direction and deliberate limits
 - [Architecture and packaging](docs/architecture/product.md) — runtime, broker, agent and planes
 - [Distribution and installation](docs/architecture/distribution.md) — artifacts, macOS/Linux supervision and removal
+- [Machines of one person](docs/architecture/connected-machines.md) — one call that connects them, without a domain or a certificate to buy
 - [Local node enrollment](docs/architecture/enrollment.md) — repeatable admission, binding and detach
 - [Diagnostics](docs/architecture/diagnostics.md) — bounded `stitchwire doctor --json`, with the same checks and exit status as text mode; scheduling stays with the operator
 - [Publication inputs](docs/architecture/publication.md) — clean history-free snapshots and release gates

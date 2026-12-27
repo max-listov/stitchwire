@@ -201,26 +201,23 @@ test('init uses exact private mode under a restrictive umask', async () => {
   }
 });
 
-test('supervisor refuses a FIFO config promptly and recovers on the next regular edition', async () => {
+test('a running half refuses a FIFO config promptly and recovers on the next regular edition', async () => {
   const root = mkdtempSync('/tmp/wire-supervise-fifo-');
   try {
     const path = join(root, 'node.json');
     writeFileSync(path, JSON.stringify(node));
-    const supervisePath = join(
-      import.meta.dir,
-      '../packages/runtime/src/cli/supervise.ts',
-    );
+    const reloadedPath = join(import.meta.dir, '../packages/runtime/src/cli/reloaded.ts');
     const ioPath = join(import.meta.dir, '../packages/runtime/src/config/io.ts');
     const code = `
       import {unlinkSync, writeFileSync} from 'node:fs';
-      import {supervise} from ${JSON.stringify(supervisePath)};
+      import {startReloaded} from ${JSON.stringify(reloadedPath)};
       import {parseNodeConfigBytes} from ${JSON.stringify(ioPath)};
       const path = ${JSON.stringify(path)}; let starts=0;
-      const running=await supervise({what:'fixture', path, load:parseNodeConfigBytes, start:()=>{starts++;return{stop:async()=>{}}}, watchMs:60000});
+      const running=await startReloaded({what:'fixture', path, load:parseNodeConfigBytes, start:()=>{starts++;return{stop:async()=>{}}}, watchMs:60000});
       unlinkSync(path); if(Bun.spawnSync(['mkfifo',path]).exitCode!==0)throw Error('mkfifo failed');
-      await running.reload(); const refused={starts,reloads:running.reloads};
+      await running.triggerReload(); const refused={starts,reloads:running.status().reloads};
       unlinkSync(path); writeFileSync(path,${JSON.stringify(JSON.stringify({ ...node, serves: false }))});
-      await running.reload(); console.log(JSON.stringify({refused,starts,reloads:running.reloads})); await running.stop();`;
+      await running.triggerReload(); console.log(JSON.stringify({refused,starts,reloads:running.status().reloads})); await running.shutdown();`;
     const result = await runNativeCommand({
       executable: process.execPath,
       args: ['--eval', code],

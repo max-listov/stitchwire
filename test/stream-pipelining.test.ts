@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { StreamProfileSchema } from '../packages/contracts/src/node/profiles.ts';
 import { MAX_STREAM_WINDOW_BYTES } from '../packages/contracts/src/protocol/bounds.ts';
 import type {
   StreamAck,
@@ -13,7 +14,6 @@ import type {
 import { StreamRouter, type StreamSink } from '../packages/runtime/src/broker/streams.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
-import { StreamProfileSchema } from '../packages/runtime/src/config/profiles.ts';
 import { StreamConsumer } from '../packages/runtime/src/node/stream-consumer.ts';
 import { ProducerFailure } from '../packages/runtime/src/node/stream-failure.ts';
 import {

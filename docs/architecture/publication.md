@@ -50,16 +50,11 @@ inventory includes build/test tools as well as runtime packages and is not a min
 License/NOTICE files are copied verbatim. Missing notices or undeclared licenses remain explicit
 review entries; a package manifest license declaration is not independent legal approval.
 
-Permitted candidate outputs are the reviewed source snapshot, runtime, packed SDK, the runtime npm
-package (`dist/runtime-package/stitchwire-<version>.tgz`), LICENSE, THIRD_PARTY_NOTICES, dependency
-inventory and exact checksums. `contrib/install.sh` is a deterministic generated source artifact built
-from `scripts/installer/` by `bun run build:installer` (verified by `bun run check:installer`), fetched
-from the repository, and installs only signed assets listed in a release's `SHA256SUMS`. Installation
-tests must use those
-same bytes. Do not attach operator configuration, tokens, logs, rollback artifacts or unreviewed
-historical archives. A private rollback packet and a public release set are different outputs: a
-candidate directory holds them as `rollback/` and `release/`, each sealed by its own manifest and
-`SHA256SUMS`, and publication uploads `release/` only.
+A release holds the program of each system, the packed SDK, the runtime npm package
+(`stitchwire-<version>.tgz`), `install.sh`, LICENSE, THIRD_PARTY_NOTICES, the dependency inventory, the
+manifest and the signed checksums, and nothing else: the sealing step refuses a file that
+`scripts/release/product.ts` does not declare. Installation tests use those same bytes. Do not attach
+operator configuration, tokens, logs or unreviewed historical archives.
 
 ## Release decision
 
@@ -74,7 +69,7 @@ tested artifact checksums. The release pipeline must actually run its advertised
 configuration alone is not a passing CI receipt.
 
 Public source distribution uses a history-free snapshot (`scripts/public-source.ts`). Unreviewed
-private history and rollback artifacts never enter a public release packet. Existing repository
+private history never enters a public release packet. Existing repository
 history and release attachments are not in the snapshot and must not be exposed by changing
 repository visibility.
 
@@ -104,8 +99,7 @@ In order. Each proves something different, and the last one is the one the decis
 
 1. `bun run verify` — typecheck, lint, the whole test suite, the runtime build, the packed client
    installed and typechecked on both runtimes, the dependency inventory, the publication guard, the
-   secret content audit, and `check:installer` (confirming `contrib/install.sh` matches
-   `scripts/installer/`).
+   secret content audit.
    It proves the tree is internally consistent. It does **not** exercise two releases against each
    other, so a green `verify` is not a release decision.
 1b. **The content audit, and it runs BEFORE the tag exists.** `verify` cannot include it: the audit
@@ -117,10 +111,11 @@ In order. Each proves something different, and the last one is the one the decis
    spelled out in a test fixture rather than assembled at runtime. Nothing about those is caught by
    any gate above, and an audit run before the last edit answers about a tree that no longer
    exists.
-2. `bun scripts/create-candidate.ts` — the release set (artifact, runtime notices, manifest and
-   checksums signed with the supplied Ed25519 release key) and the private rollback packet beside it.
-3. `bun run smoke -- --candidate-binary <candidate>/release/stitchwire-<version> --rollback-binary
-   <candidate>/rollback/stitchwire-<previous>.rollback` (`scripts/release-smoke.ts`)
+2. `bun scripts/release/assemble.ts --out <folder> --release` and `devkit installable seal` — the sealed
+   folder. `devkit installable prove --folder <folder> --older <previous folder>` then installs, updates and
+   returns it on each system, with damaged and foreign releases as controls.
+3. `bun run smoke -- --candidate-binary <program> --rollback-binary <program of the previous release>`
+   (`scripts/release-smoke.ts`)
    — the mixed-version matrix. Ten scenarios across RPC, streams, events, resume, peer RTT, config
    preflight and rollback.
 4. Install the published upgrade on an isolated broker and agent. Observe their connection, then coordinate fleet activation and check real calls after rollout.

@@ -1,7 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import {
   chmod,
-  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -1004,13 +1003,11 @@ test('ServiceExecutor pools Unix transports and evicts them on policy change, ch
       throw new Error('expected transport after chmod restore');
     expect(beforeReplaceTransport.closed).toBe(false);
 
-    // 5. Replacing the socket inode evicts & closes the old pooled transport and dials the replacement owner.
-    const beforeInode = (await lstat(socketPath)).ino;
+    // 5. Replacing the socket file, which on Linux may take the inode number of the old one, evicts & closes the old pooled transport and dials the replacement owner.
     owner.stop(true);
     await rm(socketPath, { force: true });
     generation = 2;
     owner = startOwner(generation);
-    expect((await lstat(socketPath)).ino).not.toBe(beforeInode);
     const afterReplace = await executor.execute(makeCall(), new AbortController().signal);
     expect(afterReplace).toMatchObject({
       status: 'response',

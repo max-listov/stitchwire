@@ -23,11 +23,8 @@ import { BrokerConfigSchema } from './broker.ts';
 import { anyJson, MAX_CONFIG_FILE_BYTES, sha256 } from './io.ts';
 import { NodeConfigSchema } from './node.ts';
 
-const DialSchema = NodeConfigSchema.shape.brokers.element
-  .pick({ id: true, url: true })
-  .safeExtend({
-    tokenSha256: Sha256Schema,
-  });
+const { id, url, certificate } = NodeConfigSchema.shape.brokers.element.shape;
+const DialSchema = z.strictObject({ id, url, certificate, tokenSha256: Sha256Schema });
 export const ConfigInspectionSchema = z.strictObject({
   kind: z.enum(['node', 'broker']),
   nodeId: NodeIdSchema.nullable(),
@@ -61,9 +58,10 @@ export function inspectConfig(kind: 'node' | 'broker', path: string): ConfigInsp
     kind,
     nodeId: node?.nodeId ?? null,
     brokers:
-      node?.brokers.map(({ id, url, token }) => ({
+      node?.brokers.map(({ id, url, certificate, token }) => ({
         id,
         url,
+        ...(certificate && { certificate }),
         tokenSha256: sha256(token),
       })) ?? [],
     nodes: broker?.nodes ?? [],

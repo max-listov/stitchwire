@@ -52,7 +52,7 @@ async function openJournal<Schema extends z.ZodType>(
   } catch (error) {
     const detail = String(error);
     if (detail.includes('EEXIST') && detail.includes('.lock')) {
-      throw new Error(describeLock(path, `${path}.lock`, error), { cause: error });
+      throw new Error(await describeLock(path, `${path}.lock`, error), { cause: error });
     }
     throw error;
   }

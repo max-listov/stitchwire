@@ -354,48 +354,60 @@ test('policy denial never tries an alternative broker with a wider grant', async
           (await extraTarget.status()).connected,
       ),
     ).toBe(true);
+    // Which broker a request takes depends on what the node has heard and measured by then, so both
+    // answers are waited for. The streams come first: whatever they left in a journal stands before
+    // the last call there.
+    const streams = { denied: 0, completed: 0 };
     expect(
-      await policyCaller.call({ to: 'target', argv: ['echo'], stdin: null }),
-    ).toMatchObject({
-      failure: 'denied',
-      refusal: 'policy',
-    });
-    // The next explicit request may use the other declared lane; it is not a retry.
-    const frames = [];
-    for await (const frame of policyCaller.openStream({
-      to: 'target',
-      profile: 'echo',
-      args: [],
-      stdin: null,
-      cursor: null,
-    }))
-      frames.push(frame);
-    expect(frames.at(-1)).toMatchObject({ reason: 'completed' });
-    const denied = [];
-    for await (const frame of policyCaller.openStream({
-      to: 'target',
-      profile: 'echo',
-      args: [],
-      stdin: null,
-      cursor: null,
-    }))
-      denied.push(frame);
-    expect(denied.at(-1)).toMatchObject({ failure: 'denied', refusal: 'policy' });
-    expect(
-      await until(async () =>
-        (await audit('left')).some((row) => row.kind === 'call' && row.from === 'policy'),
-      ),
+      await until(async () => {
+        const frames = [];
+        for await (const frame of policyCaller.openStream({
+          to: 'target',
+          profile: 'echo',
+          args: [],
+          stdin: null,
+          cursor: null,
+        }))
+          frames.push(frame);
+        const last = frames.at(-1);
+        if (last !== undefined && 'refusal' in last && last.refusal === 'policy')
+          streams.denied += 1;
+        else {
+          expect(last).toMatchObject({ reason: 'completed' });
+          streams.completed += 1;
+        }
+        return streams.denied > 0 && streams.completed > 0;
+      }),
     ).toBe(true);
+    const denied: string[] = [];
+    const allowed: string[] = [];
     expect(
-      (await audit('right')).filter(
-        (row) => row.kind === 'call' && row.from === 'policy',
-      ),
-    ).toHaveLength(0);
-    expect(
-      (await audit('right')).filter(
-        (row) => row.kind === 'stream-open' && row.from === 'policy',
-      ),
-    ).toHaveLength(1);
+      await until(async () => {
+        const result = await policyCaller.call({
+          to: 'target',
+          argv: ['echo'],
+          stdin: null,
+        });
+        const isDenied = result.refusal === 'policy';
+        expect(result.failure).toBe(isDenied ? 'denied' : 'none');
+        (isDenied ? denied : allowed).push(result.id);
+        return denied.length > 0 && !isDenied;
+      }),
+    ).toBe(true);
+    // Each request reached one broker: a denied one left nothing at the broker that would allow it.
+    const recorded = async (id: string, kind: 'call' | 'stream-open') =>
+      (await audit(id)).filter((row) => row.kind === kind && row.from === 'policy');
+    const calls = async (id: string) =>
+      (await recorded(id, 'call')).map((row) => ('id' in row ? row.id : null));
+    for (const [id, expected, opened] of [
+      ['left', denied, streams.denied],
+      ['right', allowed, streams.completed],
+    ] as const) {
+      const last = expected.at(-1) ?? '';
+      expect(await until(async () => (await calls(id)).includes(last))).toBe(true);
+      expect(await calls(id)).toEqual([...expected]);
+      expect(await recorded(id, 'stream-open')).toHaveLength(opened);
+    }
   } finally {
     await policyCaller.stop();
     await extraTarget.stop();
