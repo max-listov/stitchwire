@@ -1,9 +1,9 @@
 /** Loading the broker and node configuration files. */
 
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { type JsonValueSchema, parseJsonBytes, readJsonOnce } from 'stitchkit/files';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { type BrokerConfig, BrokerConfigSchema } from './broker.ts';
 import { type NodeConfig, NodeConfigSchema } from './node.ts';
 import { paths } from './paths.ts';
@@ -62,30 +62,64 @@ function parseConfigJsonBytes(bytes: Uint8Array, path: string, what: string): un
   }
 }
 
+const PlainObjectSchema = z.record(z.string(), z.unknown());
+
+/**
+ * When a config file omits `fleet.copy`, resolve the retained bundle beside that config file rather
+ * than from this process's default folder layout. Matches `services.d`, `events.d` and `settings.json`,
+ * so unmigrated Linux configs under `/root/.config/stitchwire/` keep finding their adjacent bundle.
+ */
+function withAdjacentFleetCopy(
+  raw: unknown,
+  path: string,
+  filename: 'fleet-bundle.json' | 'broker-fleet-bundle.json',
+): unknown {
+  const parsedRaw = PlainObjectSchema.safeParse(raw);
+  if (!parsedRaw.success) return raw;
+  const parsedFleet = PlainObjectSchema.safeParse(parsedRaw.data.fleet);
+  if (!parsedFleet.success || parsedFleet.data.copy !== undefined) return raw;
+  return {
+    ...parsedRaw.data,
+    fleet: { ...parsedFleet.data, copy: join(dirname(path), filename) },
+  };
+}
+
+export function parseBrokerConfig(raw: unknown, path = paths.brokerConfig): BrokerConfig {
+  return parseOrThrow(
+    BrokerConfigSchema,
+    withAdjacentFleetCopy(raw, path, 'broker-fleet-bundle.json'),
+    path,
+  );
+}
+
+export function parseNodeConfig(raw: unknown, path = paths.nodeConfig): NodeConfig {
+  return parseOrThrow(
+    NodeConfigSchema,
+    withAdjacentFleetCopy(raw, path, 'fleet-bundle.json'),
+    path,
+  );
+}
+
 export function parseBrokerConfigBytes(
   bytes: Uint8Array,
   path = paths.brokerConfig,
 ): BrokerConfig {
-  return parseOrThrow(
-    BrokerConfigSchema,
-    parseConfigJsonBytes(bytes, path, 'broker'),
-    path,
-  );
+  return parseBrokerConfig(parseConfigJsonBytes(bytes, path, 'broker'), path);
 }
 
 export function parseNodeConfigBytes(
   bytes: Uint8Array,
   path = paths.nodeConfig,
 ): NodeConfig {
-  return parseOrThrow(NodeConfigSchema, parseConfigJsonBytes(bytes, path, 'node'), path);
+  return parseNodeConfig(parseConfigJsonBytes(bytes, path, 'node'), path);
 }
 
 export function loadBrokerConfig(path = paths.brokerConfig): BrokerConfig {
-  return parseOrThrow(BrokerConfigSchema, readConfigJson(path, 'broker'), path);
+  return parseBrokerConfig(readConfigJson(path, 'broker'), path);
 }
 
 export function loadNodeConfig(path = paths.nodeConfig): NodeConfig {
-  return parseOrThrow(NodeConfigSchema, readConfigJson(path, 'node'), path);
+  return parseNodeConfig(readConfigJson(path, 'node'), path);
 }
 
 /**
@@ -95,7 +129,7 @@ export function loadNodeConfig(path = paths.nodeConfig): NodeConfig {
  */
 export function loadNodeConfigIfPresent(path = paths.nodeConfig): NodeConfig | null {
   const result = readConfigJsonIfPresent(path, 'node');
-  return result.found ? parseOrThrow(NodeConfigSchema, result.value, path) : null;
+  return result.found ? parseNodeConfig(result.value, path) : null;
 }
 
 export function ensureStateDir(file: string): void {

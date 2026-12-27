@@ -20,7 +20,13 @@ import {
 } from '../fleet/projection.ts';
 import { asJson, type Json } from '../json.ts';
 import { BrokerConfigSchema } from './broker.ts';
-import { anyJson, MAX_CONFIG_FILE_BYTES, sha256 } from './io.ts';
+import {
+  anyJson,
+  MAX_CONFIG_FILE_BYTES,
+  parseBrokerConfig,
+  parseNodeConfig,
+  sha256,
+} from './io.ts';
 import { NodeConfigSchema } from './node.ts';
 
 const { id, url, certificate } = NodeConfigSchema.shape.brokers.element.shape;
@@ -49,8 +55,8 @@ export function inspectConfig(kind: 'node' | 'broker', path: string): ConfigInsp
   const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
   if (reading.state !== 'read') throw new Error(`configuration is ${reading.state}`);
   const raw = asJson(reading.value);
-  const node = kind === 'node' ? NodeConfigSchema.parse(raw) : null;
-  const broker = kind === 'broker' ? BrokerConfigSchema.parse(raw) : null;
+  const node = kind === 'node' ? parseNodeConfig(raw, path) : null;
+  const broker = kind === 'broker' ? parseBrokerConfig(raw, path) : null;
   const config = node ?? broker;
   if (config === null) throw new Error('configuration kind missing');
   const fleet = config.fleet;

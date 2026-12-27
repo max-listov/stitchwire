@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inspectConfig } from '../packages/runtime/src/config/inspect.ts';
+import { loadNodeConfig } from '../packages/runtime/src/config/io.ts';
 import { fleetSigner } from './signed-fleet.ts';
 
 test('inspection reads the configured retained copy and returns credential digests only', () => {
@@ -46,6 +47,41 @@ test('inspection reads the configured retained copy and returns credential diges
       serial: null,
     });
     expect(readFileSync(path)).toEqual(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('omitted fleet.copy resolves beside the config file for inspect and load', () => {
+  const root = mkdtempSync('/tmp/config-inspection-adjacent-');
+  const path = join(root, 'legacy/node.json');
+  const adjacent = join(root, 'legacy/fleet-bundle.json');
+  try {
+    mkdirSync(join(root, 'legacy'));
+    const key = fleetSigner('adjacent');
+    const bundle = key.edition(
+      { version: 1, members: { worker: { copy: 'full', zone: 'inner' } }, access: [] },
+      9,
+      '2026-01-01T00:00:00.000Z',
+    );
+    writeFileSync(adjacent, JSON.stringify(bundle));
+    writeFileSync(
+      path,
+      JSON.stringify({
+        nodeId: 'worker',
+        brokers: [
+          { id: 'primary', url: 'https://example.invalid', token: 'r'.repeat(40) },
+        ],
+        fleet: { trust: key.trust },
+      }),
+    );
+    expect(loadNodeConfig(path).fleet?.copy).toBe(adjacent);
+    expect(inspectConfig('node', path).fleet).toMatchObject({
+      copy: adjacent,
+      serial: 9,
+      state: 'aligned',
+      signers: ['adjacent'],
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

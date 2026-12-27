@@ -10,7 +10,13 @@ import { sameTables } from '../fleet/projection.ts';
 import { asJson } from '../json.ts';
 import { BrokerConfigSchema } from './broker.ts';
 import { configIdentity } from './identity.ts';
-import { anyJson, MAX_CONFIG_FILE_BYTES, sha256 } from './io.ts';
+import {
+  anyJson,
+  MAX_CONFIG_FILE_BYTES,
+  parseBrokerConfig,
+  parseNodeConfig,
+  sha256,
+} from './io.ts';
 import { NodeConfigSchema } from './node.ts';
 import { writePrivateText } from './private-file.ts';
 import { withConfigLock } from './transaction.ts';
@@ -53,8 +59,8 @@ export async function updateConfig(
   return withConfigLock(target, () => {
     const before = readRegularFileSync(target, { limit: MAX_CONFIG_FILE_BYTES });
     const raw = parseJsonBytes(before);
-    const schema = kind === 'node' ? NodeConfigSchema : BrokerConfigSchema;
-    const config = schema.parse(raw);
+    const parse = kind === 'node' ? parseNodeConfig : parseBrokerConfig;
+    const config = parse(raw, target);
     const value = asJson(raw);
     let next: unknown;
     if (request.operation === 'replace') {
@@ -95,7 +101,7 @@ export async function updateConfig(
         throw new Error('retained fleet bundle has no tables for this node');
       next = { ...value, fleet: { ...asJson(value.fleet), trust: request.trust } };
     }
-    schema.parse(next);
+    parse(next, target);
     const body = `${JSON.stringify(next, null, 2)}\n`;
     const changed = !Buffer.from(before).equals(Buffer.from(body));
     if (!check && changed) writePrivateText(target, body);

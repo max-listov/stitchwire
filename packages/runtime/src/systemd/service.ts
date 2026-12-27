@@ -376,9 +376,15 @@ export function describeUnit(
     const file = role === 'agent' ? 'node.json' : 'broker.json';
     // The Bun that ran the half is the one its commands found.
     const bun = environment[SERVICE_BUN] ?? (at === 2 ? command[0] : undefined);
+    // Releases up to 0.67 ran through Bun without `--config` and read `<home>/.config/stitchwire/`;
+    // keep that path when migrating their unit instead of switching it to `/etc/stitchwire/` unread.
+    const defaultLayout =
+      at === 2 && layout.kind === 'machine'
+        ? { homeDir: environment.HOME ?? home, env: environment }
+        : layout;
     return {
       ...{ scope, unit, role },
-      config: configured ?? join(defaultConfigDir(layout), file),
+      config: configured ?? join(defaultConfigDir(defaultLayout), file),
       environment: { ...environment, ...serviceBun(home, bun) },
       settings: kept,
     };

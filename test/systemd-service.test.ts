@@ -358,4 +358,26 @@ describe('the units of a machine that run the installed program', () => {
       /^wire-node\.service says CPUQuota=20%, which this version would lose/,
     );
   });
+
+  test('an earlier Bun system unit without --config keeps reading from HOME rather than /etc/stitchwire', async () => {
+    units = [
+      {
+        scope: 'system',
+        name: 'stitchwire-agent.service',
+        state: 'active',
+        text: `[Service]\nExecStart=/usr/local/bin/bun ${program} agent\nEnvironment=HOME=${home}\n`,
+      },
+    ];
+    expect(await found()).toEqual([
+      expect.objectContaining({
+        isWanted: true,
+        described: expect.objectContaining({
+          scope: 'system',
+          unit: 'stitchwire-agent.service',
+          role: 'agent',
+          config: `${home}/.config/stitchwire/node.json`,
+        }),
+      }),
+    ]);
+  });
 });
