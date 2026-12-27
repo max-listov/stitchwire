@@ -89,7 +89,13 @@ export class ServiceExecutor {
   private readonly activeOpens = new Set<Promise<ServiceDispatch>>();
   private policyEdition = 0;
   private policyFingerprint: string;
-  private readonly sockets = new SocketCeiling();
+  /**
+   * Separate per-socket concurrency ceilings for unary RPCs and long-lived streams so open
+   * streams (up to `MAX_STREAM_TIMEOUT_MS`) never starve unary calls on the same owner socket,
+   * and unary bursts never block stream opens.
+   */
+  private readonly unarySockets = new SocketCeiling();
+  private readonly streamSockets = new SocketCeiling();
   /**
    * The identity of each bound socket path, resolved once per policy edition: the path walk is not
    * per call. A socket directory re-pointed under a running policy keeps the identity it had until
@@ -97,7 +103,10 @@ export class ServiceExecutor {
    */
   private readonly socketKeys = new Map<string, string>();
   private readonly transportPool: UnixTransportPool;
-  private readonly admission = createBoundedAdmission({
+  private readonly unaryAdmission = createBoundedAdmission({
+    policy: { global: { maxConcurrent: SERVICE_MAX_INFLIGHT } },
+  });
+  private readonly streamAdmission = createBoundedAdmission({
     policy: { global: { maxConcurrent: SERVICE_MAX_INFLIGHT } },
   });
 
@@ -145,7 +154,8 @@ export class ServiceExecutor {
   }
 
   async drain(): Promise<void> {
-    this.admission.stopAdmission();
+    this.unaryAdmission.stopAdmission();
+    this.streamAdmission.stopAdmission();
     this.shutdown.abort('agent-shutdown');
     await Promise.allSettled([...this.active, ...this.activeOpens]);
     await this.transportPool.closeAll();
@@ -291,10 +301,14 @@ export class ServiceExecutor {
       const { socketPath } = resolved.binding;
       const budgetKey = this.socketKeys.get(socketPath) ?? socketIdentity(socketPath);
       this.socketKeys.set(socketPath, budgetKey);
-      const freeSocket = this.sockets.acquire(budgetKey, resolved.limits.maxInflight);
+      const socketCeiling =
+        responseKind === 'stream' ? this.streamSockets : this.unarySockets;
+      const executorAdmission =
+        responseKind === 'stream' ? this.streamAdmission : this.unaryAdmission;
+      const freeSocket = socketCeiling.acquire(budgetKey, resolved.limits.maxInflight);
       if (freeSocket === null)
         return { accepted: false, outcome: serviceFailure('capacity') };
-      const admitted = this.admission.acquire();
+      const admitted = executorAdmission.acquire();
       if (admitted.outcome === 'refused') {
         freeSocket();
         return { accepted: false, outcome: serviceFailure('capacity') };

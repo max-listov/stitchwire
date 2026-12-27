@@ -407,3 +407,18 @@ test('the deadline ends with the read: the handler and the forwarded signal are 
   await Bun.sleep(60);
   expect(forwarded.signal.aborted).toBe(false);
 });
+
+test('the optional server handle is forwarded unchanged to the inner handler', async () => {
+  const seenServers: unknown[] = [];
+  const fakeServer = { id: 'runtime-server' };
+  const ingress = createServiceIngress<typeof fakeServer>({
+    descriptor,
+    handler: (_request, server) => {
+      seenServers.push(server);
+      return new Response('{"ok":true}');
+    },
+  });
+  const response = await ingress(post(JSON.stringify(envelope())), fakeServer);
+  expect(response.status).toBe(200);
+  expect(seenServers).toEqual([fakeServer]);
+});

@@ -164,9 +164,10 @@ export class UnixTransportPool {
         // Defense-in-depth at connection dial time alongside `isPrivateUnixEndpoint`, which also
         // enforces group-gid and parent-directory privacy on every dispatch.
         rejectWorldAccessible: true,
-        // Pooled transport serves concurrent calls up to the executor's global admission ceiling;
-        // per-socket concurrency stays enforced by `SocketCeiling` prior to transport dispatch.
-        maxConnections: SERVICE_MAX_INFLIGHT,
+        // Pooled transport serves up to `SERVICE_MAX_INFLIGHT` concurrent unary calls and
+        // `SERVICE_MAX_INFLIGHT` concurrent open streams without exhausting Unix connections;
+        // per-socket concurrency stays enforced by `ServiceExecutor`'s separate `SocketCeiling`s.
+        maxConnections: SERVICE_MAX_INFLIGHT * 2,
         maxHeaderBytes: 8192,
         maxRedirects: 0,
       });

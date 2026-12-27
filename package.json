@@ -1,6 +1,6 @@
 {
   "name": "stitchwire",
-  "version": "0.68.0",
+  "version": "0.69.0",
   "description": "Broker-mediated typed RPC, bounded streams and volatile events between machines that cannot reach each other directly.",
   "license": "MIT",
   "author": "Max Listov",
@@ -75,7 +75,7 @@
     "@socket.io/bun-engine": "^0.1.2",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
-    "stitchkit": "0.152.2",
+    "stitchkit": "0.153.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,5 +1,5 @@
 import { readBoundedBody } from 'stitchkit/http';
-import { defineRequestIngress } from 'stitchkit/server';
+import { defineRequestIngress, inheritRequestLifecycle } from 'stitchkit/server';
 import { z } from 'zod';
 import { jsonEnvelopeBytes } from '../../contracts/src/protocol/json-bounds.ts';
 import { serviceOperationTimeout } from '../../contracts/src/service/budgets.ts';
@@ -59,11 +59,11 @@ function refusal(detail: string): Response {
  * answered `invalid-request` without calling `handler`. It ends when the envelope is read; `handler`, a
  * streamed response and the node's cancellation on `request.signal` are not under it.
  */
-export function createServiceIngress(options: {
+export function createServiceIngress<TServer = unknown>(options: {
   descriptor: ServiceDescriptor;
-  handler: (request: Request) => Response | Promise<Response>;
+  handler: (request: Request, server?: TServer) => Response | Promise<Response>;
   bodyTimeoutMs?: number;
-}): (request: Request) => Promise<Response> {
+}): (request: Request, server?: TServer) => Promise<Response> {
   const descriptor = ServiceDescriptorSchema.parse(options.descriptor);
   const { handler } = options;
   if (typeof handler !== 'function')
@@ -87,7 +87,7 @@ export function createServiceIngress(options: {
   const envelopeBytes = jsonEnvelopeBytes(
     Math.max(...descriptor.operations.map((operation) => operation.limits.requestBytes)),
   );
-  return async (request) => {
+  return async (request, server) => {
     if (request.method !== 'POST') return refusal('service requests are POST envelopes');
     if (declaredLengthExceeds(request.headers, envelopeBytes))
       return refusal('service envelope exceeds the descriptor request limit');
@@ -143,12 +143,15 @@ export function createServiceIngress(options: {
       body: call.payload,
       signal: request.signal,
     });
+    // Preserve outer server stream tracking (`ownHttpStream`) and Bun `server.timeout` binding
+    // across the synthetic envelope request without leaking `defineRequestIngress` caller identity.
+    inheritRequestLifecycle(request, forwarded);
     delivered.attach(forwarded, {
       caller: call.caller,
       operation: call.operation,
       id: call.id,
       traceId: trace.success ? trace.data : call.id,
     });
-    return handler(forwarded);
+    return handler(forwarded, server);
   };
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.69.0 — 2026-12-28
+
+Service streams keep unary calls unblocked on the same owner socket, and service ingress inherits the outer HTTP server request lifecycle.
+
+### ⚠️ Breaking changes
+
+**Who must act:** applications depending on `@stitchwire/client`.
+
+- Upgrade StitchKit to 0.153.0 or later together with `@stitchwire/client` 0.40.0: `createServiceIngress` now inherits the outer request lifecycle via `inheritRequestLifecycle` from `stitchkit/server`.
+
+### Changed
+
+- Publish `@stitchwire/client` 0.40.0 from the same sources ([client guide](packages/client/README.md)).
+- Build with StitchKit 0.153.0.
+
+### Fixed
+
+- Isolate unary and streaming per-socket concurrency ceilings and executor admissions in `ServiceExecutor` (with doubled pooled transport connection headroom) so long-lived service streams never starve unary RPCs on the same owner socket.
+- Forward the optional runtime `server` handle and inherit outer request lifecycle in `createServiceIngress`, keeping silent service streams alive past Bun `idleTimeout` and allowing `server.shutdown()` to drain cleanly without forced termination.
+
 ## 0.68.0 — 2026-12-27
 
 StitchWire is one program for each system with everything inside, and every process of it has a name of its own.
