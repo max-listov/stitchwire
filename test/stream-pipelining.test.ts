@@ -95,7 +95,7 @@ function makeServiceExecutor(
             id: call.id,
             caller: call.from,
             service: call.service,
-            revision: call.revision,
+            revision: call.revision ?? '1',
             operation: call.operation,
             payload: call.payload,
           },
@@ -393,6 +393,45 @@ describe('stream pipelining and credit accounting', () => {
     expect(spy.errors[0]?.detail).toContain('socket write failed');
   });
 
+  test('credit that comes after a rejected chunk does not replace the reason', async () => {
+    const chunkSize = 1_024;
+    const limits: StreamLimits = {
+      maxChunkBytes: chunkSize,
+      maxWindowBytes: chunkSize * 2,
+      maxStreamBytes: chunkSize * 16,
+      slowConsumerTimeoutMs: 10_000,
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(filledBytes(chunkSize, 1));
+      },
+    });
+    const spy = createDeferredTransport();
+    let granted = false;
+    const session: ProducerSession = new ProducerSession(
+      makeServiceInvoke(limits),
+      null,
+      // The owner is stopped by the rejection, before the session has reported it.
+      makeServiceExecutor(stream, chunkSize * 16, () => {
+        granted = true;
+        session.addCredit(chunkSize);
+      }),
+      spy.transport,
+      () => {},
+      () => {},
+    );
+    const run = session.run();
+    session.addCredit(chunkSize * 2);
+    expect(await until(() => spy.pendingAcks.length === 2)).toBe(true);
+    await settle();
+    spy.pendingAcks[0]?.resolve({ ok: false, detail: 'broker rejected seq 0' });
+    await run;
+    expect(granted).toBe(true);
+    expect(spy.ends).toEqual([]);
+    expect(spy.errors.map(({ reason }) => reason)).toEqual(['error']);
+    expect(spy.errors[0]?.detail).toContain('broker rejected seq 0');
+  });
+
   test('external timeout or limit cancellation is not overwritten by a subsequent rejected chunk ACK', async () => {
     const chunkSize = 1_024;
     const limits: StreamLimits = {
@@ -526,7 +565,7 @@ describe('stream pipelining and credit accounting', () => {
                 id: call.id,
                 caller: call.from,
                 service: call.service,
-                revision: call.revision,
+                revision: call.revision ?? '1',
                 operation: call.operation,
                 payload: call.payload,
               },
@@ -582,6 +621,7 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
     const routerEvents: Array<{ kind: string; payload: unknown }> = [];
     const sink: StreamSink = {
       invoke: (_socket, payload) => routerEvents.push({ kind: 'invoke', payload }),
+      head: (_socket, payload) => routerEvents.push({ kind: 'head', payload }),
       chunk: (_socket, payload) => routerEvents.push({ kind: 'chunk', payload }),
       window: (_socket, payload) => routerEvents.push({ kind: 'window', payload }),
       cancel: (_socket, payload) => routerEvents.push({ kind: 'cancel', payload }),
@@ -687,6 +727,7 @@ describe('StreamConsumer window batching and 1 MiB ceiling', () => {
     const routerEvents: Array<{ kind: string; payload: unknown }> = [];
     const sink: StreamSink = {
       invoke: (_socket, payload) => routerEvents.push({ kind: 'invoke', payload }),
+      head: (_socket, payload) => routerEvents.push({ kind: 'head', payload }),
       chunk: (_socket, payload) => routerEvents.push({ kind: 'chunk', payload }),
       window: (_socket, payload) => routerEvents.push({ kind: 'window', payload }),
       cancel: (_socket, payload) => routerEvents.push({ kind: 'cancel', payload }),

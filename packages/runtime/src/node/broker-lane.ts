@@ -154,6 +154,8 @@ export function createLaneAgent(
   const producers = new StreamProducerManager(
     config,
     {
+      head: (head) =>
+        laneStreamAck((resolve) => client.emit('stream:head', head, resolve)),
       chunk: (chunk) =>
         laneStreamAck((resolve) => client.emit('stream:chunk', chunk, resolve)),
       end: (end) => laneStreamAck((resolve) => client.emit('stream:end', end, resolve)),

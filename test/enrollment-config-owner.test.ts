@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { errnoOf } from 'stitchkit/primitives';
 import { LocalStatusSchema } from '../packages/contracts/src/door/status.ts';
 import type { EnrollmentNodeRequest } from '../packages/contracts/src/enrollment/request.ts';
 import type { FleetNodeTables } from '../packages/contracts/src/fleet/bundle.ts';
@@ -25,7 +26,6 @@ import {
   parseServiceDeclaration,
   SERVICE_MAX_DECLARATION_BYTES,
 } from '../packages/contracts/src/service/declaration.ts';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { BrokerConfigSchema } from '../packages/runtime/src/config/broker.ts';
 import {

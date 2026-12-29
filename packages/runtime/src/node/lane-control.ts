@@ -1,4 +1,5 @@
 import type { FleetBundle } from '../../../contracts/src/fleet/bundle.ts';
+import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type { EventDeclare } from '../../../contracts/src/protocol/topic.ts';
 import type { ServiceDeclare } from '../../../contracts/src/service/declaration.ts';
 import { wireLogger } from '../logger.ts';
@@ -50,6 +51,21 @@ export function createLaneControl(
       request(
         () => client.request('broker:health', { timeoutMs: ackTimeoutMs }),
         'broker health read',
+      ),
+    inviteDevice: (nodes: NodeId[]) =>
+      request(
+        () => client.request('device:invite', { nodes }, { timeoutMs: ackTimeoutMs }),
+        'device invitation',
+      ),
+    listDevices: () =>
+      request(
+        () => client.request('device:list', { timeoutMs: ackTimeoutMs }),
+        'device list',
+      ),
+    revokeDevice: (device: NodeId) =>
+      request(
+        () => client.request('device:revoke', { device }, { timeoutMs: ackTimeoutMs }),
+        'device revocation',
       ),
     onFleetOffer: (listener: (serial: number) => void): void => {
       fleetOffer = listener;

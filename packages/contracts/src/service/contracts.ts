@@ -91,7 +91,6 @@ function jsonText(maxBytes: number) {
     });
 }
 export const ServiceRequestPayloadSchema = jsonText(SERVICE_MAX_REQUEST_BYTES);
-export const ServiceResponsePayloadSchema = jsonText(SERVICE_MAX_RESPONSE_BYTES);
 export const WireServiceRequestPayloadSchema = utf8BoundedText(SERVICE_MAX_REQUEST_BYTES);
 export const WireServiceResponsePayloadSchema = utf8BoundedText(
   SERVICE_MAX_RESPONSE_BYTES,
@@ -101,7 +100,12 @@ const serviceCallFields = {
   traceId: z.uuid().optional(),
   to: NodeIdSchema,
   service: ServiceIdSchema,
-  revision: ServiceRevisionSchema,
+  /**
+   * The exact contract the caller was built with; another one standing on the target refuses the call.
+   * Left out, the call is answered by the revision that stands: for a caller that is updated on its own
+   * schedule and reads an answer tolerantly.
+   */
+  revision: ServiceRevisionSchema.optional(),
   operation: ServiceOperationIdSchema,
   timeoutMs: z.number().int().min(1).max(SERVICE_MAX_TIMEOUT_MS),
 };
@@ -112,7 +116,14 @@ export const ServiceCallSchema = z.strictObject({
 });
 export type ServiceCall = z.infer<typeof ServiceCallSchema>;
 
+/**
+ * Said by the caller and held to its connection by the broker, so the serving node can tell a device
+ * from a node of the same name.
+ */
+const deviceField = { device: z.literal(true).optional() };
+
 export const ServiceRouteSchema = ServiceCallSchema.extend({
+  ...deviceField,
   id: z.uuid(),
   from: NodeIdSchema,
 });
@@ -121,6 +132,7 @@ export type ServiceRoute = z.infer<typeof ServiceRouteSchema>;
 /** Wire-hop counterpart of `ServiceRouteSchema`: enforces shape and UTF-8 byte ceiling without re-parsing JSON. */
 export const WireServiceRouteSchema = z.strictObject({
   ...serviceCallFields,
+  ...deviceField,
   payload: WireServiceRequestPayloadSchema,
   id: z.uuid(),
   from: NodeIdSchema,
@@ -132,6 +144,8 @@ export const ServiceIngressSchema = z.strictObject({
   v: z.literal(1),
   id: z.uuid(),
   caller: NodeIdSchema,
+  /** The caller is a device this node invited, not a node of the fleet. */
+  device: z.literal(true).optional(),
   service: ServiceIdSchema,
   revision: ServiceRevisionSchema,
   operation: ServiceOperationIdSchema,
@@ -162,6 +176,12 @@ export const ServiceFailureOutcomeSchema = z
     transportCause: TransportCauseSchema.nullable(),
     cancellationOrigin: ServiceCancellationOriginSchema.optional(),
     diagnostics: ServiceDiagnosticsSchema.optional(),
+    /**
+     * The owner's answer was over the byte limit, so a smaller question may succeed; without it
+     * `invalid-response` is a damaged one. Sent to a device only: a node older than this field reads its
+     * outcome strictly, and would lose the failure itself.
+     */
+    exceeded: z.literal('response').optional(),
   })
   .superRefine((value, ctx) => {
     const transport =
@@ -199,23 +219,42 @@ export const ServiceFailureOutcomeSchema = z
         message: 'retryAfterMs requires capacity refusal',
       });
   });
+/** The status of an owner's answer: a redirect is never one. */
+export const ServiceHttpStatusSchema = z
+  .number()
+  .int()
+  .min(200)
+  .max(599)
+  .refine((code) => code < 300 || code >= 400);
 const serviceResponseFields = {
   status: z.literal('response'),
   delivery: z.literal('received'),
-  httpStatus: z
-    .number()
-    .int()
-    .min(200)
-    .max(599)
-    .refine((code) => code < 300 || code >= 400),
+  httpStatus: ServiceHttpStatusSchema,
   diagnostics: ServiceDiagnosticsSchema.optional(),
 };
 
+/**
+ * Whether `payload` is what an answer of this status carries: one JSON document, or nothing at all under
+ * a status that says there is no body, which is how an operation without a result answers.
+ */
+export function isServiceAnswer(httpStatus: number, payload: string): boolean {
+  return httpStatus === 204 || httpStatus === 205 ? payload === '' : isValidJson(payload);
+}
+
 export const ServiceOutcomeSchema = z.discriminatedUnion('status', [
-  z.strictObject({
-    ...serviceResponseFields,
-    payload: ServiceResponsePayloadSchema,
-  }),
+  z
+    .strictObject({
+      ...serviceResponseFields,
+      payload: WireServiceResponsePayloadSchema,
+    })
+    .superRefine(({ httpStatus, payload }, ctx) => {
+      if (!isServiceAnswer(httpStatus, payload))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['payload'],
+          message: 'payload must be one JSON document, or empty under status 204 or 205',
+        });
+    }),
   ServiceFailureOutcomeSchema,
 ]);
 export type ServiceOutcome = z.infer<typeof ServiceOutcomeSchema>;

@@ -37,6 +37,15 @@ const AuditEventSchema = z.discriminatedUnion('kind', [
     detail: z.string(),
   }),
   z.object({
+    kind: z.literal('device'),
+    action: z.enum(['invited', 'paired', 'revoked']),
+    device: z.string(),
+    /** The node that invited or revoked it. */
+    by: z.string(),
+    /** The nodes it may call. */
+    nodes: z.array(z.string()),
+  }),
+  z.object({
     kind: z.literal('protocol-rejected'),
     direction: z.string(),
     event: z.string(),

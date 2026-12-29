@@ -1,3 +1,4 @@
+import { errnoOf } from 'stitchkit/primitives';
 import { z } from 'zod';
 import {
   type BrokerHealth,
@@ -5,7 +6,6 @@ import {
   BrokerHealthWithheldReaderSchema,
   brokerHealthUrl,
 } from './contracts.ts';
-import { errnoOf } from './errno.ts';
 import { WireClientError } from './errors.ts';
 import { readJson } from './http.ts';
 

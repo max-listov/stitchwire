@@ -1,5 +1,5 @@
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -29,13 +29,24 @@ export function publishableClientManifest(
   return { ...published, publishConfig: { access: 'public' } };
 }
 
-/** Copy the built bundle, README and LICENSE beside the publishable manifest. */
+/** What SwiftPM makes in the source tree, for this machine only. */
+const SWIFT_BUILD = new Set(['.build', '.swiftpm', 'Package.resolved']);
+
+/**
+ * Copy the built bundle, the Swift package, README and LICENSE beside the publishable manifest. SwiftPM
+ * takes no package from a folder of a repository, so an application finds the Swift client here, at the
+ * version of the SDK its service uses.
+ */
 async function stageClientPackage(root: string): Promise<string> {
   const stage = resolve(root, CLIENT_PACKAGE_STAGE);
   await rm(stage, { recursive: true, force: true });
   await mkdir(stage, { recursive: true });
   await cp(resolve(root, 'packages/client/dist'), resolve(stage, 'dist'), {
     recursive: true,
+  });
+  await cp(resolve(root, 'swift'), resolve(stage, 'swift'), {
+    recursive: true,
+    filter: (path) => !SWIFT_BUILD.has(basename(path)),
   });
   await copyFile(resolve(root, 'packages/client/README.md'), resolve(stage, 'README.md'));
   // A license scanner looks at the package root, which is where the packer takes it from.

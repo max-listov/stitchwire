@@ -12,6 +12,7 @@ import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import { startBrokerApplication } from './broker-application.ts';
 import type { BrokerHandle } from './contracts.ts';
+import { DeviceRegistry, devicesPath, listenedAddresses } from './devices.ts';
 import type { StrandedNodes } from './handshake.ts';
 import { fleetPresence, nodePresence } from './health.ts';
 import { Registry } from './registry.ts';
@@ -57,9 +58,13 @@ export async function startBroker(
     transportObservation: BrokerTransportObservation,
     projection: () => ApplicationStatus,
   ) => {
+    const devices = new DeviceRegistry(devicesPath(config), audit, (node) =>
+      registry.isInner(node),
+    );
     const { socket, realtime } = await openWireSocket(
       config,
       registry,
+      devices,
       stranded,
       audit,
       protocolWindow,
@@ -68,6 +73,7 @@ export async function startBroker(
     const parts = createWireParts({
       config,
       registry,
+      devices,
       realtime,
       audit,
       configPath: options.configPath,
@@ -88,6 +94,8 @@ export async function startBroker(
     bindConnections({
       realtime,
       registry,
+      devices,
+      listens: () => listenedAddresses(config),
       audit,
       parts,
       transportObservation,

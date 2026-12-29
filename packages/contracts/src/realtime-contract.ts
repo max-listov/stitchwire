@@ -1,6 +1,14 @@
 import { defineRealtimeContract } from 'stitchkit';
 import { z } from 'zod';
 import {
+  DeviceInviteAckSchema,
+  DeviceInviteSchema,
+  DeviceListAckSchema,
+  DeviceRefusedSchema,
+  DeviceRevokeAckSchema,
+  DeviceRevokeSchema,
+} from './device/contracts.ts';
+import {
   FleetOfferSchema,
   FleetPublishAckSchema,
   FleetPublishSchema,
@@ -35,6 +43,7 @@ import {
   StreamChunkSchema,
   StreamEndSchema,
   StreamErrorSchema,
+  StreamHeadSchema,
   StreamInvokeSchema,
   StreamOpenSchema,
   StreamWindowSchema,
@@ -51,6 +60,8 @@ export const wireContract = defineRealtimeContract({
   serverToClient: {
     /** Broker → newly admitted node: the broker's own release and wire protocol version. */
     'broker:welcome': { args: z.tuple([BrokerWelcomeSchema]) },
+    /** Broker → a device it turns away, before it closes the connection. */
+    'device:refused': { args: z.tuple([DeviceRefusedSchema]) },
     'service:invoke': { args: z.tuple([WireServiceRouteSchema]) },
     'service:result': { args: z.tuple([WireServiceResultSchema]) },
     'service:cancel': { args: z.tuple([ServiceCancelSchema]) },
@@ -65,6 +76,7 @@ export const wireContract = defineRealtimeContract({
     /** Broker → everyone: a node arrived or left. */
     'node:presence': { args: z.tuple([PresenceSchema]) },
     'stream:invoke': { args: z.tuple([StreamInvokeSchema]) },
+    'stream:head': { args: z.tuple([StreamHeadSchema]) },
     'stream:chunk': { args: z.tuple([StreamChunkSchema]) },
     'stream:window': { args: z.tuple([StreamWindowSchema]) },
     'stream:cancel': { args: z.tuple([StreamCancelSchema]) },
@@ -96,6 +108,8 @@ export const wireContract = defineRealtimeContract({
     /** Inner node → broker: the broker's whole health snapshot, as `/health` gives it on its machine. */
     'broker:health': { args: z.tuple([]), ack: BrokerHealthReadSchema },
     'stream:open': { args: z.tuple([StreamOpenSchema]), ack: StreamAdmissionSchema },
+    /** Producer → broker, for the stream of a device: the owner's status, before the first chunk. */
+    'stream:head': { args: z.tuple([StreamHeadSchema]), ack: StreamAckSchema },
     'stream:chunk': { args: z.tuple([StreamChunkSchema]), ack: StreamAckSchema },
     'stream:window': { args: z.tuple([StreamWindowSchema]), ack: StreamAckSchema },
     'stream:cancel': { args: z.tuple([StreamCancelSchema]), ack: StreamAckSchema },
@@ -111,6 +125,10 @@ export const wireContract = defineRealtimeContract({
       args: z.tuple([ServiceDeclareSchema]),
       ack: ServiceDeclareAckSchema,
     },
+    /** Inner node → broker: let one device in, tell which are in, put one out. */
+    'device:invite': { args: z.tuple([DeviceInviteSchema]), ack: DeviceInviteAckSchema },
+    'device:list': { args: z.tuple([]), ack: DeviceListAckSchema },
+    'device:revoke': { args: z.tuple([DeviceRevokeSchema]), ack: DeviceRevokeAckSchema },
     /** Node → broker, on connect and on offer: the fleet bundle edition it keeps. */
     'fleet:sync': { args: z.tuple([FleetSyncSchema]), ack: FleetSyncAckSchema },
     /** Any node → broker: a complete signed fleet bundle to keep and hand on. */

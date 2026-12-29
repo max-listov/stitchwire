@@ -1,3 +1,4 @@
+import { createRemoteCreditWindow, type RemoteCreditWindow } from 'stitchkit/application';
 import {
   NativeCommandError,
   type NativeCommandStream,
@@ -15,6 +16,7 @@ import type {
   StreamChunk,
   StreamEnd,
   StreamError,
+  StreamHead,
   StreamInvoke,
   StreamTerminalReason,
 } from '../../../contracts/src/protocol/stream.ts';
@@ -29,10 +31,11 @@ import {
   serviceOutcomeRefusal,
   serviceStreamFailure,
 } from './stream-failure.ts';
-import { RemoteStreamCredit } from './stream-producer-credit.ts';
 import { ProducerSourceReader } from './stream-producer-source.ts';
 
 export interface ProducerTransport {
+  /** The owner's status, for the stream of a device; a transport without devices is never asked. */
+  head?(head: StreamHead): Promise<StreamAck>;
   chunk(chunk: StreamChunk): Promise<StreamAck>;
   end(end: StreamEnd): Promise<StreamAck>;
   error(error: StreamError): Promise<StreamAck>;
@@ -63,7 +66,8 @@ function validateRequest(invoke: StreamInvoke, profile: StreamProfile): string |
 }
 
 export class ProducerSession {
-  private readonly credit: RemoteStreamCredit;
+  /** Permission to send, given by the consumer only; what was sent never comes back by itself. */
+  private readonly credit: RemoteCreditWindow;
   private readonly reader: ProducerSourceReader;
   private seq = 0;
   private totalBytes = 0;
@@ -97,7 +101,7 @@ export class ProducerSession {
     private readonly release: () => void,
     private readonly onDone: () => void,
   ) {
-    this.credit = new RemoteStreamCredit(invoke.limits);
+    this.credit = createRemoteCreditWindow({ capacity: invoke.limits.maxWindowBytes });
     this.reader = new ProducerSourceReader(invoke, (channel, bytes, cursor) =>
       this.queueBytes(channel, bytes, cursor),
     );
@@ -110,7 +114,10 @@ export class ProducerSession {
 
   addCredit(bytes: number): void {
     if (this.cancelled) return;
-    if (!this.credit.grant(bytes)) void this.cancel('limit', true);
+    // A window closed by a failed chunk takes no grant either, and that failure is the one to report.
+    const granted = this.credit.grant(bytes);
+    if (granted.outcome === 'refused' && granted.reason === 'exceeds-window')
+      void this.cancel('limit', true);
   }
 
   async cancel(reason: StreamTerminalReason, report: boolean): Promise<void> {
@@ -118,7 +125,7 @@ export class ProducerSession {
     this.cancelled = true;
     this.reportCancellation = report;
     this.cancellationReason = reason;
-    this.credit.cancel(reason);
+    this.credit.close();
     this.drainWake.resolve();
     await this.stopSources();
   }
@@ -263,20 +270,24 @@ export class ProducerSession {
         return;
       }
       this.producerMaxBytes = dispatched.resolved.limits.responseBytes;
-      if (!dispatched.response.ok || dispatched.response.body === null) {
+      if (this.invoke.open.device === true)
+        await this.sendHead(dispatched.response.status);
+      // A device reads the refusal itself; the client of a node knows only that there was one.
+      else if (!dispatched.response.ok || dispatched.response.body === null) {
         await this.sendError(
           'error',
           unclassifiedFailure('exec', 'owner refused service stream response'),
         );
         return;
       }
-      await this.reader.readRaw(
-        dispatched.response.body,
-        'data',
-        dispatched.resolved.operation.response.kind === 'stream'
-          ? dispatched.resolved.operation.response.idleTimeoutMs
-          : undefined,
-      );
+      if (dispatched.response.body !== null)
+        await this.reader.readRaw(
+          dispatched.response.body,
+          'data',
+          dispatched.resolved.operation.response.kind === 'stream'
+            ? dispatched.resolved.operation.response.idleTimeoutMs
+            : undefined,
+        );
       if (!this.cancelled) {
         await this.sendTail;
         await this.drainInFlight();
@@ -313,6 +324,19 @@ export class ProducerSession {
     }
   }
 
+  private async sendHead(status: number): Promise<void> {
+    const ack = await this.transport.head?.({
+      streamId: this.invoke.open.streamId,
+      from: this.invoke.open.to,
+      status,
+    });
+    if (ack?.ok !== true)
+      throw new ProducerFailure(
+        'error',
+        `broker rejected the head of a stream: ${ack?.detail ?? 'no such frame here'}`,
+      );
+  }
+
   private queueBytes(
     channel: 'stdout' | 'stderr' | 'data',
     bytes: Uint8Array,
@@ -331,13 +355,19 @@ export class ProducerSession {
     cursor: string | null,
   ): Promise<void> {
     if (this.firstAckError !== null) throw this.firstAckError;
-    try {
-      await this.credit.wait(bytes.byteLength);
-    } catch (error) {
-      if (this.firstAckError !== null) throw this.firstAckError;
-      throw error;
-    }
+    // Credit is spent before dispatch, so the next pipelined chunk cannot use it again while this
+    // ACK is in flight.
+    const spent = await this.credit.spend(bytes.byteLength, {
+      timeoutMs: this.invoke.limits.slowConsumerTimeoutMs,
+    });
     if (this.firstAckError !== null) throw this.firstAckError;
+    // Credit may have come in the same turn as the cancellation: nothing is sent after that.
+    if (this.cancelled)
+      throw new ProducerFailure(this.cancellationReason, 'stream was cancelled');
+    if (spent.outcome === 'refused')
+      throw spent.reason === 'timed-out'
+        ? new ProducerFailure('slow-consumer', 'consumer credit timed out')
+        : new ProducerFailure('limit', `chunk was given no credit: ${spent.reason}`);
     const maxTotal = Math.min(this.producerMaxBytes, this.invoke.limits.maxStreamBytes);
     if (this.totalBytes + bytes.byteLength > maxTotal) {
       throw new ProducerFailure(
@@ -345,9 +375,7 @@ export class ProducerSession {
         'producer exceeded the stream total byte ceiling',
       );
     }
-    // Account credit, totals, sequence and cursor strictly before dispatching so the next
-    // pipelined chunk cannot reuse credit or sequence numbers while this ACK is in flight.
-    this.credit.consume(bytes.byteLength);
+    // Totals, sequence and cursor too are accounted strictly before dispatching.
     this.totalBytes += bytes.byteLength;
     const seq = this.seq;
     this.seq += 1;
@@ -406,7 +434,7 @@ export class ProducerSession {
       this.firstAckError = failure;
       this.drainWake.resolve();
     }
-    this.credit.cancel('error');
+    this.credit.close();
     // Stop reading immediately without setting `this.cancelled`: the run loop still needs its
     // catch branch to emit `sendError()` for this local ACK failure.
     void this.stopSources();

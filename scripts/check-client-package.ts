@@ -12,6 +12,7 @@ import {
 } from './client-package/composition.ts';
 import { proveBrowserContracts } from './client-package/consumer-browser.ts';
 import { proveDoorVersion, proveRuntimes } from './client-package/consumer-runtimes.ts';
+import { proveSwift } from './client-package/consumer-swift.ts';
 import { proveConsumerTypes } from './client-package/consumer-types.ts';
 import { proveEnrollment } from './client-package/enrollment-proof.ts';
 import { installPacked } from './client-package/installed.ts';
@@ -38,6 +39,12 @@ async function prove(stitchkitVersion: string, zodVersion: string): Promise<void
     assertContractsComposition(installed);
     assertProductComposition(installed);
     await proveBrowserContracts(scratch, stitchkitVersion, zodVersion);
+    // The Swift sources do not depend on the peers, so one build says it for every pair of them.
+    if (
+      stitchkitVersion === manifest.devDependencies.stitchkit &&
+      zodVersion === manifest.devDependencies.zod
+    )
+      await proveSwift(scratch, installed);
     await copyFile(
       join(fixtures, 'client-enrollment.mjs'),
       join(scratch, 'client-enrollment.mjs'),

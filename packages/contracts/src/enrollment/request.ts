@@ -131,7 +131,8 @@ const EnrollmentOwnerSchema = z.strictObject({
 export type EnrollmentOwner = z.infer<typeof EnrollmentOwnerSchema>;
 const EnrollmentProofSchema = z.strictObject({
   descriptor: EnrollmentPathSchema,
-  call: ServiceCallSchema,
+  // A proof names the exact contract it was written for.
+  call: ServiceCallSchema.required({ revision: true }),
   responseSha256: Sha256Schema,
 });
 export type EnrollmentProof = z.infer<typeof EnrollmentProofSchema>;

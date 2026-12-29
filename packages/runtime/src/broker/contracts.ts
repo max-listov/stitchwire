@@ -14,6 +14,7 @@ import type {
   ApplicationShutdownResult,
 } from 'stitchkit/application';
 import { defineContract } from '../../../contracts/src/define-contract.ts';
+import type { DeviceRefusalReason } from '../../../contracts/src/device/contracts.ts';
 import {
   BrokerHealthAnswerSchema,
   type EventLoopDelaySnapshot,
@@ -24,11 +25,31 @@ export type { EventLoopDelaySnapshot, TransportObservationSnapshot };
 
 /** The connection identity the handshake gate proves once; every handler reads it typed instead of
  *  re-deriving it from `String(raw.data.x)` casts. */
-export interface WireIdentity {
+export type WireIdentity = NodeIdentity | DeviceIdentity | RefusedDevice;
+
+export interface NodeIdentity {
+  kind: 'node';
   nodeId: string;
   serves: boolean;
   version: string;
   protocolVersion: number;
+}
+
+/** A device a node invited; `nodeId` is its own name, and it is on no roster. */
+export interface DeviceIdentity {
+  kind: 'device';
+  nodeId: string;
+  version: string;
+  protocolVersion: number;
+}
+
+/**
+ * A device whose handshake failed. The framework's refusal carries no reason, and the person holding
+ * the phone needs one, so the connection is let through to be told and closed; nothing is bound to it.
+ */
+export interface RefusedDevice {
+  kind: 'refused-device';
+  reason: DeviceRefusalReason;
 }
 
 export const healthContract = defineContract(

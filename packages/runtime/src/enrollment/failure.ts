@@ -1,4 +1,5 @@
 import { ExclusiveLockError } from 'stitchkit/files';
+import { errnoOf, findCause } from 'stitchkit/primitives';
 import type {
   EnrollmentCode,
   EnrollmentFailure,
@@ -34,17 +35,11 @@ export function codedCause(code: string, cause?: unknown): Error {
  * check's (`PROOF_TIMEOUT`), or a tool the machine lacks (`SS_UNAVAILABLE`).
  */
 export function systemCodeOf(error: unknown): string | null {
-  let current = error;
-  for (let depth = 0; current instanceof Error && depth < 8; depth++) {
-    if (
-      'code' in current &&
-      typeof current.code === 'string' &&
-      /^[A-Z][A-Z0-9_]{0,63}$/.test(current.code)
-    )
-      return current.code;
-    current = current.cause;
-  }
-  return null;
+  const systemCode = (link: unknown) => {
+    const code = errnoOf(link);
+    return code !== undefined && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : undefined;
+  };
+  return findCause(error, systemCode) ?? null;
 }
 
 function codeOf(error: unknown, systemCode: string | null): EnrollmentCode {

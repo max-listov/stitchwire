@@ -63,6 +63,11 @@ independent. Each promise carries its own result/cause; never use a mutable shar
 slot to connect concurrent requests. `response/received` is receipt, not domain success.
 Invalid domain data remains a received invalid owner response, never `not-dispatched`.
 
+`revision` names the exact contract the caller was built with, and another one standing on the target
+refuses the call. A caller whose machines are updated at different times leaves it out: the target
+serves the call by the revision that stands, shortens a longer wait to that revision's limit, and
+checks grants and operations as before. The owner's handler sees its own revision in the envelope.
+
 ## Owner ingress
 
 The node delivers a call to the owner as one POST of the envelope `{v, id, caller, service, revision,

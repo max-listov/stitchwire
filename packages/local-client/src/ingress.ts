@@ -16,7 +16,10 @@ import { declaredLengthExceeds } from './http.ts';
 
 /** What the node established about one delivered call; the owner's handler cannot learn it from headers. */
 export interface ServiceCaller {
+  /** A node of the fleet, or a device when `device` is true: two different name spaces. */
   readonly caller: string;
+  /** The caller is a phone or tablet paired with this machine, admitted by `devices` of the declaration. */
+  readonly device: boolean;
   readonly operation: string;
   readonly id: string;
   readonly traceId: string;
@@ -148,6 +151,7 @@ export function createServiceIngress<TServer = unknown>(options: {
     inheritRequestLifecycle(request, forwarded);
     delivered.attach(forwarded, {
       caller: call.caller,
+      device: call.device === true,
       operation: call.operation,
       id: call.id,
       traceId: trace.success ? trace.data : call.id,

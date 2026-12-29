@@ -54,6 +54,10 @@ export class ServiceRouter {
     /** Why this caller may call no service at all (an outer node), or null; read before any grant. */
     private readonly callerRefusal: (node: string) => string | null,
     admission?: ServiceRouterAdmission,
+    /** The nodes a device may call; undefined for a caller that is not a paired device. */
+    private readonly deviceNodes: (
+      caller: string,
+    ) => readonly string[] | undefined = () => undefined,
   ) {
     // Keyed admission sizes `maxKeys` to the authenticated roster (`declaredNodes`) so large fleets
     // do not reject distinct callers on key-table capacity while staying strictly bounded.
@@ -125,7 +129,19 @@ export class ServiceRouter {
       });
       return;
     }
-    const call = authorizeServiceRoute(this.grants(), input);
+    // Which services a device may call is for each node it calls, by the declarations of their owners;
+    // here it is held to its list of nodes, and one outside it is refused like one that does not exist. A node that says it is a device, or the reverse, is refused.
+    const nodes = this.deviceNodes(node);
+    if ((nodes !== undefined) !== (input.device === true)) {
+      reject('denied');
+      return;
+    }
+    const call =
+      nodes === undefined
+        ? authorizeServiceRoute(this.grants(), input)
+        : nodes.includes(input.to)
+          ? input
+          : null;
     if (!call) {
       reject('denied');
       return;

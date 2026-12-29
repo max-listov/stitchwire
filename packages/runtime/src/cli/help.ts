@@ -51,6 +51,11 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
                                         - reads the request from stdin)
   stitchwire connect --request -        one step of connecting a person's machines, for
                                         connectMachines of @stitchwire/client/connect (JSON)
+  stitchwire device invite [--node <id>]... [--lane <id>] [--url <address>]
+                                        a QR code that lets one phone in, once, for five minutes;
+                                        --node names another machine it may call beside this one
+  stitchwire device list                the phones and tablets that may call this machine
+  stitchwire device revoke <device>     put one out; the others stay
   stitchwire keygen                     print a fresh token and its digest
 
 Options

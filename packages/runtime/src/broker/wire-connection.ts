@@ -15,12 +15,17 @@ import {
   type ProtocolWindow,
 } from '../../../contracts/src/protocol/protocol-version.ts';
 import type { Invocation } from '../../../contracts/src/protocol/rpc.ts';
-import { isValidJson } from '../../../contracts/src/service/contracts.ts';
+import {
+  isServiceAnswer,
+  isValidJson,
+} from '../../../contracts/src/service/contracts.ts';
 import { ServiceDeclareAckSchema } from '../../../contracts/src/service/declaration.ts';
 import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import { observeLaneVolume } from '../transport/lane-volume.ts';
 import type { Audit } from './audit.ts';
+import { bindDevice, turnAway } from './device-connection.ts';
+import type { DeviceRegistry } from './devices.ts';
 import {
   type EventPlaneDeps,
   handlePublish,
@@ -77,6 +82,9 @@ const PRESENCE_ROOM = 'zone:inner';
 export function bindConnections(input: {
   realtime: WireRealtime;
   registry: Registry;
+  devices: DeviceRegistry;
+  /** Where this broker listens for other machines, for an invitation; see `listenedAddresses`. */
+  listens: () => readonly string[];
   audit: Audit;
   parts: WireParts;
   transportObservation: BrokerTransportObservation;
@@ -92,6 +100,8 @@ export function bindConnections(input: {
   const {
     realtime,
     registry,
+    devices,
+    listens,
     audit,
     parts,
     transportObservation,
@@ -129,7 +139,9 @@ export function bindConnections(input: {
     streams,
     // Configured grants plus owner-declared ones, exactly what unary calls read.
     serviceGrants: () => serviceGrants.grants(),
+    deviceNodes: (device) => devices.nodesOf(device),
   };
+  const welcome = { brokerVersion, protocolVersion: protocolWindow.current };
 
   /**
    * One node's presence, sent live — built from the same row the roster answers with.
@@ -143,8 +155,24 @@ export function bindConnections(input: {
     if (row !== undefined) realtime.to(PRESENCE_ROOM).emit('node:presence', row);
   };
 
-  realtime.onConnection(({ raw, events }) => {
-    const { nodeId, serves, version, protocolVersion } = raw.data;
+  realtime.onConnection((connection) => {
+    const { raw, events } = connection;
+    const identity = raw.data;
+    if (identity.kind === 'refused-device') {
+      turnAway(connection, identity);
+      return;
+    }
+    if (identity.kind === 'device') {
+      bindDevice(connection, identity, {
+        audit,
+        devices,
+        parts,
+        streamPlane: streamPlaneDeps,
+        welcome,
+      });
+      return;
+    }
+    const { nodeId, serves, version, protocolVersion } = identity;
     const stopVolume = observeLaneVolume(
       raw.id,
       nodeId,
@@ -178,7 +206,7 @@ export function bindConnections(input: {
       if (
         outer &&
         result.outcome.status === 'response' &&
-        !isValidJson(result.outcome.payload)
+        !isServiceAnswer(result.outcome.httpStatus, result.outcome.payload)
       ) {
         wireLogger.error('[wire] realtime event rejected', {
           direction: 'server-inbound',
@@ -203,10 +231,7 @@ export function bindConnections(input: {
     // Tell the admitted node this broker's release and protocol version synchronously before any
     // presence broadcast or `nodes:list` acknowledgement so its release standing settles promptly.
     // Sent point-to-point (never to `PRESENCE_ROOM`) so outer nodes learn zero roster topology.
-    events.emit('broker:welcome', {
-      brokerVersion,
-      protocolVersion: protocolWindow.current,
-    });
+    events.emit('broker:welcome', welcome);
     // Joined before the first announcement, so an inner node hears its own arrival like everyone's.
     if (!outer) void raw.join(PRESENCE_ROOM);
     eventTargets.set(raw.id, (delivery, acknowledge) => {
@@ -273,6 +298,9 @@ export function bindConnections(input: {
     events.on('stream:window', (window, acknowledge) => {
       acknowledge(streams.window(raw.id, nodeId, window));
     });
+    events.on('stream:head', (head, acknowledge) => {
+      acknowledge(streams.head(raw.id, nodeId, head));
+    });
     events.on('stream:chunk', (chunk, acknowledge) => {
       acknowledge(streams.chunk(raw.id, nodeId, chunk));
     });
@@ -313,6 +341,30 @@ export function bindConnections(input: {
       });
       acknowledge(ServiceDeclareAckSchema.parse(ack));
     });
+    // The inviting node is one the device calls, so a node that answers no calls has no use for one.
+    const deviceRefusal =
+      registry.outerRefusal(nodeId, 'have devices') ??
+      (serves ? null : `${nodeId} serves nothing a device could call`);
+    const refusedDevices = (detail: string) => ({ status: 'refused' as const, detail });
+    events.on('device:invite', ({ nodes }, acknowledge) =>
+      acknowledge(
+        deviceRefusal === null
+          ? devices.invite(nodeId, nodes, listens())
+          : refusedDevices(deviceRefusal),
+      ),
+    );
+    events.on('device:list', (acknowledge) =>
+      acknowledge(
+        deviceRefusal === null ? devices.list(nodeId) : refusedDevices(deviceRefusal),
+      ),
+    );
+    events.on('device:revoke', ({ device }, acknowledge) =>
+      acknowledge(
+        deviceRefusal === null
+          ? devices.revoke(nodeId, device)
+          : refusedDevices(deviceRefusal),
+      ),
+    );
     // The fleet bundle: any node may ask for the part it may hold, and hand on a newer one.
     events.on('fleet:sync', (request, acknowledge) =>
       acknowledge(FleetSyncAckSchema.parse(fleet.sync(nodeId, request))),

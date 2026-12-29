@@ -28,6 +28,8 @@ export interface StreamPlaneDeps {
    * refused while unary calls to the same service passed.
    */
   readonly serviceGrants: () => readonly ServiceGrant[];
+  /** The nodes a device may call; undefined for anything that is not a paired device. */
+  readonly deviceNodes: (device: NodeId) => readonly NodeId[] | undefined;
 }
 
 export function handleStreamOpen(
@@ -87,19 +89,27 @@ export function handleStreamOpen(
     refuse(policyRefusal(outer));
     return;
   }
+  // Which services a device may open is for each node it calls; here it is held to its list of nodes.
+  const nodes = deps.deviceNodes(nodeId);
+  if ((nodes !== undefined) !== (request.device === true)) {
+    refuse(policyRefusal(`${nodeId} is ${nodes === undefined ? 'not ' : ''}a device`));
+    return;
+  }
   const sourceAllowed =
-    request.source.kind === 'profile'
-      ? deps.registry.mayPerform('stream', nodeId, request.to)
-      : authorizeServiceRoute(deps.serviceGrants(), {
-          id: request.streamId,
-          from: request.from,
-          to: request.to,
-          service: request.source.service,
-          revision: request.source.revision,
-          operation: request.source.operation,
-          payload: request.source.payload,
-          timeoutMs: request.timeoutMs,
-        }) !== null;
+    nodes !== undefined
+      ? nodes.includes(request.to) && request.source.kind === 'service'
+      : request.source.kind === 'profile'
+        ? deps.registry.mayPerform('stream', nodeId, request.to)
+        : authorizeServiceRoute(deps.serviceGrants(), {
+            id: request.streamId,
+            from: request.from,
+            to: request.to,
+            service: request.source.service,
+            revision: request.source.revision,
+            operation: request.source.operation,
+            payload: request.source.payload,
+            timeoutMs: request.timeoutMs,
+          }) !== null;
   if (!sourceAllowed) {
     refuse(policyRefusal(`stream policy does not allow ${nodeId} → ${request.to}`));
     return;

@@ -67,7 +67,7 @@ const PlainObjectSchema = z.record(z.string(), z.unknown());
 /**
  * When a config file omits `fleet.copy`, resolve the retained bundle beside that config file rather
  * than from this process's default folder layout. Matches `services.d`, `events.d` and `settings.json`,
- * so unmigrated Linux configs under `/root/.config/stitchwire/` keep finding their adjacent bundle.
+ * so unmigrated Linux configs of root, under its `.config/stitchwire/`, keep finding their adjacent bundle.
  */
 function withAdjacentFleetCopy(
   raw: unknown,

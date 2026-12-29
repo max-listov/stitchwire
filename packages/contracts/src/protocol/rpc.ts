@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DeviceHandshakeSchema } from '../device/contracts.ts';
 import { MAX_ARG_COUNT, MAX_COMMAND_TIMEOUT_MS, MAX_STDIN_BYTES } from './bounds.ts';
 import {
   FailureSchema,
@@ -65,6 +66,8 @@ export const HandshakeSchema = z
     serves: z.boolean(),
     version: z.string().min(1).max(64),
     protocolVersion: z.number().int().min(1).max(1_000_000).optional(),
+    /** Present, `nodeId` is a device and `token` its own key; see `device/contracts.ts`. */
+    device: DeviceHandshakeSchema.optional(),
   })
   .strict();
 

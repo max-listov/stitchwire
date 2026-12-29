@@ -267,6 +267,14 @@ const SKIPPED = new Map<string, string>([
     'derived from the source this same walk covers — and audited directly, as the candidate, by the release publisher before anything leaves',
   ],
   [
+    '.build',
+    'what SwiftPM builds from the sources this same walk covers; it holds absolute paths of the machine and never leaves it',
+  ],
+  [
+    '.swiftpm',
+    'the editor settings SwiftPM and Xcode keep for one machine, ignored by git and left out of the public snapshot',
+  ],
+  [
     '.DS_Store',
     'a Finder index of names, and every real file name in this tree is already inspected as a path by the walk itself',
   ],

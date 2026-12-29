@@ -1,6 +1,8 @@
 import {
   type BoundedOperationLease,
   createBoundedAdmission,
+  createRemoteCreditWindow,
+  type RemoteCreditWindow,
 } from 'stitchkit/application';
 import {
   capacityRefusal,
@@ -16,6 +18,7 @@ import type {
   StreamChunk,
   StreamEnd,
   StreamError,
+  StreamHead,
   StreamInvoke,
   StreamLimits,
   StreamOpen,
@@ -29,8 +32,11 @@ interface StreamState {
   open: StreamOpen;
   callerSocketId: string;
   producerSocketId: string;
+  /** The owner's status was passed on; it comes once, before the first chunk. */
+  headed: boolean;
   nextSeq: number;
-  creditBytes: number;
+  /** What the consumer allowed and the producer has not used. */
+  credit: RemoteCreditWindow;
   transferredBytes: number;
   limits: StreamLimits;
   slowTimer: ReturnType<typeof setTimeout> | null;
@@ -38,6 +44,7 @@ interface StreamState {
 
 export interface StreamSink {
   invoke(socketId: string, invocation: StreamInvoke): void;
+  head(socketId: string, head: StreamHead): void;
   chunk(socketId: string, chunk: StreamChunk): void;
   window(socketId: string, window: StreamWindow): void;
   cancel(socketId: string, cancel: StreamCancel): void;
@@ -165,8 +172,9 @@ export class StreamRouter {
       open,
       callerSocketId,
       producerSocketId,
+      headed: false,
       nextSeq: 0,
-      creditBytes: 0,
+      credit: createRemoteCreditWindow({ capacity: limits.maxWindowBytes }),
       transferredBytes: 0,
       limits,
       slowTimer: null,
@@ -187,16 +195,36 @@ export class StreamRouter {
     ) {
       return { ok: false, detail: 'only the authenticated consumer may grant credit' };
     }
-    if (state.creditBytes + window.creditBytes > state.limits.maxWindowBytes) {
+    if (state.credit.grant(window.creditBytes).outcome === 'refused') {
       return this.fail(
         state,
         requestRefusal('window exceeds the per-stream credit ceiling', 'rejected'),
         'limit',
       );
     }
-    state.creditBytes += window.creditBytes;
     this.clearSlowTimer(state);
     this.sink.window(state.producerSocketId, window);
+    return { ok: true, detail: '' };
+  }
+
+  head(socketId: string, nodeId: NodeId, head: StreamHead): StreamAck {
+    const state = this.streams.get(head.streamId);
+    if (state === undefined) return { ok: false, detail: 'unknown stream' };
+    if (
+      socketId !== state.producerSocketId ||
+      nodeId !== state.open.to ||
+      head.from !== nodeId
+    )
+      return { ok: false, detail: 'only the authenticated producer may answer a stream' };
+    // A node's client knows no such frame, so its stream carries none.
+    if (state.open.device !== true || state.headed || state.nextSeq > 0)
+      return this.fail(
+        state,
+        unclassifiedFailure('rejected', 'a stream is answered once, before its chunks'),
+        'error',
+      );
+    state.headed = true;
+    this.sink.head(state.callerSocketId, head);
     return { ok: true, detail: '' };
   }
 
@@ -236,7 +264,7 @@ export class StreamRouter {
         'limit',
       );
     }
-    if (chunk.bytes > state.creditBytes) {
+    if (state.credit.spend(chunk.bytes).outcome === 'refused') {
       return this.fail(
         state,
         requestRefusal('chunk exceeds granted consumer credit', 'rejected'),
@@ -251,10 +279,9 @@ export class StreamRouter {
       );
     }
     state.nextSeq += 1;
-    state.creditBytes -= chunk.bytes;
     state.transferredBytes += chunk.bytes;
     this.sink.chunk(state.callerSocketId, chunk);
-    if (state.creditBytes === 0) this.armSlowTimer(state);
+    if (state.credit.available === 0) this.armSlowTimer(state);
     return { ok: true, detail: '' };
   }
 

@@ -2,7 +2,7 @@
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "extends": ["stitchdevkit/quality/biome", "./.devkit/plugins/restricted-imports.json"],
   "files": {
-    "includes": ["**", "!!**/node_modules", "!!**/dist"]
+    "includes": ["**", "!!**/node_modules", "!!**/dist", "!!**/.build"]
   },
   "overrides": [
     {

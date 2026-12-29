@@ -121,21 +121,26 @@ export const ServiceBindingSchema = z.strictObject({
 });
 export type ServiceBinding = z.infer<typeof ServiceBindingSchema>;
 
+/** What a grant allows: every read of a service, or one operation of any effect. */
+const ServiceReadScopeSchema = z.strictObject({ kind: z.literal('service-read') });
+const ServiceOperationScopeSchema = z.strictObject({
+  kind: z.literal('operation'),
+  operation: ServiceOperationIdSchema,
+});
+export const ServiceScopeSchema = z.union([
+  ServiceReadScopeSchema,
+  ServiceOperationScopeSchema,
+]);
+export type ServiceScope = z.infer<typeof ServiceScopeSchema>;
+
 const ServiceGrantBaseSchema = z.strictObject({
   caller: NodeIdSchema,
   target: NodeIdSchema,
   service: ServiceIdSchema,
 });
 export const ServiceGrantSchema = z.union([
-  ServiceGrantBaseSchema.extend({
-    scope: z.strictObject({ kind: z.literal('service-read') }),
-  }),
-  ServiceGrantBaseSchema.extend({
-    scope: z.strictObject({
-      kind: z.literal('operation'),
-      operation: ServiceOperationIdSchema,
-    }),
-  }),
+  ServiceGrantBaseSchema.extend({ scope: ServiceReadScopeSchema }),
+  ServiceGrantBaseSchema.extend({ scope: ServiceOperationScopeSchema }),
 ]);
 export type ServiceGrant = z.infer<typeof ServiceGrantSchema>;
 /**
@@ -193,6 +198,10 @@ export const ServicePolicySchema = z
   .strictObject({
     bindings: z.array(ServiceBindingSchema),
     grants: ServiceGrantsSchema,
+    /** What the devices of this node may do, from the declarations of the services' owners. */
+    devices: z
+      .array(z.strictObject({ service: ServiceIdSchema, scope: ServiceScopeSchema }))
+      .optional(),
   })
   .superRefine(checkServiceBindings);
 export type ServicePolicy = z.infer<typeof ServicePolicySchema>;

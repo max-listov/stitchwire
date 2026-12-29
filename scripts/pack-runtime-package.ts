@@ -71,7 +71,7 @@ export function rewriteReadmeForNpm(
   const blob = `https://github.com/${repository}/blob/v${version}/`;
   const tree = `https://github.com/${repository}/tree/v${version}/`;
   const local =
-    /(?:\.\/)?((?:docs|examples|contrib|packages)\/[^)"\s]*|LICENSE|SECURITY\.md|CONTRIBUTING\.md|CHANGELOG\.md)/;
+    /(?:\.\/)?((?:docs|examples|contrib|packages|swift)\/[^)"\s]*|LICENSE|SECURITY\.md|CONTRIBUTING\.md|CHANGELOG\.md)/;
   const target = (path: string) => `${path.endsWith('/') ? tree : blob}${path}`;
   return markdown
     .replace(/src="(?:\.\/)?(docs\/assets\/[^"]+)"/g, `src="${raw}$1"`)

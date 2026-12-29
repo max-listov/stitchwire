@@ -200,6 +200,9 @@ export async function startAgent(
       const service = implement(localContract, {
         peerObservation: (ctx) => node.observePeer(ctx.input),
         brokerHealth: (ctx) => node.brokerHealth(ctx.input),
+        inviteDevice: (ctx) => node.devices.invite(ctx.input),
+        listDevices: (ctx) => node.devices.list(ctx.input),
+        revokeDevice: (ctx) => node.devices.revoke(ctx.input),
         call: async (ctx) => toLocalResult(await node.call(ctx.input, ctx.signal)),
         status: async () => {
           const publicationAudit = publication.audit.status();

@@ -369,8 +369,12 @@ function finishStep(
   outcome: CliStepOutcome,
 ): void {
   if (outcome.state === 'succeeded') step.succeed(outcome.output);
-  else if (outcome.state === 'refused') step.refuse(outcome.code, outcome.output);
-  else step.fail(outcome.code, outcome.output);
+  else {
+    // No reason is told: the message of an error may quote an argument that the step does not show.
+    const { code, output } = outcome;
+    if (outcome.state === 'refused') step.refuse({ code, output });
+    else step.fail({ code, output });
+  }
 }
 
 /**
@@ -394,7 +398,7 @@ export async function runWithCliStep(
     // Commands that trap signals to finish an atomic move add their own listener; let them finish
     // and close the step normally instead of killing them mid-transaction.
     if (process.listenerCount(signal) > 1) return;
-    step.fail(signal === 'SIGINT' ? 'INTERRUPTED' : 'TERMINATED');
+    step.fail({ code: signal === 'SIGINT' ? 'INTERRUPTED' : 'TERMINATED' });
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
     process.kill(process.pid, signal);
@@ -411,9 +415,9 @@ export async function runWithCliStep(
     } else if (exitCode === 0) {
       step.succeed();
     } else if (exitCode === 2) {
-      step.refuse('REFUSED');
+      step.refuse({ code: 'REFUSED' });
     } else {
-      step.fail('COMMAND_FAILED');
+      step.fail({ code: 'COMMAND_FAILED' });
     }
     return exitCode;
   } catch (error) {
@@ -426,7 +430,7 @@ export async function runWithCliStep(
       finishStep(step, classifyClientError(error));
       throw error;
     }
-    step.fail('UNEXPECTED_ERROR');
+    step.fail({ code: 'UNEXPECTED_ERROR' });
     throw error;
   } finally {
     process.removeListener('SIGINT', onSigint);

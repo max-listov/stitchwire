@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { readJsonFileSync } from 'stitchkit/files';
+import { errnoOf } from 'stitchkit/primitives';
 import {
   createDefaultSystemdHostAdapter,
   createSystemdService,
@@ -18,7 +19,6 @@ import {
 } from 'stitchkit/service-host';
 import { z } from 'zod';
 import { UnixSocketPathSchema } from '../../../contracts/src/protocol/paths.ts';
-import { errnoOf } from '../../../local-client/src/errno.ts';
 import {
   defaultConfigDir,
   defaultStateDir,

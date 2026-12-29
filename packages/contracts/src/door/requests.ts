@@ -54,7 +54,7 @@ const LocalServiceStreamRequestSchema = z.strictObject({
   source: z.strictObject({
     kind: z.literal('service'),
     service: ServiceIdSchema,
-    revision: ServiceRevisionSchema,
+    revision: ServiceRevisionSchema.optional(),
     operation: ServiceOperationIdSchema,
     payload: ServiceRequestPayloadSchema,
   }),

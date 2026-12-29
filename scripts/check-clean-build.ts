@@ -1,9 +1,9 @@
 import { copyFile, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { errnoOf } from 'stitchkit/primitives';
 import { z } from 'zod';
 import { processEnv } from '../packages/local-client/src/env.ts';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { parseBunTestReceipt } from './clean-build-receipt.ts';
 import { DARWIN_ARCHITECTURES, nativeSidecar } from './runtime-assets.ts';

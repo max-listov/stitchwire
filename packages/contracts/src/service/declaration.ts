@@ -1,8 +1,12 @@
 import { z } from 'zod';
 import { NodeIdSchema } from '../protocol/identity.ts';
 import { schemaParse } from '../protocol/schema-parse.ts';
-import { ServiceIdSchema, ServiceOperationIdSchema } from './contracts.ts';
-import { ServiceBindingSchema, ServiceGrantsSchema } from './policy-schema.ts';
+import { ServiceIdSchema } from './contracts.ts';
+import {
+  ServiceBindingSchema,
+  ServiceGrantsSchema,
+  ServiceScopeSchema,
+} from './policy-schema.ts';
 
 /** The most services one node's owners may declare: each costs an admission key and a socket budget. */
 export const MAX_DECLARED_SERVICES = 32;
@@ -26,10 +30,7 @@ export function serviceInNamespace(namespace: string, service: string): boolean 
 /** One node that may call the declared service, and what it may do there. */
 const DeclaredCallerSchema = z.strictObject({
   caller: NodeIdSchema,
-  scope: z.union([
-    z.strictObject({ kind: z.literal('service-read') }),
-    z.strictObject({ kind: z.literal('operation'), operation: ServiceOperationIdSchema }),
-  ]),
+  scope: ServiceScopeSchema,
 });
 
 /**
@@ -42,6 +43,12 @@ export const ServiceDeclarationSchema = z
   .strictObject({
     binding: ServiceBindingSchema,
     callers: z.array(DeclaredCallerSchema).default([]),
+    /**
+     * What a device paired with this machine may do here. Absent, nothing: a phone reaches only the
+     * services whose owner named it a caller. It is one list for every device of the machine, because
+     * the person who pairs a phone does not edit the files of the applications it will talk to.
+     */
+    devices: z.array(ServiceScopeSchema).optional(),
   })
   .superRefine((value, ctx) => {
     const seen = new Set<string>();
@@ -54,6 +61,17 @@ export const ServiceDeclarationSchema = z
           message: 'duplicate caller scope',
         });
       seen.add(key);
+    }
+    const scopes = new Set<string>();
+    for (const [index, scope] of (value.devices ?? []).entries()) {
+      const key = JSON.stringify(scope);
+      if (scopes.has(key))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['devices', index],
+          message: 'duplicate device scope',
+        });
+      scopes.add(key);
     }
   });
 export type ServiceDeclaration = z.infer<typeof ServiceDeclarationSchema>;

@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { DeviceRefusalReason } from '../../../contracts/src/device/contracts.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import {
   DEFAULT_WIRE_PROTOCOL_WINDOW,
@@ -10,6 +11,7 @@ import type { HandshakeSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import type { WireIdentity } from './contracts.ts';
+import type { DeviceRegistry } from './devices.ts';
 import { canonicalAddress, type Registry } from './registry.ts';
 
 /**
@@ -29,6 +31,7 @@ export type StrandedNodes = Map<string, { version: string; at: string }>;
  */
 export function admitNode(
   registry: Registry,
+  devices: DeviceRegistry,
   audit: Audit,
   stranded: StrandedNodes,
   /** The broker listens on loopback, behind the proxy that terminates TLS (`peerAddress`). */
@@ -42,6 +45,32 @@ export function admitNode(
   context: { handshake: PeerHandshake },
 ) => WireIdentity | null {
   return (parsed, { handshake }) => {
+    if (parsed.device !== undefined) {
+      const turnAway = (reason: DeviceRefusalReason, detail: string): WireIdentity => {
+        audit.write({ kind: 'connect-refused', nodeId: parsed.nodeId, detail });
+        return { kind: 'refused-device', reason };
+      };
+      // Before the key: an invitation is spent only by a device that can stay.
+      if (!isProtocolVersionSupported(parsed.protocolVersion, protocolWindow))
+        return turnAway(
+          'protocol',
+          formatProtocolMismatchDetail(
+            parsed.version,
+            parsed.protocolVersion,
+            brokerVersion,
+            protocolWindow,
+          ),
+        );
+      const admission = devices.admit(parsed.nodeId, parsed.token, parsed.device);
+      return admission.ok
+        ? {
+            kind: 'device',
+            nodeId: parsed.nodeId,
+            version: parsed.version,
+            protocolVersion: parsed.protocolVersion,
+          }
+        : turnAway(admission.reason, admission.detail);
+    }
     const address = peerAddress(
       handshake.address,
       handshake.headers['x-forwarded-for'],
@@ -75,6 +104,7 @@ export function admitNode(
     }
     stranded.delete(parsed.nodeId);
     return {
+      kind: 'node',
       nodeId: parsed.nodeId,
       serves: parsed.serves,
       version: parsed.version,

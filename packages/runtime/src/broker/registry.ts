@@ -7,7 +7,7 @@ import { ownEntry } from '../json.ts';
  * blanket reach across the whole fleet.
  */
 
-import { timingSafeEqual } from 'node:crypto';
+import { secretsEqual } from 'stitchkit/server';
 import type { NodeId, NodeZone } from '../../../contracts/src/protocol/identity.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type {
@@ -26,15 +26,6 @@ interface Connection {
   serves: boolean;
   version: string;
   since: string;
-}
-
-/** Compare digests, not secrets, and in constant time: a token check that returns early leaks its
- *  own answer through timing. Digests are fixed length, so the lengths never differ. */
-function digestsMatch(a: string, b: string): boolean {
-  const left = Buffer.from(a, 'hex');
-  const right = Buffer.from(b, 'hex');
-  if (left.length !== right.length || left.length === 0) return false;
-  return timingSafeEqual(left, right);
 }
 
 /**
@@ -130,10 +121,12 @@ export class Registry {
   authenticate(nodeId: string, token: string, address: string | null): Authentication {
     const node = this.known.get(nodeId);
     if (node === undefined) return { ok: false, detail: 'unknown node' };
+    // Digests are compared, not secrets, and in constant time: a check that returns early tells its
+    // own answer through timing.
     const actual = sha256(token);
-    if (this.revoked.some((digest) => digestsMatch(actual, digest)))
+    if (this.revoked.some((digest) => secretsEqual(actual, digest)))
       return { ok: false, detail: 'revoked token' };
-    if (!node.digests.some((digest) => digestsMatch(actual, digest)))
+    if (!node.digests.some((digest) => secretsEqual(actual, digest)))
       return { ok: false, detail: 'bad token' };
     if (
       node.addresses !== null &&
@@ -149,6 +142,11 @@ export class Registry {
   /** The zone the roster states for this node; null when it states none (served as inner). */
   zoneOf(nodeId: NodeId): NodeZone | null {
     return this.known.get(nodeId)?.zone ?? null;
+  }
+
+  /** Whether this node is on the roster and not outside the trust boundary. */
+  isInner(nodeId: NodeId): boolean {
+    return this.known.has(nodeId) && !this.isOuter(nodeId);
   }
 
   isOuter(nodeId: NodeId): boolean {

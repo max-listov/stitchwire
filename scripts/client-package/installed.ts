@@ -67,7 +67,7 @@ export async function installPacked(
     );
   const files = await readdir(installed, { recursive: true });
   for (const file of files) {
-    if (/\.(?:js|ts|md|json)$/.test(file))
+    if (/\.(?:js|ts|md|json|swift|c|h)$/.test(file))
       await assertArtifactPrivacy(join(installed, file));
   }
   if (

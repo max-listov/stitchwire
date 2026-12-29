@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
+import { errnoOf } from 'stitchkit/primitives';
 
 async function listing(directory: string) {
   try {

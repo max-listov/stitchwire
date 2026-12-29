@@ -85,6 +85,11 @@ const COMMANDS: Readonly<Record<string, Command>> = {
       json,
       record,
     ),
+  device: async (argv, _, record) =>
+    (await loadOnDemand(() => import('./commands/device.ts'))()).runDevice(
+      argv.slice(1),
+      record,
+    ),
   doctor: async (argv, _, record) =>
     (await loadOnDemand(() => import('./doctor.ts'))()).runDoctor(argv.slice(1), record),
   status: async (argv, json, record) =>

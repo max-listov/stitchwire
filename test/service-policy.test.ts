@@ -8,8 +8,8 @@ import {
   SERVICE_MAX_RESPONSE_BYTES,
   ServiceCallSchema,
   ServiceIngressSchema,
+  ServiceOutcomeSchema,
   ServiceRequestPayloadSchema,
-  ServiceResponsePayloadSchema,
   ServiceRouteSchema,
 } from '../packages/contracts/src/service/contracts.ts';
 import {
@@ -87,9 +87,21 @@ const route = () =>
 
 test('opaque unary replies enforce JSON and UTF-8 byte limits', () => {
   const maximum = JSON.stringify('x'.repeat(SERVICE_MAX_RESPONSE_BYTES - 2));
-  expect(ServiceResponsePayloadSchema.parse(maximum)).toBe(maximum);
+  const reads = (payload: string, httpStatus = 200) =>
+    ServiceOutcomeSchema.safeParse({
+      status: 'response',
+      delivery: 'received',
+      httpStatus,
+      payload,
+    }).success;
+  expect(reads(maximum)).toBe(true);
   for (const payload of [`${maximum} `, '', '{', '{}{}', '\uFEFF{}'])
-    expect(ServiceResponsePayloadSchema.safeParse(payload).success).toBe(false);
+    expect(reads(payload)).toBe(false);
+  // Only a status that says there is no body goes without one, and then it has none.
+  for (const status of [204, 205]) {
+    expect(reads('', status)).toBe(true);
+    expect(reads('{}', status)).toBe(false);
+  }
 });
 
 test('generic service requests still require one explicit JSON document', () => {

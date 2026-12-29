@@ -193,15 +193,24 @@ const BindingSchema = z.strictObject({
   to: NodeIdSchema,
   baseUrl: z.url(),
   descriptor: ServiceDescriptorSchema,
+  revision: z.enum(['exact', 'any']).default('exact'),
 });
 
-/** Virtual owner URLs select declared operations; never a network fetch or an endpoint discovery. */
+/**
+ * Virtual owner URLs select declared operations; never a network fetch or an endpoint discovery.
+ *
+ * `revision: 'any'` asks the target for the service as it stands there, so machines updated at
+ * different times go on answering each other. The caller then reads answers tolerantly; an operation
+ * the target does not have is still refused.
+ */
 export function createServiceFetch(
   client: Pick<WireClient, 'invokeService' | 'stream'>,
   binding: {
     to: string;
     baseUrl: string;
     descriptor: ServiceDescriptor;
+    /** Which revision may answer: the one of `descriptor` (default), or whichever the target serves. */
+    revision?: 'exact' | 'any';
     onTrace?: (trace: ServiceClientTrace) => void;
   },
 ): (input: string | Request | URL, init?: RequestInit) => Promise<Response> {
@@ -212,6 +221,8 @@ export function createServiceFetch(
   const { onTrace, ...definition } = binding;
   const config = BindingSchema.parse(definition);
   const origin = new URL(config.baseUrl).origin;
+  const revision =
+    config.revision === 'any' ? {} : { revision: config.descriptor.revision };
   return async (input, init) => {
     const request =
       input instanceof Request
@@ -256,7 +267,7 @@ export function createServiceFetch(
           source: {
             kind: 'service',
             service: config.descriptor.service,
-            revision: config.descriptor.revision,
+            ...revision,
             operation: operation.id,
             payload: body,
           },
@@ -311,7 +322,7 @@ export function createServiceFetch(
           traceId,
           to: config.to,
           service: config.descriptor.service,
-          revision: config.descriptor.revision,
+          ...revision,
           operation: operation.id,
           payload: body,
           timeoutMs: operation.limits.timeoutMs,
@@ -331,9 +342,14 @@ export function createServiceFetch(
         : {}),
     });
     if (outcome.status === 'failure') throw new WireServiceError(outcome, traceId);
-    return new Response(outcome.payload, {
+    // An operation without a result answers 204, and a response of that status may hold no body.
+    const empty = outcome.payload === '';
+    return new Response(empty ? null : outcome.payload, {
       status: outcome.httpStatus,
-      headers: { 'content-type': 'application/json', [SERVICE_TRACE_HEADER]: traceId },
+      headers: {
+        ...(empty ? {} : { 'content-type': 'application/json' }),
+        [SERVICE_TRACE_HEADER]: traceId,
+      },
     });
   };
 }

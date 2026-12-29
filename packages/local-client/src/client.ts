@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { LocalBrokerHealthRequestSchema } from '../../contracts/src/door/broker-health.ts';
 import {
+  LocalDeviceInviteRequestSchema,
+  LocalDeviceInviteSchema,
+  LocalDeviceListRequestSchema,
+  LocalDeviceListSchema,
+  LocalDeviceRevokeRequestSchema,
+  LocalDeviceRevokeSchema,
+} from '../../contracts/src/door/devices.ts';
+import {
   LocalCallSchema,
   LocalEventPublishSchema,
   LocalEventSubscribeSchema,
@@ -22,6 +30,7 @@ import { DOOR } from './door-paths.ts';
 import { localError, WireClientError } from './errors.ts';
 import { eventSequence } from './event-sequence.ts';
 import { createFeed, type WireFeed } from './feed.ts';
+import { createFollow, type FollowItem, type FollowOptions } from './follow.ts';
 import { ClientSession } from './operation.ts';
 import {
   ClientOptionsSchema,
@@ -51,6 +60,9 @@ export type PublishRequest = z.input<typeof LocalEventPublishSchema>;
 export type SubscribeRequest = z.input<typeof LocalEventSubscribeSchema>;
 export type PeerRequest = z.input<typeof PeerRequestSchema>;
 export type BrokerHealthRequest = z.input<typeof LocalBrokerHealthRequestSchema>;
+export type DeviceInviteRequest = z.input<typeof LocalDeviceInviteRequestSchema>;
+export type DeviceListRequest = z.input<typeof LocalDeviceListRequestSchema>;
+export type DeviceRevokeRequest = z.input<typeof LocalDeviceRevokeRequestSchema>;
 export interface ServiceRequestOptions extends RequestOptions {
   /** Called before validation/admission/dispatch so an outer deadline can retain correlation. */
   onTrace?: (trace: ServiceClientTrace) => void;
@@ -228,6 +240,45 @@ function createWireClientWithTimeoutMode(
         },
       );
     },
+    /**
+     * The phones and tablets that may call this machine. Each belongs to one broker of its node, and
+     * the declaration of a service says what a device may do in it. Any machine a device may call
+     * lists it and may revoke it.
+     */
+    devices: {
+      /** A one-time invitation; `link` is the text of the QR code to show, and a secret until used. */
+      invite(input: DeviceInviteRequest = {}, options: RequestOptions = {}) {
+        return unary(
+          session,
+          DOOR.inviteDevice,
+          requestInput(LocalDeviceInviteRequestSchema, input),
+          LocalDeviceInviteSchema,
+          { timeoutMs: config.timeoutMs, signal: options.signal, versioned: false },
+        );
+      },
+      /** The devices of every lane, or of the one named: then no other broker is waited for. */
+      list(input: DeviceListRequest = {}, options: RequestOptions = {}) {
+        const { lane } = requestInput(LocalDeviceListRequestSchema, input);
+        const query = lane === undefined ? '' : `?${new URLSearchParams({ lane })}`;
+        return unary(
+          session,
+          `${DOOR.listDevices}${query}`,
+          undefined,
+          LocalDeviceListSchema,
+          { timeoutMs: config.timeoutMs, signal: options.signal, versioned: false },
+        );
+      },
+      /** Ends the device's connection now and refuses its key from then on. */
+      revoke(input: DeviceRevokeRequest, options: RequestOptions = {}) {
+        return unary(
+          session,
+          DOOR.revokeDevice,
+          requestInput(LocalDeviceRevokeRequestSchema, input),
+          LocalDeviceRevokeSchema,
+          { timeoutMs: config.timeoutMs, signal: options.signal, versioned: false },
+        );
+      },
+    },
     publish(input: PublishRequest, options: RequestOptions = {}) {
       return unary(
         session,
@@ -302,6 +353,20 @@ function createWireClientWithTimeoutMode(
       );
     },
     subscribe,
+    /**
+     * `subscribe` that comes back by itself: it opens the topic again after every end, says how it
+     * stands and what was lost in between. It resumes nothing, and the owner's state is read elsewhere.
+     */
+    follow(
+      input: Pick<SubscribeRequest, 'topic'>,
+      options: FollowOptions = {},
+    ): WireFeed<FollowItem> {
+      const { topic } = requestInput(LocalEventSubscribeSchema, input);
+      return createFollow(
+        (signal) => subscribe({ topic, lifecycle: true }, { signal }),
+        options,
+      );
+    },
     close() {
       session.close();
     },

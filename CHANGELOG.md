@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.70.0 — 2026-12-29
+
+A phone or a tablet connects with a key of its own, paired by a QR code, and calls what the owners of services opened to it.
+
+### ⚠️ Breaking changes
+
+**Who must act:** applications depending on `@stitchwire/client`, and whoever opens a service to phones.
+
+- Upgrade StitchKit to 0.154.0 or later together with `@stitchwire/client` 0.41.0: the main entry does not load with StitchKit 0.153.0.
+- Update every broker and agent before a service declares `devices`: an earlier agent refuses the whole declaration, and with it the service ([devices](docs/architecture/devices.md)).
+- Add `device` to a `ServiceCaller` and `devices` and `follow` to a `WireClient` that a test of yours makes by hand: the types ask for them now.
+
+### Added
+
+- Let a phone in with `stitchwire device invite`, which draws a QR code for one device and five minutes; `device list` and `device revoke` show the devices and put one out ([devices](docs/architecture/devices.md)).
+  - An application does the same with `client.devices` of `@stitchwire/client`.
+  - A device serves nothing and is told nothing of the fleet. It calls only the machines of its invitation, and there only what `devices` in the declaration of a service opens.
+  - Revoking ends its connections at once and needs no restart.
+- Connect an iPhone, an iPad or a Mac application with the Swift package inside `@stitchwire/client` ([Swift client](swift/README.md)).
+- Tell a device from a node in the handler of a service: `serviceCaller(...).device`.
+- Follow a topic across restarts and refusals with `client.follow({ topic })`, which says when it is ready and what was missed ([subscriptions](docs/architecture/subscription-lifecycle.md)).
+- Call a service whose machines are updated at different times: `createServiceFetch` takes `revision: 'any'`, and `invokeService` may leave `revision` out ([client composition](docs/architecture/client-composition.md)).
+  - The default stays the exact revision. Update every broker and agent on the way first: an earlier one leaves such a call unanswered until its timeout.
+- Try a phone without one: `examples/device` runs a broker, a machine and a service on one computer ([example](examples/device/README.md)).
+
+### Changed
+
+- Publish `@stitchwire/client` 0.41.0 from the same sources ([client guide](packages/client/README.md)).
+- Build with StitchKit 0.154.0.
+
+### Fixed
+
+- Answer `unavailable` when the owner of a service restarts in the middle of its answer. Before, the call ended as `invalid-response`, as if the owner had answered wrongly.
+
 ## 0.69.0 — 2026-12-28
 
 Service streams keep unary calls unblocked on the same owner socket, and service ingress inherits the outer HTTP server request lifecycle.

@@ -94,6 +94,7 @@ test('a valid envelope reaches the handler as the declared POST with the payload
   expect(await request.text()).toBe('{"key":"example"}');
   expect(serviceCaller({ req: request })).toEqual({
     caller: 'reader',
+    device: false,
     operation: 'lookup',
     id: call.id,
     traceId,

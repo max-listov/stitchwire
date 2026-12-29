@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { listDiagnosticJournalFiles } from 'stitchkit/application/diagnostic-journal';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
+import { errnoOf } from 'stitchkit/primitives';
 
 /** One file of a journal: where it is, what it takes on the disk and what was written to it. */
 export interface JournalFile {

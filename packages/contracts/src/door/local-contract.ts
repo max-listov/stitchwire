@@ -8,6 +8,14 @@ import {
   LocalBrokerHealthSchema,
 } from './broker-health.ts';
 import { LOCAL_API_VERSION } from './common.ts';
+import {
+  LocalDeviceInviteRequestSchema,
+  LocalDeviceInviteSchema,
+  LocalDeviceListRequestSchema,
+  LocalDeviceListSchema,
+  LocalDeviceRevokeRequestSchema,
+  LocalDeviceRevokeSchema,
+} from './devices.ts';
 import type { EventSubscriptionState } from './event-lifecycle.ts';
 import { LOCAL_CALL_ENVELOPE_BYTES } from './request-bounds.ts';
 import { LocalCallSchema } from './requests.ts';
@@ -70,6 +78,27 @@ export const localContract = defineContract(
       desc: 'A broker’s whole health snapshot, read over this agent’s own lane',
       input: LocalBrokerHealthRequestSchema,
       output: LocalBrokerHealthSchema,
+    },
+    inviteDevice: {
+      method: 'POST',
+      path: '/devices/invite',
+      desc: 'A one-time invitation for a phone, as the text of a QR code',
+      input: LocalDeviceInviteRequestSchema,
+      output: LocalDeviceInviteSchema,
+    },
+    listDevices: {
+      method: 'GET',
+      path: '/devices',
+      desc: 'The devices paired with this machine',
+      input: LocalDeviceListRequestSchema,
+      output: LocalDeviceListSchema,
+    },
+    revokeDevice: {
+      method: 'POST',
+      path: '/devices/revoke',
+      desc: 'Put one device out: its connection ends and its key opens nothing',
+      input: LocalDeviceRevokeRequestSchema,
+      output: LocalDeviceRevokeSchema,
     },
   },
 );

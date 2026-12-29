@@ -56,16 +56,23 @@ the operator.
 
 ## API
 
-- `invokeService({to, service, revision, operation, payload, timeoutMs}, {signal?})`: generic operation, separate transport outcome and opaque owner JSON.
+- `invokeService({to, service, revision?, operation, payload, timeoutMs}, {signal?})`: generic operation, separate transport outcome and opaque owner JSON.
+  With `revision` only that exact revision answers. Without it the one that stands on the target does, and a
+  `timeoutMs` above its limit is shortened to it.
 - `serviceDescriptorFromContract(contract, policy)`: derives operation ids, exact static paths and stream transport
   facts and the required `read` or `write` effect from each owner endpoint. Set `responseBytes`
   to a map of operation names to byte limits for exceptions to the 262144-byte default.
-- `createServiceFetch(wire, {to, descriptor, baseUrl})`: injected owner ClientFetch. Virtual
+- `createServiceFetch(wire, {to, descriptor, baseUrl, revision?})`: injected owner ClientFetch. Virtual
   paths select only declared operations; unary and contract-stream responses share this adapter,
   with no network fallback or automatic grants. Request bodies are consumed only up to the
   operation's byte ceiling. `WireServiceError.outcome` preserves delivery certainty, refusal,
   retry hint and diagnostic, while `WireServiceError.transportCause` exposes the validated route
   cause directly.
+  `revision: 'any'` lets machines updated at different times go on answering each other: the target
+  serves the call by the revision it has. Read answers tolerantly then. An operation the target does not
+  have is still `unsupported`. The default, `'exact'`, asks for the revision of `descriptor`. Update every
+  broker and agent on the way before turning it on: a release that does not know a call without a
+  revision leaves it unanswered until the timeout.
 
 - `createServiceIngress({descriptor, handler, bodyTimeoutMs?})`: the owner's side of the same door. It returns a fetch
   handler for the node's envelope POST; the owner serves it on its Unix socket. Anything the descriptor
@@ -79,7 +86,7 @@ the operator.
   stream operation counts its `lifetimeMs`), since the node refuses a call longer than its operation's
   budget. It ends when the envelope is read: `handler`, streamed responses and the node's cancellation
   on `request.signal` are not under it. Create the ingress once per descriptor, not per request.
-- `serviceCaller(context)`: `{caller, operation, id, traceId}` of the request `createServiceIngress` built,
+- `serviceCaller(context)`: `{caller, operation, id, traceId, device}` of the request `createServiceIngress` built,
   `undefined` for any other request, including a copy or clone of one and a request carrying the same
   headers. `context` is the StitchKit endpoint context (a handler, `authorize`, `beforeHandle` or `onError`);
   the value travels in StitchKit's `defineRequestIngress` channel.
@@ -154,6 +161,11 @@ types do not leak into the public declarations. Packed NodeNext checks run witho
 - `publish({ topic, bootId, seq, data, observedAt?, cursor? }, { signal? })`: acknowledgement; disconnected lanes receive bounded pre-dispatch grace, and offline door publishes include an additive `localDelivery?: { accepted, dropped }` summary distinguishing local queue acceptances from full-queue drops.
 - `stream({ to, profile, args?, stdin?, cursor?, timeoutMs? }, { signal? })`: lazy `WireFeed`.
 - `subscribe({ topic, resume?, lifecycle? }, { signal? })`: lazy `WireFeed`, no implicit SDK reconnect/resync.
+- `follow({ topic }, { producer?, minPauseMs?, maxPauseMs?, signal? })`: a subscription that outlives its
+  connection. Besides `event` and `gap` it yields `state` (`opening`, `ready`, or `waiting` with the
+  `problem` and the pause before the next attempt) and `missed`, the range lost between two connections.
+  It restores nothing: read the owner's state again at each `ready`. It gives up on no refusal; close it,
+  or abort the signal, to end it.
 - `close()` / `Symbol.dispose`: abort all active work and close idle connections.
 
 `WireFeed` is an async iterator with `close()`. Start reading with `next()` or `for await`.
@@ -210,6 +222,13 @@ of the serialized data, including any application framing.
 - **Error chain inspection:** `extractWireServiceError(error)` and `extractWireClientError(error)` walk `.cause` safely — cycle-guarded, 16 links deep by default (the outermost error included; the optional second argument changes it), ignoring `AggregateError.errors`, matched by `instanceof`, so an error from a second copy of the package is not recognised, and never throwing: a link whose property or prototype traps throw ends the walk with no match; `wireErrorCode(error)` returns `{ source: 'service' | 'client', code }` of the nearest one — the two code spaces overlap (`timeout`, `cancelled`, `unavailable`, …), and `source` tells a service's refusal from a local failure.
 - **Local path discovery:** `defaultProgramFolders(options?)`, `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve StitchWire's `programFolders` layout: `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock` for account installations (`kind: 'user'`), and `/etc/stitchwire/node.json` and `/var/lib/stitchwire/state/agent.sock` for Linux machine services (`kind: 'machine'`, the default for a root process on Linux with its own home). Pass `kind: 'machine'` or `homeDir` to select either explicitly. A unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths without embedded NUL bytes (a relative path or embedded NUL is a `RangeError`: a relative path would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
 - **Drop-in declarations without touching `node.json`:** `writeServiceDeclarationFile`, `removeServiceDeclarationFile`, `writeTopicDescriptorFile` and `removeTopicDescriptorFile` validate the owner's value against the agent's exact schemas and atomically write it as given (no defaults filled in) as a `0600` file in the `services.d/` or `events.d/` directory. A directory the SDK creates is `0700`; an existing one is used as it is and must be owned by the writer and not writable by group or others, or the write is refused; the agent reads it on its next poll, with no `node.json` edit and no restart. Requirements: an agent of runtime 0.57.0 or newer (an older one reads no drop-in directory); the writer runs as the agent's user (the agent reads only files owned by its own uid and writable by nobody else); a `node.json` that sets `services.dropInDir`/`events.dropInDir` must be matched by passing `dropInDir`; `dropInDir` and `configPath` must be absolute paths (a relative one is `invalid-request`). A written file is not yet a loaded declaration: confirm it in `status()` — `services.declarations.descriptors` / `events.declarations.descriptors` list each file by `path` with its `state`, and `refused` names one the node will not serve. Failures: `invalid-request` (bad name or value), `limit` (size), `permission` (access denied, or a directory/file the agent would refuse), `transport` (any other filesystem failure: no space, read-only filesystem, I/O).
+
+## Devices
+
+`client.devices.invite({ nodes, lane, url })`, `.list({ lane })` and `.revoke({ device, lane })` let a phone in with a
+key of its own and put it out again: the source checkout's `docs/architecture/devices.md`. `link` of an
+invitation is the text of the QR code, and a secret until it is used. A service opens to devices by
+`devices` in its declaration, and its handler reads `serviceCaller(...).device`.
 
 ## Node identity
 

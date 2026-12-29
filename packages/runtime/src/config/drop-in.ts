@@ -16,9 +16,9 @@ import {
   type RegularFileReadOptions,
   readJsonOnce,
 } from 'stitchkit/files';
+import { errnoOf } from 'stitchkit/primitives';
 import type { SchemaParse } from '../../../contracts/src/protocol/schema-parse.ts';
 import { dropInRefusal } from '../../../local-client/src/declarations.ts';
-import { errnoOf } from '../../../local-client/src/errno.ts';
 import { dropInDirBeside } from '../../../local-client/src/paths.ts';
 import { configIdentity } from './identity.ts';
 

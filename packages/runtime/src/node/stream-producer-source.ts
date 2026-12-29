@@ -9,7 +9,8 @@ import { ProducerFailure } from './stream-failure.ts';
 const FramedChunkSchema = z
   .object({
     channel: StreamChannelSchema.default('data'),
-    data: z.string(),
+    // An empty chunk is not a chunk on the wire, so it is named here and not refused by the broker.
+    data: z.string().min(1),
     cursor: z.string().min(1).max(512).nullable().default(null),
   })
   .strict();

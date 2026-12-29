@@ -9,6 +9,7 @@ import type {
   ServiceDescriptor,
   ServiceGrant,
   ServicePolicy,
+  ServiceScope,
 } from '../../../contracts/src/service/policy-schema.ts';
 
 const EMPTY_GRANTS: readonly ServiceGrant[] = Object.freeze([]);
@@ -57,6 +58,15 @@ function grantsOf(
   );
 }
 
+/** What this caller may do in this service: a node by its grants, a device by the owner's `devices`. */
+function scopesOf(policy: ServicePolicy, call: ServiceRoute): readonly ServiceScope[] {
+  if (call.device === true)
+    return (policy.devices ?? [])
+      .filter((entry) => entry.service === call.service)
+      .map((entry) => entry.scope);
+  return grantsOf(policy.grants, call).map((grant) => grant.scope);
+}
+
 /** The broker knows exact operation grants but does not receive local socket paths or domain DTOs. */
 export function authorizeServiceRoute(
   grants: readonly ServiceGrant[],
@@ -98,17 +108,17 @@ export function resolveService(
   if (
     !binding ||
     descriptor.service !== binding.service ||
-    descriptor.revision !== call.revision
+    // Left out, the call is served by the revision that stands (`ServiceCallSchema`).
+    (call.revision !== undefined && descriptor.revision !== call.revision)
   )
     return { accepted: false, code: 'unsupported' };
   const operation = descriptor.operations.find((item) => item.id === call.operation);
   if (!operation) return { accepted: false, code: 'unsupported' };
-  const matching = grantsOf(policy.grants, call);
-  const exact = matching.some(
-    (grant) =>
-      grant.scope.kind === 'operation' && grant.scope.operation === call.operation,
+  const scopes = scopesOf(policy, call);
+  const exact = scopes.some(
+    (scope) => scope.kind === 'operation' && scope.operation === call.operation,
   );
-  const serviceRead = matching.some((grant) => grant.scope.kind === 'service-read');
+  const serviceRead = scopes.some((scope) => scope.kind === 'service-read');
   if (!exact && !(serviceRead && operation.effect === 'read'))
     return { accepted: false, code: 'denied' };
   const isStream = operation.response.kind === 'stream';
@@ -126,23 +136,26 @@ export function resolveService(
     timeoutMs: Math.min(bindingTimeoutMs, serviceOperationTimeout(operation)),
     maxInflight: Math.min(binding.maxInflight, descriptor.maxInflight),
   };
-  if (
-    call.timeoutMs > limits.timeoutMs ||
-    utf8ByteLength(call.payload) > limits.requestBytes
-  )
+  // Without a revision the caller may know other limits, so a longer wait is shortened, not refused.
+  const timeoutMs =
+    call.device === true || call.revision === undefined
+      ? Math.min(call.timeoutMs, limits.timeoutMs)
+      : call.timeoutMs;
+  if (timeoutMs > limits.timeoutMs || utf8ByteLength(call.payload) > limits.requestBytes)
     return { accepted: false, code: 'invalid-request' };
   return {
     accepted: true,
     binding,
     operation,
     effect: operation.effect,
-    limits: { ...limits, timeoutMs: call.timeoutMs },
+    limits: { ...limits, timeoutMs },
     ingress: {
       v: 1,
       id: call.id,
       caller: call.from,
+      ...(call.device === true ? { device: true as const } : {}),
       service: call.service,
-      revision: call.revision,
+      revision: descriptor.revision,
       operation: call.operation,
       payload: call.payload,
     },

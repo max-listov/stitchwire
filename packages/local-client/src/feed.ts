@@ -11,6 +11,41 @@ export interface WireFeed<T> extends AsyncIterableIterator<T> {
   return(): Promise<IteratorResult<T>>;
 }
 
+/** The handle around a source: one read at a time, and nothing after it was closed. */
+export function feedOf<T>(source: AsyncGenerator<T>, stop: () => void): WireFeed<T> {
+  let closed = false;
+  let pending = false;
+  const close = (): void => {
+    closed = true;
+    stop();
+  };
+  return {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    async next() {
+      if (pending)
+        throw new WireClientError(
+          'capacity',
+          'Concurrent feed reads are not supported',
+          'not-sent',
+        );
+      if (closed) return { done: true, value: undefined };
+      pending = true;
+      try {
+        return await source.next();
+      } finally {
+        pending = false;
+      }
+    },
+    async return() {
+      close();
+      return await source.return(undefined);
+    },
+    close,
+  };
+}
+
 export function createFeed<T>(
   session: ClientSession,
   path: DoorPath,
@@ -22,15 +57,7 @@ export function createFeed<T>(
   confirmsOpen?: (item: T) => boolean,
 ): WireFeed<T> {
   let operation: Operation | undefined;
-  let closed = false;
-  let pending = false;
-  const close = (): void => {
-    closed = true;
-    operation?.abort('cancelled');
-    operation?.finish();
-  };
   const source = (async function* () {
-    if (closed) return;
     operation = session.begin(signal);
     operation.deadline(session.options.openTimeoutMs);
     const current = operation;
@@ -82,30 +109,8 @@ export function createFeed<T>(
       operation.finish();
     }
   })();
-  const feed: WireFeed<T> = {
-    [Symbol.asyncIterator]() {
-      return this;
-    },
-    async next() {
-      if (pending)
-        throw new WireClientError(
-          'capacity',
-          'Concurrent feed reads are not supported',
-          'not-sent',
-        );
-      if (closed) return { done: true, value: undefined };
-      pending = true;
-      try {
-        return await source.next();
-      } finally {
-        pending = false;
-      }
-    },
-    async return() {
-      close();
-      return await source.return(undefined);
-    },
-    close,
-  };
-  return feed;
+  return feedOf(source, () => {
+    operation?.abort('cancelled');
+    operation?.finish();
+  });
 }

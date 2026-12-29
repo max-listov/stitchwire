@@ -11,6 +11,7 @@ import { wireLogger } from '../logger.ts';
 import { LANE_FRAME_HEADER_BYTES } from '../transport/lane-codec.ts';
 import { createLaneParser } from '../transport/lane-parser.ts';
 import type { Audit } from './audit.ts';
+import type { DeviceRegistry } from './devices.ts';
 import { admitNode, isLoopbackHost, type StrandedNodes } from './handshake.ts';
 import type { Registry } from './registry.ts';
 
@@ -22,6 +23,7 @@ import type { Registry } from './registry.ts';
 export async function openWireSocket(
   config: BrokerConfig,
   registry: Registry,
+  devices: DeviceRegistry,
   stranded: StrandedNodes,
   audit: Audit,
   protocolWindow: ProtocolWindow = DEFAULT_WIRE_PROTOCOL_WINDOW,
@@ -51,6 +53,7 @@ export async function openWireSocket(
       schema: HandshakeSchema,
       verify: admitNode(
         registry,
+        devices,
         audit,
         stranded,
         isLoopbackHost(config.host),

@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { errnoOf } from 'stitchkit/primitives';
 import { z } from 'zod';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
 
 const Versions = z.record(z.string(), z.string());
 export const DependencyManifestSchema = z.object({

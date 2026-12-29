@@ -12,6 +12,9 @@ export {
   type BrokerHealthRequest,
   type CallRequest,
   createWireClient,
+  type DeviceInviteRequest,
+  type DeviceListRequest,
+  type DeviceRevokeRequest,
   type PeerRequest,
   type PublishRequest,
   type ServiceRequestOptions,
@@ -37,6 +40,12 @@ export {
 } from './error-chain.ts';
 export { WireClientError } from './errors.ts';
 export type { WireFeed } from './feed.ts';
+export type {
+  FollowItem,
+  FollowOptions,
+  FollowPosition,
+  FollowProblem,
+} from './follow.ts';
 export { createServiceIngress, type ServiceCaller, serviceCaller } from './ingress.ts';
 export type { RequestOptions, WireClientOptions } from './options.ts';
 export {

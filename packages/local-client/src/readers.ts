@@ -36,8 +36,8 @@ const diagnosticsReader = ServiceDiagnosticsSchema.extend({
 export const ServiceResultReaderSchema = LocalServiceResultSchema.extend({
   outcome: z.discriminatedUnion('status', [
     ServiceOutcomeSchema.options[0]
-      .extend({ diagnostics: diagnosticsReader.optional() })
-      .strip(),
+      .strip()
+      .safeExtend({ diagnostics: diagnosticsReader.optional() }),
     ServiceOutcomeSchema.options[1]
       .strip()
       .safeExtend({ diagnostics: diagnosticsReader.optional() }),

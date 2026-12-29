@@ -205,6 +205,12 @@ export class ServiceDeclarer extends PolledDeclarer<
         grantFor(caller, this.nodeId, declaration.binding.service, scope),
       ),
     );
+    const devices = plan.accepted.flatMap(({ declaration }) =>
+      (declaration.devices ?? []).map((scope) => ({
+        service: declaration.binding.service,
+        scope,
+      })),
+    );
     const summaryDescriptors = readings.map(({ reading }) => reading);
     if (scan.issue !== null) {
       summaryDescriptors.push({
@@ -217,13 +223,14 @@ export class ServiceDeclarer extends PolledDeclarer<
     }
     this.descriptors = summaryDescriptors;
     this.local = local;
-    const fingerprint = JSON.stringify({ bindings, grants });
+    const fingerprint = JSON.stringify({ bindings, grants, devices });
     if (fingerprint === this.fingerprint) return;
     this.fingerprint = fingerprint;
     this.request = { target: this.nodeId, grants };
     this.serve({
       bindings: [...this.services.bindings, ...bindings],
       grants: [...this.services.grants, ...grants],
+      devices: [...(this.services.devices ?? []), ...devices],
     });
     await this.sendToAll();
   }

@@ -117,7 +117,7 @@ const result = await wire.invokeService({
 | **Bounded streams** | Live stdout/NDJSON/framed feeds across nodes | Pull-driven credit backpressure, explicit terminal reason, cooperative cancellation |
 | **Volatile events** | Pub/sub fan-out with sequence continuity checks | Bounded in-memory retention, explicit gap & boot-change frames — never silent data loss |
 
-Runnable examples: [service](examples/service/README.md) · [stream](examples/stream/README.md) · [events](examples/events/README.md).
+Runnable examples: [service](examples/service/README.md) · [stream](examples/stream/README.md) · [events](examples/events/README.md) · [phone](examples/device/README.md).
 
 ## StitchKit × StitchWire
 
@@ -140,6 +140,7 @@ Runnable examples: [service](examples/service/README.md) · [stream](examples/st
 | --- | --- | --- |
 | Broker, agent & CLI runtime | `packages/runtime/src` | one program for each system on GitHub Releases, with `install.sh`; and `stitchwire` on npm (`bun add -g stitchwire`), which needs Bun ≥1.4.4 |
 | Typed local client SDK | `packages/client/src` | GitHub Releases, and `@stitchwire/client` on npm (ESM + TypeScript declarations; Node ≥22.3.0 / Bun ≥1.4.4; peer `stitchkit` and `zod`) |
+| Swift client for iPhone and Mac | `swift` | Inside `@stitchwire/client` on npm, as a local Swift package |
 | Shared transport contracts | `packages/contracts/src` | Internal workspace package (`private: true`), bundled into runtime and client |
 
 `stitchwire service install [agent|broker]` writes the service itself, under `systemd` on Linux and `launchd` on macOS ([services](docs/architecture/distribution.md#services)).
@@ -178,6 +179,7 @@ On macOS, `bun run check` also builds the app of the service, which needs the Xc
 - [Architecture and packaging](docs/architecture/product.md) — runtime, broker, agent and planes
 - [Distribution and installation](docs/architecture/distribution.md) — artifacts, macOS/Linux supervision and removal
 - [Machines of one person](docs/architecture/connected-machines.md) — one call that connects them, without a domain or a certificate to buy
+- [Devices](docs/architecture/devices.md) — a phone with a key of its own, paired by a QR code, and the [Swift client](swift/README.md)
 - [Local node enrollment](docs/architecture/enrollment.md) — repeatable admission, binding and detach
 - [Diagnostics](docs/architecture/diagnostics.md) — bounded `stitchwire doctor --json`, with the same checks and exit status as text mode; scheduling stays with the operator
 - [Publication inputs](docs/architecture/publication.md) — clean history-free snapshots and release gates

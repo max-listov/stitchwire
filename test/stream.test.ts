@@ -44,6 +44,7 @@ function routerFixture(slowConsumerTimeoutMs = 30_000) {
   const events: Array<{ kind: string; socket: string; payload: unknown }> = [];
   const sink: StreamSink = {
     invoke: (socket, payload) => events.push({ kind: 'invoke', socket, payload }),
+    head: (socket, payload) => events.push({ kind: 'head', socket, payload }),
     chunk: (socket, payload) => events.push({ kind: 'chunk', socket, payload }),
     window: (socket, payload) => events.push({ kind: 'window', socket, payload }),
     cancel: (socket, payload) => events.push({ kind: 'cancel', socket, payload }),

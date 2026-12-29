@@ -24,6 +24,9 @@ export function runBounded(
     ownerLoss: 'terminate',
     capture: true,
     timeoutMs: options.timeoutMs ?? 60_000,
+    // How long a stopped command may take to be proven gone. It bounds a hang: on a busy machine the
+    // library's two seconds passed first, and a deadline was then reported as a failed cleanup.
+    cleanupTimeoutMs: 20_000,
     maxOutputBytes: options.maxOutputBytes ?? 4 * 1024 * 1024,
   });
 }

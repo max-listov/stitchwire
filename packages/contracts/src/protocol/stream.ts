@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ServiceHttpStatusSchema,
   ServiceIdSchema,
   ServiceOperationIdSchema,
   ServiceRequestPayloadSchema,
@@ -49,7 +50,8 @@ const StreamSourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('service'),
     service: ServiceIdSchema,
-    revision: ServiceRevisionSchema,
+    /** Left out, the stream is opened by the revision that stands; see `ServiceCallSchema`. */
+    revision: ServiceRevisionSchema.optional(),
     operation: ServiceOperationIdSchema,
     payload: ServiceRequestPayloadSchema,
   }),
@@ -62,6 +64,8 @@ export const StreamOpenSchema = z
     from: NodeIdSchema,
     to: NodeIdSchema,
     source: StreamSourceSchema,
+    /** The caller is a device: it opens services only, and is told the owner's status (`StreamHead`). */
+    device: z.literal(true).optional(),
     timeoutMs: z.number().int().min(1).max(MAX_STREAM_TIMEOUT_MS),
     requestedWindowBytes: z.number().int().min(1).max(MAX_STREAM_WINDOW_BYTES),
   })
@@ -102,6 +106,20 @@ export const StreamAdmissionSchema = z
   .strict()
   .superRefine(refusalRefinement);
 export type StreamAdmission = z.infer<typeof StreamAdmissionSchema>;
+
+/**
+ * The owner answered: its HTTP status, before the first byte of its body. Sent to a device only.
+ *
+ * Without it a consumer learns that a feed is open from its first item, which a quiet feed may not
+ * send for minutes, and learns nothing of a refusal but that there was one. A status outside 200–299
+ * is followed by the body of the refusal and an ordinary end.
+ */
+export const StreamHeadSchema = z.strictObject({
+  streamId: StreamIdSchema,
+  from: NodeIdSchema,
+  status: ServiceHttpStatusSchema,
+});
+export type StreamHead = z.infer<typeof StreamHeadSchema>;
 
 export const StreamChunkFields = {
   streamId: StreamIdSchema,

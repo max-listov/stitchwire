@@ -28,7 +28,6 @@ import {
   ServiceIngressSchema,
   ServiceOutcomeSchema,
   ServiceRequestPayloadSchema,
-  ServiceResponsePayloadSchema,
   ServiceResultSchema,
   ServiceRouteSchema,
   WireServiceOutcomeSchema,
@@ -105,13 +104,14 @@ describe('service JSON trust boundaries and wire UTF-8 bounded schemas', () => {
     for (const valid of ['{}', '[]', 'null', '123', '"text"', '{"nested":[1,true]}']) {
       expect(isValidJson(valid)).toBe(true);
       expect(ServiceRequestPayloadSchema.safeParse(valid).success).toBe(true);
-      expect(ServiceResponsePayloadSchema.safeParse(valid).success).toBe(true);
+      expect(
+        ServiceOutcomeSchema.safeParse({ ...baseOutcome, payload: valid }).success,
+      ).toBe(true);
     }
 
     for (const malformed of ['', '{not-json', '{"a":}', '1 2', 'undefined']) {
       expect(isValidJson(malformed)).toBe(false);
       expect(ServiceRequestPayloadSchema.safeParse(malformed).success).toBe(false);
-      expect(ServiceResponsePayloadSchema.safeParse(malformed).success).toBe(false);
       expect(
         ServiceCallSchema.safeParse({ ...baseCall, payload: malformed }).success,
       ).toBe(false);

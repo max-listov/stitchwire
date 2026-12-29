@@ -37,6 +37,7 @@ import type {
   LaneHealth,
 } from './agent-contract.ts';
 import { createLaneAgent } from './broker-lane.ts';
+import { NodeDevices } from './devices.ts';
 import { topicAllowance } from './event-policy.ts';
 import { EventSubscriptions } from './event-subscriptions.ts';
 import { FleetFollower } from './fleet-follower.ts';
@@ -465,6 +466,7 @@ export function createAgent(
     },
     observePeer,
     brokerHealth,
+    devices: new NodeDevices(config.nodeId, lanes),
     call,
     openStream,
     publishEvent: (request, signal) => publisher.publish(request, signal),

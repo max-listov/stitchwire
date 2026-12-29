@@ -28,16 +28,23 @@ const sourceTrees = [
   'scripts',
   'test',
   'examples',
+  'swift',
   'contrib',
   'docs/architecture',
   'docs/decisions',
   'docs/assets',
   '.github/workflows',
 ];
-const excludedDirectories = new Set(['node_modules', 'dist', '.git']);
+const excludedDirectories = new Set([
+  'node_modules',
+  'dist',
+  '.git',
+  '.build',
+  '.swiftpm',
+]);
 const publicDotDirectories = new Set(['.github', '.devkit']);
 const permittedExtension =
-  /\.(?:ts|mjs|js|json|grit|md|yml|yaml|c|plist|service|conf|sh|svg|png|jpg|jpeg)$/;
+  /\.(?:ts|mjs|js|json|grit|md|yml|yaml|c|h|swift|plist|service|conf|sh|svg|png|jpg|jpeg)$/;
 const Path = z
   .string()
   .min(1)

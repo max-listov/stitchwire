@@ -2,6 +2,7 @@ import { constants, type Stats } from 'node:fs';
 import { chmod, lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { errnoOf } from 'stitchkit/primitives';
 import {
   TOPIC_MAX_DESCRIPTOR_BYTES,
   type TopicDescriptorInput,
@@ -12,7 +13,6 @@ import {
   type ServiceDeclarationInput,
   ServiceDeclarationSchema,
 } from '../../contracts/src/service/declaration.ts';
-import { errnoOf } from './errno.ts';
 import { WireClientError } from './errors.ts';
 import {
   absolutePath,

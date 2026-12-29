@@ -72,7 +72,13 @@ export type ServiceDispatch =
 function policyFingerprint(policy: ServicePolicy): string {
   // The constructor may receive a larger node-services object. Only executor-owned policy
   // fields define an edition; descriptor path lists/namespaces are another owner's metadata.
-  return JSON.stringify(sortedDeep({ bindings: policy.bindings, grants: policy.grants }));
+  return JSON.stringify(
+    sortedDeep({
+      bindings: policy.bindings,
+      grants: policy.grants,
+      devices: policy.devices ?? [],
+    }),
+  );
 }
 
 /**
@@ -81,6 +87,20 @@ function policyFingerprint(policy: ServicePolicy): string {
  * `timeout` with `cancellationOrigin: 'executor-deadline'` rather than racing two equal timers.
  */
 const OWNER_HEADERS_BACKSTOP_GRACE_MS = 5_000;
+
+const isOverLimit = (error: unknown): boolean =>
+  error instanceof UnixClientTransportError && error.code === 'UNIX_RESPONSE_TOO_LARGE';
+
+/** Names the limit to a device; see `exceeded` of the outcome for why to nobody else. */
+const overLimit = (
+  call: { device?: true | undefined },
+  outcome: ServiceOutcome,
+): ServiceOutcome =>
+  call.device === true &&
+  outcome.status === 'failure' &&
+  outcome.code === 'invalid-response'
+    ? { ...outcome, exceeded: 'response' }
+    : outcome;
 
 /** One process-wide executor shared by unary calls and service-stream producer adapters. */
 export class ServiceExecutor {
@@ -187,12 +207,16 @@ export class ServiceExecutor {
           id: call.id,
           error,
         });
-      return serviceFailure(
+      // An owner that restarts in the middle of its answer lost a connection; it did not answer wrongly.
+      const torn = error instanceof UnixClientTransportError && !isOverLimit(error);
+      const outcome = serviceFailure(
         dispatched.timedOut()
           ? 'timeout'
           : signal.aborted
             ? 'cancelled'
-            : 'invalid-response',
+            : torn
+              ? 'unavailable'
+              : 'invalid-response',
         'unknown',
         null,
         'none',
@@ -203,6 +227,7 @@ export class ServiceExecutor {
             ? serviceAbortOrigin(signal)
             : undefined,
       );
+      return isOverLimit(error) ? overLimit(call, outcome) : outcome;
     } finally {
       await dispatched.close();
     }
@@ -293,7 +318,7 @@ export class ServiceExecutor {
               resolved.binding.limits.timeoutMs,
               resolved.operation.limits.timeoutMs,
             )
-          : call.timeoutMs;
+          : resolved.limits.timeoutMs;
       budget.opening(openingTimeoutMs);
       controller.signal.throwIfAborted();
       // Descriptor editions and limits may change while earlier operations still hold capacity.
@@ -436,24 +461,24 @@ export class ServiceExecutor {
           ? 'cancelled'
           : targetRefused
             ? 'denied'
-            : error instanceof UnixClientTransportError &&
-                error.code === 'UNIX_RESPONSE_TOO_LARGE'
+            : isOverLimit(error)
               ? 'invalid-response'
               : 'unavailable';
+      const outcome = serviceFailure(
+        code,
+        delivery,
+        null,
+        code === 'denied' ? 'policy' : 'none',
+        undefined,
+        budget.timedOut
+          ? 'executor-deadline'
+          : signal.aborted
+            ? serviceAbortOrigin(signal)
+            : undefined,
+      );
       return {
         accepted: false,
-        outcome: serviceFailure(
-          code,
-          delivery,
-          null,
-          code === 'denied' ? 'policy' : 'none',
-          undefined,
-          budget.timedOut
-            ? 'executor-deadline'
-            : signal.aborted
-              ? serviceAbortOrigin(signal)
-              : undefined,
-        ),
+        outcome: isOverLimit(error) ? overLimit(call, outcome) : outcome,
       };
     } finally {
       if (!handedOff) await close();

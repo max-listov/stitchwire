@@ -1,6 +1,6 @@
 import { lstatSync, readlinkSync } from 'node:fs';
 import { basename, dirname, join, parse, resolve } from 'node:path';
-import { errnoOf } from '../../../local-client/src/errno.ts';
+import { errnoOf } from 'stitchkit/primitives';
 
 /** All writers of a configuration share the same resource, including its symlink spelling. */
 function canonicalPath(path: string, links: number): string {

@@ -13,8 +13,8 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RegularFileError, type RegularFileRefusal } from 'stitchkit/files';
+import { errnoOf } from 'stitchkit/primitives';
 import type { EnrollmentArtifact } from '../packages/contracts/src/enrollment/request.ts';
-import { errnoOf } from '../packages/local-client/src/errno.ts';
 import { sha256 } from '../packages/runtime/src/config/io.ts';
 import {
   fileDigest,

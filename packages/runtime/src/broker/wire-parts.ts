@@ -1,4 +1,5 @@
 import { createBoundedAdmission } from 'stitchkit/application';
+import { MAX_DEVICES } from '../../../contracts/src/device/contracts.ts';
 import { FleetOfferSchema } from '../../../contracts/src/fleet/bundle.ts';
 import { CancelSchema, ResultSchema } from '../../../contracts/src/protocol/rpc.ts';
 import type { BrokerConfig } from '../config/broker.ts';
@@ -7,6 +8,7 @@ import { ServiceRouter } from '../service/broker.ts';
 import { ServiceGrantRegistry } from '../service/grant-registry.ts';
 import type { Audit } from './audit.ts';
 import { CommandRouter } from './commands.ts';
+import type { DeviceRegistry } from './devices.ts';
 import { EventRouter, type EventSink } from './events.ts';
 import { FleetKeeper } from './fleet-keeper.ts';
 import { PeerProbes } from './peer-probes.ts';
@@ -30,12 +32,15 @@ type EventDeliveryTarget = (
 export function createWireParts(input: {
   config: BrokerConfig;
   registry: Registry;
+  devices: DeviceRegistry;
   realtime: WireRealtime;
   audit: Audit;
   configPath: string | undefined;
   reload: SelfReload | undefined;
 }) {
-  const { config, registry, realtime, audit } = input;
+  const { config, registry, devices, realtime, audit } = input;
+  /** Everyone who may call a service: the roster, and the devices its nodes let in. */
+  const serviceCallers = config.nodes.length + MAX_DEVICES;
 
   /** One bounded admission keyed by the finite authenticated roster. */
   const declaredNodes = Math.max(1, config.nodes.length);
@@ -65,7 +70,7 @@ export function createWireParts(input: {
   const streams = new StreamRouter(
     config.admission,
     streamSink(realtime, audit),
-    declaredNodes,
+    serviceCallers,
   );
 
   const eventTargets = new Map<string, EventDeliveryTarget>();
@@ -109,8 +114,9 @@ export function createWireParts(input: {
     {
       maxServiceCallsTotal: config.admission.maxServiceCallsTotal,
       maxServiceCallsPerCaller: config.admission.maxServiceCallsPerCaller,
-      declaredNodes: config.nodes.length,
+      declaredNodes: serviceCallers,
     },
+    (device) => devices.nodesOf(device),
   );
 
   return {

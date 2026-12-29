@@ -19,6 +19,9 @@ export function streamSink(realtime: WireRealtime, audit: Audit): StreamSink {
     invoke: (socketId, invocation) => {
       realtime.to(socketId).emit('stream:invoke', invocation);
     },
+    head: (socketId, head) => {
+      realtime.to(socketId).emit('stream:head', head);
+    },
     chunk: (socketId, chunk) => {
       realtime.to(socketId).emit('stream:chunk', chunk);
     },

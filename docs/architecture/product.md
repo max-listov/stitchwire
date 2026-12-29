@@ -192,9 +192,9 @@ transport audit event.
 
 Producer admission and session registration live in `stream-producer.ts`; session orchestration
 owns process/service lifetime, ordered sends and terminal delivery. `stream-producer-source.ts`
-reads raw and framed sources using the framework NDJSON parser. `stream-producer-credit.ts` owns
-remote byte permission: zero initial credit, explicit grants, consumption after accepted chunks and
-cancellable waits. Local lease release cannot replenish remote credit.
+reads raw and framed sources using the framework NDJSON parser. The permission to send is StitchKit's
+`createRemoteCreditWindow`, on the producer and in the broker alike: it starts empty, only the
+consumer's grants fill it, and a grant past the window ends the stream with `limit`.
 
 Bounded request/response consumption and reader cleanup are StitchKit's `readBoundedBody`. Boundary
 adapters of the local client supply request/refusal or response/delivery error classifications; source cancellation cannot

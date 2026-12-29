@@ -35,7 +35,8 @@ rule keyed by service name, so that no product's source has to name a caller.
 
 `binding` has the shape of a configured binding. `callers` has the shape of a configured grant
 without `target` and `service`: the target is always the declaring node, the service is the
-binding's.
+binding's. An optional `devices` lists the scopes open to the phones that may call this node
+([devices](devices.md)); without it the service admits none.
 
 A route path (`endpointPath` here, an operation's `path` in the descriptor) is judged by one schema,
 `OwnerRoutePathSchema`: it starts with `/`, uses letters, digits, `.`, `_` and `-`, and has no empty,
@@ -153,7 +154,7 @@ A call is judged twice, and each judge has one answer of its own.
 | Answer | Who gives it | It means |
 | --- | --- | --- |
 | `denied`, refusal `policy`, delivery `not-dispatched` | the broker | no grant, configured or declared, names this caller, target, service and operation; no node was asked |
-| `unsupported`, refusal `none` | the target node | the call is granted, and the node serves no such service, revision or operation |
+| `unsupported`, refusal `none` | the target node | the call is granted, and the node serves no such service or operation, or not the revision the call names |
 
 A declared service holds its grants in the same file as its binding, so withdrawing it removes both
 and its settled answer is the broker's `denied`. That holds for every way of withdrawing: emptied

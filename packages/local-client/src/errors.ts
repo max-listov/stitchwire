@@ -1,4 +1,5 @@
 import { ApiError, StreamTruncatedLineError } from 'stitchkit';
+import { errnoOf } from 'stitchkit/primitives';
 import { UnixClientTransportError } from 'stitchkit/server';
 import {
   type ClientErrorCode,
@@ -6,7 +7,6 @@ import {
   type DeliveryCertainty,
 } from '../../contracts/src/door/client-error.ts';
 import type { ServiceCancellationOrigin } from '../../contracts/src/service/diagnostics.ts';
-import { errnoOf } from './errno.ts';
 
 export { type ClientErrorCode, ClientErrorCodeSchema, type DeliveryCertainty };
 
