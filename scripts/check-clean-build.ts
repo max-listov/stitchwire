@@ -9,7 +9,12 @@ import { parseBunTestReceipt } from './clean-build-receipt.ts';
 import { DARWIN_ARCHITECTURES, nativeSidecar } from './runtime-assets.ts';
 
 const root = resolve(import.meta.dir, '..');
-const scratch = await mkdtemp(join(tmpdir(), 'wire-clean-proof-'));
+const proof = await mkdtemp(join(tmpdir(), 'wire-clean-proof-'));
+/**
+ * The copy lies in a folder of its own and not among the temporary files: the quality gate looks at the
+ * folders beside a repository for its companion, and one left unreadable there by another run failed it.
+ */
+const scratch = join(proof, 'source');
 /**
  * A hang guard, not a speed requirement. It was 180 s when the suite was smaller; on 2026-09-14 a
  * `verify` whose 445 tests all passed in 123 s was killed at 180 s while it was still building and
@@ -44,6 +49,7 @@ async function run(argv: string[], cwd = scratch): Promise<string> {
   return `${stdout}\n${stderr}`;
 }
 try {
+  await mkdir(scratch);
   // Compare two current builds, never a stale artifact left by an earlier review checkpoint.
   await run(['bun', 'run', 'build'], root);
   const listing = Bun.spawn(
@@ -165,5 +171,5 @@ try {
   console.log(JSON.stringify(receipt));
   if (cleanHash !== sourceHash) throw new Error('Independent runtime builds differ');
 } finally {
-  await rm(scratch, { recursive: true, force: true });
+  await rm(proof, { recursive: true, force: true });
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CommandProfileSchema } from '../packages/contracts/src/node/profiles.ts';
@@ -471,6 +471,9 @@ test('audit is asynchronous, redacted and exposes write failures', async () => {
   // record. That is the better half of the change: an unusable audit path stops the process at
   // startup instead of running a broker whose record-keeping silently fails.
   await expect(createAudit(dir)).rejects.toThrow();
+  // The refused opening narrowed the folder as it would a journal, so it is opened up to be removed.
+  chmodSync(dir, 0o700);
+  rmSync(dir, { recursive: true });
 
   // The other half still has to hold: a failure that arrives AFTER a healthy start is reported,
   // never swallowed. Forced by taking write permission away from the directory and then making the
@@ -504,5 +507,6 @@ test('audit is asynchronous, redacted and exposes write failures', async () => {
   } finally {
     chmodSync(rollingDir, 0o700);
     await rolling.close();
+    rmSync(rollingDir, { recursive: true });
   }
 });
