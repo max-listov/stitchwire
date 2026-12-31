@@ -1,5 +1,6 @@
 import type { BoundedOperationLease } from 'stitchkit/application';
 import {
+  policyRefusal,
   transportFailure,
   unclassifiedFailure,
 } from '../../../contracts/src/protocol/failure.ts';
@@ -140,6 +141,32 @@ export class CommandRouter {
         );
       }
     }
+  }
+
+  /**
+   * Cancels in-flight commands whose grant was revoked by a live broker policy update.
+   */
+  revokeDisallowed(
+    isAllowed: (from: NodeId, to: NodeId, command: string) => boolean,
+  ): number {
+    let revoked = 0;
+    for (const [id, entry] of [...this.pending]) {
+      const { invocation } = entry;
+      const [command = ''] = invocation.argv;
+      if (isAllowed(invocation.from, invocation.to, command)) continue;
+      this.sink.cancel(entry.targetSocketId, {
+        id,
+        from: invocation.from,
+        to: invocation.to,
+        reason: 'command grant was revoked while running',
+      });
+      this.settle(
+        id,
+        syntheticResult(id, policyRefusal('command grant was revoked while running')),
+      );
+      revoked += 1;
+    }
+    return revoked;
   }
 
   stop(): void {

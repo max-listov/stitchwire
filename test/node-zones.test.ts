@@ -231,6 +231,24 @@ test('a serving node may not grant its services to an outer caller', () => {
   expect(registry.grants()).toEqual([grant('peer')]);
 });
 
+test('an outer node that reads its own service is no refusal, and the broker keeps no such grant', () => {
+  const registry = new ServiceGrantRegistry(
+    { serviceGrants: [], serviceNamespaces: { edge: ['owner.'] } },
+    (node) => node === 'edge' || node === 'other-edge',
+  );
+  const grant = (caller: string) => ({
+    ...{ caller, target: 'edge', service: 'owner.window' },
+    scope: { kind: 'service-read' as const },
+  });
+  const ack = registry.declare('edge', {
+    target: 'edge',
+    grants: [grant('edge'), grant('other-edge'), grant('hub')],
+  });
+  expect(ack.accepted).toBe(1);
+  expect(ack.refused.map(({ caller }) => caller)).toEqual(['other-edge']);
+  expect(registry.grants()).toEqual([grant('hub')]);
+});
+
 describe('where a connection came from', () => {
   test('a remote socket is its own address and its headers are ignored', () => {
     expect(peerAddress('198.51.100.4', '203.0.113.7', true)).toBe('198.51.100.4');

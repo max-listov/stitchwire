@@ -10,6 +10,7 @@ import {
   LocalStreamErrorSchema,
 } from '../../contracts/src/door/results.ts';
 import { refusalRefinement } from '../../contracts/src/protocol/failure.ts';
+import { lazySchema } from '../../contracts/src/protocol/lazy-schema.ts';
 import { canonicalBase64ByteLength } from '../../contracts/src/protocol/payload.ts';
 import {
   LocalServiceResultSchema,
@@ -29,20 +30,24 @@ import {
 } from './contracts.ts';
 import { WireClientError } from './errors.ts';
 
-const diagnosticsReader = ServiceDiagnosticsSchema.extend({
-  phases: z.array(ServicePhaseSchema.strip()).max(16),
-}).strip();
+const diagnosticsReader = lazySchema(() =>
+  ServiceDiagnosticsSchema.extend({
+    phases: z.array(ServicePhaseSchema.strip()).max(16),
+  }).strip(),
+);
 
-export const ServiceResultReaderSchema = LocalServiceResultSchema.extend({
-  outcome: z.discriminatedUnion('status', [
-    ServiceOutcomeSchema.options[0]
-      .strip()
-      .safeExtend({ diagnostics: diagnosticsReader.optional() }),
-    ServiceOutcomeSchema.options[1]
-      .strip()
-      .safeExtend({ diagnostics: diagnosticsReader.optional() }),
-  ]),
-}).strip();
+export const ServiceResultReaderSchema = lazySchema(() =>
+  LocalServiceResultSchema.extend({
+    outcome: z.discriminatedUnion('status', [
+      ServiceOutcomeSchema.options[0]
+        .strip()
+        .safeExtend({ diagnostics: diagnosticsReader.optional() }),
+      ServiceOutcomeSchema.options[1]
+        .strip()
+        .safeExtend({ diagnostics: diagnosticsReader.optional() }),
+    ]),
+  }).strip(),
+);
 
 export {
   type CallResult,
@@ -53,7 +58,7 @@ export {
   StatusResultSchema,
 };
 
-const version = z.object({ v: z.number().int() });
+const version = lazySchema(() => z.object({ v: z.number().int() }));
 export function readResponse<T>(
   schema: z.ZodType<T>,
   value: unknown,
@@ -180,14 +185,18 @@ export type EventItem =
  */
 export type EventFlowItem = Exclude<EventItem, { kind: 'subscription' }>;
 
-const shape = z.record(z.string(), z.unknown());
-const chunkReader = LocalStreamChunkSchema.strip();
-const endReader = LocalStreamEndSchema.strip();
-const streamErrorReader = LocalStreamErrorSchema.strip().superRefine(refusalRefinement);
-const subscriptionReader = LocalEventSubscriptionStateSchema.strip();
-const eventReader = LocalEventFrameSchema.strip();
-const gapReader = LocalEventGapSchema.strip();
-const eventErrorReader = LocalEventErrorSchema.strip().superRefine(refusalRefinement);
+const shape = lazySchema(() => z.record(z.string(), z.unknown()));
+const chunkReader = lazySchema(() => LocalStreamChunkSchema.strip());
+const endReader = lazySchema(() => LocalStreamEndSchema.strip());
+const streamErrorReader = lazySchema(() =>
+  LocalStreamErrorSchema.strip().superRefine(refusalRefinement),
+);
+const subscriptionReader = lazySchema(() => LocalEventSubscriptionStateSchema.strip());
+const eventReader = lazySchema(() => LocalEventFrameSchema.strip());
+const gapReader = lazySchema(() => LocalEventGapSchema.strip());
+const eventErrorReader = lazySchema(() =>
+  LocalEventErrorSchema.strip().superRefine(refusalRefinement),
+);
 
 export function readStreamItem(value: unknown): StreamItem {
   const raw = readResponse(shape, value);

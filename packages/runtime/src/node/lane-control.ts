@@ -1,7 +1,14 @@
+import type { DeviceInvite } from '../../../contracts/src/device/contracts.ts';
 import type { FleetBundle } from '../../../contracts/src/fleet/bundle.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
-import type { EventDeclare } from '../../../contracts/src/protocol/topic.ts';
-import type { ServiceDeclare } from '../../../contracts/src/service/declaration.ts';
+import type {
+  EventDeclare,
+  EventDeclareAck,
+} from '../../../contracts/src/protocol/topic.ts';
+import type {
+  ServiceDeclare,
+  ServiceDeclareAck,
+} from '../../../contracts/src/service/declaration.ts';
 import { wireLogger } from '../logger.ts';
 import { LANE_ACK_TIMEOUT_MS, type LaneClient } from './lane-contract.ts';
 
@@ -26,6 +33,10 @@ export function createLaneControl(
   };
   let fleetOffer: (serial: number) => void = () => {};
   client.on('fleet:offer', (offer) => fleetOffer(offer.serial));
+  let serviceDeclareAck: (ack: ServiceDeclareAck) => void = () => {};
+  client.on('service:declare-ack', (ack) => serviceDeclareAck(ack));
+  let topicDeclareAck: (ack: EventDeclareAck) => void = () => {};
+  client.on('event:declare-ack', (ack) => topicDeclareAck(ack));
   return {
     declareTopics: (value: EventDeclare) =>
       request(
@@ -52,9 +63,9 @@ export function createLaneControl(
         () => client.request('broker:health', { timeoutMs: ackTimeoutMs }),
         'broker health read',
       ),
-    inviteDevice: (nodes: NodeId[]) =>
+    inviteDevice: (value: DeviceInvite) =>
       request(
-        () => client.request('device:invite', { nodes }, { timeoutMs: ackTimeoutMs }),
+        () => client.request('device:invite', value, { timeoutMs: ackTimeoutMs }),
         'device invitation',
       ),
     listDevices: () =>
@@ -69,6 +80,12 @@ export function createLaneControl(
       ),
     onFleetOffer: (listener: (serial: number) => void): void => {
       fleetOffer = listener;
+    },
+    onServiceDeclareAck: (listener: (ack: ServiceDeclareAck) => void): void => {
+      serviceDeclareAck = listener;
+    },
+    onTopicDeclareAck: (listener: (ack: EventDeclareAck) => void): void => {
+      topicDeclareAck = listener;
     },
   };
 }

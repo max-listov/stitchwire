@@ -25,6 +25,7 @@ import {
   waitBroker,
   writeConfig,
 } from './harness.ts';
+import { refusedPair } from './pairs.ts';
 
 const CompatibleDoorStatusSchema = z.looseObject({
   connected: z.boolean(),
@@ -213,5 +214,31 @@ export async function rollingUpgradePair(
     binaries.rollback,
     binaries.candidate,
     'rolling-old-broker-new-agent',
+  );
+}
+
+/**
+ * Verifies a release that raises the wire protocol while its broker still admits the predecessor: the
+ * new broker serves an old agent, and the old broker refuses a new agent for its protocol by name.
+ * That refusal is why brokers go first on the way up and last on the way back.
+ */
+export async function brokersFirstPair(
+  binaries: BinaryPair,
+  root: string,
+): Promise<void> {
+  await compatiblePair(
+    binaries,
+    root,
+    binaries.candidate,
+    binaries.rollback,
+    'rolling-new-broker-old-agent',
+  );
+  await refusedPair(
+    binaries,
+    root,
+    binaries.rollback,
+    binaries.rollback,
+    binaries.candidate,
+    'refused-old-broker-new-agent',
   );
 }

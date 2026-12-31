@@ -7,11 +7,11 @@ import { bindUnixSocket } from 'stitchkit/files';
 import { z } from 'zod';
 import {
   createServiceFetch,
-  createServiceIngress,
   createWireClient,
   decodeWireData,
   WireServiceError,
 } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import type {
   ServiceDescriptor,
   ServiceGrant,

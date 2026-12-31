@@ -421,7 +421,7 @@ test('timeout terminates the exact process group including descendants', async (
   expect(gone).toBe(true);
 });
 
-test('audit is asynchronous, redacted and exposes write failures', async () => {
+test('audit is asynchronous, redacted and refuses a path that cannot be a journal', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'stitchwire-audit-'));
   const path = join(dir, 'audit.jsonl');
   const audit = await createAudit(path);
@@ -474,39 +474,45 @@ test('audit is asynchronous, redacted and exposes write failures', async () => {
   // The refused opening narrowed the folder as it would a journal, so it is opened up to be removed.
   chmodSync(dir, 0o700);
   rmSync(dir, { recursive: true });
-
-  // The other half still has to hold: a failure that arrives AFTER a healthy start is reported,
-  // never swallowed. Forced by taking write permission away from the directory and then making the
-  // journal roll, which is the failure an operator actually meets — a volume that filled up or a
-  // permission that changed under a running process.
-  const rollingDir = mkdtempSync(join(tmpdir(), 'stitchwire-audit-roll-'));
-  const rollingPath = join(rollingDir, 'audit.jsonl');
-  const rolling = await createAudit(rollingPath, 4_096, { maxBytes: 1024, keep: 2 });
-  rolling.write({
-    kind: 'disconnect',
-    nodeId: 'caller',
-    broker: 'test:0',
-    reason: 'before',
-  });
-  await rolling.flush();
-  chmodSync(rollingDir, 0o500);
-  try {
-    // Enough to cross a 1 KB ceiling once. An earlier shape of this wrote two hundred records and
-    // made a neighbouring test time out — a probe that destabilises its neighbours is not paying
-    // for itself, and one rotation proves the same thing as fifty.
-    for (let index = 0; index < 20; index += 1)
-      rolling.write({
-        kind: 'disconnect',
-        nodeId: 'caller',
-        broker: 'test:0',
-        reason: `fill-${index}`.padEnd(80, 'x'),
-      });
-    await rolling.flush();
-    expect(rolling.status().writeFailures).toBeGreaterThan(0);
-    expect(rolling.status().lastFailure).not.toBeNull();
-  } finally {
-    chmodSync(rollingDir, 0o700);
-    await rolling.close();
-    rmSync(rollingDir, { recursive: true });
-  }
 });
+
+// Root writes past the permissions this test takes away, so only an ordinary user can run it.
+test.skipIf(process.getuid?.() === 0)(
+  'audit exposes a write failure that arrives after a healthy start',
+  async () => {
+    // The other half still has to hold: a failure that arrives AFTER a healthy start is reported,
+    // never swallowed. Forced by taking write permission away from the directory and then making the
+    // journal roll, which is the failure an operator actually meets — a volume that filled up or a
+    // permission that changed under a running process.
+    const rollingDir = mkdtempSync(join(tmpdir(), 'stitchwire-audit-roll-'));
+    const rollingPath = join(rollingDir, 'audit.jsonl');
+    const rolling = await createAudit(rollingPath, 4_096, { maxBytes: 1024, keep: 2 });
+    rolling.write({
+      kind: 'disconnect',
+      nodeId: 'caller',
+      broker: 'test:0',
+      reason: 'before',
+    });
+    await rolling.flush();
+    chmodSync(rollingDir, 0o500);
+    try {
+      // Enough to cross a 1 KB ceiling once. An earlier shape of this wrote two hundred records and
+      // made a neighbouring test time out — a probe that destabilises its neighbours is not paying
+      // for itself, and one rotation proves the same thing as fifty.
+      for (let index = 0; index < 20; index += 1)
+        rolling.write({
+          kind: 'disconnect',
+          nodeId: 'caller',
+          broker: 'test:0',
+          reason: `fill-${index}`.padEnd(80, 'x'),
+        });
+      await rolling.flush();
+      expect(rolling.status().writeFailures).toBeGreaterThan(0);
+      expect(rolling.status().lastFailure).not.toBeNull();
+    } finally {
+      chmodSync(rollingDir, 0o700);
+      await rolling.close();
+      rmSync(rollingDir, { recursive: true });
+    }
+  },
+);

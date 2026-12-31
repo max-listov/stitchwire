@@ -213,7 +213,7 @@ test('a running half refuses a FIFO config promptly and recovers on the next reg
       import {startReloaded} from ${JSON.stringify(reloadedPath)};
       import {parseNodeConfigBytes} from ${JSON.stringify(ioPath)};
       const path = ${JSON.stringify(path)}; let starts=0;
-      const running=await startReloaded({what:'fixture', path, load:parseNodeConfigBytes, start:()=>{starts++;return{stop:async()=>{}}}, watchMs:60000});
+      const running=await startReloaded({what:'fixture', path, load:parseNodeConfigBytes, start:()=>{starts++;return{stop:async()=>{}}}});
       unlinkSync(path); if(Bun.spawnSync(['mkfifo',path]).exitCode!==0)throw Error('mkfifo failed');
       await running.triggerReload(); const refused={starts,reloads:running.status().reloads};
       unlinkSync(path); writeFileSync(path,${JSON.stringify(JSON.stringify({ ...node, serves: false }))});

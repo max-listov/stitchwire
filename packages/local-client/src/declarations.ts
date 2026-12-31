@@ -1,8 +1,8 @@
 import { constants, type Stats } from 'node:fs';
 import { chmod, lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
-import { errnoOf } from 'stitchkit/primitives';
+import { writeFileAtomic } from 'stitchkit/files/atomic';
+import { errnoOf } from 'stitchkit/primitives/errors';
 import {
   TOPIC_MAX_DESCRIPTOR_BYTES,
   type TopicDescriptorInput,

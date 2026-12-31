@@ -51,6 +51,10 @@ export function openLaneEventSubscription(
     maxBuffered: number;
     /** How long the broker has to acknowledge; a test shortens it instead of waiting out the production value. */
     ackTimeoutMs?: number;
+    /** Current lane connection abort signal so unsubscribe does not wait out `LANE_ACK_TIMEOUT_MS` after disconnect. */
+    disconnectSignal?: () => AbortSignal;
+    /** Live subscribe allowance reader so in-flight opens re-check policy before becoming ready. */
+    currentAllowance?: () => TopicAllowance;
   },
   consumers: Map<string, EventConsumer>,
   slots: BoundedAdmission,
@@ -70,13 +74,20 @@ export function openLaneEventSubscription(
     {
       unsubscribe: (message) =>
         new Promise((resolve) => {
+          const signal = config.disconnectSignal?.();
+          if (signal?.aborted === true) {
+            resolve();
+            return;
+          }
           let settled = false;
           const settle = (): void => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            signal?.removeEventListener('abort', settle);
             resolve();
           };
+          signal?.addEventListener('abort', settle, { once: true });
           const timer = setTimeout(settle, LANE_ACK_TIMEOUT_MS);
           if (!transport.unsubscribe(message, settle)) settle();
         }),
@@ -97,7 +108,9 @@ export function openLaneEventSubscription(
     });
     return consumer;
   };
-  const denied = eventTopicRefusal(config.allowance, request.topic, 'subscribe');
+  const activeAllowance = (): TopicAllowance =>
+    config.currentAllowance?.() ?? config.allowance;
+  const denied = eventTopicRefusal(activeAllowance(), request.topic, 'subscribe');
   if (denied !== null) return fail(denied);
   const admitted = slots.acquire();
   if (admitted.outcome === 'refused')
@@ -138,7 +151,7 @@ export function openLaneEventSubscription(
       clearTimeout(admissionTimer);
       if (ended || acknowledged) return;
       acknowledged = true;
-      if (!ack.ok)
+      if (!ack.ok) {
         fail({
           failure: ack.failure,
           refusal: ack.refusal,
@@ -146,7 +159,24 @@ export function openLaneEventSubscription(
           transportCause: ack.transportCause ?? null,
           detail: ack.detail,
         });
-      else if (request.lifecycle)
+        return;
+      }
+      // Re-check policy after the async broker ACK so a topic revoked while opening never stays open.
+      const revoked = eventTopicRefusal(activeAllowance(), request.topic, 'subscribe');
+      if (revoked !== null) {
+        fail(revoked);
+        transport.unsubscribe(
+          {
+            subscriptionId,
+            topic: request.topic,
+            subscriber: config.nodeId,
+            reason: revoked.detail,
+          },
+          () => {},
+        );
+        return;
+      }
+      if (request.lifecycle)
         consumer.push({
           subscriptionId,
           topic: request.topic,

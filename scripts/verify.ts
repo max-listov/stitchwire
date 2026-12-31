@@ -92,9 +92,10 @@ const wave1Results = await runWave(
   [
     async () => [await runBuffered('bun run typecheck', ['bun', 'run', 'typecheck'])],
     async () => [await runBuffered('bun run lint', ['bun', 'run', 'lint'])],
+    async () => [await runBuffered('bun run check:rust', ['bun', 'run', 'check:rust'])],
     async () => [await runBuffered('bun run build', ['bun', 'run', 'build'])],
   ],
-  3,
+  4,
 );
 throwOnFailures(wave1Results);
 

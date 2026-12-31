@@ -10,6 +10,7 @@ import {
   type UnixClientTransportConfig,
   UnixClientTransportError,
 } from 'stitchkit/server';
+import type { ServiceIngressRefusal } from '../../../contracts/src/door/status.ts';
 import { jsonEnvelopeBytes } from '../../../contracts/src/protocol/json-bounds.ts';
 import {
   SERVICE_MAX_INFLIGHT,
@@ -18,7 +19,6 @@ import {
   type ServiceRoute,
   serviceFailure,
 } from '../../../contracts/src/service/contracts.ts';
-import { SERVICE_TRACE_HEADER } from '../../../contracts/src/service/diagnostics.ts';
 import type { ServicePolicy } from '../../../contracts/src/service/policy-schema.ts';
 import { socketIdentity } from '../config/identity.ts';
 import { sortedDeep } from '../json.ts';
@@ -26,37 +26,12 @@ import { wireLogger } from '../logger.ts';
 import { serviceAbortOrigin } from './cancellation.ts';
 import { ServiceDescriptorStore } from './descriptor-store.ts';
 import { ServiceDispatchBudget } from './dispatch-budget.ts';
+import { dispatchOwnerIngress, ServiceIngressCompatibility } from './ingress-compat.ts';
 import { resolveService, type ServiceResolution } from './policy.ts';
 import { SocketCeiling } from './socket-ceiling.ts';
+import { isPrivateUnixEndpoint } from './socket-privacy.ts';
 import { TargetServiceTrace, type TraceService } from './trace.ts';
 import { UnixTransportPool } from './transport-pool.ts';
-
-type UnixEndpointStat = {
-  uid: number;
-  gid: number;
-  mode: number;
-  isSocket(): boolean;
-  isDirectory(): boolean;
-};
-
-export function isPrivateUnixEndpoint(
-  socket: UnixEndpointStat,
-  directory: UnixEndpointStat,
-  identity = { uid: process.getuid?.(), gid: process.getgid?.() },
-): boolean {
-  return (
-    identity.uid !== undefined &&
-    identity.gid !== undefined &&
-    socket.isSocket() &&
-    directory.isDirectory() &&
-    socket.uid === identity.uid &&
-    directory.uid === identity.uid &&
-    ((socket.mode & 0o070) === 0 || socket.gid === identity.gid) &&
-    ((directory.mode & 0o070) === 0 || directory.gid === identity.gid) &&
-    (socket.mode & 0o007) === 0 &&
-    (directory.mode & 0o007) === 0
-  );
-}
 
 type AcceptedResolution = Extract<ServiceResolution, { accepted: true }>;
 export type ServiceDispatch =
@@ -66,6 +41,7 @@ export type ServiceDispatch =
       response: Response;
       resolved: AcceptedResolution;
       timedOut(): boolean;
+      lifetimeExpired(): boolean;
       close(): Promise<void>;
     };
 
@@ -122,6 +98,7 @@ export class ServiceExecutor {
    * the next policy; calls still connect by the path, only the count of the ceiling is that old.
    */
   private readonly socketKeys = new Map<string, string>();
+  private readonly ingressCompat = new ServiceIngressCompatibility();
   private readonly transportPool: UnixTransportPool;
   private readonly unaryAdmission = createBoundedAdmission({
     policy: { global: { maxConcurrent: SERVICE_MAX_INFLIGHT } },
@@ -135,6 +112,7 @@ export class ServiceExecutor {
     private readonly nodeId: string,
     readonly descriptors = new ServiceDescriptorStore(),
     private readonly trace?: TraceService,
+    private readonly isDeviceRevoked?: (device: string) => boolean,
   ) {
     this.policyFingerprint = policyFingerprint(policy);
     this.transportPool = new UnixTransportPool((config) => this.createTransport(config));
@@ -142,6 +120,16 @@ export class ServiceExecutor {
 
   protected createTransport(config: UnixClientTransportConfig): UnixClientTransport {
     return createUnixClientTransport(config);
+  }
+
+  /** Returns the currently active service policy (including owner-declared descriptors). */
+  currentPolicy(): ServicePolicy {
+    return this.policy;
+  }
+
+  /** Returns active local ingress refusals and legacy-v1 compatibility notices for `/status`. */
+  ingressRefusals(): ServiceIngressRefusal[] {
+    return this.ingressCompat.snapshot();
   }
 
   /** Serve by these bindings and grants from the next call on: owners declare services while it runs. */
@@ -153,14 +141,19 @@ export class ServiceExecutor {
     this.policyFingerprint = fingerprint;
     this.policy = policy;
     this.socketKeys.clear();
+    this.ingressCompat.clearAll();
     this.policyEdition++;
     // Retire pooled transports without closing in-flight unary calls or active streams; new calls
     // under the incremented edition open fresh transports while retired ones close as they drain.
     this.transportPool.retireAll();
   }
 
-  execute(call: ServiceRoute, signal: AbortSignal): Promise<ServiceOutcome> {
-    const trace = new TargetServiceTrace(call, this.trace);
+  execute(
+    call: ServiceRoute,
+    signal: AbortSignal,
+    lane?: string,
+  ): Promise<ServiceOutcome> {
+    const trace = new TargetServiceTrace(call, this.trace, lane);
     trace.mark('target-received');
     const pending = this.executeUnary(
       call,
@@ -260,6 +253,11 @@ export class ServiceExecutor {
           undefined,
           serviceAbortOrigin(signal),
         ),
+      };
+    if (call.device === true && this.isDeviceRevoked?.(call.from) === true)
+      return {
+        accepted: false,
+        outcome: serviceFailure('denied', 'not-dispatched', null, 'policy'),
       };
     const policy = this.policy;
     const edition = this.policyEdition;
@@ -373,10 +371,14 @@ export class ServiceExecutor {
         return { accepted: false, outcome: serviceFailure('unavailable') };
       if (!isPrivateUnixEndpoint(socket, directory)) {
         this.transportPool.retireSocket(resolved.binding.socketPath, true);
+        this.ingressCompat.retireSocket(resolved.binding.socketPath);
         await close();
         return { accepted: false, outcome: serviceFailure('denied') };
       }
       this.transportPool.observeSocket(resolved.binding.socketPath, socket);
+      // Linux gives a new socket the inode number of the one just removed: the time tells them apart.
+      const socketGeneration = `${socket.dev}:${socket.ino}:${socket.ctimeMs}`;
+      this.ingressCompat.observeSocket(resolved.binding.socketPath, socketGeneration);
       trace?.mark('endpoint-end');
       const maxRequestBytes = jsonEnvelopeBytes(resolved.limits.requestBytes);
       // Binding timeout plus grace acts as the transport-level header backstop; per-call opening
@@ -402,22 +404,46 @@ export class ServiceExecutor {
       releaseTransport = acquired.release;
       dispatched = true;
       trace?.mark('http-start');
-      const response = await acquired.fetch(
-        `http://owner.invalid${resolved.binding.endpointPath}`,
-        {
-          method: 'POST',
-          body: JSON.stringify(resolved.ingress),
-          headers: {
-            'content-type': 'application/json',
-            [SERVICE_TRACE_HEADER]: call.traceId ?? call.id,
-          },
-          redirect: 'error',
-          signal: controller.signal,
-        },
-      );
+      const response = await dispatchOwnerIngress({
+        fetch: acquired.fetch,
+        compat: this.ingressCompat,
+        binding: resolved.binding,
+        socketGeneration,
+        ingress: resolved.ingress,
+        call,
+        responseKind,
+        maxResponseBytes: resolved.limits.responseBytes,
+        signal: controller.signal,
+      });
       trace?.mark('http-headers');
       budget.opening(openingTimeoutMs);
       controller.signal.throwIfAborted();
+      if (edition !== this.policyEdition) {
+        // Re-check policy after async owner headers arrive so a grant revoked while the call or
+        // stream was opening never hands back an authorized response. Delivery stays `unknown`
+        // because the HTTP request already left this executor.
+        const rechecked = resolveService(
+          this.policy,
+          this.nodeId,
+          call,
+          loaded.descriptor,
+        );
+        if (!rechecked.accepted) {
+          // tolerates: cancelling a revoked owner response body is best-effort cleanup
+          void response.body?.cancel().catch(() => {
+            /* best-effort body cancel on revoked dispatch */
+          });
+          return {
+            accepted: false,
+            outcome: serviceFailure(
+              rechecked.code,
+              'unknown',
+              null,
+              rechecked.code === 'denied' ? 'policy' : 'none',
+            ),
+          };
+        }
+      }
       if (responseKind === 'stream') {
         // After HTTP headers arrive, switch from opening timeout to the resolved stream lifetime
         // (up to `MAX_STREAM_TIMEOUT_MS`, bounded by binding `streamLimits.lifetimeMs` or `limits.timeoutMs`).
@@ -430,14 +456,17 @@ export class ServiceExecutor {
         response,
         resolved,
         timedOut: () => budget.timedOut,
+        lifetimeExpired: () => budget.lifetimeExpired,
         close,
       };
     } catch (error) {
       if (error instanceof UnixClientTransportError) {
         if (error.code === 'UNIX_TARGET_REFUSED') {
           this.transportPool.retireSocket(binding.socketPath, true);
+          this.ingressCompat.retireSocket(binding.socketPath);
         } else if (error.code === 'UNIX_CONNECT_FAILED') {
           this.transportPool.retireSocket(binding.socketPath, false);
+          this.ingressCompat.retireSocket(binding.socketPath);
         }
       }
       if (!signal.aborted && !budget.timedOut)

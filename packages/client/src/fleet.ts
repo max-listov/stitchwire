@@ -16,6 +16,27 @@ export {
   FleetManifestSchema,
 } from '../../contracts/src/fleet/manifest.ts';
 export {
+  expandFleetSourceManifest,
+  type FleetSourceManifest,
+  type FleetSourceManifestInput,
+  FleetSourceManifestSchema,
+  type FleetTopicRule,
+  FleetTopicRuleSchema,
+  FleetTopicRuleTemplateSchema,
+} from '../../contracts/src/fleet/source-manifest.ts';
+export {
+  type FleetRole,
+  type FleetRoleAccess,
+  FleetRoleAccessSchema,
+  type FleetRoleName,
+  FleetRoleNameSchema,
+  type FleetRoleRef,
+  FleetRoleRefSchema,
+  FleetRoleSchema,
+  type FleetSubscriber,
+  FleetSubscriberSchema,
+} from '../../contracts/src/fleet/source-roles.ts';
+export {
   type AdmissionMarker,
   AdmissionMarkerSchema,
   FLEET_INVENTORY_FILE,

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { ApplicationStatus } from '../../../contracts/src/door/status.ts';
+import { policyRefusal } from '../../../contracts/src/protocol/failure.ts';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
   DEFAULT_WIRE_PROTOCOL_WINDOW,
@@ -8,12 +9,15 @@ import {
 } from '../../../contracts/src/protocol/protocol-version.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
+import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import { startBrokerApplication } from './broker-application.ts';
+import { canUpdateBrokerInPlace, type InPlaceUpdateResult } from './config-update.ts';
 import type { BrokerHandle } from './contracts.ts';
 import { DeviceRegistry, devicesPath, listenedAddresses } from './devices.ts';
-import type { StrandedNodes } from './handshake.ts';
+import { isServiceStreamAllowed } from './handlers/streams.ts';
+import { isLoopbackHost, type StrandedNodes } from './handshake.ts';
 import { fleetPresence, nodePresence } from './health.ts';
 import { Registry } from './registry.ts';
 import type { BrokerTransportObservation } from './transport-observation.ts';
@@ -61,7 +65,7 @@ export async function startBroker(
     const devices = new DeviceRegistry(devicesPath(config), audit, (node) =>
       registry.isInner(node),
     );
-    const { socket, realtime } = await openWireSocket(
+    const { socket, realtime, unsentExceeded } = await openWireSocket(
       config,
       registry,
       devices,
@@ -91,11 +95,13 @@ export async function startBroker(
       brokerVersion,
       configSha256: options.configSha256,
     });
-    bindConnections({
+    const connections = bindConnections({
       realtime,
       registry,
       devices,
+      unsentExceeded,
       listens: () => listenedAddresses(config),
+      allowLoopbackDirectHints: isLoopbackHost(config.host),
       audit,
       parts,
       transportObservation,
@@ -105,6 +111,105 @@ export async function startBroker(
       brokerVersion,
       protocolWindow,
     });
+    let currentConfig = config;
+    const streamAuthDeps = {
+      registry,
+      serviceGrants: () => parts.serviceGrants.grants(),
+      deviceNodes: (device: NodeId) => devices.nodesOf(device),
+    };
+    const update = (
+      nextConfig: BrokerConfig,
+      updateOptions?: { readonly configSha256?: string },
+    ): InPlaceUpdateResult => {
+      if (!canUpdateBrokerInPlace(currentConfig, nextConfig)) return 'restart';
+      // Phase 1: prepare all policy tables without mutating any live state.
+      let registryPlan: ReturnType<typeof registry.preparePolicyUpdate>;
+      let serviceGrantsPlan: ReturnType<typeof parts.serviceGrants.prepareConfigUpdate>;
+      let eventsPlan: ReturnType<typeof parts.eventsRouter.prepareConfigUpdate>;
+      try {
+        registryPlan = registry.preparePolicyUpdate(nextConfig);
+        const nextIsOuter = (node: NodeId) => registryPlan.zones.get(node) === 'outer';
+        serviceGrantsPlan = parts.serviceGrants.prepareConfigUpdate(
+          nextConfig,
+          nextIsOuter,
+        );
+        eventsPlan = parts.eventsRouter.prepareConfigUpdate(nextConfig);
+      } catch (error) {
+        wireLogger.error(
+          '[wire] broker in-place prepare failed; falling back to restart',
+          {
+            error,
+          },
+        );
+        return 'restart';
+      }
+      // Phase 2 & 3: commit all tables synchronously first, then revoke disallowed active work.
+      // Any unexpected error mid-commit signals full replacement so half-applied policy never runs.
+      try {
+        registry.commitPolicyUpdate(registryPlan);
+        parts.serviceGrants.commitConfigUpdate(serviceGrantsPlan);
+        parts.eventsRouter.commitConfigUpdate(eventsPlan, (subscriber, declaration) => {
+          if (!declaration.subscribers.includes(subscriber)) {
+            return policyRefusal('subscriber is outside the topic allowlist');
+          }
+          const outer =
+            declaration.producer === subscriber
+              ? null
+              : registry.outerRefusal(
+                  subscriber,
+                  `read topics ${declaration.producer} produces`,
+                );
+          if (outer !== null) return policyRefusal(outer);
+          if (!registry.mayPerform('subscribe', subscriber, declaration.producer)) {
+            return policyRefusal(
+              `subscribe capability does not allow ${subscriber} → ${declaration.producer}`,
+            );
+          }
+          return null;
+        });
+        parts.streams.updateStreamLimits({
+          maxStreamBytes: nextConfig.admission.maxStreamBytes,
+          maxStreamWindowBytes: nextConfig.admission.maxStreamWindowBytes,
+        });
+        health.updateConfig(nextConfig, updateOptions?.configSha256);
+        parts.fleet.updateRunning(nextConfig);
+        currentConfig = nextConfig;
+        if (registryPlan.zonesChanged.length > 0) {
+          connections.syncZones(
+            registryPlan.zonesChanged,
+            registryPlan.becameOuter,
+            registryPlan.becameInner,
+          );
+        }
+        parts.ssh.revokeDisallowed((caller, target) =>
+          registry.mayOpenSsh(caller, target),
+        );
+        parts.streams.revokeServiceStreams((open) =>
+          isServiceStreamAllowed(streamAuthDeps, open),
+        );
+        parts.streams.revokeProfileStreams((from, to) =>
+          registry.mayPerform('stream', from, to),
+        );
+        parts.commands.revokeDisallowed((from, to, command) =>
+          registry.mayInvokeCommand(from, to, command),
+        );
+        if (serviceGrantsPlan.changedAcks.size > 0) {
+          connections.notifyServiceDeclareAcks(serviceGrantsPlan.changedAcks);
+        }
+        if (eventsPlan.changedAcks.size > 0) {
+          connections.notifyTopicDeclareAcks(eventsPlan.changedAcks);
+        }
+        return 'applied';
+      } catch (error) {
+        wireLogger.error(
+          '[wire] broker in-place commit failed; restarting with fresh handle',
+          {
+            error,
+          },
+        );
+        throw error;
+      }
+    };
     return {
       serverOptions: {
         services: [health.service],
@@ -121,6 +226,7 @@ export async function startBroker(
         }),
       },
       stopAdmission: parts.stopAdmission,
+      update,
     };
   };
 

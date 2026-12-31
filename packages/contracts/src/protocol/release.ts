@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lazySchema } from './lazy-schema.ts';
 
 /**
  * What one machine reports about the build it carries.
@@ -17,30 +18,34 @@ import { z } from 'zod';
  * release than its broker, so admission alone no longer implies `latest === ownVersion`. Refusal
  * teaches an unauthenticated peer nothing at all — so a refused node keeps `latest: null`.
  */
-export const ReleaseStandingSchema = z
-  .object({
-    /**
-     * The build installed on that machine. Never null in a machine's own answer — it can hardly
-     * fail to know what it is running — but null in an aggregate for a node that has never
-     * introduced itself, which is a third state and must not be flattened into either of the
-     * others.
-     */
-    current: z.string().max(64).nullable(),
-    /** The newest release this machine managed to confirm. Null = it does not know. */
-    latest: z.string().max(64).nullable(),
-    /** When that release was published, when the artifact carries it. Always null here: ours does
-     *  not, and inventing a timestamp would be worse than admitting the absence. */
-    latestAt: z.string().max(64).nullable(),
-    /** When a check was last ATTEMPTED — success or failure. */
-    checkedAt: z.string().max(64).nullable(),
-    /** Did that last attempt succeed? */
-    ok: z.boolean(),
-  })
-  .strict();
+export const ReleaseStandingSchema = lazySchema(() =>
+  z
+    .object({
+      /**
+       * The build installed on that machine. Never null in a machine's own answer — it can hardly
+       * fail to know what it is running — but null in an aggregate for a node that has never
+       * introduced itself, which is a third state and must not be flattened into either of the
+       * others.
+       */
+      current: z.string().max(64).nullable(),
+      /** The newest release this machine managed to confirm. Null = it does not know. */
+      latest: z.string().max(64).nullable(),
+      /** When that release was published, when the artifact carries it. Always null here: ours does
+       *  not, and inventing a timestamp would be worse than admitting the absence. */
+      latestAt: z.string().max(64).nullable(),
+      /** When a check was last ATTEMPTED — success or failure. */
+      checkedAt: z.string().max(64).nullable(),
+      /** Did that last attempt succeed? */
+      ok: z.boolean(),
+    })
+    .strict(),
+);
 export type ReleaseStanding = z.infer<typeof ReleaseStandingSchema>;
 
 /** How far a build is behind another. Null = level, ahead, or nothing to compare against. */
-export const BehindBySchema = z.enum(['patch', 'minor', 'major']).nullable();
+export const BehindBySchema = lazySchema(() =>
+  z.enum(['patch', 'minor', 'major']).nullable(),
+);
 export type BehindBy = z.infer<typeof BehindBySchema>;
 
 /**

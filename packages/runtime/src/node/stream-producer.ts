@@ -3,9 +3,11 @@ import type {
   StreamCancel,
   StreamInvoke,
 } from '../../../contracts/src/protocol/stream.ts';
+import type { ServicePolicy } from '../../../contracts/src/service/policy-schema.ts';
 import type { NodeConfig } from '../config/node.ts';
 import { ownEntry } from '../json.ts';
 import type { ServiceExecutor } from '../service/executor.ts';
+import { isServiceStreamStillAuthorized } from '../service/policy.ts';
 import type { ExecutionAdmission } from './admission.ts';
 import { ProducerSession, type ProducerTransport } from './stream-producer-session.ts';
 
@@ -23,7 +25,12 @@ export class StreamProducerManager {
     /** One per agent, from `streamExecutionAdmission`: the agent knows whether drop-in services exist. */
     private readonly admission: ExecutionAdmission,
     private readonly services?: Pick<ServiceExecutor, 'openStream'>,
+    private readonly onSessionChange?: () => void,
   ) {}
+
+  get activeCount(): number {
+    return this.sessions.size;
+  }
 
   start(invoke: StreamInvoke): void {
     if (this.closed || this.sessions.has(invoke.open.streamId)) return;
@@ -69,11 +76,14 @@ export class StreamProducerManager {
       this.transport,
       lease.release,
       () => {
-        if (this.sessions.get(invoke.open.streamId) === session)
+        if (this.sessions.get(invoke.open.streamId) === session) {
           this.sessions.delete(invoke.open.streamId);
+          this.onSessionChange?.();
+        }
       },
     );
     this.sessions.set(invoke.open.streamId, session);
+    this.onSessionChange?.();
     void session.run();
   }
 
@@ -85,6 +95,36 @@ export class StreamProducerManager {
     void this.sessions.get(cancel.streamId)?.cancel('cancelled', false);
   }
 
+  /** Aborts active service streams whose binding or grant disappeared from `policy`. */
+  revokeDisallowed(policy: ServicePolicy): void {
+    for (const session of [...this.sessions.values()]) {
+      const open = session.open;
+      if (open.source.kind !== 'service') continue;
+      if (
+        isServiceStreamStillAuthorized(policy, this.config.nodeId, {
+          from: open.from,
+          to: open.to,
+          device: open.device,
+          devicePermissions: open.devicePermissions,
+          effect: session.serviceEffect,
+          source: open.source,
+        })
+      )
+        continue;
+      void session.revoke('service grant was revoked while stream was open');
+    }
+  }
+
+  /** Aborts active service streams opened by a device that was revoked locally on this node. */
+  revokeDevice(device: string): void {
+    for (const session of [...this.sessions.values()]) {
+      const open = session.open;
+      if (open.device === true && open.from === device) {
+        void session.revoke('device was revoked on this node');
+      }
+    }
+  }
+
   async stop(final = false): Promise<void> {
     if (final) {
       this.closed = true;
@@ -94,5 +134,6 @@ export class StreamProducerManager {
     await Promise.all(stopped.map(([, session]) => session.cancel('cancelled', false)));
     for (const [id, session] of stopped)
       if (this.sessions.get(id) === session) this.sessions.delete(id);
+    this.onSessionChange?.();
   }
 }

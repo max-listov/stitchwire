@@ -15,7 +15,8 @@ import { join } from 'node:path';
 import { bindUnixSocket } from 'stitchkit/files';
 import type { UnixClientTransport, UnixClientTransportConfig } from 'stitchkit/server';
 import { z } from 'zod';
-import { createServiceIngress, createWireClient } from '../packages/client/src/index.ts';
+import { createWireClient } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import {
   ServiceOutcomeSchema,
   type ServiceRoute,
@@ -32,18 +33,20 @@ import type { AuditEvent } from '../packages/runtime/src/broker/audit-schema.ts'
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
+import { publicationTrace } from '../packages/runtime/src/node/publication-trace.ts';
 import {
   PublicationPhaseBatchSchema,
-  publicationTrace,
+  publicationTraceCounts,
   publicationTraceRecords,
-} from '../packages/runtime/src/node/publication-trace.ts';
+} from '../packages/runtime/src/node/publication-trace-schema.ts';
 import { ServiceDescriptorStore } from '../packages/runtime/src/service/descriptor-store.ts';
 import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
+import { serviceTrace } from '../packages/runtime/src/service/trace.ts';
 import {
   ServicePhaseBatchSchema,
-  serviceTrace,
+  serviceTraceCounts,
   serviceTraceRecords,
-} from '../packages/runtime/src/service/trace.ts';
+} from '../packages/runtime/src/service/trace-schema.ts';
 import { readJournalFiles } from './journal-files.ts';
 import { fieldsOf } from './narrow.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
@@ -799,6 +802,12 @@ test('burst RPC and publication traffic through live broker and agents loses zer
     expect(wStatus.publicationAudit?.dropped).toBe(0);
     expect(wStatus.publicationAudit?.writeFailures).toBe(0);
 
+    // Stop agents so open minute-summary windows flush deterministically before reading totals.
+    readerClient.close();
+    workerClient.close();
+    await reader.stop();
+    await worker.stop();
+
     const readerAuditText = await readFile(
       join(root, 'reader.sock.service-audit.jsonl'),
       'utf8',
@@ -829,21 +838,19 @@ test('burst RPC and publication traffic through live broker and agents loses zer
       .map((line) => JSON.parse(line).event);
 
     expect(readerRaw.some((event) => event.kind === 'service-phase-batch')).toBe(true);
+    expect(readerRaw.some((event) => event.kind === 'service-summary')).toBe(true);
     expect(workerRaw.some((event) => event.kind === 'service-phase-batch')).toBe(true);
+    expect(workerRaw.some((event) => event.kind === 'service-summary')).toBe(true);
     expect(pubRaw.some((event) => event.kind === 'publication-phase-batch')).toBe(true);
+    expect(pubRaw.some((event) => event.kind === 'publication-summary')).toBe(true);
 
-    const readerPhases = serviceTraceRecords(readerRaw);
-    const workerPhases = serviceTraceRecords(workerRaw);
-    const pubPhases = publicationTraceRecords(pubRaw);
-    expect(readerPhases.filter((entry) => entry.phase === 'door-terminal')).toHaveLength(
-      rpcTotal,
-    );
-    expect(workerPhases.filter((entry) => entry.phase === 'terminal')).toHaveLength(
-      rpcTotal,
-    );
-    expect(
-      pubPhases.filter((entry) => entry.phase === 'door-response-ready'),
-    ).toHaveLength(publishTotal);
+    // Summarization folds repetitive fast calls while preserving exact counts across full + summary records.
+    expect(readerRaw.length).toBeLessThan(30);
+    expect(workerRaw.length).toBeLessThan(30);
+    expect(pubRaw.length).toBeLessThan(20);
+    expect(serviceTraceCounts(readerRaw).callerTotal).toBe(rpcTotal);
+    expect(serviceTraceCounts(workerRaw).targetTotal).toBe(rpcTotal);
+    expect(publicationTraceCounts(pubRaw).doorTotal).toBe(publishTotal);
   } finally {
     readerClient.close();
     workerClient.close();

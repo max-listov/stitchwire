@@ -1,19 +1,26 @@
-import { type RealtimeRequestPhaseHook, RealtimeRequestPhaseSchema } from 'stitchkit';
-import { z } from 'zod';
+import type { RealtimeRequestPhaseHook } from 'stitchkit';
 import type { LocalEventPublish } from '../../../contracts/src/door/requests.ts';
-import { TopicNameSchema } from '../../../contracts/src/protocol/event.ts';
-import { NodeIdSchema, nowIso } from '../../../contracts/src/protocol/identity.ts';
+import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { Audit } from '../broker/audit.ts';
-
-/** Maximum phase entries packed into one `publication-phase-batch` journal frame. */
-const MAX_PUBLICATION_PHASE_BATCH_ROWS = 32;
+import {
+  type CallerProgram,
+  type SummaryWindowOptions,
+  WindowedSummaryAccumulator,
+} from '../service/audit-summary.ts';
+import {
+  MAX_PUBLICATION_PHASE_BATCH_ROWS,
+  type PublicationPhaseBatchRow,
+  type PublicationTrace,
+} from './publication-trace-schema.ts';
 
 /**
  * Maximum time an incomplete publication trace batch stays buffered before flushing on its own.
- * Completed and failed publications flush synchronously on their terminal phase; this unreferenced
- * timer only bounds memory latency for slow or abandoned in-flight publications.
+ * Exceeds routine broker acknowledgement ceilings so slow publications complete in one trace.
  */
-const PUBLICATION_PHASE_FLUSH_MS = 1_000;
+const PUBLICATION_PHASE_FLUSH_MS = 35_000;
+
+/** Default full-trace sampling cadence for fast accepted publications per summary key. */
+const DEFAULT_PUBLICATION_SAMPLE_EVERY_N = 100;
 
 /**
  * Ceiling on concurrently buffered publication traces in memory so abandoned publications cannot
@@ -27,112 +34,35 @@ const AUDIT_FRAME_HEADROOM_BYTES = 512;
 /** Default per-event byte ceiling matching the diagnostic journal when an audit omits `maxFileBytes`. */
 const DEFAULT_MAX_BATCH_BYTES = 256 * 1024;
 
-export const PublicationTraceSchema = z
-  .object({
-    kind: z.literal('publication-phase'),
-    producer: NodeIdSchema,
-    topic: TopicNameSchema,
-    bootId: z.uuid(),
-    seq: z.number().int().nonnegative(),
-    phase: z.union([
-      z.enum(['door-received', 'lane-dispatch', 'lane-result', 'door-response-ready']),
-      RealtimeRequestPhaseSchema,
-    ]),
-    requestId: z.string().min(1).max(128).optional(),
-    lane: z.string().max(128).nullable(),
-    elapsedMs: z.number().nonnegative(),
-    outcome: z.enum(['pending', 'accepted', 'refused', 'failed']),
-    callerAborted: z.boolean(),
-  })
-  .strict();
-type PublicationTrace = z.infer<typeof PublicationTraceSchema>;
-
-const PublicationPhaseBatchRowSchema = z
-  .object({
-    phase: PublicationTraceSchema.shape.phase,
-    requestId: PublicationTraceSchema.shape.requestId,
-    lane: PublicationTraceSchema.shape.lane,
-    elapsedMs: PublicationTraceSchema.shape.elapsedMs,
-    outcome: PublicationTraceSchema.shape.outcome,
-    callerAborted: PublicationTraceSchema.shape.callerAborted,
-    ts: z.iso.datetime(),
-  })
-  .strict();
-type PublicationPhaseBatchRow = z.infer<typeof PublicationPhaseBatchRowSchema>;
-
-/** Lossless per-publication batch of phases sharing the immutable `(producer, topic, bootId, seq)` tuple. */
-export const PublicationPhaseBatchSchema = z
-  .object({
-    kind: z.literal('publication-phase-batch'),
-    producer: NodeIdSchema,
-    topic: TopicNameSchema,
-    bootId: z.uuid(),
-    seq: z.number().int().nonnegative(),
-    phases: z
-      .array(PublicationPhaseBatchRowSchema)
-      .min(1)
-      .max(MAX_PUBLICATION_PHASE_BATCH_ROWS),
-  })
-  .strict();
-
-export const PublicationTraceRecordSchema = PublicationTraceSchema.extend({
-  ts: z.iso.datetime(),
-});
-export type PublicationTraceRecord = z.infer<typeof PublicationTraceRecordSchema>;
-
-export const PublicationPhaseBatchRecordSchema = PublicationPhaseBatchSchema.extend({
-  ts: z.iso.datetime(),
-});
-
-export const PublicationTraceJournalEventSchema = z.discriminatedUnion('kind', [
-  PublicationTraceRecordSchema,
-  PublicationPhaseBatchRecordSchema,
-]);
-
-/** Normalize both single `publication-phase` and batched `publication-phase-batch` journal records into flat per-phase entries. */
-export function publicationTraceRecords(
-  records: readonly unknown[],
-): PublicationTraceRecord[] {
-  const expanded: PublicationTraceRecord[] = [];
-  for (const raw of records) {
-    const entry = PublicationTraceJournalEventSchema.parse(raw);
-    if (entry.kind === 'publication-phase') {
-      expanded.push(entry);
-      continue;
-    }
-    for (const row of entry.phases) {
-      expanded.push({
-        kind: 'publication-phase',
-        producer: entry.producer,
-        topic: entry.topic,
-        bootId: entry.bootId,
-        seq: entry.seq,
-        phase: row.phase,
-        ...(row.requestId === undefined ? {} : { requestId: row.requestId }),
-        lane: row.lane,
-        elapsedMs: row.elapsedMs,
-        outcome: row.outcome,
-        callerAborted: row.callerAborted,
-        ts: row.ts,
-      });
-    }
-  }
-  return expanded;
-}
-
 export type TracePublication = (
   request: Pick<LocalEventPublish, 'topic' | 'bootId' | 'seq'>,
   phase: PublicationTrace['phase'],
   fields: Pick<PublicationTrace, 'elapsedMs'> &
-    Partial<Pick<PublicationTrace, 'lane' | 'outcome' | 'callerAborted' | 'requestId'>>,
+    Partial<
+      Pick<
+        PublicationTrace,
+        'lane' | 'outcome' | 'callerAborted' | 'requestId' | 'callerProgram'
+      >
+    >,
 ) => void;
+
+type PublicationSummaryMeta = {
+  readonly topic: string;
+  readonly phase: 'door-response-ready' | 'lane-result';
+  readonly lane: string | null;
+  readonly callerProgram?: CallerProgram;
+  readonly outcome: 'accepted' | 'refused' | 'failed';
+  readonly callerAborted: boolean;
+};
 
 type PendingPublicationBatch = {
   producer: string;
   topic: string;
   bootId: string;
   seq: number;
+  callerProgram?: CallerProgram;
   hasDoorReceived: boolean;
+  anyAborted: boolean;
   startedAt: number;
   estimatedBytes: number;
   phases: PublicationPhaseBatchRow[];
@@ -157,15 +87,61 @@ function estimatePublicationRowBytes(row: PublicationPhaseBatchRow): number {
 }
 
 /** Exact projection, never request spread: payload, cursor, headers and credentials stay out. */
-export function publicationTrace(audit: Audit, producer: string): TracePublication {
+export function publicationTrace(
+  audit: Audit,
+  producer: string,
+  options: SummaryWindowOptions = {},
+): TracePublication {
   // Tiny queue ceilings (<= 2) exist specifically to assert per-record drop/refusal bounds;
-  // bypass batching so those ceilings remain directly observable rather than masked by compaction.
+  // bypass batching and summarization so those ceilings remain directly observable.
   const bypassBatching = audit.queueLimit !== undefined && audit.queueLimit <= 2;
+  const summarizeEnabled = !bypassBatching && options.summarize !== false;
   const maxBatchBytes = Math.max(
     256,
     Math.min(DEFAULT_MAX_BATCH_BYTES, audit.maxFileBytes ?? DEFAULT_MAX_BATCH_BYTES) -
       AUDIT_FRAME_HEADROOM_BYTES,
   );
+  const iso = options.nowIso ?? nowIso;
+  const summaryFor = (phase: 'door-response-ready' | 'lane-result') =>
+    new WindowedSummaryAccumulator<PublicationSummaryMeta>(
+      (bucket) => {
+        audit.write({
+          kind: 'publication-summary',
+          producer,
+          phase,
+          windowStart: bucket.windowStart,
+          windowEnd: bucket.windowEnd,
+          ...(bucket.overflow
+            ? {
+                lane: null,
+                outcome: 'mixed' as const,
+                callerAborted: false,
+                overflow: true as const,
+              }
+            : {
+                ...(bucket.meta?.topic === undefined ? {} : { topic: bucket.meta.topic }),
+                lane: bucket.meta?.lane ?? null,
+                ...(bucket.meta?.callerProgram === undefined
+                  ? {}
+                  : { callerProgram: bucket.meta.callerProgram }),
+                outcome: bucket.meta?.outcome ?? 'failed',
+                callerAborted: bucket.meta?.callerAborted ?? false,
+              }),
+          count: bucket.count,
+          fullCount: bucket.fullCount,
+          p50Ms: bucket.p50Ms,
+          p90Ms: bucket.p90Ms,
+          maxMs: bucket.maxMs,
+        });
+      },
+      { ...options, defaultSampleEveryN: DEFAULT_PUBLICATION_SAMPLE_EVERY_N },
+    );
+  const summaries = summarizeEnabled
+    ? {
+        door: summaryFor('door-response-ready'),
+        lane: summaryFor('lane-result'),
+      }
+    : null;
   /** In-flight publication traces awaiting completion, bounded by `MAX_PENDING_PUBLICATION_TRACES`. */
   const pending = new Map<string, PendingPublicationBatch>();
   let pendingPhases = 0;
@@ -177,7 +153,7 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
     timer = undefined;
   };
 
-  const emitBatch = (batch: PendingPublicationBatch): void => {
+  const writeFullBatch = (batch: PendingPublicationBatch): void => {
     if (batch.phases.length === 1) {
       const only = batch.phases[0];
       if (only !== undefined) {
@@ -187,6 +163,9 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
           topic: batch.topic,
           bootId: batch.bootId,
           seq: batch.seq,
+          ...(batch.callerProgram === undefined
+            ? {}
+            : { callerProgram: batch.callerProgram }),
           phase: only.phase,
           ...(only.requestId === undefined ? {} : { requestId: only.requestId }),
           lane: only.lane,
@@ -203,16 +182,54 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
       topic: batch.topic,
       bootId: batch.bootId,
       seq: batch.seq,
+      ...(batch.callerProgram === undefined
+        ? {}
+        : { callerProgram: batch.callerProgram }),
       phases: batch.phases,
     });
   };
 
-  const flushKey = (key: string): void => {
+  const emitBatch = (batch: PendingPublicationBatch, completed: boolean): void => {
+    const last = batch.phases.at(-1);
+    if (
+      !completed ||
+      summaries === null ||
+      last === undefined ||
+      last.outcome === 'pending' ||
+      (last.phase !== 'door-response-ready' && last.phase !== 'lane-result')
+    ) {
+      writeFullBatch(batch);
+      return;
+    }
+    const callerAborted = batch.anyAborted || last.callerAborted;
+    const isFailure = last.outcome !== 'accepted' || callerAborted;
+    const targetSummary =
+      last.phase === 'door-response-ready' ? summaries.door : summaries.lane;
+    const key = `${batch.topic}\0${last.lane ?? ''}\0${batch.callerProgram ?? ''}\0${last.outcome}\0${callerAborted ? '1' : '0'}`;
+    const emitFull = targetSummary.record({
+      key,
+      meta: {
+        topic: batch.topic,
+        phase: last.phase,
+        lane: last.lane,
+        ...(batch.callerProgram === undefined
+          ? {}
+          : { callerProgram: batch.callerProgram }),
+        outcome: last.outcome,
+        callerAborted,
+      },
+      elapsedMs: last.elapsedMs,
+      isFailure,
+    });
+    if (emitFull) writeFullBatch(batch);
+  };
+
+  const flushKey = (key: string, completed = false): void => {
     const batch = pending.get(key);
     if (batch === undefined) return;
     pending.delete(key);
     pendingPhases -= batch.phases.length;
-    emitBatch(batch);
+    emitBatch(batch, completed);
   };
 
   /**
@@ -227,7 +244,7 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
       const now = performance.now();
       let oldestRemaining = Number.POSITIVE_INFINITY;
       for (const [key, batch] of [...pending.entries()]) {
-        if (now - batch.startedAt >= PUBLICATION_PHASE_FLUSH_MS) flushKey(key);
+        if (now - batch.startedAt >= PUBLICATION_PHASE_FLUSH_MS) flushKey(key, false);
         else if (batch.startedAt < oldestRemaining) oldestRemaining = batch.startedAt;
       }
       if (pending.size > 0 && Number.isFinite(oldestRemaining)) {
@@ -241,11 +258,14 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
 
   const flushAll = (): void => {
     clearFlushTimer();
-    if (pending.size === 0) return;
-    const batches = [...pending.values()];
-    pending.clear();
-    pendingPhases = 0;
-    for (const batch of batches) emitBatch(batch);
+    if (pending.size > 0) {
+      const batches = [...pending.values()];
+      pending.clear();
+      pendingPhases = 0;
+      for (const batch of batches) emitBatch(batch, false);
+    }
+    summaries?.door.flush();
+    summaries?.lane.flush();
   };
 
   if (!bypassBatching) {
@@ -273,6 +293,9 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
         topic: request.topic,
         bootId: request.bootId,
         seq: request.seq,
+        ...(fields.callerProgram === undefined
+          ? {}
+          : { callerProgram: fields.callerProgram }),
         phase,
         ...(fields.requestId === undefined ? {} : { requestId: fields.requestId }),
         lane,
@@ -291,7 +314,7 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
       elapsedMs,
       outcome,
       callerAborted,
-      ts: nowIso(),
+      ts: iso(),
     };
     const rowBytes = estimatePublicationRowBytes(row);
 
@@ -301,20 +324,24 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
       (batch.phases.length >= MAX_PUBLICATION_PHASE_BATCH_ROWS ||
         batch.estimatedBytes + rowBytes + 1 > maxBatchBytes)
     ) {
-      flushKey(key);
+      flushKey(key, false);
       batch = undefined;
     }
     if (batch === undefined) {
       if (pending.size >= MAX_PENDING_PUBLICATION_TRACES) {
         const oldestKey = pending.keys().next().value;
-        if (oldestKey !== undefined) flushKey(oldestKey);
+        if (oldestKey !== undefined) flushKey(oldestKey, false);
       }
       batch = {
         producer,
         topic: request.topic,
         bootId: request.bootId,
         seq: request.seq,
+        ...(fields.callerProgram === undefined
+          ? {}
+          : { callerProgram: fields.callerProgram }),
         hasDoorReceived: phase === 'door-received',
+        anyAborted: callerAborted,
         startedAt: performance.now(),
         estimatedBytes: estimatePublicationHeaderBytes(
           producer,
@@ -325,24 +352,27 @@ export function publicationTrace(audit: Audit, producer: string): TracePublicati
         phases: [],
       };
       pending.set(key, batch);
+    } else if (batch.callerProgram === undefined && fields.callerProgram !== undefined) {
+      batch.callerProgram = fields.callerProgram;
     }
 
     batch.phases.push(row);
     batch.estimatedBytes += rowBytes + 1;
     pendingPhases += 1;
     if (phase === 'door-received') batch.hasDoorReceived = true;
+    if (callerAborted) batch.anyAborted = true;
 
-    const shouldFlush =
+    const isCompleted =
       phase === 'door-response-ready' ||
-      outcome === 'refused' ||
-      outcome === 'failed' ||
-      callerAborted ||
-      (phase === 'lane-result' && !batch.hasDoorReceived) ||
+      (phase === 'lane-result' && !batch.hasDoorReceived);
+    const hitCap =
       batch.phases.length >= MAX_PUBLICATION_PHASE_BATCH_ROWS ||
       batch.estimatedBytes >= maxBatchBytes;
 
-    if (shouldFlush) {
-      flushKey(key);
+    if (isCompleted) {
+      flushKey(key, true);
+    } else if (hitCap) {
+      flushKey(key, false);
     } else {
       scheduleSweep();
     }

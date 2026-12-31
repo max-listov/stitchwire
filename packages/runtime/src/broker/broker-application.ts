@@ -11,12 +11,17 @@ import { applicationStatus } from '../application-status.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import { wireLogger } from '../logger.ts';
 import { type Audit, createAudit } from './audit.ts';
+import type { InPlaceUpdateResult } from './config-update.ts';
 import type { BrokerHandle } from './contracts.ts';
 import { BrokerTransportObservation } from './transport-observation.ts';
 
 interface BrokerWireRuntime {
   serverOptions: Parameters<typeof createServer>[0];
   stopAdmission(): void;
+  update(
+    config: BrokerConfig,
+    options?: { readonly configSha256?: string },
+  ): InPlaceUpdateResult;
 }
 
 /** Owns the framework lifecycle; the supplied builder owns only Wire domain composition. */
@@ -28,6 +33,11 @@ export async function startBrokerApplication<TWire extends BrokerWireRuntime>(
     projection: () => ApplicationStatus,
   ) => Promise<TWire>,
 ): Promise<BrokerHandle> {
+  const stopTimings = {
+    wireStopAdmissionMs: 0,
+    auditDrainMs: 0,
+    auditCloseMs: 0,
+  };
   let auditWriter: Audit | undefined;
   const auditResource = defineManagedResource({
     id: 'audit',
@@ -40,11 +50,15 @@ export async function startBrokerApplication<TWire extends BrokerWireRuntime>(
       return { value: auditWriter };
     },
     drain: async () => {
+      const started = performance.now();
       observation.flush();
       await auditWriter?.flush();
+      stopTimings.auditDrainMs = Math.round(performance.now() - started);
     },
     close: async () => {
+      const started = performance.now();
       await auditWriter?.close();
+      stopTimings.auditCloseMs = Math.round(performance.now() - started);
     },
   });
   const observation = new BrokerTransportObservation(
@@ -69,7 +83,11 @@ export async function startBrokerApplication<TWire extends BrokerWireRuntime>(
       wireRuntime = await buildWire(context.use(auditResource), observation, projection);
       return { value: wireRuntime };
     },
-    stopAdmission: () => wireRuntime?.stopAdmission(),
+    stopAdmission: () => {
+      const started = performance.now();
+      wireRuntime?.stopAdmission();
+      stopTimings.wireStopAdmissionMs = Math.round(performance.now() - started);
+    },
   });
   const wireServer = managedServerResource({
     id: 'wire-server',
@@ -100,6 +118,20 @@ export async function startBrokerApplication<TWire extends BrokerWireRuntime>(
   const startedApplication = application;
   return {
     port: config.port,
-    stop: (options?: ApplicationShutdownOptions) => startedApplication.shutdown(options),
+    update: (nextConfig, options) => {
+      if (wireRuntime === undefined) return 'restart';
+      return wireRuntime.update(nextConfig, options);
+    },
+    stop: async (options?: ApplicationShutdownOptions) => {
+      const started = performance.now();
+      const result = await startedApplication.shutdown(options);
+      wireLogger.info('[wire] broker stop complete', {
+        port: config.port,
+        outcome: result.outcome,
+        totalMs: Math.round(performance.now() - started),
+        phases: stopTimings,
+      });
+      return result;
+    },
   };
 }

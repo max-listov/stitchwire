@@ -254,6 +254,12 @@ export class DeclarationFileSet<T> {
     this.files = new PolledJsonFiles(declarationSchema(parse), { limit });
   }
 
+  /** Forces the next `readChanged` poll to re-emit the complete reading set after an in-place config swap. */
+  invalidate(): void {
+    this.previousPaths = undefined;
+    this.previousIssue = '';
+  }
+
   readChanged(
     entries: readonly DropInEntry[],
     issueSignature = '',

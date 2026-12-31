@@ -4,11 +4,10 @@ import { join, resolve } from 'node:path';
 import { bindUnixSocket } from 'stitchkit/files';
 import { renderUnicodeCompact } from 'uqr';
 import {
-  createServiceIngress,
   createWireClient,
   parseServiceDeclaration,
-  serviceCaller,
 } from '../../packages/client/src/index.ts';
+import { createServiceIngress, serviceCaller } from '../../packages/client/src/server.ts';
 import { createOwnCertificate } from '../../packages/runtime/src/broker/own-certificate.ts';
 import { startBroker } from '../../packages/runtime/src/broker/runtime.ts';
 import { BrokerConfigSchema } from '../../packages/runtime/src/config/broker.ts';

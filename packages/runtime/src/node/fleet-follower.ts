@@ -1,4 +1,4 @@
-import { PolledJsonFile } from 'stitchkit/files';
+import { PolledJsonFile, watchFile } from 'stitchkit/files';
 import type {
   FleetBundle,
   FleetPublishAck,
@@ -17,13 +17,13 @@ import {
   tablesFor,
 } from '../fleet/bundle.ts';
 import { writeFileAtomic } from '../fleet/copy.ts';
-import { applyNodeTables, nodeTablesOf } from '../fleet/projection.ts';
+import { applyNodeTables, nodeTablesOf, sameTables } from '../fleet/projection.ts';
 import {
   type EditionSource,
   FleetConfigReconciler,
   type SelfReload,
 } from '../fleet/reconcile.ts';
-import { backgroundInterval } from '../interval.ts';
+import { asJson } from '../json.ts';
 import { wireLogger } from '../logger.ts';
 import { UnansweredQuestions } from './unanswered.ts';
 
@@ -58,20 +58,31 @@ export class FleetFollower {
   private readonly lanes = new Map<string, FleetLane>();
   private readonly answers = new Map<string, LaneAnswer>();
   private readonly questions = new UnansweredQuestions();
-  private timer: ReturnType<typeof setInterval> | undefined;
+  /** Single one-shot timer armed to the earliest unanswered broker sync/publish retry deadline. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private watchStops: Array<() => void> = [];
+  private pollDeferred = false;
+  private stateListener: (() => void) | undefined;
   private readonly files = new Map<string, PolledJsonFile<unknown>>();
   private readonly reconciler: FleetConfigReconciler<NodeConfig>;
 
   constructor(
     private readonly nodeId: string,
     private readonly settings: NodeFleet | undefined,
-    private readonly running: NodeConfig,
+    private running: NodeConfig,
     private readonly configPath: string | undefined,
     reload: SelfReload | undefined,
+    private readonly onAdopted?: () => void,
   ) {
     this.reconciler = new FleetConfigReconciler(configPath, {
       configured: settings !== undefined,
       reload,
+      onReloadSettled: () => {
+        if (!this.pollDeferred) return;
+        this.pollDeferred = false;
+        void this.poll();
+      },
+      onStateChange: () => this.stateListener?.(),
     });
     for (const path of settings === undefined ? [] : [settings.copy, ...settings.sources])
       this.files.set(
@@ -84,28 +95,138 @@ export class FleetFollower {
     this.lanes.set(id, lane);
   }
 
+  /** Registers an observer notified whenever the kept edition or lane sync status changes. */
+  onStateChange(listener: () => void): void {
+    this.stateListener = listener;
+  }
+
   start(): void {
     this.reconciler.start();
     if (this.settings === undefined) return;
+    this.closeWatches();
+    for (const path of this.files.keys()) {
+      this.watchStops.push(
+        watchFile(path, () => void this.poll(), {
+          keepAlive: false,
+          onError: (cause) => {
+            wireLogger.error(
+              '[wire] cannot watch fleet bundle source; retrying watch with backoff',
+              { path, cause: String(cause).slice(0, 200) },
+            );
+          },
+        }),
+      );
+    }
+    if (this.configPath !== undefined) {
+      const cfgPath = this.configPath;
+      this.watchStops.push(
+        watchFile(cfgPath, () => void this.checkConfig(), {
+          keepAlive: false,
+          onError: (cause) => {
+            wireLogger.error(
+              '[wire] cannot watch node configuration for fleet drift; retrying watch with backoff',
+              { path: cfgPath, cause: String(cause).slice(0, 200) },
+            );
+          },
+        }),
+      );
+    }
     void this.poll();
-    this.timer = backgroundInterval(() => void this.poll(), this.settings.pollMs);
   }
 
   stop(): void {
     this.reconciler.stop();
-    clearInterval(this.timer);
-    this.timer = undefined;
+    this.closeWatches();
+    this.pollDeferred = false;
+    this.clearRetryTimer();
   }
 
-  /** A broker that just connected may keep an older edition, or a newer one: ask it. */
+  private closeWatches(): void {
+    for (const stop of this.watchStops) stop();
+    this.watchStops = [];
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+  }
+
+  private syncRetryTimer(): void {
+    this.clearRetryTimer();
+    const settings = this.settings;
+    if (settings === undefined || this.reconciler.stopped) return;
+    const delayMs = this.questions.nextDueIn(settings.pollMs);
+    if (delayMs === null) return;
+    // One timer armed to the nearest unanswered sync/publish retry deadline; zero timers in idle.
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.reconciler.stopped) return;
+      for (const id of this.questions.due(settings.pollMs)) {
+        if (this.lanes.get(id)?.connected) void this.syncLane(id);
+      }
+      this.syncRetryTimer();
+    }, delayMs);
+    this.retryTimer.unref();
+  }
+
+  /** Updates the running config snapshot after an in-place agent update and repairs hand edits. */
+  updateRunning(next: NodeConfig): void {
+    this.running = next;
+    const opened = this.opened;
+    if (opened === null) return;
+    const tables = tablesFor(opened, this.nodeId);
+    if (tables === null) return;
+    const projected = applyNodeTables(asJson(next), tables);
+    if (sameTables(nodeTablesOf(asJson(next)), nodeTablesOf(projected))) {
+      this.reconciler.markAligned();
+    } else {
+      void this.checkConfig();
+    }
+  }
+
+  /**
+   * A broker that just connected may keep an older edition, or a newer one: re-read disk once
+   * (catching any file event missed while offline) and sync with the lane.
+   */
   laneChanged(id: string): void {
-    if (this.settings !== undefined && this.lanes.get(id)?.connected)
-      void this.syncLane(id);
+    if (this.settings === undefined) return;
+    if (!this.lanes.get(id)?.connected) {
+      this.questions.forget(id);
+      this.syncRetryTimer();
+      return;
+    }
+    void this.onLaneReconnected(id);
+  }
+
+  private async onLaneReconnected(id: string): Promise<void> {
+    await this.poll();
+    if (this.reconciler.stopped || !this.lanes.get(id)?.connected) return;
+    await this.syncLane(id);
   }
 
   offered(id: string, serial: number): void {
     if (this.settings !== undefined && serial > (this.opened?.serial ?? 0))
       void this.syncLane(id);
+  }
+
+  /** Current verified fleet bundle edition serial kept by this node, or null if none. */
+  currentSerial(): number | null {
+    return this.opened?.serial ?? null;
+  }
+
+  /**
+   * Returns a signed bundle reduced to what `peerId` is authorized to hold (`full` for `copy: full`
+   * members, single signed slice for `copy: own` members, or `null` for non-members).
+   */
+  bundleForPeer(peerId: string): FleetBundle | null {
+    return this.opened === null ? null : reduceBundle(this.opened, peerId);
+  }
+
+  /** Verifies and adopts a newer signed fleet bundle delivered directly from an authenticated peer. */
+  adoptPeerBundle(bundle: unknown, peerId: string): boolean {
+    return this.adopt(bundle, `direct peer ${peerId}`, false);
   }
 
   snapshot(): FleetNodeStatus {
@@ -131,12 +252,17 @@ export class FleetFollower {
    */
   async poll(): Promise<void> {
     const settings = this.settings;
-    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped)
+    if (settings === undefined || this.reconciler.stopped) return;
+    if (this.reconciler.reloading) {
+      this.pollDeferred = true;
       return;
+    }
+    this.pollDeferred = false;
     this.readSource(settings.copy, true);
     for (const source of settings.sources) this.readSource(source, false);
     const reconciled = this.checkConfig();
     this.retryUnanswered(settings.pollMs);
+    this.syncRetryTimer();
     await reconciled;
   }
 
@@ -243,8 +369,10 @@ export class FleetFollower {
       signer: kept.opened.signer,
       copy: kept.opened.manifest === null ? 'own' : 'full',
     });
+    this.stateListener?.();
     void this.checkConfig();
     this.relay();
+    this.onAdopted?.();
     return true;
   }
 
@@ -289,6 +417,8 @@ export class FleetFollower {
         syncedAt: nowIso(),
         detail: SYNC_NOT_ANSWERED,
       });
+      this.stateListener?.();
+      this.syncRetryTimer();
       return;
     }
     this.answers.set(id, {
@@ -297,6 +427,8 @@ export class FleetFollower {
       syncedAt: nowIso(),
       detail: null,
     });
+    this.stateListener?.();
+    this.syncRetryTimer();
     if (ack.bundle !== null) this.adopt(ack.bundle, `broker lane ${id}`, false);
     else if (this.holdsFull() && (ack.serial ?? 0) < (this.opened?.serial ?? 0))
       await this.publishTo(id);
@@ -341,10 +473,12 @@ export class FleetFollower {
       syncedAt: nowIso(),
       detail: ack === null ? PUBLICATION_NOT_ANSWERED : ack.accepted ? null : ack.detail,
     });
+    this.stateListener?.();
     if (ack?.accepted)
       wireLogger.info('[wire] fleet bundle handed to a broker that kept an older one', {
         lane: id,
         serial: opened.serial,
       });
+    this.syncRetryTimer();
   }
 }

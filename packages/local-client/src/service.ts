@@ -1,7 +1,9 @@
-import { readBoundedBody } from 'stitchkit/http';
+import { readBoundedBody } from 'stitchkit/streams';
 import { z } from 'zod';
+import { classifyWireFailure } from '../../contracts/src/failure-classification.ts';
 import { TRANSPORT_CAUSES } from '../../contracts/src/protocol/failure.ts';
 import { NodeIdSchema } from '../../contracts/src/protocol/identity.ts';
+import { lazySchema } from '../../contracts/src/protocol/lazy-schema.ts';
 import { serviceOperationTimeout } from '../../contracts/src/service/budgets.ts';
 import {
   type ServiceOutcome,
@@ -22,12 +24,29 @@ import type { StreamItem } from './readers.ts';
 import { emitTrace } from './trace.ts';
 
 export class WireServiceError extends Error {
+  /**
+   * Own data property set to `false` only on unary `createServiceFetch` failures that are both
+   * `permanent` and `not-dispatched`, so StitchKit clients stop retrying immediately without
+   * suppressing stream reconnection or transient read retries.
+   */
+  declare readonly retryable?: false;
   constructor(
     readonly outcome: Extract<ServiceOutcome, { status: 'failure' }>,
     readonly traceId?: string,
+    options?: { readonly retryable?: false },
   ) {
     super(`Wire service ${outcome.code}`);
     this.name = 'WireServiceError';
+    if (options?.retryable === false) {
+      // Must be an own data property (not a prototype getter): StitchKit checks
+      // `Object.getOwnPropertyDescriptor(error, 'retryable')?.value === false`.
+      Object.defineProperty(this, 'retryable', {
+        value: false,
+        enumerable: true,
+        configurable: false,
+        writable: false,
+      });
+    }
   }
   get delivery() {
     return this.outcome.delivery;
@@ -46,6 +65,12 @@ export class WireServiceError extends Error {
   }
   get diagnostics() {
     return this.outcome.diagnostics;
+  }
+  get streamEndReason() {
+    return this.outcome.streamEndReason;
+  }
+  get plannedEnd() {
+    return this.outcome.plannedEnd === true;
   }
 }
 
@@ -70,16 +95,34 @@ function endedWithoutOutcome(traceId: string, error: unknown): ServiceClientTrac
   };
 }
 
-function invalidRequest(detail: string): WireServiceError {
-  return new WireServiceError({
-    status: 'failure',
-    code: 'invalid-request',
-    delivery: 'not-dispatched',
-    retryAfterMs: null,
-    transportCause: null,
-    refusal: 'request',
-    detail,
-  });
+function unaryServiceError(
+  outcome: Extract<ServiceOutcome, { status: 'failure' }>,
+  traceId?: string,
+): WireServiceError {
+  const classified = classifyWireFailure(outcome);
+  const refusesRepeat =
+    classified?.permanence === 'permanent' && classified.delivery === 'not-dispatched';
+  return new WireServiceError(
+    outcome,
+    traceId,
+    refusesRepeat ? { retryable: false } : undefined,
+  );
+}
+
+function invalidRequest(detail: string, retryable?: false): WireServiceError {
+  return new WireServiceError(
+    {
+      status: 'failure',
+      code: 'invalid-request',
+      delivery: 'not-dispatched',
+      retryAfterMs: null,
+      transportCause: null,
+      refusal: 'request',
+      detail,
+    },
+    undefined,
+    retryable === false ? { retryable: false } : undefined,
+  );
 }
 
 function cancelledRequest(): WireServiceError {
@@ -136,6 +179,10 @@ function streamFailure(
       transportCause: null,
       refusal: 'none',
       detail: `service stream ended with ${item.frame.reason}`,
+      ...(item.frame.reason === 'completed'
+        ? {}
+        : { streamEndReason: item.frame.reason }),
+      ...(item.frame.planned === true ? { plannedEnd: true as const } : {}),
     };
   }
   const { frame } = item;
@@ -150,6 +197,7 @@ function streamFailure(
       transportCause: null,
       refusal: 'none',
       detail: frame.detail,
+      streamEndReason: 'limit',
     };
   }
   const code =
@@ -168,17 +216,17 @@ function streamFailure(
                 : frame.failure === 'rejected'
                   ? 'invalid-request'
                   : 'unavailable';
-  // Once any chunk arrived, or when the local consumer buffer overflows mid-flight
-  // (`failure: 'rejected', reason: 'limit'`), delivery is no longer `not-dispatched`.
+  // Only `not-dispatched` when no chunk arrived AND either the local agent certified pre-dispatch
+  // refusal (`frame.delivery === 'not-dispatched'`) or, for older agents that omit `delivery`,
+  // `reason === 'unsupported'` / a pre-dispatch `transportCause` proves the stream never opened.
   const notDispatched =
     !dispatched &&
     !(frame.failure === 'rejected' && frame.reason === 'limit') &&
-    (frame.refusal !== 'none' ||
-      frame.failure === 'offline' ||
-      frame.failure === 'denied' ||
-      frame.failure === 'rejected' ||
-      (frame.transportCause != null &&
-        TRANSPORT_CAUSES[frame.transportCause].delivery === 'not-dispatched'));
+    (frame.delivery === 'not-dispatched' ||
+      (frame.delivery === undefined &&
+        (frame.reason === 'unsupported' ||
+          (frame.transportCause != null &&
+            TRANSPORT_CAUSES[frame.transportCause].delivery === 'not-dispatched'))));
   return {
     status: 'failure',
     code,
@@ -189,12 +237,14 @@ function streamFailure(
     detail: frame.detail,
   };
 }
-const BindingSchema = z.strictObject({
-  to: NodeIdSchema,
-  baseUrl: z.url(),
-  descriptor: ServiceDescriptorSchema,
-  revision: z.enum(['exact', 'any']).default('exact'),
-});
+const BindingSchema = lazySchema(() =>
+  z.strictObject({
+    to: NodeIdSchema,
+    baseUrl: z.url(),
+    descriptor: ServiceDescriptorSchema,
+    revision: z.enum(['exact', 'any']).default('exact'),
+  }),
+);
 
 /**
  * Virtual owner URLs select declared operations; never a network fetch or an endpoint discovery.
@@ -243,7 +293,10 @@ export function createServiceFetch(
       request.method !== 'POST' ||
       !operation
     )
-      throw invalidRequest('request does not match a declared virtual service operation');
+      throw invalidRequest(
+        'request does not match a declared virtual service operation',
+        operation?.response.kind === 'stream' ? undefined : false,
+      );
     const traceId = crypto.randomUUID();
     if (operation.response.kind === 'unary')
       emitTrace(onTrace, { traceId, phase: 'start' });
@@ -256,7 +309,7 @@ export function createServiceFetch(
       if (operation.response.kind === 'unary') {
         emitTrace(onTrace, endedWithoutOutcome(traceId, error));
         if (error instanceof WireServiceError)
-          throw new WireServiceError(error.outcome, traceId);
+          throw unaryServiceError(error.outcome, traceId);
       }
       throw error;
     }
@@ -341,7 +394,7 @@ export function createServiceFetch(
         ? { cancellationOrigin: outcome.cancellationOrigin }
         : {}),
     });
-    if (outcome.status === 'failure') throw new WireServiceError(outcome, traceId);
+    if (outcome.status === 'failure') throw unaryServiceError(outcome, traceId);
     // An operation without a result answers 204, and a response of that status may hold no body.
     const empty = outcome.payload === '';
     return new Response(empty ? null : outcome.payload, {

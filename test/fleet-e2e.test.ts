@@ -86,9 +86,10 @@ describe('a signed bundle installed on one node configures the fleet and repairs
         what: 'broker',
         path: brokerPath,
         load: parseBrokerConfigBytes,
-        start: (config, reload) =>
-          startBroker(config, { configPath: brokerPath, reload }),
-        watchMs: 300,
+        start: (config, reload, { sha256 }) =>
+          startBroker(config, { configPath: brokerPath, reload, configSha256: sha256 }),
+        update: (handle, config, { sha256 }) =>
+          handle.update(config, { configSha256: sha256 }),
       });
     const broker = await brokerProcess();
     stops.push(() => broker.shutdown());
@@ -126,12 +127,13 @@ describe('a signed bundle installed on one node configures the fleet and repairs
     const agent = async (path: string) => {
       const started: Agent[] = [];
       const running = await startReloaded({
-        ...{ what: 'agent', path, load: parseNodeConfigBytes, watchMs: 300 },
-        start(config, reload) {
-          const agent = createAgent(config, { path }, undefined, undefined, reload);
+        ...{ what: 'agent', path, load: parseNodeConfigBytes },
+        start(config, reload, origin) {
+          const agent = createAgent(config, origin, undefined, undefined, reload);
           started.push(agent);
           return agent;
         },
+        update: (handle, config, origin) => handle.update(config, origin),
       });
       return {
         /** The one that runs now: a reload replaces it. */

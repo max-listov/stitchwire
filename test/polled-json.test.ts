@@ -26,6 +26,7 @@ import { MAX_CONFIG_FILE_BYTES } from '../packages/runtime/src/config/io.ts';
 import { reconcile } from '../packages/runtime/src/fleet/reconcile.ts';
 import { ServiceDeclarer } from '../packages/runtime/src/node/service-declarations.ts';
 import { TopicDeclarer } from '../packages/runtime/src/node/topic-declarations.ts';
+import { until } from './support.ts';
 
 const schema = z.strictObject({ grant: z.string() });
 test('cache budget limits retained editions without refusing larger valid input', () => {
@@ -257,8 +258,8 @@ test('service/topic poll caches revoke invalid and missing declarations and reco
     expect(Object.keys(topicRequests.at(-1)?.topics ?? {})).toEqual(['example.data']);
     services.laneChanged('lane');
     topics.laneChanged('lane');
-    expect(serviceRequests).toHaveLength(2);
-    expect(topicRequests).toHaveLength(2);
+    expect(await until(() => serviceRequests.length === 2)).toBe(true);
+    expect(await until(() => topicRequests.length === 2)).toBe(true);
     writeFileSync(servicePath, JSON.stringify({ ...service, callers: [] }));
     writeFileSync(topicPath, '{"topics":{}}');
     await refresh();

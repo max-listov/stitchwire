@@ -202,39 +202,44 @@ test('an operation the request cannot have is refused before any wait, record or
   }
 }, 30_000);
 
-test('a busy configuration is reported and is not the first failure of the request', async () => {
-  const stand = await enrollmentStand();
-  try {
-    const busy = await withFixtureConfigLock(stand.brokerConfig, () =>
-      executeEnrollment(stand.admission, 'apply'),
-    );
-    expect(refusalOf(busy)).toMatchObject({
-      code: 'busy',
-      phase: 'configuration',
-      systemCode: 'LOCK_TIMEOUT',
-    });
-    expect(busy.firstFailure).toBeNull();
-    const admitted = await executeEnrollment(stand.admission, 'apply');
-    expect([admitted.status, admitted.firstFailure]).toEqual(['admitted', null]);
-    // Negative control of the same field: a refusal met under the request's lock is its first
-    // failure, and the success that follows still carries it.
-    const repeated = { ...stand.admission, requestId: crypto.randomUUID() };
-    chmodSync(stand.brokerConfig, 0o400);
-    const refused = await executeEnrollment(repeated, 'apply');
-    const denied = {
-      code: 'permission-denied',
-      phase: 'admission',
-      systemCode: 'EACCES',
-    };
-    expect(refusalOf(refused)).toMatchObject(denied);
-    expect(refused.firstFailure).toMatchObject(denied);
-    chmodSync(stand.brokerConfig, 0o600);
-    const resumed = await executeEnrollment(repeated, 'apply');
-    expect([resumed.status, resumed.firstFailure]).toMatchObject(['admitted', denied]);
-  } finally {
-    await stand.stop();
-  }
-}, 30_000);
+// Root writes past the permissions this test takes away, so only an ordinary user can run it.
+test.skipIf(process.getuid?.() === 0)(
+  'a busy configuration is reported and is not the first failure of the request',
+  async () => {
+    const stand = await enrollmentStand();
+    try {
+      const busy = await withFixtureConfigLock(stand.brokerConfig, () =>
+        executeEnrollment(stand.admission, 'apply'),
+      );
+      expect(refusalOf(busy)).toMatchObject({
+        code: 'busy',
+        phase: 'configuration',
+        systemCode: 'LOCK_TIMEOUT',
+      });
+      expect(busy.firstFailure).toBeNull();
+      const admitted = await executeEnrollment(stand.admission, 'apply');
+      expect([admitted.status, admitted.firstFailure]).toEqual(['admitted', null]);
+      // Negative control of the same field: a refusal met under the request's lock is its first
+      // failure, and the success that follows still carries it.
+      const repeated = { ...stand.admission, requestId: crypto.randomUUID() };
+      chmodSync(stand.brokerConfig, 0o400);
+      const refused = await executeEnrollment(repeated, 'apply');
+      const denied = {
+        code: 'permission-denied',
+        phase: 'admission',
+        systemCode: 'EACCES',
+      };
+      expect(refusalOf(refused)).toMatchObject(denied);
+      expect(refused.firstFailure).toMatchObject(denied);
+      chmodSync(stand.brokerConfig, 0o600);
+      const resumed = await executeEnrollment(repeated, 'apply');
+      expect([resumed.status, resumed.firstFailure]).toMatchObject(['admitted', denied]);
+    } finally {
+      await stand.stop();
+    }
+  },
+  30_000,
+);
 
 test(
   'a live proof failure surfaces its structured systemCode through the CLI JSON output',

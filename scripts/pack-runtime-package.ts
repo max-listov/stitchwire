@@ -22,6 +22,8 @@ import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 import {
   DARWIN_ARCHITECTURES,
+  GEO_DATA_PATH,
+  geoDataSidecar,
   installRuntimeAssets,
   nativeAssetPath,
   nativeSidecar,
@@ -108,7 +110,14 @@ export function buildRuntimePackageManifest(
     bin: {
       stitchwire: './bin/stitchwire',
     },
-    files: ['bin', 'native', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.txt'],
+    files: [
+      'bin',
+      'native',
+      'geo-data',
+      'README.md',
+      'LICENSE',
+      'THIRD_PARTY_NOTICES.txt',
+    ],
     publishConfig: {
       access: 'public',
     },
@@ -132,6 +141,12 @@ export async function packRuntimePackage(
       throw new Error(`Missing native sidecar ${sidecar}; run \`bun run build\` first`);
     }
   }
+  const geoSidecar = geoDataSidecar(sourceBinary);
+  if (!existsSync(geoSidecar)) {
+    throw new Error(
+      `Missing geo database sidecar ${geoSidecar}; run \`bun run build\` first`,
+    );
+  }
   if (!existsSync(noticesPath)) {
     throw new Error(
       'dist/THIRD_PARTY_NOTICES.txt is missing; run `bun scripts/dependency-inventory.ts` first',
@@ -152,6 +167,9 @@ export async function packRuntimePackage(
     chmodSync(nativePath, 0o644);
     await assertArtifactPrivacy(nativePath);
   }
+  const stagedGeoPath = join(stageDir, GEO_DATA_PATH);
+  chmodSync(stagedGeoPath, 0o644);
+  await assertArtifactPrivacy(stagedGeoPath);
 
   writeFileSync(
     join(stageDir, 'README.md'),

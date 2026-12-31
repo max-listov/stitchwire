@@ -27,11 +27,20 @@ test('the fleet entry of the SDK exports exactly its documented names', () => {
     'FleetManifestSchema',
     'FleetReplicaSchema',
     'FleetReplicaServiceSchema',
+    'FleetRoleAccessSchema',
+    'FleetRoleNameSchema',
+    'FleetRoleRefSchema',
+    'FleetRoleSchema',
+    'FleetSourceManifestSchema',
+    'FleetSubscriberSchema',
+    'FleetTopicRuleSchema',
+    'FleetTopicRuleTemplateSchema',
     'FleetTrustFileSchema',
     'FleetTrustSchema',
     'IpAddressSchema',
     'IpAddressesSchema',
     'NodeZoneSchema',
+    'expandFleetSourceManifest',
     'fleetManifestMatchesBundle',
     'hasEnrollingReplicas',
     'sameAddresses',
@@ -141,6 +150,25 @@ test('FleetTrustFileSchema, sameAddresses and fleetManifestMatchesBundle enforce
 
   // Matches even when authored JSON omits empty default tables.
   expect(fleetManifestMatchesBundle(authored, bundle)).toBe(true);
+  // Matches when authored JSON uses topicRules that expand to the signed bundle's topics.
+  const authoredWithRule = {
+    ...authored,
+    topicRules: {
+      'release.{node}.lifecycle': {
+        delivery: 'ordered' as const,
+        subscribers: ['hub'],
+      },
+    },
+  };
+  const ruleBundle = buildBundle({
+    manifest: surface.expandFleetSourceManifest(authoredWithRule),
+    serial: 2,
+    issuedAt: '2026-12-04T00:00:00.000Z',
+    keyId: 'k1',
+    privateKeyPem,
+  });
+  expect(fleetManifestMatchesBundle(authoredWithRule, ruleBundle)).toBe(true);
+  expect(fleetManifestMatchesBundle(authored, ruleBundle)).toBe(false);
   // Negative controls: unpublished edit, reduced own-slice bundle, or malformed manifest.
   expect(fleetManifestMatchesBundle({ ...authored, access: [] }, bundle)).toBe(false);
   expect(fleetManifestMatchesBundle(authored, { ...bundle, full: null })).toBe(false);

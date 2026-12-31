@@ -8,6 +8,7 @@ import { ownEntry } from '../json.ts';
  */
 
 import { secretsEqual } from 'stitchkit/server';
+import type { DirectEndpoint } from '../../../contracts/src/protocol/direct.ts';
 import type { NodeId, NodeZone } from '../../../contracts/src/protocol/identity.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type {
@@ -25,7 +26,10 @@ interface Connection {
   nodeId: NodeId;
   serves: boolean;
   version: string;
+  protocolVersion?: number;
   since: string;
+  /** Offline ISO 3166-1 alpha-2 country observed at admission, or `null` when unknown/private. */
+  country?: string | null;
 }
 
 /**
@@ -71,11 +75,22 @@ interface KnownNode {
   addresses: ReadonlySet<string> | null;
 }
 
+export interface PreparedRegistryPolicy {
+  readonly capabilities: BrokerConfig['capabilities'];
+  readonly commandGrants: BrokerConfig['commandGrants'];
+  readonly sshGrants: BrokerConfig['sshGrants'];
+  readonly zones: ReadonlyMap<NodeId, NodeZone | null>;
+  readonly zonesChanged: readonly NodeId[];
+  readonly becameOuter: readonly NodeId[];
+  readonly becameInner: readonly NodeId[];
+}
+
 export class Registry {
   private readonly known: Map<NodeId, KnownNode>;
   private readonly revoked: readonly string[];
-  private readonly capabilities: BrokerConfig['capabilities'];
-  private readonly commandGrants: BrokerConfig['commandGrants'];
+  private capabilities: BrokerConfig['capabilities'];
+  private commandGrants: BrokerConfig['commandGrants'];
+  private sshGrants: BrokerConfig['sshGrants'];
   private readonly sockets = new Map<string, Connection>();
   /** Per-node socket index kept in lockstep with `sockets` so routing and presence scan only one
    *  node's connections instead of the whole connected fleet. */
@@ -83,6 +98,10 @@ export class Registry {
   /** The last departure per node, kept for nodes that are currently offline AND for ones that
    *  came back: "it flapped an hour ago" is information a live row should not hide. */
   private readonly departures = new Map<NodeId, Departure>();
+  /** The last observed country per node, preserved while offline until reconnect or broker restart. */
+  private readonly lastCountries = new Map<NodeId, string | null>();
+  /** Ephemeral LAN direct mTLS routing hints announced by connected inner serving nodes. */
+  private readonly directEndpoints = new Map<NodeId, DirectEndpoint[]>();
   /**
    * When this registry started remembering.
    *
@@ -108,6 +127,7 @@ export class Registry {
     this.revoked = config.revokedTokenSha256s;
     this.capabilities = config.capabilities;
     this.commandGrants = config.commandGrants;
+    this.sshGrants = config.sshGrants;
   }
 
   /**
@@ -201,6 +221,67 @@ export class Registry {
     );
   }
 
+  /**
+   * Default-deny explicit named-pair authorization for the narrow SSH byte-stream exception
+   * (ADR 0015). Outer callers and wildcards are never permitted.
+   */
+  mayOpenSsh(from: NodeId, to: NodeId): boolean {
+    if (this.isOuter(from)) return false;
+    return this.sshGrants.some((grant) => grant.caller === from && grant.target === to);
+  }
+
+  /** Updates live SSH grants immediately when a newer signed fleet edition arrives. */
+  replaceSshGrants(grants: BrokerConfig['sshGrants']): void {
+    this.sshGrants = grants;
+  }
+
+  /**
+   * Phase 1 of an atomic broker policy swap: validate that the roster matches and compute zone
+   * transitions without mutating any live table.
+   */
+  preparePolicyUpdate(config: BrokerConfig): PreparedRegistryPolicy {
+    const zones = new Map<NodeId, NodeZone | null>();
+    const zonesChanged: NodeId[] = [];
+    const becameOuter: NodeId[] = [];
+    const becameInner: NodeId[] = [];
+    for (const node of config.nodes) {
+      const existing = this.known.get(node.id);
+      if (existing === undefined) {
+        throw new Error(`cannot update unknown broker node '${node.id}' in place`);
+      }
+      const nextZone = node.zone ?? null;
+      zones.set(node.id, nextZone);
+      if (existing.zone !== nextZone) {
+        zonesChanged.push(node.id);
+        if (nextZone === 'outer') becameOuter.push(node.id);
+        else if (existing.zone === 'outer') becameInner.push(node.id);
+      }
+    }
+    if (zones.size !== this.known.size) {
+      throw new Error('broker roster membership changed; full restart required');
+    }
+    return {
+      capabilities: config.capabilities,
+      commandGrants: config.commandGrants,
+      sshGrants: config.sshGrants,
+      zones,
+      zonesChanged,
+      becameOuter,
+      becameInner,
+    };
+  }
+
+  /** Phase 2: commit all prepared tables synchronously with no awaits in between. */
+  commitPolicyUpdate(prepared: PreparedRegistryPolicy): void {
+    this.capabilities = prepared.capabilities;
+    this.commandGrants = prepared.commandGrants;
+    this.sshGrants = prepared.sshGrants;
+    for (const [nodeId, nextZone] of prepared.zones) {
+      const entry = this.known.get(nodeId);
+      if (entry !== undefined) entry.zone = nextZone;
+    }
+  }
+
   attach(socketId: string, conn: Connection): void {
     // Detach any prior entry for this socket id first so `sockets` and `byNode` never drift if a
     // socket id is reused across reconnects or node ids.
@@ -212,6 +293,9 @@ export class Registry {
       this.byNode.set(conn.nodeId, nodeSockets);
     }
     nodeSockets.set(socketId, conn);
+    if (conn.serves || this.serverFor(conn.nodeId) === undefined) {
+      this.lastCountries.set(conn.nodeId, conn.country ?? null);
+    }
   }
 
   detach(socketId: string): Connection | undefined {
@@ -248,6 +332,11 @@ export class Registry {
   connectionsOf(nodeId: NodeId): Connection[] {
     const nodeSockets = this.byNode.get(nodeId);
     return nodeSockets === undefined ? [] : [...nodeSockets.values()];
+  }
+
+  /** Negotiated wire protocol version of an active socket, or `undefined` when not attached. */
+  protocolVersionOf(socketId: string): number | undefined {
+    return this.sockets.get(socketId)?.protocolVersion;
   }
 
   /** Record how a node's socket ended. Called for every disconnect, including the ones caused by
@@ -290,6 +379,11 @@ export class Registry {
       since: earliestSince,
       version: server?.version ?? firstInserted?.version ?? null,
       zone: this.zoneOf(nodeId),
+      country:
+        server?.country ??
+        firstInserted?.country ??
+        this.lastCountries.get(nodeId) ??
+        null,
       departure: this.departures.get(nodeId) ?? null,
       observingSince: this.observingSince,
     };
@@ -301,6 +395,33 @@ export class Registry {
     const rows: RegistryPresence[] = [];
     for (const nodeId of this.known.keys()) rows.push(this.rowFor(nodeId));
     return rows;
+  }
+
+  /** Stores private LAN endpoints announced by an inner serving node; returns true if changed. */
+  setDirectEndpoints(nodeId: NodeId, endpoints: readonly DirectEndpoint[]): boolean {
+    if (!this.isInner(nodeId)) return false;
+    const prev = this.directEndpoints.get(nodeId) ?? [];
+    const next = endpoints.map((item) => ({ host: item.host, port: item.port }));
+    const changed = JSON.stringify(prev) !== JSON.stringify(next);
+    if (next.length === 0) this.directEndpoints.delete(nodeId);
+    else this.directEndpoints.set(nodeId, next);
+    return changed;
+  }
+
+  /** Clears announced LAN endpoints for a node; returns true if an entry was removed. */
+  clearDirectEndpoints(nodeId: NodeId): boolean {
+    return this.directEndpoints.delete(nodeId);
+  }
+
+  /** Current map of announced direct endpoints for all inner nodes (excluding `outer`). */
+  directEndpointsSnapshot(): Record<NodeId, DirectEndpoint[]> {
+    const out: Record<NodeId, DirectEndpoint[]> = {};
+    for (const [nodeId, endpoints] of this.directEndpoints) {
+      if (this.isInner(nodeId) && endpoints.length > 0) {
+        out[nodeId] = endpoints.map((item) => ({ host: item.host, port: item.port }));
+      }
+    }
+    return out;
   }
 
   /** One registered node's presence row, or `undefined` when the id is not in the roster. */

@@ -14,12 +14,10 @@ import { ServicePolicySchema } from '../packages/contracts/src/service/policy-sc
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
-import {
-  isPrivateUnixEndpoint,
-  ServiceExecutor,
-} from '../packages/runtime/src/service/executor.ts';
+import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
 import { ServiceLane } from '../packages/runtime/src/service/lane.ts';
-import { serviceTraceRecords } from '../packages/runtime/src/service/trace.ts';
+import { isPrivateUnixEndpoint } from '../packages/runtime/src/service/socket-privacy.ts';
+import { serviceTraceRecords } from '../packages/runtime/src/service/trace-schema.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 const ownerContract = defineContract(

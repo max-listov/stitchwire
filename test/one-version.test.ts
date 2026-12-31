@@ -17,6 +17,7 @@ import type { EventFrame } from '../packages/contracts/src/protocol/event.ts';
 import type { Presence } from '../packages/contracts/src/protocol/presence.ts';
 import {
   type BrokerWelcome,
+  DEFAULT_WIRE_PROTOCOL_WINDOW,
   formatProtocolMismatchDetail,
   WIRE_PROTOCOL_VERSION,
 } from '../packages/contracts/src/protocol/protocol-version.ts';
@@ -236,10 +237,7 @@ test('a node on this exact release and wire protocol is admitted and receives br
       protocolVersion: WIRE_PROTOCOL_VERSION,
     });
     const health = await readBrokerHealth();
-    expect(health.protocol).toEqual({
-      min: WIRE_PROTOCOL_VERSION,
-      current: WIRE_PROTOCOL_VERSION,
-    });
+    expect(health.protocol).toEqual(DEFAULT_WIRE_PROTOCOL_WINDOW);
   } finally {
     client.disconnect();
   }

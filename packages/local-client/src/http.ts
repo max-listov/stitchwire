@@ -1,4 +1,4 @@
-import { readBoundedBody } from 'stitchkit/http';
+import { readBoundedBody } from 'stitchkit/streams';
 import { DOOR_MAX_REQUEST_BYTES } from '../../contracts/src/protocol/bounds.ts';
 import { SERVICE_TRACE_HEADER } from '../../contracts/src/service/diagnostics.ts';
 import { type DoorPath, STREAMING_DOOR_PATHS } from './door-paths.ts';

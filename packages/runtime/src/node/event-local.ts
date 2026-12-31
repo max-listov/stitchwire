@@ -1,3 +1,4 @@
+import { unixPeerOf } from 'stitchkit/node';
 import { implement } from 'stitchkit/server';
 import {
   type EventDeliveryFrame,
@@ -10,6 +11,7 @@ import type {
 import type { LocalEventPublishResult } from '../../../contracts/src/door/results.ts';
 import { eventDoorContract } from '../../../contracts/src/door/streams.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import { callerProgramName } from '../service/audit-summary.ts';
 import { endOnDeparture } from './departure.ts';
 import type { TracePublication } from './publication-trace.ts';
 
@@ -41,16 +43,25 @@ export function createEventDoorService(
   trace?: TracePublication,
 ) {
   return implement(eventDoorContract, {
-    publish: async ({ input, signal }) => {
+    publish: async ({ input, signal, req }) => {
       // Measured from handler entry: the framework's parsing phase (body read, validation) runs
       // ahead of this point, so this elapsed does not include it.
       const start = performance.now();
-      trace?.(input, 'door-received', { elapsedMs: 0 });
+      const peer = req === undefined ? undefined : unixPeerOf({ req });
+      const callerProgram =
+        peer === undefined
+          ? undefined
+          : callerProgramName({ name: peer.name, executable: peer.executable });
+      trace?.(input, 'door-received', {
+        elapsedMs: 0,
+        ...(callerProgram === undefined ? {} : { callerProgram }),
+      });
       const ack = await source.publishEvent(input, signal);
       trace?.(input, 'door-response-ready', {
         elapsedMs: performance.now() - start,
         outcome: ack.ok ? 'accepted' : ack.refusal !== 'none' ? 'refused' : 'failed',
         callerAborted: signal?.aborted ?? false,
+        ...(callerProgram === undefined ? {} : { callerProgram }),
       });
       return ack;
     },

@@ -249,7 +249,6 @@ describe('defineWireSettings and stitchwire settings CLI', () => {
       path: nodePath,
       companionPath: settingsFileBeside(nodePath),
       load: parseEffectiveNodeConfigBytes,
-      watchMs: 50,
       start: (config, _reload, origin) => {
         observed.push({ timeoutMs: config.defaultTimeoutMs, sha256: origin.sha256 });
         return { stop: async () => {} };

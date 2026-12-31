@@ -388,7 +388,6 @@ export async function runWithCliStep(
   argv: readonly string[],
   run: (record: CliStepRecorder) => Promise<number>,
 ): Promise<number> {
-  const step = startCliStep(describeCliStep(argv));
   let recorded: CliStepOutcome | undefined;
   const record: CliStepRecorder = (outcome) => {
     recorded = outcome;
@@ -407,6 +406,9 @@ export async function runWithCliStep(
   const onSigterm = (): void => handleSignal('SIGTERM');
   process.on('SIGINT', onSigint);
   process.on('SIGTERM', onSigterm);
+  // Written only once the signals are heard: a reader that sees `running` may stop the command at
+  // once, and a signal before the handlers would leave that line open for good.
+  const step = startCliStep(describeCliStep(argv));
 
   try {
     const exitCode = await run(record);

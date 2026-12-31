@@ -55,9 +55,11 @@ extension Value {
         case .int(let value): number(0xd3, value)
         case .double(let value): number(0xcb, value.bitPattern)
         case .text(let value):
-            let utf8 = Data(value.utf8)
-            number(0xdb, UInt32(utf8.count))
-            out.append(utf8)
+            let count = value.utf8.count
+            number(0xdb, UInt32(count))
+            if value.utf8.withContiguousStorageIfAvailable({ out.append($0) }) == nil {
+                out.append(contentsOf: value.utf8)
+            }
         case .bytes(let value):
             number(0xc6, UInt32(value.count))
             out.append(value)

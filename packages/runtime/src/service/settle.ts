@@ -20,8 +20,8 @@ export async function settle(
   standing: readonly StandingHalf[],
   options: {
     version: string;
-    /** Why this version may not run on this node, or null. */
-    aboveCeiling: () => Promise<string | null>;
+    /** Why this version may not run on this node, or null. Receives `say` to report silent-broker notices. */
+    aboveCeiling: (say?: (line: string) => void) => Promise<string | null>;
     say: (line: string) => void;
   },
 ): Promise<void> {
@@ -42,7 +42,7 @@ export async function settle(
   // Everything that can refuse comes before the first change. Nothing is asked of the brokers while all
   // is well: one that is away must not fail a repeat.
   if (behind.some(({ role }) => role === 'agent')) {
-    const reason = await aboveCeiling();
+    const reason = await aboveCeiling(say);
     if (reason !== null) throw new Error(`${version} may not run here: ${reason}`);
   }
   for (const half of behind) await assertOutside(half);

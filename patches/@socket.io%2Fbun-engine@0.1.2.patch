@@ -1,0 +1,29 @@
+diff --git a/dist/socket.js b/dist/socket.js
+index 0202d48b93b15dacafc8c24c0dfa72ecd5520774..9e32c9e76a947a6cf32bb206472c871148422f9d 100644
+--- a/dist/socket.js
++++ b/dist/socket.js
+@@ -221,7 +221,9 @@ export class Socket extends EventEmitter {
+         if (["closing", "closed"].includes(this.readyState)) {
+             return;
+         }
+-        debug(`sending packet ${type} (${data})`);
++        // Temporary patch until upstream @socket.io/bun-engine avoids eager stringification of
++        // binary packets in debuglog calls (format placeholders skip toString when NODE_DEBUG is off).
++        debug("sending packet %s (%s)", type, data);
+         const packet = {
+             type,
+             data,
+diff --git a/dist/transports/polling.js b/dist/transports/polling.js
+index 6a58007654283fa534f2205dbe3508342c6dba44..1e61e3598f16c9009c45b8d9da2bcb1f6a7fe43c 100644
+--- a/dist/transports/polling.js
++++ b/dist/transports/polling.js
+@@ -80,7 +80,8 @@ export class Polling extends Transport {
+      * @private
+      */
+     write(data) {
+-        debug(`writing ${data}`);
++        // Temporary patch: avoid eager stringification when NODE_DEBUG is off.
++        debug("writing %s", data);
+         if (!this.pollingPromise) {
+             return;
+         }

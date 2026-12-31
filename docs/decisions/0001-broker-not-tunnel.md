@@ -4,7 +4,7 @@ description: Why the "server → laptop" direction is solved by a broker that ev
 type: decision
 status: active
 created: 2026-08-18
-updated: 2026-10-17 14:43 +07:00
+updated: 2026-12-29 19:15 +04:00
 ---
 
 # ADR 0001: a broker, not a tunnel
@@ -118,3 +118,6 @@ claiming the frame is empty is a mistake.
 - There is no queue: a call to a disconnected node honestly fails at once. Durable delivery is a
   separate task with its own semantics (at-least-once, idempotency key, TTL), not a side effect of
   the transport.
+- [ADR 0015](0015-narrow-ssh-byte-stream.md) narrows this boundary by exactly one explicit
+  opt-in exception — an opaque, credit-bounded byte stream strictly to a consenting target node's
+  loopback `sshd` — without opening general port forwarding, tunnels or VPNs.

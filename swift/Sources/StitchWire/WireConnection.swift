@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 
@@ -11,13 +12,14 @@ public enum WireState: Sendable, Equatable {
     case connected
     /// Not connected now; the next attempt comes on its own.
     case waiting
-    /// The broker does not let this device in, and asking again changes nothing.
+    /// Every broker turned this device away, and asking again changes nothing.
     case turnedAway(WireError.TurnedAway)
     case closed
 }
 
-/// This device on the wire. It connects by itself, and again after the network changes, the
-/// application returns to the screen or the broker restarts.
+/// This device on the wire. It holds one active connection across all of its brokers, switching to
+/// another broker automatically when the current one dies, without eating battery on idle parallel
+/// sockets.
 ///
 ///     let connection = try await WireConnection.pair(link: scanned, name: "Phone", vault: keychain)
 ///     let desk = connection.machine(connection.nodes[0])
@@ -28,13 +30,14 @@ public enum WireState: Sendable, Equatable {
 public actor WireConnection {
     /// The machines this device may call. Each is asked on its own, and one that is off fails alone.
     public nonisolated let nodes: [String]
-    /// What the machines call this device. The broker named it in the QR code, and hands every call over under
-    /// this name. An application compares it with a name in what it is asked to sign: a service that is asked
-    /// for it could say another.
+    /// What the machines call this device. Derived from this device's Ed25519 key (v2) or kept from
+    /// a legacy v1 pairing, identical across every broker.
     public nonisolated let device: String
 
-    private let access: WireAccess.Broker
+    private var access: WireAccess
+    private let vault: (any WireVault)?
     private let version: String
+    private var preferredBroker = 0
     private var state = WireState.waiting
     private var watchers: [UUID: AsyncStream<WireState>.Continuation] = [:]
     private var link: Link?
@@ -49,59 +52,207 @@ public actor WireConnection {
     /// Time for one address to let the device in: a mobile network that takes longer is as good as none,
     /// and the next attempt may find a better one.
     private static let entry = Duration.seconds(10)
+    /// Delay before starting secondary brokers during failover so the last working broker gets first shot.
+    private static let secondaryBrokerHeadStart = Duration.seconds(1)
 
-    private init(access: WireAccess, version: String) {
-        (self.access, self.version, nodes) = (access.brokers[0], version, access.nodes)
+    private init(access: WireAccess, vault: (any WireVault)?, version: String, preferredBroker: Int = 0) {
+        self.access = access
+        self.vault = vault
+        self.version = version
+        self.preferredBroker = preferredBroker
+        nodes = access.nodes
         device = access.brokers[0].device
     }
 
     // MARK: Pairing
 
-    /// Redeems the code of a QR and keeps the key of this device in `vault`. Repeating it with the same
-    /// link is safe: a code whose first answer was lost works again on the device that used it.
+    /// Redeems a v2 pairing link across all reachable brokers in the link and stores the device's
+    /// Ed25519 key and per-broker tokens in `vault`. Repeating with the same link is safe: a code
+    /// whose first answer was lost works again with the same key and token. Brokers that did not
+    /// answer stay in `access` with their key and `pairing` intact so a later connection finishes
+    /// entry or drops them only on `pairing-refused`.
     public static func pair(
         link text: String, name: String, vault: any WireVault, version: String = "1"
     ) async throws -> WireConnection {
         let link = try WirePairing(link: text)
         let name = shown(name)
         guard !name.isEmpty else { throw WireError.invalidRequest("a device needs a name") }
-        var access = WireAccess(link, name: name)
-        if let begun = try vault.access(.pairing)?.brokers[0], begun.device == access.brokers[0].device {
-            access.brokers[0].key = begun.key
+        let previous = try vault.access(.pairing)
+        let pending = try WireAccess(link, name: name, reusing: previous)
+        try vault.save(pending, as: .pairing)
+
+        let outcomes = await pairBrokers(pending.brokers, version: version)
+        var kept: [WireAccess.Broker] = []
+        var confirmedCount = 0
+        var firstConfirmedIndex: Int?
+        var firstTurnedAway: WireError.TurnedAway?
+        var sawRejected = false
+        for (broker, outcome) in outcomes {
+            switch outcome {
+            case .success(let opened):
+                await opened.close()
+                var settled = broker
+                settled.pairing = nil
+                if firstConfirmedIndex == nil { firstConfirmedIndex = kept.count }
+                kept.append(settled)
+                confirmedCount += 1
+            case .failure(.turnedAway(let reason)):
+                if firstTurnedAway == nil { firstTurnedAway = reason }
+                if reason != .pairingRefused {
+                    kept.append(broker)
+                }
+            case .failure(.rejected):
+                sawRejected = true
+                kept.append(broker)
+            case .failure(.lost):
+                kept.append(broker)
+            }
         }
-        try vault.save(access, as: .pairing)
-        let connection = WireConnection(access: access, version: version)
-        let entered: Link
-        do {
-            entered = try await connection.enter()
-        } catch Link.End.turnedAway(let reason) {
-            try vault.delete(.pairing)
-            throw WireError.turnedAway(reason)
-        } catch Link.End.rejected {
-            throw WireError.rejected
-        } catch is Link.End {
+        guard confirmedCount > 0 else {
+            if let reason = firstTurnedAway, outcomes.allSatisfy({
+                if case .failure(.turnedAway) = $0.1 { return true }
+                return false
+            }) {
+                try vault.delete(.pairing)
+                throw WireError.turnedAway(reason)
+            }
+            if sawRejected { throw WireError.rejected }
             throw URLError(.cannotConnectToHost)
         }
-        access.brokers[0].pairing = nil
-        do {
-            try vault.save(access, as: .access)
-            try vault.delete(.pairing)
-        } catch {
-            await entered.close()
-            throw error
-        }
-        await entered.close()
-        let paired = WireConnection(access: access, version: version)
+
+        var saved = pending
+        saved.brokers = kept
+        try vault.save(saved, as: .access)
+        try vault.delete(.pairing)
+
+        let paired = WireConnection(
+            access: saved, vault: vault, version: version, preferredBroker: firstConfirmedIndex ?? 0)
         await paired.start()
         return paired
+    }
+
+    /// Adds one or more additional brokers to an already-paired v2 device without scanning a QR code
+    /// again and without dropping the active connection. Pending keys are persisted before dialling
+    /// so a lost answer never orphans a broker that already recorded this device; a broker is dropped
+    /// only when it explicitly answers `pairing-refused`.
+    public func add(link text: String) async throws {
+        guard state != .closed else { throw WireError.closed }
+        let parsed = try WirePairing(link: text)
+        guard let rawKey = access.identityKey,
+            let privateKey = try? Curve25519.Signing.PrivateKey(rawRepresentation: rawKey)
+        else {
+            throw WireError.invalidRequest("pair this device again before adding another broker")
+        }
+        let name = access.deviceName ?? "Device"
+        let (_, candidates) = try WireAccess.makeBrokerEntries(
+            from: parsed, privateKey: privateKey, name: name, reusing: access.brokers)
+
+        // Persist the generated keys and pairing metadata BEFORE dialling so a lost answer keeps
+        // the broker recoverable on the next connection attempt.
+        var staged = access
+        var previousByKey: [String: WireAccess.Broker] = [:]
+        for entry in candidates {
+            if let existing = staged.brokers.firstIndex(where: {
+                $0.urls == entry.urls && $0.certificateSha256 == entry.certificateSha256
+            }) {
+                previousByKey[entry.key] = staged.brokers[existing]
+                staged.brokers[existing] = entry
+            } else {
+                staged.brokers.append(entry)
+            }
+        }
+        for node in parsed.nodes where !staged.nodes.contains(node) {
+            staged.nodes.append(node)
+        }
+        if let vault { try vault.save(staged, as: .access) }
+        access = staged
+
+        let outcomes = await Self.pairBrokers(candidates, version: version)
+
+        var confirmedCount = 0
+        var firstTurnedAway: WireError.TurnedAway?
+        var sawRejected = false
+        for (broker, outcome) in outcomes {
+            switch outcome {
+            case .success(let opened):
+                await opened.close()
+                if let idx = access.brokers.firstIndex(where: { $0.key == broker.key }) {
+                    access.brokers[idx].pairing = nil
+                }
+                confirmedCount += 1
+            case .failure(.turnedAway(let reason)):
+                if firstTurnedAway == nil { firstTurnedAway = reason }
+                if reason == .pairingRefused,
+                    let idx = access.brokers.firstIndex(where: { $0.key == broker.key && $0.pairing != nil })
+                {
+                    if let previous = previousByKey[broker.key] {
+                        access.brokers[idx] = previous
+                    } else {
+                        access.brokers.remove(at: idx)
+                        if preferredBroker >= access.brokers.count { preferredBroker = 0 }
+                    }
+                }
+            case .failure(.rejected):
+                sawRejected = true
+            case .failure(.lost):
+                break
+            }
+        }
+        if let vault { try vault.save(access, as: .access) }
+
+        guard confirmedCount > 0 else {
+            if let reason = firstTurnedAway, outcomes.allSatisfy({
+                if case .failure(.turnedAway) = $0.1 { return true }
+                return false
+            }) {
+                throw WireError.turnedAway(reason)
+            }
+            // At least one broker did not answer and remains persisted with its key and `pairing`.
+            if case .turnedAway = state {
+                enter(.waiting)
+                running?.cancel()
+                running = Task { await stay() }
+            } else {
+                pause?.cancel()
+            }
+            if sawRejected { throw WireError.rejected }
+            throw URLError(.cannotConnectToHost)
+        }
+
+        if case .turnedAway = state {
+            enter(.waiting)
+            running?.cancel()
+            running = Task { await stay() }
+        } else {
+            pause?.cancel()
+        }
     }
 
     /// The connection of a device that was paired before; nil when it was not.
     public static func restore(from vault: any WireVault, version: String = "1") async throws -> WireConnection? {
         guard let access = try vault.access(.access) else { return nil }
-        let connection = WireConnection(access: access, version: version)
+        let connection = WireConnection(access: access, vault: vault, version: version)
         await connection.start()
         return connection
+    }
+
+    private static func pairBrokers(
+        _ brokers: [WireAccess.Broker], version: String
+    ) async -> [(WireAccess.Broker, Result<Link, Link.End>)] {
+        await withTaskGroup(of: (Int, Result<Link, Link.End>).self) { group in
+            for (index, broker) in brokers.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await Self.connectBroker(broker, version: version)))
+                    } catch {
+                        return (index, .failure(error as? Link.End ?? .lost))
+                    }
+                }
+            }
+            var results: [Int: Result<Link, Link.End>] = [:]
+            for await (index, result) in group { results[index] = result }
+            return brokers.indices.map { (brokers[$0], results[$0] ?? .failure(.lost)) }
+        }
     }
 
     /// The broker takes 64 UTF-16 units without control characters.
@@ -216,7 +367,10 @@ public actor WireConnection {
 
     private func stay() async {
         var failures = 0
-        while let delay = await turn(&failures) { await rest(delay) }
+        var switchedImmediately = false
+        while let delay = await turn(&failures, switchedImmediately: &switchedImmediately) {
+            await rest(delay)
+        }
     }
 
     private func changed(path seen: String, usable: Bool) {
@@ -232,33 +386,54 @@ public actor WireConnection {
     }
 
     /// One connection from its attempt to its end; how long to rest after it, or nil when it was the last.
-    private func turn(_ failures: inout Int) async -> Duration? {
+    private func turn(_ failures: inout Int, switchedImmediately: inout Bool) async -> Duration? {
         guard state != .closed else { return nil }
         enter(.connecting)
         let end: Link.End
+        var activeBrokerIndex: Int?
         do {
-            let entered = try await enter()
+            let (winnerIndex, entered) = try await enterAnyBroker()
             guard state != .closed else {
                 await entered.close()
                 return nil
             }
+            activeBrokerIndex = winnerIndex
+            preferredBroker = winnerIndex
             link = entered
             enter(.connected)
             settleAll(.success(entered))
             let since = ContinuousClock.now
             end = await entered.ended()
             link = nil
-            // One that ends at once is a failure too, or a broken broker would be asked without a pause.
-            failures = ContinuousClock.now - since > .seconds(10) ? 0 : failures + 1
+            // One that ends at once is a failure too, or broken brokers would be asked without a pause.
+            let healthy = ContinuousClock.now - since > .seconds(10)
+            if healthy {
+                failures = 0
+                switchedImmediately = false
+            } else {
+                failures += 1
+            }
+            let brokerCount = access.brokers.count
+            if brokerCount > 1 {
+                // Switch immediately to the next broker once; repeated short disconnects back off.
+                preferredBroker = (winnerIndex + 1) % brokerCount
+                if !switchedImmediately {
+                    switchedImmediately = true
+                    return .zero
+                }
+            }
         } catch {
             end = error as? Link.End ?? .lost
             failures += 1
         }
         guard state != .closed else { return nil }
         if case .turnedAway(let reason) = end {
-            enter(.turnedAway(reason))
-            settleAll(.failure(WireError.turnedAway(reason)))
-            return nil
+            // `enterAnyBroker()` only throws `.turnedAway` when EVERY configured broker turned us away.
+            if activeBrokerIndex == nil || access.brokers.count <= 1 {
+                enter(.turnedAway(reason))
+                settleAll(.failure(WireError.turnedAway(reason)))
+                return nil
+            }
         }
         enter(.waiting)
         settleAll(.failure(end == .rejected ? WireError.rejected : URLError(.cannotConnectToHost)))
@@ -276,18 +451,91 @@ public actor WireConnection {
         self.pause = nil
     }
 
-    /// The first address that lets the device in. They are addresses of one broker, so what one of them
-    /// answers about the device is final.
-    private func enter() async throws -> Link {
-        let (access, version) = (access, version)
-        return try await withThrowingTaskGroup(of: Result<Link, Link.End>.self) { group in
-            for (index, url) in access.urls.enumerated() {
+    /// Tries the last working broker immediately and every other broker after a 1 s head start.
+    /// The first broker to admit the device wins; `.turnedAway` is thrown ONLY when every remaining
+    /// broker in `access.brokers` turned the device away. A pending broker (`pairing != nil`) clears
+    /// its `pairing` once admitted and is removed only on explicit `pairing-refused`.
+    private func enterAnyBroker() async throws -> (Int, Link) {
+        let brokers = access.brokers
+        guard !brokers.isEmpty else { throw Link.End.turnedAway(.pairingRefused) }
+        let version = self.version
+        let first = preferredBroker < brokers.count ? preferredBroker : 0
+        let orderedIndices = [first] + brokers.indices.filter { $0 != first }
+        let headStart = Self.secondaryBrokerHeadStart
+
+        return try await withThrowingTaskGroup(of: (WireAccess.Broker, Result<Link, Link.End>).self) { group in
+            for (rank, brokerIndex) in orderedIndices.enumerated() {
+                let broker = brokers[brokerIndex]
+                group.addTask {
+                    if rank > 0 { try await Task.sleep(for: headStart) }
+                    do {
+                        let opened = try await Self.connectBroker(broker, version: version)
+                        return (broker, .success(opened))
+                    } catch {
+                        return (broker, .failure(error as? Link.End ?? .lost))
+                    }
+                }
+            }
+
+            var turnedAwayCount = 0
+            var prunedPendingCount = 0
+            var firstTurnedAway: WireError.TurnedAway?
+            var sawRejected = false
+            while let (broker, result) = try await group.next() {
+                switch result {
+                case .success(let opened):
+                    group.cancelAll()
+                    while let other = await group.nextResult() {
+                        if case .success((_, .success(let spare))) = other { await spare.close() }
+                    }
+                    if broker.pairing != nil,
+                        let idx = access.brokers.firstIndex(where: { $0.key == broker.key })
+                    {
+                        access.brokers[idx].pairing = nil
+                        try? vault?.save(access, as: .access)
+                    }
+                    let currentIndex = access.brokers.firstIndex(where: { $0.key == broker.key }) ?? 0
+                    return (currentIndex, opened)
+                case .failure(.turnedAway(let reason)):
+                    if reason == .pairingRefused, broker.pairing != nil, access.brokers.count > 1,
+                        let idx = access.brokers.firstIndex(where: { $0.key == broker.key && $0.pairing != nil })
+                    {
+                        access.brokers.remove(at: idx)
+                        if preferredBroker >= access.brokers.count { preferredBroker = 0 }
+                        try? vault?.save(access, as: .access)
+                        prunedPendingCount += 1
+                    } else {
+                        turnedAwayCount += 1
+                        if firstTurnedAway == nil { firstTurnedAway = reason }
+                    }
+                case .failure(.rejected):
+                    sawRejected = true
+                case .failure(.lost):
+                    break
+                }
+            }
+            let remainingCount = brokers.count - prunedPendingCount
+            if remainingCount > 0 && turnedAwayCount == remainingCount, let reason = firstTurnedAway {
+                throw Link.End.turnedAway(reason)
+            }
+            if remainingCount == 0 {
+                throw Link.End.turnedAway(.pairingRefused)
+            }
+            throw sawRejected ? Link.End.rejected : Link.End.lost
+        }
+    }
+
+    /// The first address of one broker that lets the device in. They are addresses of one broker,
+    /// so a refusal from one of them settles that broker.
+    private static func connectBroker(_ broker: WireAccess.Broker, version: String) async throws -> Link {
+        try await withThrowingTaskGroup(of: Result<Link, Link.End>.self) { group in
+            for (index, url) in broker.urls.enumerated() {
                 group.addTask {
                     // The likelier address gets a start, and a dead one does not hold up the rest.
                     try await Task.sleep(for: .milliseconds(400 * index))
                     do {
                         return .success(
-                            try await Link.connect(url, access: access, version: version, within: Self.entry))
+                            try await Link.connect(url, access: broker, version: version, within: Self.entry))
                     } catch { return .failure(error as? Link.End ?? .lost) }
                 }
             }
@@ -300,8 +548,11 @@ public actor WireConnection {
                         if case .success(.success(let spare)) = other { await spare.close() }
                     }
                     return link
-                case .failure(.turnedAway(let reason)): throw Link.End.turnedAway(reason)
-                case .failure(let end): if end == .rejected { last = end }
+                case .failure(.turnedAway(let reason)):
+                    group.cancelAll()
+                    throw Link.End.turnedAway(reason)
+                case .failure(let end):
+                    if end == .rejected { last = end }
                 }
             }
             throw last

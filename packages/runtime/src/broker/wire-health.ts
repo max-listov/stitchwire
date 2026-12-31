@@ -52,8 +52,9 @@ export function healthService(input: {
   brokerVersion?: string;
   configSha256?: string | undefined;
 }) {
-  const { config, registry, audit, parts, transportObservation, projection } = input;
-  const { configSha256 } = input;
+  const { registry, audit, parts, transportObservation, projection } = input;
+  let currentConfig = input.config;
+  let currentConfigSha256 = input.configSha256;
   const protocolWindow = input.protocolWindow ?? DEFAULT_WIRE_PROTOCOL_WINDOW;
   const brokerVersion = input.brokerVersion ?? RELEASE_VERSION;
   const { fleet, streams, eventsRouter } = parts;
@@ -78,14 +79,14 @@ export function healthService(input: {
       },
       topics: eventsRouter.topics(Date.now()),
       admission: {
-        maxInflightPerNode: config.admission.maxInflightPerNode,
-        maxCallsPerMinutePerNode: config.admission.maxCallsPerMinutePerNode,
-        maxStreamsTotal: config.admission.maxStreamsTotal,
-        maxStreamsPerCaller: config.admission.maxStreamsPerCaller,
-        maxStreamsPerProducer: config.admission.maxStreamsPerProducer,
-        maxStreamOpensPerMinute: config.admission.maxStreamOpensPerMinute,
-        maxEventSubscriptionsTotal: config.admission.maxEventSubscriptionsTotal,
-        maxEventSubscribesPerMinute: config.admission.maxEventSubscribesPerMinute,
+        maxInflightPerNode: currentConfig.admission.maxInflightPerNode,
+        maxCallsPerMinutePerNode: currentConfig.admission.maxCallsPerMinutePerNode,
+        maxStreamsTotal: currentConfig.admission.maxStreamsTotal,
+        maxStreamsPerCaller: currentConfig.admission.maxStreamsPerCaller,
+        maxStreamsPerProducer: currentConfig.admission.maxStreamsPerProducer,
+        maxStreamOpensPerMinute: currentConfig.admission.maxStreamOpensPerMinute,
+        maxEventSubscriptionsTotal: currentConfig.admission.maxEventSubscriptionsTotal,
+        maxEventSubscribesPerMinute: currentConfig.admission.maxEventSubscribesPerMinute,
       },
     };
   };
@@ -98,10 +99,19 @@ export function healthService(input: {
   });
   return {
     snapshot,
+    updateConfig(nextConfig: BrokerConfig, nextConfigSha256?: string): void {
+      currentConfig = nextConfig;
+      if (nextConfigSha256 !== undefined) currentConfigSha256 = nextConfigSha256;
+    },
     service: implement(healthContract, {
       get: (ctx) =>
         readsOnThisMachine(ctx.ipAddress, ctx.req?.headers)
-          ? { ...snapshot(), ...(configSha256 !== undefined && { configSha256 }) }
+          ? {
+              ...snapshot(),
+              ...(currentConfigSha256 !== undefined && {
+                configSha256: currentConfigSha256,
+              }),
+            }
           : withheld(),
     }),
   };

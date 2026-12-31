@@ -40,7 +40,6 @@ test('a changed file that loads is run in place; broken or identical bytes chang
       started.push(config.revision);
       return { stop: async () => void stopped.push(config.revision) };
     },
-    watchMs: 100,
   });
 
   writeFileSync(path, JSON.stringify({ revision: 2 }));
@@ -84,7 +83,6 @@ test('a file that cannot be read is refused once, and the running configuration 
         started.push(config.revision);
         return { stop: async () => {} };
       },
-      watchMs: 60_000,
     });
     // A directory where the file was: the reader refuses it before a byte is read.
     rmSync(path);
@@ -133,7 +131,6 @@ test('a replacement during load hashes the same bytes it parsed instead of trigg
       started.push(config.revision);
       return { stop: async () => {} };
     },
-    watchMs: 60_000,
   });
   // Initial start parsed revision 1 (from its single snapshot), NOT revision 2.
   expect([started, running.status().reloads]).toEqual([[1], 0]);
@@ -184,7 +181,6 @@ test('a half that fails to stop is replaced all the same, and later editions sti
         },
       };
     },
-    watchMs: 60_000,
   });
   for (const revision of [2, 3]) {
     writeFileSync(path, JSON.stringify({ revision }));
@@ -207,7 +203,6 @@ test('a configuration that loads and does not start gives way to the one that ra
       started.push(revision);
       return { stop: async () => {} };
     },
-    watchMs: 60_000,
   });
   writeFileSync(path, JSON.stringify({ revision: 2 }));
   await running.triggerReload();

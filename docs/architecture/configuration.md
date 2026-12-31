@@ -4,7 +4,7 @@ description: One file boundary, one identity and one lock for every reader and w
 type: architecture
 status: active
 created: 2026-11-16 17:20 +07:00
-updated: 2026-12-26 09:29 +04:00
+updated: 2026-12-31 17:31 +04:00
 ---
 
 ## The file boundary
@@ -39,6 +39,38 @@ The configuration supervisor computes its digest through the same reader and cei
 A new configuration that does not load, or a file it cannot read at all, is refused with one line
 on stderr and the running configuration stays in force; the same refusal is not written again while
 the file stays as it is.
+
+## Live updates and graceful stops
+
+`startReloaded` (`cli/reloaded.ts`) passes StitchKit's `update` hook to `startConfigReloader`.
+Every update runs in two phases: first validate and prepare all tables without mutating live state
+(returning `'restart'` immediately if any static field changed or preparation cannot complete), then
+commit the new policy tables synchronously before revoking disallowed active and opening work. If an
+unexpected error happens mid-commit or the `updateTimeoutMs` deadline expires, `startConfigReloader`
+falls back to a clean stop-and-start replacement.
+
+| Half | Applied in place (no socket or lane drop) | Full replacement |
+| --- | --- | --- |
+| Agent (`node.json`) | `services` (when declared service keys stay within reserved stream admission), `events`, `ssh.enabled` / `allowCallers` / `maxLifetimeMs` / `idleTimeoutMs`, `defaultTimeoutMs` | Every other field (live fields are stripped before comparison, so any unknown or future field forces restart), or growing past reserved stream admission keys |
+| Broker (`broker.json`) | `capabilities`, `commandGrants`, `serviceGrants`, `serviceNamespaces`, `sshGrants`, `topics`, `topicNamespaces`, `nodes[*].zone` / `note` (same node IDs, tokens and addresses) | Every other field (live fields are stripped before comparison, so any unknown or future field on root or `nodes[*]` forces restart) |
+
+Policy tables always swap before revocation, and asynchronous open boundaries (SSH handshake ACK,
+target `SSH-` banner read, service stream owner headers, and event subscription ACK) re-check the
+live policy before admitting a session. Both `ServiceGrantRegistry` and `TopicRegistry` keep each
+node's latest raw declaration so an in-place broker update re-evaluates previously refused grants
+and topics (including for protocol-1 peers without reconnect) and pushes updated verdicts
+(`service:declare-ack` / `event:declare-ack`) to connected protocol-2 nodes so `status` stays current.
+Unaffected SSH sessions, service streams, profile streams and event subscriptions stay open;
+disallowed ones close immediately with a policy refusal.
+
+When a full replacement is required on an agent, `LaneRpc` sends `SIGTERM` to running commands and
+hands their grace-period waits (`SHUTDOWN_COMMAND_GRACE_MS` to `SIGKILL`) to the process-owned
+`DetachedCommandDrainer` (`node/detached-commands.ts`), so `agent.sock` and broker lanes return in
+fractions of a second while the process still awaits the drainer before exit so no child is
+orphaned. During stop, producers cancel synchronously before `ServiceExecutor` aborts owner HTTP
+streams, and lane ACKs settle on disconnect rather than waiting for `LANE_ACK_TIMEOUT_MS`; both
+agent and broker log per-phase stop durations (`[wire] agent lanes stopped`, `[wire] agent stop
+complete`, `[wire] broker stop complete`).
 
 ## Identity and lock
 
@@ -174,8 +206,25 @@ only the sessions of its own snapshot; a final shutdown closes admission.
 Checks: `config-update.test.ts`, `config-identity-links.test.ts`, `cli-door-path.test.ts`,
 `service-preflight.test.ts`, `service-activation-stream.test.ts`, `socket-ceiling.test.ts`,
 `topic-declaration-policy.test.ts`, `topic-aggregate-overflow.test.ts`, `producer-reconnect-stop.test.ts`,
-`drop-in-declarations.test.ts`, `drop-in-set.test.ts`, `lane-url-tls.test.ts` and the standalone runtime
-and enrollment checks.
+`drop-in-declarations.test.ts`, `drop-in-set.test.ts`, `lane-url-tls.test.ts`,
+`in-place-config-update.test.ts` and the standalone runtime and enrollment checks.
+
+## Direct connections on the local network
+
+`direct.enabled` is `false` by default and opens nothing. Once it is on, and the signed policy pins
+the certificate of another node, the two connect without a broker when they share a network
+([ADR 0016](../decisions/0016-direct-lan-peer-lane.md)).
+
+- `port` is `0` by default: the system picks one, and the peer learns it from a broker or from discovery.
+  Set it where a firewall needs a fixed rule.
+- `bind` is `'lan'`, every private address of the machine, or a list of addresses.
+- `discovery` is `'mdns'` or `'off'`. `'mdns'` uses UDP port 5353 and multicast group `224.0.0.251` beside
+  the system's own service; a firewall that drops it leaves the hints of brokers and the disk cache.
+- `stitchwire status` names the road of each peer in `direct.peers[].source`: `broker`, `cache`, `mdns` or
+  `inbound`.
+
+Checks: `direct-lan-discovery.test.ts`, `direct-lan-policy.test.ts`, `direct-lan-return.test.ts` and
+`direct-lan-transport.test.ts`.
 
 ## Editions of the signed policy
 

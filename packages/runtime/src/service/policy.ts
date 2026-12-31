@@ -7,9 +7,9 @@ import type {
 import type {
   ServiceBinding,
   ServiceDescriptor,
+  ServiceEffect,
   ServiceGrant,
   ServicePolicy,
-  ServiceScope,
 } from '../../../contracts/src/service/policy-schema.ts';
 
 const EMPTY_GRANTS: readonly ServiceGrant[] = Object.freeze([]);
@@ -58,13 +58,26 @@ function grantsOf(
   );
 }
 
-/** What this caller may do in this service: a node by its grants, a device by the owner's `devices`. */
-function scopesOf(policy: ServicePolicy, call: ServiceRoute): readonly ServiceScope[] {
-  if (call.device === true)
-    return (policy.devices ?? [])
-      .filter((entry) => entry.service === call.service)
-      .map((entry) => entry.scope);
-  return grantsOf(policy.grants, call).map((grant) => grant.scope);
+/** Whether `policy` admits a device call/stream to `(service, operation, effect)` under optional `devicePermissions`. */
+function deviceScopeAdmits(
+  policy: ServicePolicy,
+  service: string,
+  operation: string,
+  effect: ServiceEffect | undefined,
+  devicePermissions: readonly string[] | undefined,
+): boolean {
+  return (policy.devices ?? []).some((entry) => {
+    if (entry.service !== service) return false;
+    const scopeMatches =
+      entry.scope.kind === 'operation'
+        ? entry.scope.operation === operation
+        : effect === undefined || effect === 'read';
+    if (!scopeMatches) return false;
+    if (devicePermissions === undefined) return true;
+    const needed =
+      entry.scope.permission ?? (entry.scope.kind === 'service-read' ? 'read' : effect);
+    return needed !== undefined && devicePermissions.includes(needed);
+  });
 }
 
 /** The broker knows exact operation grants but does not receive local socket paths or domain DTOs. */
@@ -77,6 +90,44 @@ export function authorizeServiceRoute(
       return call;
   }
   return null;
+}
+
+/** Whether `policy` still holds a binding and grant admitting an active service stream. */
+export function isServiceStreamStillAuthorized(
+  policy: ServicePolicy,
+  nodeId: string,
+  open: {
+    from: string;
+    to: string;
+    device?: true | undefined;
+    devicePermissions?: readonly string[] | undefined;
+    effect?: ServiceEffect | undefined;
+    source: { kind: 'service'; service: string; operation: string };
+  },
+): boolean {
+  if (open.to !== nodeId) return false;
+  if (!policy.bindings.some((item) => item.service === open.source.service)) return false;
+  if (open.device === true) {
+    return deviceScopeAdmits(
+      policy,
+      open.source.service,
+      open.source.operation,
+      open.effect,
+      open.devicePermissions,
+    );
+  }
+  if (open.devicePermissions !== undefined) return false;
+  return (
+    authorizeServiceRoute(policy.grants, {
+      id: '00000000-0000-4000-8000-000000000000',
+      from: open.from,
+      to: open.to,
+      service: open.source.service,
+      operation: open.source.operation,
+      payload: '{}',
+      timeoutMs: 1,
+    }) !== null
+  );
 }
 
 export type ServiceResolution =
@@ -114,13 +165,27 @@ export function resolveService(
     return { accepted: false, code: 'unsupported' };
   const operation = descriptor.operations.find((item) => item.id === call.operation);
   if (!operation) return { accepted: false, code: 'unsupported' };
-  const scopes = scopesOf(policy, call);
-  const exact = scopes.some(
-    (scope) => scope.kind === 'operation' && scope.operation === call.operation,
-  );
-  const serviceRead = scopes.some((scope) => scope.kind === 'service-read');
-  if (!exact && !(serviceRead && operation.effect === 'read'))
-    return { accepted: false, code: 'denied' };
+  if (call.device === true) {
+    if (
+      !deviceScopeAdmits(
+        policy,
+        call.service,
+        call.operation,
+        operation.effect,
+        call.devicePermissions,
+      )
+    )
+      return { accepted: false, code: 'denied' };
+  } else {
+    if (call.devicePermissions !== undefined) return { accepted: false, code: 'denied' };
+    const scopes = grantsOf(policy.grants, call).map((grant) => grant.scope);
+    const exact = scopes.some(
+      (scope) => scope.kind === 'operation' && scope.operation === call.operation,
+    );
+    const serviceRead = scopes.some((scope) => scope.kind === 'service-read');
+    if (!exact && !(serviceRead && operation.effect === 'read'))
+      return { accepted: false, code: 'denied' };
+  }
   const isStream = operation.response.kind === 'stream';
   // Streaming operations consult optional `binding.streamLimits` when configured so multi-megabyte
   // or multi-minute streams are decoupled from unary `binding.limits`; unary calls always use unary limits.
@@ -154,6 +219,7 @@ export function resolveService(
       id: call.id,
       caller: call.from,
       ...(call.device === true ? { device: true as const } : {}),
+      ...(call.callerProcess === undefined ? {} : { callerProcess: call.callerProcess }),
       service: call.service,
       revision: descriptor.revision,
       operation: call.operation,

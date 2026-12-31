@@ -8,12 +8,28 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { defaultProgramFolders, envPath } from '../../../local-client/src/paths.ts';
+import {
+  defaultProgramFolders,
+  defaultWireProgramKind,
+  envPath,
+} from '../../../local-client/src/paths.ts';
+import { installedFolders } from './installed-folders.ts';
 
 export const HOME = homedir();
 const FOLDERS = defaultProgramFolders();
-const CONFIG_DIR = FOLDERS.config;
-const STATE_DIR = FOLDERS.state;
+/** What the services of this machine were installed with; a folder named in the environment wins. */
+const INSTALLED =
+  defaultWireProgramKind() === 'machine' &&
+  envPath('STITCHWIRE_CONFIG_DIR') === undefined &&
+  envPath('STITCHWIRE_STATE_DIR') === undefined
+    ? installedFolders({
+        defaultConfig: FOLDERS.config,
+        unitDirectory: '/etc/systemd/system',
+        home: HOME,
+      })
+    : null;
+const CONFIG_DIR = INSTALLED?.config ?? FOLDERS.config;
+const STATE_DIR = INSTALLED?.state ?? FOLDERS.state;
 
 export const paths = {
   folders: FOLDERS,
@@ -34,6 +50,11 @@ export const paths = {
   brokerFleetCopy: join(CONFIG_DIR, 'broker-fleet-bundle.json'),
   /** Where `stitchwire fleet keygen` puts a signing key unless told otherwise. */
   fleetSigningKey: join(CONFIG_DIR, 'fleet-signing.key'),
+  /** Permanent mTLS certificate and private key for direct LAN lanes (`0600`). */
+  directCert: join(CONFIG_DIR, 'direct-cert.pem'),
+  directKey: join(CONFIG_DIR, 'direct-key.pem'),
+  /** Cached LAN endpoints learned from broker hints for offline direct dialing (`0600`). */
+  directPeersCache: join(STATE_DIR, 'direct-peers.json'),
 };
 
 /** The agent socket an operator pointed the CLI at, or `undefined`. Read at call time: the CLI and its tests set it per process. */

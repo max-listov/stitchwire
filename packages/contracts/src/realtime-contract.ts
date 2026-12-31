@@ -18,6 +18,7 @@ import {
 import { PeerEchoSchema, PeerProbeSchema, PeerReplySchema } from './peer-contract.ts';
 import { MAX_NODES } from './protocol/bounds.ts';
 import { BrokerHealthReadSchema } from './protocol/broker-health.ts';
+import { DirectAnnounceSchema, DirectPeerHintsSchema } from './protocol/direct.ts';
 import {
   EventAckSchema,
   EventDeliveryAckSchema,
@@ -36,6 +37,16 @@ import {
   InvocationSchema,
   ResultSchema,
 } from './protocol/rpc.ts';
+import {
+  SshAcceptSchema,
+  SshAdmissionSchema,
+  SshCloseSchema,
+  SshDataSchema,
+  SshHalfCloseSchema,
+  SshOpenSchema,
+  SshTargetAckSchema,
+  SshWindowSchema,
+} from './protocol/ssh.ts';
 import {
   StreamAckSchema,
   StreamAdmissionSchema,
@@ -87,6 +98,18 @@ export const wireContract = defineRealtimeContract({
     'event:error': { args: z.tuple([EventErrorSchema]), ack: EventDeliveryAckSchema },
     /** Broker → every node: a newer fleet bundle is kept here. */
     'fleet:offer': { args: z.tuple([FleetOfferSchema]) },
+    /** Broker → declaring node (protocol 2): updated verdict after an in-place broker policy update. */
+    'service:declare-ack': { args: z.tuple([ServiceDeclareAckSchema]) },
+    /** Broker → declaring producer (protocol 2): updated verdict after an in-place broker topic update. */
+    'event:declare-ack': { args: z.tuple([EventDeclareAckSchema]) },
+    /** Broker → consenting target node: open a loopback SSH session to its own sshd (protocol 2). */
+    'ssh:accept': { args: z.tuple([SshAcceptSchema]), ack: SshTargetAckSchema },
+    'ssh:data': { args: z.tuple([SshDataSchema]) },
+    'ssh:window': { args: z.tuple([SshWindowSchema]) },
+    'ssh:half-close': { args: z.tuple([SshHalfCloseSchema]) },
+    'ssh:close': { args: z.tuple([SshCloseSchema]) },
+    /** Broker → protocol-2 inner nodes: untrusted LAN routing hints for direct mTLS peers. */
+    'direct:peers': { args: z.tuple([DirectPeerHintsSchema]) },
   },
   clientToServer: {
     'service:call': { args: z.tuple([WireServiceRouteSchema]) },
@@ -133,5 +156,13 @@ export const wireContract = defineRealtimeContract({
     'fleet:sync': { args: z.tuple([FleetSyncSchema]), ack: FleetSyncAckSchema },
     /** Any node → broker: a complete signed fleet bundle to keep and hand on. */
     'fleet:publish': { args: z.tuple([FleetPublishSchema]), ack: FleetPublishAckSchema },
+    /** Caller → broker: request an authorized SSH byte stream to a target node (protocol 2). */
+    'ssh:open': { args: z.tuple([SshOpenSchema]), ack: SshAdmissionSchema },
+    'ssh:data': { args: z.tuple([SshDataSchema]) },
+    'ssh:window': { args: z.tuple([SshWindowSchema]) },
+    'ssh:half-close': { args: z.tuple([SshHalfCloseSchema]) },
+    'ssh:close': { args: z.tuple([SshCloseSchema]) },
+    /** Inner node → broker: advertise private LAN direct mTLS endpoints (protocol 2). */
+    'direct:announce': { args: z.tuple([DirectAnnounceSchema]) },
   },
 });

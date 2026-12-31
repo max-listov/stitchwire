@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "stitchkit": "0.154.0",
+    "stitchkit": "0.155.0",
     "zod": "^4.6.7"
   }
 }

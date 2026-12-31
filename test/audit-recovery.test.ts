@@ -187,36 +187,40 @@ test('an archive that does not unpack is reported in the form the door accepts, 
   }
 });
 
-test('a generation that cannot be compressed stays readable, and the doctor warns without a write failure', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'wire-compression-failure-'));
-  const path = join(root, 'audit.jsonl');
-  // Large enough that packing it is still under way when the directory stops accepting names.
-  const plain = Buffer.from(frame.repeat(200_000));
-  try {
-    await writeFile(`${path}.1`, plain);
-    const audit = await createAudit(path);
+// Root writes past the permissions this test takes away, so only an ordinary user can run it.
+test.skipIf(process.getuid?.() === 0)(
+  'a generation that cannot be compressed stays readable, and the doctor warns without a write failure',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wire-compression-failure-'));
+    const path = join(root, 'audit.jsonl');
+    // Large enough that packing it is still under way when the directory stops accepting names.
+    const plain = Buffer.from(frame.repeat(200_000));
     try {
-      await chmod(root, 0o500);
-      expect(await until(() => audit.status().journal.compressionFailures === 1)).toBe(
-        true,
-      );
-      expect(await readFile(`${path}.1`)).toEqual(plain);
-      expect(audit.status()).toMatchObject({ dropped: 0, writeFailures: 0 });
-      expect(audit.status().lastFailure).toContain('audit journal compression failed');
-      const report = doctorReport('broker', auditChecks(audit.status()));
-      expect(report).toMatchObject({ verdict: 'warn', exitCode: 1 });
-      expect(report.checks.map((check) => [check.code, check.level])).toEqual([
-        ['audit', 'ok'],
-        ['audit.compression', 'warn'],
-      ]);
+      await writeFile(`${path}.1`, plain);
+      const audit = await createAudit(path);
+      try {
+        await chmod(root, 0o500);
+        expect(await until(() => audit.status().journal.compressionFailures === 1)).toBe(
+          true,
+        );
+        expect(await readFile(`${path}.1`)).toEqual(plain);
+        expect(audit.status()).toMatchObject({ dropped: 0, writeFailures: 0 });
+        expect(audit.status().lastFailure).toContain('audit journal compression failed');
+        const report = doctorReport('broker', auditChecks(audit.status()));
+        expect(report).toMatchObject({ verdict: 'warn', exitCode: 1 });
+        expect(report.checks.map((check) => [check.code, check.level])).toEqual([
+          ['audit', 'ok'],
+          ['audit.compression', 'warn'],
+        ]);
+      } finally {
+        await chmod(root, 0o700);
+        await audit.close();
+      }
     } finally {
-      await chmod(root, 0o700);
-      await audit.close();
+      await rm(root, { recursive: true, force: true });
     }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test('a torn append after a crash does not stop the broker at the smallest retention the schema accepts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wire-torn-tail-'));

@@ -3,11 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PolledJsonFile } from 'stitchkit/files';
-import {
-  createServiceFetch,
-  createServiceIngress,
-  createWireClient,
-} from '../packages/client/src/index.ts';
+import { createServiceFetch, createWireClient } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import { SERVICE_MAX_DESCRIPTOR_BYTES } from '../packages/contracts/src/service/contracts.ts';
 import { OwnerRoutePathSchema } from '../packages/contracts/src/service/owner-route-path.ts';
 import {

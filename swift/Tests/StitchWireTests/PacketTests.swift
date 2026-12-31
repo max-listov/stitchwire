@@ -25,7 +25,53 @@ private let packed = Data(
         kind: .event, id: 3,
         data: ["stream:open", ["text": "é\u{0}", "bytes": .bytes(Data([0, 255])), "list": [true, .null, .double(1.5)]]])
     let (header, frame) = packet.encoded()
+    #expect(frame[3] == 0)
     #expect(try Packet(header: header, frame: frame) == packet)
+}
+
+@Test func packsBase64PayloadsAcrossAllZstdSizeTiers() throws {
+    // Deterministic PRNG so the test is reproducible without touching SystemRandomNumberGenerator.
+    func pseudoRandomBytes(_ count: Int) -> Data {
+        var state: UInt64 = 0x9e37_79b9_7f4a_7c15
+        var out = Data(count: count)
+        out.withUnsafeMutableBytes { buf in
+            let ptr = buf.bindMemory(to: UInt8.self)
+            for i in 0..<count {
+                state ^= state >> 12
+                state ^= state << 25
+                state ^= state >> 27
+                ptr[i] = UInt8(truncatingIfNeeded: (state &* 0x2545_f491_4f6c_dd1d) >> 56)
+            }
+        }
+        return out
+    }
+
+    // Cover all four ZSTD_defaultCParameters size tiers: <=16 KiB, <=128 KiB, <=256 KiB, >256 KiB (512 KiB -> ~700 KB base64).
+    for rawBytes in [2_048, 32_768, 150_000, 524_288] {
+        let base64 = pseudoRandomBytes(rawBytes).base64EncodedString()
+        let payload = #"{"chunk":"\#(base64)"}"#
+        let packet = Packet(
+            kind: .event,
+            data: ["service:call", ["service": "owner.board", "operation": "upload", "payload": .text(payload)]])
+        let (header, frame) = packet.encoded()
+        #expect(frame[3] == 1)
+        let declaredPlain = Int(
+            UInt32(bigEndian: frame.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }))
+        #expect(declaredPlain > payload.utf8.count)
+        if rawBytes == 524_288 {
+            #expect(Double(frame.count) / Double(declaredPlain) <= 0.77)
+        } else {
+            #expect(frame.count < declaredPlain)
+        }
+        #expect(try Packet(header: header, frame: frame) == packet)
+    }
+
+    // Incompressible raw random bytes >= 1 KiB must fall back to plain mode 0 without losing bytes.
+    let raw = pseudoRandomBytes(8_192)
+    let incompressible = Packet(kind: .event, data: ["event:publish", ["data": .bytes(raw)]])
+    let (plainHeader, plainFrame) = incompressible.encoded()
+    #expect(plainFrame[3] == 0)
+    #expect(try Packet(header: plainHeader, frame: plainFrame) == incompressible)
 }
 
 @Test func refusesAFrameThatIsNotWhatItsHeaderSays() {
@@ -55,11 +101,12 @@ private let packed = Data(
     func link(_ json: String) -> String { WirePairing.prefix + Data(json.utf8).base64URL }
     let read = try WirePairing(
         link: link(
-            #"{"v":1,"new":1,"brokers":[{"urls":["https://wire.example.com"],"device":"d","code":"c","new":2}],"nodes":["desk","rack"],"expiresAt":"x"}"#
+            #"{"v":2,"new":1,"brokers":[{"urls":["https://wire.example.com"],"code":"c","new":2}],"nodes":["desk","rack"],"expiresAt":"x"}"#
         ))
     #expect(read.nodes == ["desk", "rack"] && read.brokers[0].urls == [URL(string: "https://wire.example.com")!])
-    #expect(throws: WireError.pairingLinkIsNewer) { try WirePairing(link: link(#"{"v":2}"#)) }
-    for wrong in ["https://example.com", WirePairing.prefix + "!", link("{}"), link(#"{"v":1,"brokers":[],"nodes":["a"]}"#)] {
+    #expect(throws: WireError.pairingLinkIsOlder) { try WirePairing(link: link(#"{"v":1}"#)) }
+    #expect(throws: WireError.pairingLinkIsNewer) { try WirePairing(link: link(#"{"v":3}"#)) }
+    for wrong in ["https://example.com", WirePairing.prefix + "!", link("{}"), link(#"{"v":2,"brokers":[],"nodes":["a"]}"#)] {
         #expect(throws: WireError.notAPairingLink) { try WirePairing(link: wrong) }
     }
 }

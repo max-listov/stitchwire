@@ -13,20 +13,21 @@
  */
 
 import { existsSync } from 'node:fs';
-import { readRegularFileSync } from 'stitchkit/files';
+import { readRegularFileSync, watchFile } from 'stitchkit/files';
 import { bindProcessSignals } from 'stitchkit/server';
 import {
   type ConfigReloader,
   type ConfigSource,
   startConfigReloader,
 } from 'stitchkit/service-host';
+import type { InPlaceUpdateResult } from '../broker/config-update.ts';
 import { MAX_CONFIG_FILE_BYTES, sha256 } from '../config/io.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
 
-/** An owner's installer waits for its service to appear; nobody waits for less than this. */
-const CONFIG_WATCH_MS = 5_000;
 /** Below the 25 seconds a supervisor gives the whole process before it kills it. */
 const STOP_TIMEOUT_MS = 20_000;
+/** Matches StitchKit's default update deadline; exceeding it falls back to a full replacement. */
+const UPDATE_TIMEOUT_MS = 10_000;
 
 type Half = { stop(): Promise<unknown> };
 
@@ -42,8 +43,17 @@ export type ReloadedOptions<C, H extends Half> = {
     reload: SelfReload,
     origin: { path: string; sha256: string },
   ) => Promise<H> | H;
+  /**
+   * Optional in-place update hook. Must return `'restart'` BEFORE mutating live state when full
+   * replacement is needed; throwing or timing out triggers a full replacement by `startConfigReloader`.
+   */
+  update?: (
+    handle: H,
+    config: C,
+    origin: { path: string; sha256: string },
+    signal: AbortSignal,
+  ) => InPlaceUpdateResult | Promise<InPlaceUpdateResult>;
   announce?: (config: C, handle: H) => void;
-  watchMs?: number;
 };
 
 /** One reading of the file: what it says and the digest of the bytes that said it. */
@@ -84,13 +94,30 @@ function configSource<C>({
         return { state: 'invalid', detail, failureKey: digest ?? detail };
       }
     },
+    watch(changed, failed) {
+      const stopPrimary = watchFile(path, changed, {
+        keepAlive: false,
+        onError: failed,
+      });
+      const stopCompanion =
+        companionPath === undefined
+          ? undefined
+          : watchFile(companionPath, changed, {
+              keepAlive: false,
+              onError: failed,
+            });
+      return () => {
+        stopCompanion?.();
+        stopPrimary();
+      };
+    },
   };
 }
 
 export function startReloaded<C, H extends Half>(
   options: ReloadedOptions<C, H>,
 ): Promise<ConfigReloader> {
-  const { what, path, start, announce } = options;
+  const { what, path, start, update, announce } = options;
   const log = (line: string) => console.error(`[wire] ${what} ${line}`);
   const reloader: Promise<ConfigReloader> = startConfigReloader<Loaded<C>, H>({
     source: configSource(options),
@@ -100,6 +127,13 @@ export function startReloaded<C, H extends Half>(
       announce?.(config, handle);
       return handle;
     },
+    ...(update === undefined
+      ? {}
+      : {
+          update: (handle, { next, signal }) =>
+            update(handle, next.config, { path, sha256: next.sha256 }, signal),
+          updateTimeoutMs: UPDATE_TIMEOUT_MS,
+        }),
     async stop(handle) {
       try {
         await handle.stop();
@@ -108,7 +142,6 @@ export function startReloaded<C, H extends Half>(
         log(`did not stop cleanly: ${String(error)}`);
       }
     },
-    pollIntervalMs: options.watchMs ?? CONFIG_WATCH_MS,
     stopTimeoutMs: STOP_TIMEOUT_MS,
     onReload: () => log(`reloaded from ${path}`),
     onInvalidConfig: (detail) =>

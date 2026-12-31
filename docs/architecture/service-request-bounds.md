@@ -4,7 +4,7 @@ description: Payload, encoded envelope and admission limits for JSON service req
 type: architecture
 status: active
 created: 2026-09-10 08:20 +07:00
-updated: 2026-12-05 17:13 +04:00
+updated: 2026-12-29 17:05 +04:00
 ---
 
 Service requests contain one JSON document of at most 1,048,576 UTF-8 bytes. This ceiling
@@ -65,8 +65,33 @@ node's `ServiceExecutor` and `StreamConsumer` without crossing a broker lane, en
 grants, descriptor preflight, private Unix socket checks, opening and lifetime timeouts,
 shared `maxStreamConsumers` and `maxStreamProducers` admission slots, credit backpressure and
 synchronous shutdown draining. The local stream ceiling delegates to the service policy up to
-`MAX_STREAM_TOTAL_BYTES` (256 MiB, whereas a broker defaults to 64 MiB unless configured higher).
+`MAX_STREAM_TOTAL_BYTES` (2 GiB; a broker defaults to 1 GiB unless configured higher, and
+protocol-1 peers are capped at `PROTOCOL_1_MAX_STREAM_TOTAL_BYTES`, 256 MiB, in both `stream:open`
+and `stream:invoke`). Revoking a service grant, declaration or device aborts in-flight service
+streams immediately on both broker and target agent with `denied`.
 `serves: false` nodes and profile streams remain on the broker path.
+
+## Large file transfer over services
+
+Unary JSON requests stay bounded at 1 MiB. Files larger than 1 MiB travel over declared services
+through `@stitchwire/client` (`createFileTransferClient`, `createFileStreamResponse`,
+`createFileUploadReceiver` and `fileTransferOperations`) using two bounded paths:
+
+- **Download:** backpressured `SWFT` v1 framed service streams (`header` JSON frame, raw `data`
+  chunks, `trailer` with actual byte count and SHA-256) verified in one streaming pass and written
+  atomically through StitchKit's `createManagedFileBoundary().write()`. Any integrity mismatch,
+  truncation, disconnect, caller abort or mid-flight grant revocation fails the stream before
+  publication so no partial file reaches the destination path.
+- **Upload:** chunked unary JSON calls (`init`, `part`, `finalize`) driven by StitchKit's
+  `uploadInChunks` (with base64 chunks sized within the 1 MiB JSON ceiling and native 0-byte
+  support) and received into StitchKit's `createChunkSpool` scoped per caller identity
+  (`node:<caller>` or `device:<caller>`). Scheduled sweeps remove abandoned spools, lost `part`
+  or `finalize` replies remain idempotent via the spool state and persisted `finished` receipt,
+  and a failed commit rolls back its destination file while keeping the spool intact for retry.
+  Concurrent `finalize` calls for the same `(owner, uploadId)` serialize onto a single `onCommit`,
+  and corrupted or unreadable receipts fail explicitly instead of re-accepting the upload. Because a
+  service crash between `onCommit` returning and the receipt write can cause a retry with the same
+  `uploadId`, `onCommit` must recognize `upload.uploadId` idempotently.
 
 The expanded range requires a coordinated runtime upgrade before consumers opt in to larger
 descriptors. Runtime peers authenticate by wire protocol version (`N` / `N-1` rolling window)

@@ -4,12 +4,20 @@ import {
   RefusalSchema,
   TransportCauseSchema,
 } from '../../../contracts/src/protocol/failure.ts';
+import { SshCloseReasonSchema } from '../../../contracts/src/protocol/ssh.ts';
+import { CallerProcessSchema } from '../../../contracts/src/service/contracts.ts';
 import {
   PublicationPhaseBatchSchema,
+  PublicationSummarySchema,
   PublicationTraceSchema,
-} from '../node/publication-trace.ts';
+} from '../node/publication-trace-schema.ts';
 import { ServiceAuditBatchSchema, ServiceAuditSchema } from '../service/audit-schema.ts';
-import { ServicePhaseBatchSchema, ServiceTraceSchema } from '../service/trace.ts';
+import { CallerProgramSchema } from '../service/audit-summary.ts';
+import {
+  ServicePhaseBatchSchema,
+  ServiceSummarySchema,
+  ServiceTraceSchema,
+} from '../service/trace-schema.ts';
 import { LaneVolumeSchema } from '../transport/lane-volume.ts';
 import { StallAuditSchema } from './stall-audit.ts';
 
@@ -20,8 +28,10 @@ const AuditEventSchema = z.discriminatedUnion('kind', [
   LaneVolumeSchema,
   PublicationTraceSchema,
   PublicationPhaseBatchSchema,
+  PublicationSummarySchema,
   ServiceTraceSchema,
   ServicePhaseBatchSchema,
+  ServiceSummarySchema,
   ServiceAuditSchema,
   ServiceAuditBatchSchema,
   z.object({
@@ -62,6 +72,8 @@ const AuditEventSchema = z.discriminatedUnion('kind', [
     streamId: z.string(),
     from: z.string(),
     to: z.string(),
+    callerProgram: CallerProgramSchema.optional(),
+    transport: z.literal('direct').optional(),
     source: z.enum(['profile', 'service']),
     subject: z.string(),
     requestBytes: z.number().int().min(0),
@@ -74,6 +86,62 @@ const AuditEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('stream-terminal'),
     streamId: z.string(),
     from: z.string(),
+    transport: z.literal('direct').optional(),
+    reason: z.string(),
+  }),
+  z.object({
+    kind: z.literal('ssh-open'),
+    sessionId: z.string(),
+    from: z.string(),
+    to: z.string(),
+    callerProcess: CallerProcessSchema.nullable().optional(),
+    transport: z.literal('direct').optional(),
+    accepted: z.boolean(),
+    transportCause: TransportCauseSchema.nullable(),
+    ...refusalFields,
+  }),
+  z.object({
+    kind: z.literal('ssh-close'),
+    sessionId: z.string(),
+    from: z.string(),
+    to: z.string(),
+    callerProcess: CallerProcessSchema.nullable().optional(),
+    transport: z.literal('direct').optional(),
+    durationMs: z.number().min(0),
+    callerToTargetBytes: z.number().int().min(0),
+    targetToCallerBytes: z.number().int().min(0),
+    reason: SshCloseReasonSchema,
+    detail: z.string(),
+  }),
+  z.object({
+    kind: z.literal('direct-connect'),
+    node: z.string(),
+    peer: z.string(),
+    direction: z.enum(['inbound', 'outbound']),
+    remoteAddress: z.string(),
+    tlsVersion: z.string(),
+    fleetSerial: z.number().int().min(1).nullable(),
+  }),
+  z.object({
+    kind: z.literal('direct-connect-refused'),
+    node: z.string(),
+    remoteAddress: z.string(),
+    reason: z.enum([
+      'unknown-cert',
+      'outer-forbidden',
+      'disabled',
+      'handshake-timeout',
+      'capacity',
+      'protocol-error',
+    ]),
+    certPrefix: z.string().nullable(),
+    detail: z.string(),
+  }),
+  z.object({
+    kind: z.literal('direct-disconnect'),
+    node: z.string(),
+    peer: z.string(),
+    direction: z.enum(['inbound', 'outbound']),
     reason: z.string(),
   }),
   z.object({

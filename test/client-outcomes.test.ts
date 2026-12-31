@@ -340,6 +340,7 @@ test('service stream adapter preserves classified refusal and delivery semantics
       transportCause: null,
       reason: 'limit',
       detail: 'busy',
+      delivery: 'not-dispatched',
     },
   };
   const fetch = createServiceFetch(

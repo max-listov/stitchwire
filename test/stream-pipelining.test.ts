@@ -101,6 +101,7 @@ function makeServiceExecutor(
           },
         },
         timedOut: () => false,
+        lifetimeExpired: () => false,
         close: async () => {
           // tolerates: the stream may have failed already, which is what the test did to it
           await body.cancel().catch(() => {});
@@ -230,7 +231,8 @@ describe('stream pipelining and credit accounting', () => {
     const received = new Uint8Array(chunkSize * chunkCount);
     let offset = 0;
     for (const chunk of spy.sent) {
-      const decoded = Buffer.from(chunk.data, 'base64');
+      const decoded =
+        chunk.encoding === 'raw' ? chunk.data : Buffer.from(chunk.data, 'base64');
       received.set(decoded, offset);
       offset += decoded.byteLength;
     }
@@ -571,6 +573,7 @@ describe('stream pipelining and credit accounting', () => {
               },
             },
             timedOut: () => false,
+            lifetimeExpired: () => false,
             close: async () => {
               closed = true;
               // tolerates: the stream may have failed already, which is what the test did to it

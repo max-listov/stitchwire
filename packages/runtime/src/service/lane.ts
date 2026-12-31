@@ -1,6 +1,7 @@
 import { createBoundedAdmission } from 'stitchkit/application';
 import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import {
+  type CallerProcess,
   SERVICE_MAX_INFLIGHT,
   type ServiceCall,
   type ServiceOutcome,
@@ -34,9 +35,20 @@ export class ServiceLane {
     },
     private readonly trace?: TraceService,
     private readonly onTransportRtt?: (target: NodeId, rttMs: number) => void,
+    private readonly laneId?: string,
+    private readonly onActiveChange?: () => void,
   ) {}
 
-  call(input: ServiceCall, signal?: AbortSignal): Promise<ServiceOutcome> {
+  get activeCount(): number {
+    return this.pending.size + this.executing.size;
+  }
+
+  call(
+    input: ServiceCall,
+    signal?: AbortSignal,
+    callerProcess?: CallerProcess,
+    invocationId?: string,
+  ): Promise<ServiceOutcome> {
     if (signal?.aborted)
       return Promise.resolve(
         serviceFailure(
@@ -52,16 +64,23 @@ export class ServiceLane {
     if (lease.outcome === 'refused') return Promise.resolve(serviceFailure('capacity'));
     const id = crypto.randomUUID();
     const started = performance.now();
-    const route = { ...input, id, from: this.node };
+    const route: ServiceRoute = {
+      ...input,
+      id,
+      from: this.node,
+      ...(callerProcess === undefined ? {} : { callerProcess }),
+    };
+    const tracedRoute = invocationId === undefined ? route : { ...route, invocationId };
     return new Promise((resolve) => {
       let sent = false;
       const settle = (outcome: ServiceOutcome) => {
         if (!this.pending.delete(id)) return;
+        this.onActiveChange?.();
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
         lease.lease.release();
         const laneElapsedMs = performance.now() - started;
-        this.trace?.(route, 'lane-result', laneElapsedMs, outcome);
+        this.trace?.(tracedRoute, 'lane-result', laneElapsedMs, outcome);
         const terminal = outcome.diagnostics?.phases.find(
           (phase) => phase.phase === 'terminal',
         );
@@ -95,8 +114,9 @@ export class ServiceLane {
       const abort = () => cancel('cancelled');
       const timer = setTimeout(() => cancel('timeout'), input.timeoutMs);
       this.pending.set(id, { to: input.to, settle });
+      this.onActiveChange?.();
       signal?.addEventListener('abort', abort, { once: true });
-      this.trace?.(route, 'lane-dispatch', performance.now() - started);
+      this.trace?.(tracedRoute, 'lane-dispatch', performance.now() - started);
       sent = this.io.call(route);
       if (!sent)
         settle(serviceFailure('unavailable', 'not-dispatched', 'no-connected-lane'));
@@ -118,8 +138,9 @@ export class ServiceLane {
     }
     const controller = new AbortController();
     this.executing.set(call.id, controller);
+    this.onActiveChange?.();
     void this.executor
-      .execute(call, controller.signal)
+      .execute(call, controller.signal, this.laneId)
       .then(
         (outcome) => {
           if (!controller.signal.aborted)
@@ -135,7 +156,10 @@ export class ServiceLane {
           });
         },
       )
-      .finally(() => this.executing.delete(call.id));
+      .finally(() => {
+        this.executing.delete(call.id);
+        this.onActiveChange?.();
+      });
   }
   cancel(id: string, origin: ServiceCancellationOrigin): void {
     this.executing.get(id)?.abort(origin);

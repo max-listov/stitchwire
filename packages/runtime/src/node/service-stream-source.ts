@@ -1,4 +1,5 @@
 import type { StreamInvoke } from '../../../contracts/src/protocol/stream.ts';
+import type { ServiceEffect } from '../../../contracts/src/service/policy-schema.ts';
 import type { ServiceDispatch, ServiceExecutor } from '../service/executor.ts';
 
 /** Owns the service transport state for one stream source. */
@@ -23,6 +24,12 @@ export class ServiceStreamSource {
         service: source.service,
         ...(source.revision === undefined ? {} : { revision: source.revision }),
         ...(this.invoke.open.device === true ? { device: true } : {}),
+        ...(this.invoke.open.devicePermissions === undefined
+          ? {}
+          : { devicePermissions: this.invoke.open.devicePermissions }),
+        ...(this.invoke.open.callerProcess === undefined
+          ? {}
+          : { callerProcess: this.invoke.open.callerProcess }),
         operation: source.operation,
         payload: source.payload,
         timeoutMs: this.invoke.open.timeoutMs,
@@ -33,8 +40,16 @@ export class ServiceStreamSource {
     return result;
   }
 
+  effect(): ServiceEffect | undefined {
+    return this.dispatch?.resolved.operation.effect;
+  }
+
   timedOut(): boolean {
     return this.dispatch?.timedOut() ?? false;
+  }
+
+  lifetimeExpired(): boolean {
+    return this.dispatch?.lifetimeExpired() ?? false;
   }
 
   async cancel(): Promise<void> {

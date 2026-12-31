@@ -3,8 +3,8 @@
 /**
  * The release gate: does this artifact work, does it match the pinned mixed-release protocol
  * expectation against its predecessor (`MIXED_PROTOCOL_MODE`: `'refused'` for incompatible or
- * unversioned predecessors, `'compatible'` for rolling-upgrade `N` / `N-1` pairs in both
- * directions), and does the release it replaces still run cleanly if we have to go back.
+ * unversioned predecessors, `'brokers-first'` for a raised protocol whose broker still admits the
+ * predecessor, `'compatible'` for rolling-upgrade `N` / `N-1` pairs in both directions), and does the release it replaces still run cleanly if we have to go back.
  *
  * The harness (`smoke/harness.ts`) runs the packed artifacts as processes and the probes
  * (`smoke/door-probes.ts`) ask a running node through its door; the scenarios are here.
@@ -41,14 +41,24 @@ import {
   writeConfig,
 } from './smoke/harness.ts';
 import { halfFinishedRollout, rollbackPair } from './smoke/pairs.ts';
-import { rollingUpgradePair } from './smoke/rolling-pair.ts';
+import { brokersFirstPair, rollingUpgradePair } from './smoke/rolling-pair.ts';
 
 /**
  * Explicit mixed-release protocol expectation between the pinned candidate and rollback artifacts.
- * `'refused'` proves incompatible or unversioned handshakes are rejected; `'compatible'` proves
- * both `N` / `N-1` rolling-upgrade directions interoperate while reporting accurate release lag.
+ * `'refused'` proves incompatible or unversioned handshakes are rejected; `'brokers-first'` proves that
+ * the new broker serves an old agent and the old broker refuses a new one for its protocol;
+ * `'compatible'` proves both `N` / `N-1` rolling-upgrade directions interoperate while reporting
+ * accurate release lag. 0.71.0 speaks protocol 2 and 0.70.0 admits protocol 1 only.
  */
-const MIXED_PROTOCOL_MODE = z.enum(['refused', 'compatible']).parse('compatible');
+const MIXED_PROTOCOL_MODE = z
+  .enum(['refused', 'brokers-first', 'compatible'])
+  .parse('brokers-first');
+
+const MIXED_PROTOCOL_PROBES = {
+  refused: { probe: halfFinishedRollout, proves: 'halfFinishedRolloutRefused' },
+  'brokers-first': { probe: brokersFirstPair, proves: 'brokersFirstRollout' },
+  compatible: { probe: rollingUpgradePair, proves: 'rollingUpgradeBothDirections' },
+} as const;
 
 function argument(name: string): string {
   const index = process.argv.indexOf(name);
@@ -351,14 +361,10 @@ try {
   // Pinned on purpose so every release explicitly states which predecessor it smokes against and
   // whether the pair shares a wire protocol (`MIXED_PROTOCOL_MODE`). Bump pins at release time;
   // never loosen the guard.
-  if (candidateVersion !== '0.70.0' || rollbackVersion !== '0.69.0') {
+  if (candidateVersion !== '0.71.0' || rollbackVersion !== '0.70.0') {
     throw new Error('conformance harness received unexpected artifact versions');
   }
-  if (MIXED_PROTOCOL_MODE === 'compatible') {
-    await rollingUpgradePair(binaries, root);
-  } else {
-    await halfFinishedRollout(binaries, root);
-  }
+  await MIXED_PROTOCOL_PROBES[MIXED_PROTOCOL_MODE].probe(binaries, root);
   await allNew(binaries, root);
   await singleHomedTarget(binaries.candidate, root);
   await malformedFails(binaries.candidate, root);
@@ -375,9 +381,7 @@ try {
       candidateVersion,
       rollbackVersion,
       mixedProtocolMode: MIXED_PROTOCOL_MODE,
-      ...(MIXED_PROTOCOL_MODE === 'compatible'
-        ? { rollingUpgradeBothDirections: 'GO' }
-        : { halfFinishedRolloutRefused: 'GO' }),
+      [MIXED_PROTOCOL_PROBES[MIXED_PROTOCOL_MODE].proves]: 'GO',
       allNewClassifiedRpcStreamEventResume: 'GO',
       restartReconnectRpc: 'GO',
       nativePeerRtt: 'GO',

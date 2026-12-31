@@ -1,6 +1,6 @@
 import { rmdirSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   type ApplicationShutdownOptions,
   createApplication,
@@ -8,27 +8,31 @@ import {
   managedServerResource,
   projectApplicationStatus,
 } from 'stitchkit/application';
+import { keepServiceLogShort } from 'stitchkit/local-service';
+import { serveNode } from 'stitchkit/node';
 import { programFolders } from 'stitchkit/program';
-import { createServer, implement } from 'stitchkit/server';
+import { implement } from 'stitchkit/server';
 import {
   localContract,
   toLocalResult,
 } from '../../../contracts/src/door/local-contract.ts';
 import { applicationStatus } from '../application-status.ts';
 import { type Audit, createAudit } from '../broker/audit.ts';
+import { AuditRecordSchema } from '../broker/audit-schema.ts';
 import { ensureStateDir } from '../config/io.ts';
 import type { NodeConfig } from '../config/node.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
 import { wireLogger } from '../logger.ts';
 import { createLocalServiceRoute } from '../service/local.ts';
-import { ServiceTraceJournalEventSchema, serviceTrace } from '../service/trace.ts';
+import { serviceTrace } from '../service/trace.ts';
 import type { Agent, AgentHandle, ConfigOrigin, LaneHealth } from './agent-contract.ts';
+import type { DetachedCommandDrainer } from './detached-commands.ts';
 import { createEventDoorService } from './event-local.ts';
 import { createAgent } from './multi-home-agent.ts';
-import {
-  PublicationTraceJournalEventSchema,
-  publicationTrace,
-} from './publication-trace.ts';
+import { publicationTrace } from './publication-trace.ts';
+import { PublicationTraceJournalEventSchema } from './publication-trace-schema.ts';
+import { createSshDoorUpgradeHandler } from './ssh-door.ts';
+import { createStateDoorService } from './state-stream.ts';
 import { createStreamDoorService } from './stream-local.ts';
 export interface StartAgentOptions {
   /**
@@ -38,7 +42,21 @@ export interface StartAgentOptions {
    * `STITCHWIRE_AGENT_SOCKET` or `/etc/environment`.
    */
   readonly legacyAgentSocket?: string | null;
+  /** Optional `agent.log` trim overrides (defaults: 8 MiB ceiling, 2 MiB retained tail). */
+  readonly agentLog?: {
+    readonly path?: string;
+    readonly maxBytes?: number;
+    readonly keepBytes?: number;
+    readonly checkEveryMs?: number;
+  };
+  /** Process-owned drainer for live commands so full reloads do not stall on command grace. */
+  readonly detachedCommands?: DetachedCommandDrainer;
 }
+
+/** Upper bound on the macOS launchd `agent.log` before trimming in-place via `keepServiceLogShort`. */
+const AGENT_LOG_MAX_BYTES = 8 * 1024 * 1024;
+/** Newest whole-line tail retained in `agent.log` after a trim so recent diagnostics survive. */
+const AGENT_LOG_KEEP_BYTES = 2 * 1024 * 1024;
 
 /**
  * Resolves the one-release compatibility door socket path for pre-0.68 `@stitchwire/client`
@@ -100,6 +118,35 @@ export async function startAgent(
   let reportServiceAuditHealth: (healthy: boolean) => void = () => {};
   let reportAuditHealth: (healthy: boolean) => void = () => {};
 
+  const stopTimings = {
+    doorStopAdmissionMs: 0,
+    lanesCloseMs: 0,
+    serviceAuditCloseMs: 0,
+    publicationAuditCloseMs: 0,
+  };
+  let stopAgentLog: (() => void) | undefined;
+  const agentLogResource = defineManagedResource({
+    id: 'agent-log',
+    start: () => {
+      stopAgentLog = keepServiceLogShort({
+        path: options?.agentLog?.path ?? join(dirname(config.agentSocket), 'agent.log'),
+        maxBytes: options?.agentLog?.maxBytes ?? AGENT_LOG_MAX_BYTES,
+        keepBytes: options?.agentLog?.keepBytes ?? AGENT_LOG_KEEP_BYTES,
+        ...(options?.agentLog?.checkEveryMs === undefined
+          ? {}
+          : { checkEveryMs: options.agentLog.checkEveryMs }),
+        onError: (error) => {
+          wireLogger.error('[wire] agent log trim failed', { error });
+        },
+      });
+      return { value: undefined };
+    },
+    close: () => {
+      stopAgentLog?.();
+      stopAgentLog = undefined;
+    },
+  });
+
   const publicationAuditResource = defineManagedResource({
     id: 'publication-audit',
     start: async (context) => {
@@ -123,8 +170,10 @@ export async function startAgent(
       };
     },
     close: async () => {
+      const started = performance.now();
       await publicationAudit?.flush();
       await publicationAudit?.close();
+      stopTimings.publicationAuditCloseMs = Math.round(performance.now() - started);
     },
   });
 
@@ -139,7 +188,7 @@ export async function startAgent(
           maxBytes: 8 * 1024 * 1024,
           keep: 2,
         },
-        ServiceTraceJournalEventSchema,
+        AuditRecordSchema,
       );
       reportServiceAuditHealth = (healthy) =>
         context.reportHealth(healthy ? 'healthy' : 'unhealthy');
@@ -151,8 +200,10 @@ export async function startAgent(
       };
     },
     close: async () => {
+      const started = performance.now();
       await serviceAudit?.flush();
       await serviceAudit?.close();
+      stopTimings.serviceAuditCloseMs = Math.round(performance.now() - started);
     },
   });
 
@@ -179,11 +230,19 @@ export async function startAgent(
         publication.trace,
         reload,
         service.trace,
+        {
+          ...(options?.detachedCommands === undefined
+            ? {}
+            : { detachedCommands: options.detachedCommands }),
+          directAudit: service.audit,
+        },
       );
       return { value: agent };
     },
     close: async () => {
+      const started = performance.now();
       await agent?.stop();
+      stopTimings.lanesCloseMs = Math.round(performance.now() - started);
     },
   });
 
@@ -233,24 +292,31 @@ export async function startAgent(
     // Reverse dependency order starts HTTP shutdown first. End long-lived answers
     // in this phase, before the server's drain waits for them.
     stopAdmission: async (context) => {
+      const started = performance.now();
       await context.use(lanesResource).drainLocal();
+      stopTimings.doorStopAdmissionMs = Math.round(performance.now() - started);
     },
   });
 
   const doorServer = managedServerResource({
     id: 'door-server',
     dependsOn: [doorResource],
-    server: (context) => {
+    server: async (context) => {
       const { node, service, trace, serviceTrace } = context.use(doorResource);
       ensureStateDir(config.agentSocket);
-      return createServer({
+      // `serveNode({ unix })` accepts via `createUnixAcceptor` so the kernel reports the calling
+      // local process (`SO_PEERCRED` / `LOCAL_PEERTOKEN`) via `unixPeerOf(req)` without trusting
+      // any caller-supplied header or JSON field.
+      return serveNode({
         services: [
           service,
           createStreamDoorService(node),
           createEventDoorService(node, trace),
+          createStateDoorService(node),
         ],
         rawRoutes: [createLocalServiceRoute(node, serviceTrace)],
         unix: { path: config.agentSocket, mode: 0o600 },
+        onUpgrade: createSshDoorUpgradeHandler(node),
       });
     },
   });
@@ -266,10 +332,10 @@ export async function startAgent(
       : managedServerResource({
           id: 'legacy-door-server',
           dependsOn: [doorResource],
-          server: (context) => {
+          server: async (context) => {
             const { node, service, trace, serviceTrace } = context.use(doorResource);
             ensureStateDir(legacyDoorSocket);
-            return createServer({
+            return serveNode({
               services: [
                 service,
                 createStreamDoorService(node),
@@ -277,6 +343,7 @@ export async function startAgent(
               ],
               rawRoutes: [createLocalServiceRoute(node, serviceTrace)],
               unix: { path: legacyDoorSocket, mode: 0o600 },
+              onUpgrade: createSshDoorUpgradeHandler(node),
             });
           },
         });
@@ -285,6 +352,7 @@ export async function startAgent(
     id: 'stitchwire-agent',
     shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 2_000 },
     resources: [
+      agentLogResource,
       publicationAuditResource,
       serviceAuditResource,
       lanesResource,
@@ -315,7 +383,8 @@ export async function startAgent(
       return startedAgent.connected;
     },
     stop: async (shutdownOptions?: ApplicationShutdownOptions) => {
-      await application.shutdown(shutdownOptions);
+      const started = performance.now();
+      const result = await application.shutdown(shutdownOptions);
       if (legacyDoorSocket !== undefined) {
         try {
           rmdirSync(dirname(legacyDoorSocket));
@@ -323,6 +392,12 @@ export async function startAgent(
           // Non-empty or already removed: leave untouched.
         }
       }
+      wireLogger.info('[wire] agent stop complete', {
+        node: config.nodeId,
+        outcome: result.outcome,
+        totalMs: Math.round(performance.now() - started),
+        phases: stopTimings,
+      });
     },
   };
 }

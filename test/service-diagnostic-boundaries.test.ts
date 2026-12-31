@@ -5,11 +5,11 @@ import { SERVICE_MAX_INFLIGHT } from '../packages/contracts/src/service/contract
 import { ServiceDiagnosticsSchema } from '../packages/contracts/src/service/diagnostics.ts';
 import { createAudit } from '../packages/runtime/src/broker/audit.ts';
 import { createLocalServiceRoute } from '../packages/runtime/src/service/local.ts';
+import { serviceTrace } from '../packages/runtime/src/service/trace.ts';
 import {
   ServiceTraceSchema,
-  serviceTrace,
   serviceTraceRecords,
-} from '../packages/runtime/src/service/trace.ts';
+} from '../packages/runtime/src/service/trace-schema.ts';
 import { readJournalFiles } from './journal-files.ts';
 
 test('service journal drops visibly, rotates boundedly and excludes payload across all generations', async () => {

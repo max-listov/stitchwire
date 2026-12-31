@@ -1,28 +1,33 @@
 import { z } from 'zod';
+import { lazySchema } from './lazy-schema.ts';
 
-export const FailureSchema = z.enum([
-  'none', // the command ran; `code` is its own verdict
-  'offline', // the target node holds no serving connection right now
-  'denied', // refused before execution; `refusal` below says by what
-  'timeout', // accepted and dispatched, but no result arrived in time
-  'rejected', // the broker refused the envelope itself (bad shape, unknown target)
-  'exec', // the target tried to run it and could not (missing binary, spawn error)
-  'transport', // the caller lost the broker mid-flight
-  // The caller withdrew. Distinct from `timeout`, which means nobody withdrew and nobody answered,
-  // and from `rejected`, which means the work never started. Here the work started and was stopped
-  // on purpose — the one outcome where an unfinished command is the correct result.
-  'cancelled',
-]);
+export const FailureSchema = lazySchema(() =>
+  z.enum([
+    'none', // the command ran; `code` is its own verdict
+    'offline', // the target node holds no serving connection right now
+    'denied', // refused before execution; `refusal` below says by what
+    'timeout', // accepted and dispatched, but no result arrived in time
+    'rejected', // the broker refused the envelope itself (bad shape, unknown target)
+    'exec', // the target tried to run it and could not (missing binary, spawn error)
+    'transport', // the caller lost the broker mid-flight
+    // The caller withdrew. Distinct from `timeout`, which means nobody withdrew and nobody answered,
+    // and from `rejected`, which means the work never started. Here the work started and was stopped
+    // on purpose — the one outcome where an unfinished command is the correct result.
+    'cancelled',
+  ]),
+);
 export type Failure = z.infer<typeof FailureSchema>;
 
 /** The machine-readable transport fact. `detail` explains it to a person; consumers branch here. */
-export const TransportCauseSchema = z.enum([
-  'no-connected-lane',
-  'presence-pending-timeout',
-  'target-offline',
-  'lane-lost-after-dispatch',
-  'acknowledgement-timeout',
-]);
+export const TransportCauseSchema = lazySchema(() =>
+  z.enum([
+    'no-connected-lane',
+    'presence-pending-timeout',
+    'target-offline',
+    'lane-lost-after-dispatch',
+    'acknowledgement-timeout',
+  ]),
+);
 export type TransportCause = z.infer<typeof TransportCauseSchema>;
 
 /**
@@ -74,24 +79,23 @@ export const TRANSPORT_CAUSES = {
  * to tell them apart is to match English prose out of `detail` — which is not a contract, so every
  * consumer ends up guessing, and the usual guess is "permanent": a healthy fleet drawn as broken.
  */
-export const RefusalSchema = z.enum([
-  'none', // not a classified refusal — `failure` carries the whole meaning
-  'policy', // permanent: an ACL, a capability grant, an allowlist or a topic declaration says no
-  'capacity', // temporary: a limit that frees on its own — retrying later is the correct response
-  'request', // permanent for THIS request: it exceeds a profile bound — change it, then retry
-]);
+export const RefusalSchema = lazySchema(() =>
+  z.enum([
+    'none', // not a classified refusal — `failure` carries the whole meaning
+    'policy', // permanent: an ACL, a capability grant, an allowlist or a topic declaration says no
+    'capacity', // temporary: a limit that frees on its own — retrying later is the correct response
+    'request', // permanent for THIS request: it exceeds a profile bound — change it, then retry
+  ]),
+);
 export type Refusal = z.infer<typeof RefusalSchema>;
 
 /** A whole hour is far past any admission window here; the ceiling exists so a peer cannot park a
  *  client for a day by writing one large number. */
 export const MAX_RETRY_AFTER_MS = 3_600_000;
 
-export const RetryAfterSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(MAX_RETRY_AFTER_MS)
-  .nullable();
+export const RetryAfterSchema = lazySchema(() =>
+  z.number().int().min(0).max(MAX_RETRY_AFTER_MS).nullable(),
+);
 
 /** The classification of an answer that is not a refusal: every field says "nothing went wrong". */
 export const NOT_REFUSED = {
@@ -109,7 +113,7 @@ export const RefusalFields = {
    *  concurrency ceiling frees when someone else finishes, which is not a time — it stays `null`
    *  rather than inviting a client to sleep on an invented number. */
   retryAfterMs: RetryAfterSchema,
-  transportCause: TransportCauseSchema.nullable(),
+  transportCause: lazySchema(() => TransportCauseSchema.nullable()),
 };
 
 /** Keeps the two dimensions from contradicting each other on the wire: a classified refusal that

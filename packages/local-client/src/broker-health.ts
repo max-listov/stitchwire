@@ -1,5 +1,6 @@
-import { errnoOf } from 'stitchkit/primitives';
+import { errnoOf } from 'stitchkit/primitives/errors';
 import { z } from 'zod';
+import { lazySchema } from '../../contracts/src/protocol/lazy-schema.ts';
 import {
   type BrokerHealth,
   BrokerHealthSchema,
@@ -12,22 +13,24 @@ import { readJson } from './http.ts';
 export const DEFAULT_BROKER_HEALTH_TIMEOUT_MS = 8_000;
 export const DEFAULT_BROKER_HEALTH_MAX_BYTES = 8 * 1024 * 1024;
 
-const ReadBrokerHealthOptionsSchema = z
-  .object({
-    timeoutMs: z
-      .number()
-      .int()
-      .min(500)
-      .max(60_000)
-      .default(DEFAULT_BROKER_HEALTH_TIMEOUT_MS),
-    maxResponseBytes: z
-      .number()
-      .int()
-      .min(1)
-      .max(DEFAULT_BROKER_HEALTH_MAX_BYTES)
-      .default(DEFAULT_BROKER_HEALTH_MAX_BYTES),
-  })
-  .strict();
+const ReadBrokerHealthOptionsSchema = lazySchema(() =>
+  z
+    .object({
+      timeoutMs: z
+        .number()
+        .int()
+        .min(500)
+        .max(60_000)
+        .default(DEFAULT_BROKER_HEALTH_TIMEOUT_MS),
+      maxResponseBytes: z
+        .number()
+        .int()
+        .min(1)
+        .max(DEFAULT_BROKER_HEALTH_MAX_BYTES)
+        .default(DEFAULT_BROKER_HEALTH_MAX_BYTES),
+    })
+    .strict(),
+);
 
 export type BrokerHealthFetch = (
   input: string | URL | Request,

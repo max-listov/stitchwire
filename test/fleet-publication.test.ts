@@ -65,17 +65,15 @@ test('a broker that refuses a publication is not handed it again', async () => {
     expect(await until(() => publications(auditPath).length > 0)).toBe(true);
     expect(publications(auditPath)).toMatchObject([{ accepted: false }]);
 
-    // Retries of an unanswered question come after six polls; fourteen polls cannot hide one.
-    const polls = new Set<string>();
+    // Retries of an unanswered question come after six poll units (6 * POLL_MS). Wait past that
+    // window, then trigger a real disk change so FleetFollower.poll() runs retryUnanswered() too;
+    // a refused publication is a settled answer, so the broker journal still holds exactly one entry.
+    const refusedCheckedAt = (await holder.status()).bundle.checkedAt;
+    await Bun.sleep(POLL_MS * 7);
+    writeFileSync(copy, `${readFileSync(copy, 'utf8')}\n`);
     expect(
       await until(
-        async () => {
-          const checkedAt = (await holder.status()).bundle.checkedAt;
-          if (checkedAt !== null) polls.add(checkedAt);
-          return polls.size >= 14;
-        },
-        undefined,
-        50,
+        async () => (await holder.status()).bundle.checkedAt !== refusedCheckedAt,
       ),
     ).toBe(true);
     expect(publications(auditPath)).toHaveLength(1);

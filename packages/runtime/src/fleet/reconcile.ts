@@ -89,8 +89,13 @@ export type EditionSource<T, Edition> = {
     | null;
 };
 
-/** One bound configuration path, reconciled on every poll. Reconciling parses the file and compares
- *  tables; at one poll every few seconds that costs nothing measurable, so no outcome is cached. */
+/**
+ * One bound configuration path, reconciled on edition arrival, config-file edits, or bounded retry
+ * while `drifted`. In the aligned/idle state zero timers are armed.
+ */
+const DRIFT_RETRY_MIN_MS = 500;
+const DRIFT_RETRY_MAX_MS = 30_000;
+
 export class FleetConfigReconciler<T> {
   private state: FleetConfigState;
   private why: string | null;
@@ -100,10 +105,21 @@ export class FleetConfigReconciler<T> {
   private reloadRequested = false;
   /** An awaited config transaction must not request a reload after its owner has stopped. */
   private stopRequested = false;
+  /** Single one-shot timer armed only while `state === 'drifted'` and retryable; undefined in idle. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryDelayMs = DRIFT_RETRY_MIN_MS;
+  /** Remembered when `follow()` arrives while a pass or reload is already in flight. */
+  private pendingFollow: EditionSource<T, { serial: number }> | null = null;
+  private lastAttemptedSerial: number | null = null;
 
   constructor(
     private readonly path: string | undefined,
-    private readonly owner: { configured: boolean; reload?: SelfReload | undefined },
+    private readonly owner: {
+      configured: boolean;
+      reload?: SelfReload | undefined;
+      onReloadSettled?: () => void;
+      onStateChange?: () => void;
+    },
   ) {
     this.state = owner.configured ? 'unknown' : 'unconfigured';
     this.why = owner.configured ? 'no verified fleet bundle is kept yet' : null;
@@ -127,6 +143,18 @@ export class FleetConfigReconciler<T> {
   /** The owner refused what it was offered while it keeps no edition: the status says why. */
   explain(detail: string): void {
     this.why = detail;
+    this.owner.onStateChange?.();
+  }
+
+  /** Marks status aligned after an in-place config update brought `running` up to the kept edition. */
+  markAligned(): void {
+    if (!this.owner.configured) return;
+    this.clearRetryTimer();
+    this.retryDelayMs = DRIFT_RETRY_MIN_MS;
+    this.state = 'aligned';
+    this.why = null;
+    this.checked = nowIso();
+    this.owner.onStateChange?.();
   }
 
   /** A requested reload is about to replace the process: until it settles the owner reads no source. */
@@ -145,6 +173,58 @@ export class FleetConfigReconciler<T> {
 
   stop(): void {
     this.stopRequested = true;
+    this.clearRetryTimer();
+    this.pendingFollow = null;
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+  }
+
+  private takeBackoffMs(): number {
+    const delay = this.retryDelayMs;
+    this.retryDelayMs = Math.min(DRIFT_RETRY_MAX_MS, this.retryDelayMs * 2);
+    return delay;
+  }
+
+  private scheduleRetry<Edition extends { serial: number }>(
+    source: EditionSource<T, Edition>,
+    delayMs: number,
+  ): void {
+    if (this.stopRequested || this.reloadRequested) return;
+    this.clearRetryTimer();
+    // Single one-shot timer while drifted (busy lock, failed apply, or reload-window ceiling).
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.stopRequested || this.reloadRequested) return;
+      void this.follow(source);
+    }, delayMs);
+    this.retryTimer.unref();
+  }
+
+  private onReloadDone<Edition extends { serial: number }>(
+    source: EditionSource<T, Edition>,
+  ): void {
+    this.reloadRequested = false;
+    if (this.stopRequested) return;
+    this.owner.onReloadSettled?.();
+    const pending = this.pendingFollow;
+    this.pendingFollow = null;
+    if (pending !== null) {
+      void this.follow(pending);
+      return;
+    }
+    if (
+      this.state === 'drifted' &&
+      this.inflight === null &&
+      this.retryTimer === undefined
+    ) {
+      // A declined reload left the process running and still drifted: retry with backoff.
+      this.scheduleRetry(source, this.takeBackoffMs());
+    }
   }
 
   /**
@@ -156,55 +236,110 @@ export class FleetConfigReconciler<T> {
   follow<Edition extends { serial: number }>(
     source: EditionSource<T, Edition>,
   ): Promise<void> {
-    if (!this.owner.configured || this.reloadRequested || this.stopRequested)
+    if (!this.owner.configured || this.stopRequested) return Promise.resolve();
+    const currentSerial = source.kept()?.serial ?? null;
+    if (currentSerial !== null && currentSerial !== this.lastAttemptedSerial) {
+      this.retryDelayMs = DRIFT_RETRY_MIN_MS;
+      this.clearRetryTimer();
+    }
+    if (this.reloadRequested) {
+      this.pendingFollow = source;
       return Promise.resolve();
-    if (this.inflight !== null) return this.inflight;
-    const run = this.reconcileLoop(source).finally(() => {
+    }
+    if (this.inflight !== null) {
+      this.pendingFollow = source;
+      return this.inflight;
+    }
+    let finished = false;
+    let run: Promise<void> | undefined;
+    run = this.reconcileLoop(source, () => {
+      finished = true;
       if (this.inflight === run) this.inflight = null;
     });
-    this.inflight = run;
+    if (!finished) this.inflight = run;
     return run;
   }
 
   private async reconcileLoop<Edition extends { serial: number }>(
-    source: EditionSource<T, Edition>,
+    initialSource: EditionSource<T, Edition>,
+    releaseInflight: () => void,
   ): Promise<void> {
-    while (!this.stopRequested && !this.reloadRequested) {
-      this.checked = nowIso();
-      const edition = source.kept();
-      const projection = edition === null ? null : source.projection(edition);
-      if (edition === null || projection === null || 'unknown' in projection) {
-        this.state = 'unknown';
-        if (projection !== null && 'unknown' in projection) this.why = projection.unknown;
+    let source: EditionSource<T, { serial: number }> = initialSource;
+    try {
+      while (!this.stopRequested && !this.reloadRequested) {
+        this.checked = nowIso();
+        const edition = source.kept();
+        const projection = edition === null ? null : source.projection(edition);
+        if (edition === null || projection === null || 'unknown' in projection) {
+          this.clearRetryTimer();
+          this.retryDelayMs = DRIFT_RETRY_MIN_MS;
+          this.state = 'unknown';
+          if (projection !== null && 'unknown' in projection)
+            this.why = projection.unknown;
+          this.owner.onStateChange?.();
+          if (this.pendingFollow !== null) {
+            source = this.pendingFollow;
+            this.pendingFollow = null;
+            continue;
+          }
+          return;
+        }
+        this.lastAttemptedSerial = edition.serial;
+        const { process, reloadKey, rewritten, ...input } = projection;
+        const verdict = await this.verdict(
+          {
+            ...input,
+            path: this.path,
+            isCurrent: () => source.kept() === edition && !this.stopRequested,
+          },
+          {
+            serial: edition.serial,
+            process,
+            reloadKey,
+            canReload: this.owner.reload !== undefined,
+            rewritten,
+          },
+        );
+        if (this.stopRequested) return;
+        if (source.kept() !== edition) {
+          this.retryDelayMs = DRIFT_RETRY_MIN_MS;
+          if (this.pendingFollow !== null) {
+            source = this.pendingFollow;
+            this.pendingFollow = null;
+          }
+          continue;
+        }
+        this.state = verdict.config;
+        this.why = verdict.detail;
+        this.owner.onStateChange?.();
+        const reload = this.owner.reload;
+        if (verdict.reloadNow && reload !== undefined) {
+          this.clearRetryTimer();
+          this.retryDelayMs = DRIFT_RETRY_MIN_MS;
+          // Held until the supervisor settles the request (see `requestSelfReload`).
+          this.reloadRequested = true;
+          requestSelfReload(reload, () => {
+            this.onReloadDone(source);
+          });
+          return;
+        }
+        if (this.pendingFollow !== null) {
+          source = this.pendingFollow;
+          this.pendingFollow = null;
+          continue;
+        }
+        if (verdict.config === 'aligned') {
+          this.clearRetryTimer();
+          this.retryDelayMs = DRIFT_RETRY_MIN_MS;
+        } else if (verdict.retryAfterMs !== null) {
+          this.scheduleRetry(source, verdict.retryAfterMs);
+        } else {
+          this.clearRetryTimer();
+        }
         return;
       }
-      const { process, reloadKey, rewritten, ...input } = projection;
-      const verdict = await this.verdict(
-        {
-          ...input,
-          path: this.path,
-          isCurrent: () => source.kept() === edition && !this.stopRequested,
-        },
-        {
-          serial: edition.serial,
-          process,
-          reloadKey,
-          canReload: this.owner.reload !== undefined,
-          rewritten,
-        },
-      );
-      if (this.stopRequested) return;
-      if (source.kept() !== edition) continue;
-      this.state = verdict.config;
-      this.why = verdict.detail;
-      const reload = this.owner.reload;
-      if (!verdict.reloadNow || reload === undefined) return;
-      // Held until the supervisor settles the request (see `requestSelfReload`).
-      this.reloadRequested = true;
-      requestSelfReload(reload, () => {
-        this.reloadRequested = false;
-      });
-      return;
+    } finally {
+      releaseInflight();
     }
   }
 
@@ -237,27 +372,36 @@ export class FleetConfigReconciler<T> {
       };
     }
     if (outcome.state === 'drifted')
-      return { config: 'drifted', detail: outcome.detail, reloadNow: false };
+      return {
+        config: 'drifted',
+        detail: outcome.detail,
+        reloadNow: false,
+        retryAfterMs: this.path === undefined ? null : this.takeBackoffMs(),
+      };
     if (outcome.wrote)
       wireLogger.info(edition.rewritten, { path: this.path, serial: edition.serial });
     if (outcome.state === 'aligned')
-      return { config: 'aligned', detail: null, reloadNow: false };
+      return { config: 'aligned', detail: null, reloadNow: false, retryAfterMs: null };
     if (!edition.canReload)
       return {
         config: 'drifted',
         detail: `the configuration file carries edition ${edition.serial}; restart the ${edition.process} to run it`,
         reloadNow: false,
+        retryAfterMs: null,
       };
-    if (!mayReloadNow(edition.reloadKey))
+    const windowWaitMs = reloadRetryDelayMs(edition.reloadKey);
+    if (windowWaitMs !== null)
       return {
         config: 'drifted',
         detail: `edition ${edition.serial} is written; the reload waits out the interval between self-reloads`,
         reloadNow: false,
+        retryAfterMs: windowWaitMs,
       };
     return {
       config: 'drifted',
       detail: `reloading to run edition ${edition.serial}`,
       reloadNow: true,
+      retryAfterMs: null,
     };
   }
 }
@@ -293,6 +437,8 @@ export interface ConfigVerdict {
   config: 'aligned' | 'drifted';
   detail: string | null;
   reloadNow: boolean;
+  /** Milliseconds until the next reconciliation attempt while drifted, or `null` when none is needed. */
+  retryAfterMs: number | null;
 }
 
 /**
@@ -307,14 +453,19 @@ const SELF_RELOAD_WINDOW_MS = 60_000;
 const MAX_SELF_RELOADS_PER_WINDOW = 3;
 const selfReloads = new Map<string, number[]>();
 
-function mayReloadNow(key: string, now = Date.now()): boolean {
+/**
+ * Records a reload slot and returns `null` when the window permits one now; otherwise returns the
+ * exact delay (ms) until the oldest reload in the window expires.
+ */
+export function reloadRetryDelayMs(key: string, now = Date.now()): number | null {
   const recent = (selfReloads.get(key) ?? []).filter(
     (at) => now - at < SELF_RELOAD_WINDOW_MS,
   );
   if (recent.length >= MAX_SELF_RELOADS_PER_WINDOW) {
     selfReloads.set(key, recent);
-    return false;
+    const oldest = recent[0] ?? now;
+    return Math.max(50, oldest + SELF_RELOAD_WINDOW_MS - now);
   }
   selfReloads.set(key, [...recent, now]);
-  return true;
+  return null;
 }

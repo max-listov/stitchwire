@@ -13,7 +13,7 @@ function chunkImports(source: string): string[] {
   ].flatMap(([, chunk]) => (chunk ? [chunk] : []));
 }
 
-/** The main entry and the chunks it imports carry nothing of the enrollment contract or fleet bundle. */
+/** The main entry and the chunks it imports carry nothing of the enrollment contract, fleet bundle or server ingress. */
 export function assertMainComposition(installed: string): void {
   const seen = new Set<string>();
   const visit = (name: string): void => {
@@ -32,7 +32,8 @@ export function assertMainComposition(installed: string): void {
   );
   const enrollmentModule =
     /contracts\/src\/(?:enrollment|fleet\/(?:bundle|manifest|store))/;
-  // Positive control: the same scan finds the contract in the entry that does carry it.
+  const serverModule = /local-client\/src\/(?:ingress|file-transfer-service)\.ts$/;
+  // Positive controls: the same scan finds the contracts/helpers in the entries that do carry them.
   const own = readFileSync(join(installed, 'dist/enrollment.js'), 'utf8');
   if (
     ![...own.matchAll(/^\/\/ (packages\/\S+)$/gm)].some(([, module]) =>
@@ -42,17 +43,42 @@ export function assertMainComposition(installed: string): void {
     throw new Error(
       'the composition scan does not see the enrollment contract where it is',
     );
+  const serverOwn = readFileSync(join(installed, 'dist/server.js'), 'utf8');
+  if (
+    ![...serverOwn.matchAll(/^\/\/ (packages\/\S+)$/gm)].some(([, module]) =>
+      serverModule.test(module ?? ''),
+    )
+  )
+    throw new Error('the composition scan does not see server ingress in dist/server.js');
+
   const leaked = modules.filter((module) => enrollmentModule.test(module));
-  if (modules.length === 0 || leaked.length > 0)
+  const leakedServer = modules.filter((module) => serverModule.test(module));
+  if (modules.length === 0 || leaked.length > 0 || leakedServer.length > 0)
     throw new Error(
-      `main entry composition: ${modules.length} modules, enrollment ${leaked.join(', ') || 'none'}`,
+      `main entry composition: ${modules.length} modules, enrollment ${leaked.join(', ') || 'none'}, server ${leakedServer.join(', ') || 'none'}`,
     );
+
+  // Static imports from heavy StitchKit entries must never leak back into the main client entry.
+  const forbiddenStaticImport =
+    /^import\s+[\s\S]*?\s+from\s*["'](stitchkit(?:\/(?:server|files|http|primitives|contract|observability|application|program))?)["']/gm;
+  const leakedImports: string[] = [];
+  for (const name of seen) {
+    const source = readFileSync(join(installed, 'dist', name), 'utf8');
+    for (const match of source.matchAll(forbiddenStaticImport)) {
+      if (match[1]) leakedImports.push(`${name}:${match[1]}`);
+    }
+  }
+  if (leakedImports.length > 0) {
+    throw new Error(
+      `main entry statically imports heavy StitchKit entrypoints: ${leakedImports.join(', ')}`,
+    );
+  }
   const bytes = [...seen].reduce(
     (total, name) => total + statSync(join(installed, 'dist', name)).size,
     0,
   );
   console.log(
-    `main entry: ${[...seen].join(' + ')}, ${new Set(modules).size} modules, ${bytes} bytes, no enrollment`,
+    `main entry: ${[...seen].join(' + ')}, ${new Set(modules).size} modules, ${bytes} bytes, no enrollment, no server ingress`,
   );
 }
 

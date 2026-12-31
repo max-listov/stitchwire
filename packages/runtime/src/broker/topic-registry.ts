@@ -35,12 +35,22 @@ interface RegisteredTopic {
  * restart the producer's next connection declares again, and until then its names answer
  * `undeclared`, which a subscriber is told to wait out rather than give up on.
  */
-export class TopicRegistry {
-  private readonly declared = new Map<NodeId, Map<string, TopicDeclaration>>();
+export interface PreparedTopicRegistryConfig {
+  readonly config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>;
+  readonly declared: Map<NodeId, Map<string, TopicDeclaration>>;
+  readonly removedTopics: readonly string[];
+  readonly acks: Map<NodeId, EventDeclareAck>;
+  readonly changedAcks: Map<NodeId, EventDeclareAck>;
+}
 
-  constructor(
-    private readonly config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>,
-  ) {}
+export class TopicRegistry {
+  private declared = new Map<NodeId, Map<string, TopicDeclaration>>();
+  /** Last raw owner declaration per producer so namespace updates re-admit using original profiles. */
+  private readonly rawDeclarations = new Map<NodeId, EventDeclare>();
+  /** Last verdict sent to each declaring producer so unchanged editions avoid redundant notices. */
+  private lastAcks = new Map<NodeId, EventDeclareAck>();
+
+  constructor(private config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>) {}
 
   lookup(name: string): TopicLookup {
     const fleet = ownEntry(this.config.topics, name);
@@ -112,12 +122,20 @@ export class TopicRegistry {
     for (const name of names) {
       const topic = request.topics[name];
       if (topic === undefined) continue;
-      const verdict = this.admit(nodeId, name, topic, usage);
+      const verdict = this.admit(this.config, nodeId, name, topic, usage);
       if (typeof verdict === 'string') refused.push({ topic: name, detail: verdict });
       else {
         next.set(name, verdict);
         accepted.push(name);
       }
+    }
+    const ack: EventDeclareAck = { accepted, refused };
+    if (names.length === 0) {
+      this.rawDeclarations.delete(nodeId);
+      this.lastAcks.delete(nodeId);
+    } else {
+      this.rawDeclarations.set(nodeId, request);
+      this.lastAcks.set(nodeId, ack);
     }
     const previous = this.declared.get(nodeId) ?? new Map<string, TopicDeclaration>();
     if (next.size === 0) this.declared.delete(nodeId);
@@ -129,21 +147,78 @@ export class TopicRegistry {
         changed.set(name, declaration);
     }
     return {
-      ack: { accepted, refused },
+      ack,
       withdrawn: [...previous.keys()].filter((name) => !next.has(name)),
       changed,
     };
   }
 
+  /**
+   * Phase 1: re-evaluate every live fleet and owner-declared topic against `nextConfig` without
+   * mutating this registry.
+   */
+  prepareConfigUpdate(
+    nextConfig: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>,
+  ): PreparedTopicRegistryConfig {
+    const previousNames = new Set<string>(Object.keys(this.config.topics));
+    for (const topics of this.declared.values()) {
+      for (const name of topics.keys()) previousNames.add(name);
+    }
+    const nextDeclared = new Map<NodeId, Map<string, TopicDeclaration>>();
+    const nextNames = new Set<string>(Object.keys(nextConfig.topics));
+    const nextAcks = new Map<NodeId, EventDeclareAck>();
+    const changedAcks = new Map<NodeId, EventDeclareAck>();
+    for (const [nodeId, request] of this.rawDeclarations) {
+      const names = Object.keys(request.topics).sort();
+      const admitted = new Map<string, TopicDeclaration>();
+      const accepted: string[] = [];
+      const refused: EventDeclareRefusal[] = [];
+      const usage = new Map<string, { topics: number; retainedBytes: number }>();
+      for (const name of names) {
+        const topic = request.topics[name];
+        if (topic === undefined) continue;
+        const verdict = this.admit(nextConfig, nodeId, name, topic, usage);
+        if (typeof verdict === 'string') refused.push({ topic: name, detail: verdict });
+        else {
+          admitted.set(name, verdict);
+          accepted.push(name);
+          nextNames.add(name);
+        }
+      }
+      if (admitted.size > 0) nextDeclared.set(nodeId, admitted);
+      const ack: EventDeclareAck = { accepted, refused };
+      nextAcks.set(nodeId, ack);
+      if (JSON.stringify(this.lastAcks.get(nodeId)) !== JSON.stringify(ack)) {
+        changedAcks.set(nodeId, ack);
+      }
+    }
+    const removedTopics = [...previousNames].filter((name) => !nextNames.has(name));
+    return {
+      config: nextConfig,
+      declared: nextDeclared,
+      removedTopics,
+      acks: nextAcks,
+      changedAcks,
+    };
+  }
+
+  /** Phase 2: commit prepared fleet topics and re-evaluated owner topics synchronously. */
+  commitConfigUpdate(prepared: PreparedTopicRegistryConfig): void {
+    this.config = prepared.config;
+    this.declared = prepared.declared;
+    this.lastAcks = prepared.acks;
+  }
+
   private admit(
+    config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>,
     nodeId: NodeId,
     name: string,
     topic: TopicProfile,
     usage: Map<string, { topics: number; retainedBytes: number }>,
   ): TopicDeclaration | string {
-    if (ownEntry(this.config.topics, name) !== undefined)
+    if (ownEntry(config.topics, name) !== undefined)
       return 'the fleet configuration already declares this topic';
-    const namespace = this.namespaceOf(name);
+    const namespace = this.namespaceOf(name, config);
     if (namespace === undefined) return 'no namespace on this broker holds this name';
     const [prefix, grant] = namespace;
     if (grant.producer !== nodeId)
@@ -167,8 +242,11 @@ export class TopicRegistry {
   }
 
   /** Configuration refuses overlapping namespaces, so a name has at most one. */
-  private namespaceOf(name: string): [string, TopicNamespaceGrant] | undefined {
-    return Object.entries(this.config.topicNamespaces).find(([prefix]) =>
+  private namespaceOf(
+    name: string,
+    config: Pick<BrokerConfig, 'topicNamespaces'> = this.config,
+  ): [string, TopicNamespaceGrant] | undefined {
+    return Object.entries(config.topicNamespaces).find(([prefix]) =>
       isTopicInNamespace(prefix, name),
     );
   }

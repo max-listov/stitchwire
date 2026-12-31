@@ -106,37 +106,131 @@ describe('TargetLaneSelector latency-aware routing', () => {
     expect(picked).toHaveLength(40);
   });
 
-  test('equivalence zone alternates round-robin on both additive and multiplicative bands', async () => {
-    // Low-RTT additive floor: 10 ms vs 18 ms (threshold = max(12.5, 25) = 25 ms).
+  test('tight equivalence zone alternates round-robin only when nearly equal and routes asymmetric hops to the fast lane', async () => {
+    // Low-RTT additive floor: 10 ms vs 11 ms (enter threshold = max(10.3, 11.5) = 11.5 ms).
     const lowA = fakeLane('a');
     const lowB = fakeLane('b');
     const lowSelector = new TargetLaneSelector([lowA, lowB]);
     lowSelector.recordTargetRtt('a', 'target', 10);
-    lowSelector.recordTargetRtt('b', 'target', 18);
+    lowSelector.recordTargetRtt('b', 'target', 11);
     const lowPicks: string[] = [];
     for (let i = 0; i < 6; i += 1) lowPicks.push(await pickId(lowSelector));
     expect(lowPicks).toEqual(['a', 'b', 'a', 'b', 'a', 'b']);
 
-    // High-RTT multiplicative ratio: 100 ms vs 120 ms (threshold = max(125, 115) = 125 ms).
+    // High-RTT multiplicative ratio: 100 ms vs 102.5 ms (enter threshold = max(103, 101.5) = 103 ms).
     const highA = fakeLane('a');
     const highB = fakeLane('b');
     const highSelector = new TargetLaneSelector([highA, highB]);
     highSelector.recordTargetRtt('a', 'target', 100);
-    highSelector.recordTargetRtt('b', 'target', 120);
+    highSelector.recordTargetRtt('b', 'target', 102.5);
     const highPicks: string[] = [];
     for (let i = 0; i < 6; i += 1) highPicks.push(await pickId(highSelector));
     expect(highPicks).toEqual(['a', 'b', 'a', 'b', 'a', 'b']);
 
+    // Realistic cross-host detour (60 ms direct vs 65.5 ms via second broker, +5.5 ms / +9%):
+    // must NOT split load round-robin; routes strictly to the fast lane.
+    const detour = new TargetLaneSelector([fakeLane('dev'), fakeLane('prod')]);
+    detour.recordTargetRtt('dev', 'target', 60);
+    detour.recordTargetRtt('prod', 'target', 65.5);
+    for (let i = 0; i < 20; i += 1) expect(await pickId(detour)).toBe('dev');
+
     // Negative controls just outside both bands stay strictly on the faster lane.
     const outsideLow = new TargetLaneSelector([fakeLane('a'), fakeLane('b')]);
     outsideLow.recordTargetRtt('a', 'target', 10);
-    outsideLow.recordTargetRtt('b', 'target', 26);
+    outsideLow.recordTargetRtt('b', 'target', 12);
     for (let i = 0; i < 10; i += 1) expect(await pickId(outsideLow)).toBe('a');
 
     const outsideHigh = new TargetLaneSelector([fakeLane('a'), fakeLane('b')]);
     outsideHigh.recordTargetRtt('a', 'target', 100);
-    outsideHigh.recordTargetRtt('b', 'target', 126);
+    outsideHigh.recordTargetRtt('b', 'target', 104);
     for (let i = 0; i < 10; i += 1) expect(await pickId(outsideHigh)).toBe('a');
+  });
+
+  test('hysteresis prevents ping-ponging between close lanes while still switching on genuine improvement', async () => {
+    const selector = new TargetLaneSelector([fakeLane('a'), fakeLane('b')]);
+    // Pin `a` as leader (60 ms vs 64 ms: outside 61.8 ms enter band).
+    selector.recordTargetRtt('a', 'target', 60);
+    selector.recordTargetRtt('b', 'target', 64);
+    expect(await pickId(selector)).toBe('a');
+
+    // Now nudge `b` slightly faster than `a` (58 ms vs 60 ms: +2 ms, outside 59.74 ms tie band
+    // but INSIDE 60.9 ms hysteresis band): `a` stays leader instead of flip-flopping every call.
+    for (let i = 0; i < 12; i += 1) {
+      selector.recordTargetRtt('b', 'target', 58);
+      selector.recordTargetRtt('a', 'target', 60);
+    }
+    for (let i = 0; i < 10; i += 1) expect(await pickId(selector)).toBe('a');
+
+    // Once `b` genuinely improves past the 5% / 2.5 ms hysteresis margin (54 ms vs 60 ms),
+    // leadership switches decisively to `b`.
+    for (let i = 0; i < 12; i += 1) {
+      selector.recordTargetRtt('b', 'target', 54);
+      selector.recordTargetRtt('a', 'target', 60);
+    }
+    for (let i = 0; i < 10; i += 1) expect(await pickId(selector)).toBe('b');
+
+    // Shared-mode exit hysteresis: once two tied lanes enter shared mode (60 ms vs 61 ms),
+    // minor jitter to 62.4 ms (<= 63.0 ms exit threshold) keeps sharing smoothly without flapping.
+    const shared = new TargetLaneSelector([fakeLane('a'), fakeLane('b')]);
+    shared.recordTargetRtt('a', 'target', 60);
+    shared.recordTargetRtt('b', 'target', 61);
+    expect(await pickId(shared)).toBe('a');
+    expect(await pickId(shared)).toBe('b');
+    for (let i = 0; i < 12; i += 1) {
+      shared.recordTargetRtt('a', 'target', 60);
+      shared.recordTargetRtt('b', 'target', 62.4);
+    }
+    const stillAlternating = [
+      await pickId(shared),
+      await pickId(shared),
+      await pickId(shared),
+      await pickId(shared),
+    ];
+    expect(stillAlternating).toEqual(['a', 'b', 'a', 'b']);
+
+    // Once `b` genuinely degrades past the exit threshold (64.5 ms > 63.0 ms), shared mode exits cleanly to `a`.
+    for (let i = 0; i < 12; i += 1) {
+      shared.recordTargetRtt('a', 'target', 60);
+      shared.recordTargetRtt('b', 'target', 64.5);
+    }
+    for (let i = 0; i < 10; i += 1) expect(await pickId(shared)).toBe('a');
+  });
+
+  test('rolling median stays >= 90% on the fast lane under 10% tail spikes at 0.1 s and 2 s cadence while detecting genuine degradation quickly', async () => {
+    for (const stepMs of [100, 2_000]) {
+      let seed = 7;
+      const rnd = () => {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+        return seed / 2_147_483_648;
+      };
+      let clock = 0;
+      const selector = new TargetLaneSelector(
+        [fakeLane('dev'), fakeLane('prod')],
+        undefined,
+        { now: () => clock },
+      );
+      let fastCount = 0;
+      const total = 4_000;
+      for (let i = 0; i < total; i += 1) {
+        clock += stepMs;
+        const picked = await pickId(selector);
+        const base = picked === 'dev' ? 60 : 65.5;
+        const sample = base + rnd() * 3 + (rnd() < 0.1 ? 40 + rnd() * 60 : 0);
+        selector.recordTargetRtt(picked, 'target', sample);
+        if (picked === 'dev') fastCount += 1;
+      }
+      expect(fastCount / total).toBeGreaterThanOrEqual(0.9);
+    }
+
+    // Genuine sustained degradation (60 ms -> 150 ms) flips off the degraded lane within 5 calls.
+    const degrading = new TargetLaneSelector([fakeLane('fast'), fakeLane('backup')]);
+    for (let i = 0; i < 9; i += 1) {
+      degrading.recordTargetRtt('fast', 'target', 60);
+      degrading.recordTargetRtt('backup', 'target', 70);
+    }
+    expect(await pickId(degrading)).toBe('fast');
+    for (let i = 0; i < 5; i += 1) degrading.recordTargetRtt('fast', 'target', 150);
+    expect(await pickId(degrading)).toBe('backup');
   });
 
   test('exploration triggers after 50 calls and rotates round-robin across slower lanes', async () => {

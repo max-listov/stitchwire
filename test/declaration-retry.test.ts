@@ -59,9 +59,9 @@ test('an unanswered topic declaration is asked again until the broker answers, a
   expect(await until(() => topics.snapshot().lanes.length === 1)).toBe(true);
   expect(topics.snapshot().lanes[0]).toMatchObject({ lane: 'lane', accepted: 1 });
   expect(lane.asked).toHaveLength(3);
-  // Once answered it is left alone: no lane owes an answer, so the next poll has nobody to ask,
-  // while the bound file is still watched.
-  expect([topics.owing, topics.polling]).toEqual([[], true]);
+  // Once answered it is left alone: no lane owes an answer and no periodic timer runs while the
+  // bound file is watched by filesystem events.
+  expect([topics.owing, topics.polling]).toEqual([[], false]);
 }, 30_000);
 
 test('an unanswered service declaration is asked again, one question at a time', async () => {

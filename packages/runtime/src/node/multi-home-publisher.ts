@@ -80,7 +80,7 @@ export class MultiHomePublisher {
     },
     private readonly localBus: LocalEventBus,
     private readonly admission: NodeConfig['admission'],
-    private readonly allowance: TopicAllowance,
+    private allowance: TopicAllowance,
   ) {
     // The node's whole publish budget — pending count and rate — is decided here, before the event
     // reaches anyone. A physical lane keeps only its own pending bound: a rate counted per lane
@@ -128,6 +128,9 @@ export class MultiHomePublisher {
       );
       if (selected.state === 'aborted') return withdrawnBeforeDispatch();
       if (selected.state === 'selected') {
+        // Re-check policy after awaiting a connected lane so a topic revoked in flight is not sent.
+        const revoked = eventTopicRefusal(this.allowance, request.topic, 'publish');
+        if (revoked !== null) return rejectedEventAck(revoked);
         return firstAcceptedPublish(
           selected.lanes.map((lane) => lane.publishEvent(event, signal)),
           signal,
@@ -144,6 +147,10 @@ export class MultiHomePublisher {
     } finally {
       admitted.lease.release();
     }
+  }
+
+  updateAllowance(allowance: TopicAllowance): void {
+    this.allowance = allowance;
   }
 
   stopAdmission(): void {

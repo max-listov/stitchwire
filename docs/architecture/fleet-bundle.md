@@ -9,7 +9,8 @@ central machine that logs into the others.
 
 | Part | Where | Written by |
 | --- | --- | --- |
-| Manifest (`FleetManifestSchema`) | wherever the deployment keeps its source | the deployment |
+| Source manifest (`FleetSourceManifestSchema`) | wherever the deployment keeps its source | the deployment |
+| Signed edition manifest (`FleetManifestSchema`) | inside `fleet.copy` (`full.payload`) | `stitchwire fleet sign` / `publish` |
 | Signing key (Ed25519, PKCS#8, mode 600) | on each machine allowed to publish | `stitchwire fleet keygen` |
 | `fleet.trust` — public keys accepted | every broker and node configuration | the deployment, once |
 | Kept copy | `fleet.copy` on every broker and node | the process itself |
@@ -27,13 +28,50 @@ central machine that logs into the others.
     { "from": "alpha", "to": "gamma", "commands": ["probe"], "services": { "owner.window": ["service-read"] } },
     { "from": "alpha", "to": "*", "peer": true }
   ],
-  "topics": { "release.gamma.lifecycle": { "producer": "gamma", "subscribers": ["alpha"], "delivery": "ordered" } },
-  "topicNamespaces": { "owner.gamma.": { "producer": "gamma", "subscribers": ["alpha"], "maxTopics": 8 } },
+  "roles": {
+    "observer": {
+      "members": ["alpha", "beta"],
+      "forbidTargets": ["alpha"],
+      "access": [
+        { "to": "*", "peer": true },
+        { "to": "gamma", "commands": ["probe"], "stream": true }
+      ]
+    }
+  },
+  "topics": { "release.gamma.lifecycle": { "producer": "gamma", "subscribers": ["@observer"], "delivery": "ordered" } },
+  "topicRules": {
+    "release.{node}.lifecycle": {
+      "subscribers": ["@observer"],
+      "delivery": "ordered",
+      "exclude": { "gateway": "release runner is not installed" }
+    }
+  },
+  "topicNamespaces": { "owner.gamma.": { "producer": "gamma", "subscribers": ["@observer"], "maxTopics": 8 } },
   "serviceNamespaces": { "gamma": ["owner."] }
 }
 ```
 
-Every node named anywhere must be a member. A pair is stated once and must grant something.
+The source manifest (`FleetSourceManifestSchema`) and the signed edition (`FleetManifestSchema`) use
+separate schemas. Source files may declare:
+
+- **`roles`**: named groups of equal `inner` members sharing read/stream/peer `access` grants and
+  subscribed to topics, `topicRules` and `topicNamespaces` via `@<role>` references in
+  `subscribers`. Role access never grants interactive `ssh`, requires concrete target nodes for
+  `commands`, `services` and `stream` (wildcard `to: "*"` is permitted only for `peer: true`), and
+  supports optional `forbidTargets` to prevent a role from targeting protected hosts even by
+  mistake (explicit top-level `access` entries targeting those hosts remain separate).
+- **`topicRules`**: rules keyed by a topic template containing `{node}` (with `subscribers`,
+  optional `zones`, optional `exclude` mapping excluded member IDs to reasons, and the broker topic
+  profile).
+
+Before signing, `stitchwire fleet sign`, `publish` and `namespace` expand every role, `@<role>`
+reference and topic rule into ordinary `access`, `topics` and `topicNamespaces` entries via
+`expandFleetSourceManifest` and sign a strict `FleetManifest` without `roles` or `topicRules`, so
+older brokers and agents read the bundle unchanged without rejecting unknown fields.
+
+Every node named anywhere must be a member. A pair is stated once and must grant something. Rules
+cannot collide with explicit `topics`, other rules or `topicNamespaces`, and an `outer` member
+cannot subscribe through a rule to topics produced by other nodes.
 
 Every member states its zone. An `outer` member keeps only its own slice (`copy: own`), is never the
 `from` of an access line, and subscribes only to topics it produces itself; a manifest that says
@@ -104,11 +142,15 @@ projection:
 - At most three self-reloads per minute per file. A configuration two writers keep changing is
   reported as `drifted` instead of restarting the process in a loop.
 
-`stitchwire broker` and `stitchwire agent` reload inside the same process: the new file is loaded
-first, and a file that does not load leaves the running configuration in place. They also compare
-the file's bytes with the ones they run every five seconds (`CONFIG_WATCH_MS`), so any edit that
-loads — a table the bundle rewrote, a descriptor path an owner's installer added — runs without a
-service restart. Rewriting identical bytes changes nothing.
+`stitchwire broker` and `stitchwire agent` apply fleet-table, descriptor-list and SSH policy edits
+in place inside the running process through StitchKit's `startConfigReloader` `update` hook without
+closing WebSocket lanes, the local Unix door, or unaffected SSH sessions, service streams and event
+subscriptions ([configuration](configuration.md#live-updates-and-graceful-stops)). Disallowed work
+is revoked immediately after the new tables commit, and files that fail to load leave the running
+configuration untouched. They also compare the file's bytes with the ones they run every five
+seconds (`CONFIG_WATCH_MS`), so any edit that loads — a table the bundle rewrote, a descriptor path
+an owner's installer added — takes effect without a service restart. Rewriting identical bytes
+changes nothing.
 
 A reload the supervisor declines (the file does not load, or is already the one loaded) leaves the
 old process running, and that process goes on polling its sources and asking its brokers: the

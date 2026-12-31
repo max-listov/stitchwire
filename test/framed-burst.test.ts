@@ -99,9 +99,14 @@ test('a burst of complete framed lines is delivered, not refused as one oversize
   expect(failed.map((f) => f.detail ?? f.failure)).toEqual([]);
 
   // Every line of the batch must arrive: the batch consisted of ready lines, there was nothing to lose.
-  const chunks = frames.flatMap(({ data }) => (typeof data === 'string' ? [data] : []));
-  const payload = chunks
-    .map((data) => Buffer.from(data, 'base64').toString('utf8'))
+  const payload = frames
+    .flatMap(({ data }) =>
+      data instanceof Uint8Array
+        ? [Buffer.from(data).toString('utf8')]
+        : typeof data === 'string'
+          ? [Buffer.from(data, 'base64').toString('utf8')]
+          : [],
+    )
     .join('');
   expect(payload.split('\n').filter((line) => line !== '').length).toBe(400);
   expect(payload).toContain('"seq":0');

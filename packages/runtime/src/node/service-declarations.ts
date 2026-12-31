@@ -21,7 +21,11 @@ import type {
   ServiceGrant,
   ServicePolicy,
 } from '../../../contracts/src/service/policy-schema.ts';
-import { DeclarationFileSet, declarationReadingDetail } from '../config/drop-in.ts';
+import {
+  DeclarationFileSet,
+  declarationReadingDetail,
+  readDeclarationSetSync,
+} from '../config/drop-in.ts';
 import { wireLogger } from '../logger.ts';
 import {
   DECLARATION_POLL_MS,
@@ -159,6 +163,18 @@ export function planServiceDeclarations(
  * updates the local executor and announces every change to all connected broker lanes without
  * restarting the agent.
  */
+export interface PreparedServiceDeclarerUpdate {
+  readonly services: NodeServices;
+  readonly dropInDir: string | undefined;
+  readonly dropInPresent: boolean;
+  readonly descriptors: ServiceDescriptorReading[];
+  readonly local: ServiceLocalRefusal[];
+  readonly policy: ServicePolicy;
+  readonly request: ServiceDeclare;
+  readonly fingerprint: string;
+  readonly changed: boolean;
+}
+
 export class ServiceDeclarer extends PolledDeclarer<
   ServiceDeclaringLane,
   ServiceDeclare,
@@ -173,7 +189,7 @@ export class ServiceDeclarer extends PolledDeclarer<
 
   constructor(
     private readonly nodeId: string,
-    private readonly services: NodeServices,
+    private services: NodeServices,
     private readonly serve: (policy: ServicePolicy) => void,
     pollMs = DECLARATION_POLL_MS,
     /** The `services.d/` drop-in directory (`dropInDirs`), or `undefined` for none. */
@@ -182,12 +198,107 @@ export class ServiceDeclarer extends PolledDeclarer<
     super(pollMs, services.descriptors, dropInDir);
   }
 
+  /**
+   * Phase 1: read and plan all explicit and drop-in service declarations for `nextServices` without
+   * mutating this declarer or calling `serve()`.
+   */
+  prepareConfigUpdate(
+    nextServices: NodeServices,
+    nextDropInDir: string | undefined,
+  ): PreparedServiceDeclarerUpdate {
+    const read = readDeclarationSetSync(
+      nextServices.descriptors,
+      nextDropInDir,
+      MAX_DECLARED_SERVICES,
+      parseServiceDeclaration,
+      SERVICE_MAX_DECLARATION_BYTES,
+      undefined,
+    );
+    const readings = read.files.map((entry) =>
+      declarationReading(entry.path, entry.reading),
+    );
+    const plan = planServiceDeclarations(
+      readings.map(({ reading, declaration }) => ({ path: reading.path, declaration })),
+      nextServices.namespaces,
+      nextServices.bindings,
+    );
+    const bindings: ServiceBinding[] = plan.accepted.map(
+      ({ declaration }) => declaration.binding,
+    );
+    const grants: ServiceGrant[] = plan.accepted.flatMap(({ declaration }) =>
+      declaration.callers.map(({ caller, scope }) =>
+        grantFor(caller, this.nodeId, declaration.binding.service, scope),
+      ),
+    );
+    const devices = plan.accepted.flatMap(({ declaration }) =>
+      (declaration.devices ?? []).map((scope) => ({
+        service: declaration.binding.service,
+        scope,
+      })),
+    );
+    const summaryDescriptors = readings.map(({ reading }) => reading);
+    if (read.issue !== null) {
+      summaryDescriptors.push({
+        path: read.issue.path,
+        state: 'invalid',
+        service: null,
+        callers: 0,
+        detail: read.issue.detail,
+      });
+    }
+    const policy: ServicePolicy = {
+      bindings: [...nextServices.bindings, ...bindings],
+      grants: [...nextServices.grants, ...grants],
+      devices: [...(nextServices.devices ?? []), ...devices],
+    };
+    const fingerprint = JSON.stringify({
+      bindings: policy.bindings,
+      grants: policy.grants,
+      devices: policy.devices ?? [],
+    });
+    const dropInPresent =
+      nextDropInDir !== undefined &&
+      (read.issue !== null || read.files.some((entry) => entry.dropIn));
+    return {
+      services: nextServices,
+      dropInDir: nextDropInDir,
+      dropInPresent,
+      descriptors: summaryDescriptors,
+      local: plan.refused,
+      policy,
+      request: { target: this.nodeId, grants },
+      fingerprint,
+      changed: fingerprint !== this.fingerprint,
+    };
+  }
+
+  /**
+   * Phase 2: commit prepared service policy synchronously and invoke `serve(policy)` (which updates
+   * `ServiceExecutor` and revokes disallowed service streams). Caller invokes `announceCurrent()`
+   * after the whole agent commit finishes.
+   */
+  commitConfigUpdate(prepared: PreparedServiceDeclarerUpdate): void {
+    this.services = prepared.services;
+    this.descriptors = prepared.descriptors;
+    this.local = prepared.local;
+    this.fingerprint = prepared.fingerprint;
+    this.request = prepared.request;
+    this.files.invalidate();
+    this.reconfigureSources(
+      prepared.services.descriptors,
+      prepared.dropInDir,
+      prepared.dropInPresent,
+    );
+    this.serve(prepared.policy);
+  }
+
   async refresh(): Promise<void> {
+    const epoch = this.configEpoch;
     const scan = this.scanSources(MAX_DECLARED_SERVICES);
     const issueSignature =
       scan.issue === null ? '' : `${scan.issue.path}:${scan.issue.detail}`;
     const files = await this.files.readChanged(scan.entries, issueSignature);
-    if (files === null) return;
+    if (files === null || epoch !== this.configEpoch) return;
     const readings = files.map((file, index) =>
       declarationReading(scan.entries[index]?.path ?? '', file),
     );
@@ -223,15 +334,21 @@ export class ServiceDeclarer extends PolledDeclarer<
     }
     this.descriptors = summaryDescriptors;
     this.local = local;
-    const fingerprint = JSON.stringify({ bindings, grants, devices });
-    if (fingerprint === this.fingerprint) return;
-    this.fingerprint = fingerprint;
-    this.request = { target: this.nodeId, grants };
-    this.serve({
+    this.notifyStateChanged();
+    const policy: ServicePolicy = {
       bindings: [...this.services.bindings, ...bindings],
       grants: [...this.services.grants, ...grants],
       devices: [...(this.services.devices ?? []), ...devices],
+    };
+    const fingerprint = JSON.stringify({
+      bindings: policy.bindings,
+      grants: policy.grants,
+      devices: policy.devices ?? [],
     });
+    if (fingerprint === this.fingerprint) return;
+    this.fingerprint = fingerprint;
+    this.request = { target: this.nodeId, grants };
+    this.serve(policy);
     await this.sendToAll();
   }
 
@@ -241,6 +358,16 @@ export class ServiceDeclarer extends PolledDeclarer<
       refused: this.local,
       lanes: this.laneResults(),
     };
+  }
+
+  /** Applies an updated broker verdict pushed after an in-place broker policy update. */
+  applyLaneAck(lane: string, ack: ServiceDeclareAck): void {
+    this.applyExternalResult(lane, {
+      lane,
+      declaredAt: nowIso(),
+      accepted: ack.accepted,
+      refused: ack.refused,
+    });
   }
 
   protected async ask(

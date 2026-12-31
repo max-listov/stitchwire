@@ -4,10 +4,10 @@ import { bindUnixSocket } from 'stitchkit/files';
 import { ZodError } from 'zod';
 import {
   createServiceFetch,
-  createServiceIngress,
   createWireClient,
   WireServiceError,
 } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import {
   MAX_STREAM_TIMEOUT_MS,
   MAX_STREAM_TOTAL_BYTES,

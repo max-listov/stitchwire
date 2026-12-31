@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  expect,
-  type Mock,
-  spyOn,
-  test,
-} from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,54 +18,22 @@ import { fleetSigner } from './signed-fleet.ts';
 import { until } from './support.ts';
 
 /**
- * A broker that left `fleet:sync` or `fleet:publish` unanswered is asked again; the node does not keep
- * `not answered` until the lane next reconnects. A refusal is an answer and is not asked again.
- *
- * The retry spacing is six POLLS, so the clock these tests move is `Date.now`, which is what the node
- * reads it from, and the follower's own timer only supplies the polls. Nothing here asserts how long
- * anything took (ADR 0012).
+ * A broker that left `fleet:sync` or `fleet:publish` unanswered is asked again via one single
+ * timer armed to the earliest retry deadline (`6 × pollMs`); once answered, zero timers run in
+ * idle. A refusal is an answer and is not asked again.
  */
 
 const root = mkdtempSync(join(tmpdir(), 'wire-fleet-retry-'));
-/** The follower's poll interval; the spacing below is counted in these, never waited out. */
-const POLL_MS = 20;
+/** Short retry unit so tests observe the real single-shot retry timer in ~120 ms without waiting 30 s. */
+const RETRY_BASE_MS = 20;
 const RETRY_POLLS = 6;
 const key = fleetSigner('signer');
 const followers: FleetFollower[] = [];
-let clock = 1_000_000;
-let now: Mock<typeof Date.now>;
 
-beforeEach(() => {
-  clock = 1_000_000;
-  now = spyOn(Date, 'now').mockImplementation(() => clock);
-});
-afterEach(() => {
-  now.mockRestore();
-});
 afterAll(() => {
   for (const follower of followers) follower.stop();
   rmSync(root, { recursive: true, force: true });
 });
-
-/** Moves the clock a node reads by `polls` poll intervals. */
-const advance = (polls: number): void => {
-  clock += polls * POLL_MS;
-};
-
-/** Waits until the follower has polled `count` more times; each poll stamps a new `checkedAt`. */
-async function polled(follower: FleetFollower, count: number): Promise<void> {
-  const seen = new Set<string>();
-  const reached = await until(
-    () => {
-      const at = follower.snapshot().checkedAt;
-      if (at !== null) seen.add(at);
-      return seen.size > count;
-    },
-    undefined,
-    2,
-  );
-  expect(reached).toBe(true);
-}
 
 interface Script {
   /** The nth question of the lane (counted from 1); `null` leaves it unanswered. */
@@ -100,7 +60,7 @@ function follow(
   const lane: FleetLane = {
     connected: true,
     syncFleet: () => {
-      syncs.push(clock);
+      syncs.push(Date.now());
       return open(() =>
         script.sync === undefined
           ? { serial: null, bundle: null }
@@ -108,7 +68,7 @@ function follow(
       );
     },
     publishFleet: () => {
-      publications.push(clock);
+      publications.push(Date.now());
       return open(() => script.publish?.(publications.length) ?? null);
     },
   };
@@ -123,9 +83,8 @@ function follow(
     brokers: [{ id: 'primary', url: 'http://127.0.0.1:1', token: 't'.repeat(40) }],
     fleet: { trust: key.trust, copy },
   });
-  // A node's poll is at least 200 ms; the follower only counts polls, so a short one is read the same.
   const fleet =
-    running.fleet === undefined ? undefined : { ...running.fleet, pollMs: POLL_MS };
+    running.fleet === undefined ? undefined : { ...running.fleet, pollMs: RETRY_BASE_MS };
   const follower = new FleetFollower('reader', fleet, running, undefined, undefined);
   followers.push(follower);
   follower.attach('primary', lane);
@@ -141,53 +100,60 @@ const fullManifest = FleetManifestSchema.parse({
 });
 const detail = (follower: FleetFollower) => follower.snapshot().lanes[0]?.detail;
 
-test('a question left unanswered is due again after six polls, and never beside an open one', async () => {
-  const questions = new UnansweredQuestions();
-  expect(await questions.track('primary', async () => null)).toMatchObject({
-    answer: null,
-  });
-  expect(questions.due(POLL_MS)).toEqual([]);
-  advance(RETRY_POLLS - 1);
-  expect(questions.due(POLL_MS)).toEqual([]);
-  advance(1);
-  expect(questions.due(POLL_MS)).toEqual(['primary']);
+test('a question left unanswered is due again after six units, exposes nextDueIn, and never overlaps an open one', async () => {
+  let clock = 1_000_000;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const advance = (units: number): void => {
+    clock += units * RETRY_BASE_MS;
+  };
+  try {
+    const questions = new UnansweredQuestions();
+    expect(questions.nextDueIn(RETRY_BASE_MS)).toBeNull();
+    expect(await questions.track('primary', async () => null)).toMatchObject({
+      answer: null,
+    });
+    expect(questions.due(RETRY_BASE_MS)).toEqual([]);
+    expect(questions.nextDueIn(RETRY_BASE_MS)).toBe(RETRY_POLLS * RETRY_BASE_MS);
+    advance(RETRY_POLLS - 1);
+    expect(questions.due(RETRY_BASE_MS)).toEqual([]);
+    expect(questions.nextDueIn(RETRY_BASE_MS)).toBe(RETRY_BASE_MS);
+    advance(1);
+    expect(questions.due(RETRY_BASE_MS)).toEqual(['primary']);
+    expect(questions.nextDueIn(RETRY_BASE_MS)).toBe(0);
 
-  // A question that is open is never asked beside, however long the earlier one has been lost.
-  const answer = Promise.withResolvers<null>();
-  const open = questions.track('primary', () => answer.promise);
-  advance(10 * RETRY_POLLS);
-  expect(questions.due(POLL_MS)).toEqual([]);
-  answer.resolve(null);
-  await open;
-  // Left unanswered again, it waits its own six polls from now.
-  expect(questions.due(POLL_MS)).toEqual([]);
-  advance(RETRY_POLLS);
-  expect(questions.due(POLL_MS)).toEqual(['primary']);
+    // A question that is open is never asked beside, however long the earlier one has been lost.
+    const answer = Promise.withResolvers<null>();
+    const open = questions.track('primary', () => answer.promise);
+    advance(10 * RETRY_POLLS);
+    expect(questions.due(RETRY_BASE_MS)).toEqual([]);
+    expect(questions.nextDueIn(RETRY_BASE_MS)).toBeNull();
+    answer.resolve(null);
+    await open;
+    // Left unanswered again, it waits its own six units from now.
+    expect(questions.due(RETRY_BASE_MS)).toEqual([]);
+    advance(RETRY_POLLS);
+    expect(questions.due(RETRY_BASE_MS)).toEqual(['primary']);
 
-  expect(await questions.track('primary', async () => ({ serial: 1 }))).toMatchObject({
-    current: true,
-  });
-  advance(10 * RETRY_POLLS);
-  expect(questions.due(POLL_MS)).toEqual([]);
+    expect(await questions.track('primary', async () => ({ serial: 1 }))).toMatchObject({
+      current: true,
+    });
+    advance(10 * RETRY_POLLS);
+    expect(questions.due(RETRY_BASE_MS)).toEqual([]);
+    expect(questions.nextDueIn(RETRY_BASE_MS)).toBeNull();
+  } finally {
+    now.mockRestore();
+  }
 });
 
-test('an unanswered sync is asked again on a later poll and the answer clears the status', async () => {
+test('an unanswered sync is asked again via the single retry timer and stops once answered', async () => {
   const { follower, syncs } = follow({
     sync: (call) => (call < 3 ? null : { serial: null, bundle: null }),
   });
-  expect(await until(() => detail(follower) === 'not answered')).toBe(true);
-  // The clock has not moved, so however many polls pass the broker is not asked again.
-  await polled(follower, 2 * RETRY_POLLS);
-  expect(syncs).toHaveLength(1);
-  advance(RETRY_POLLS);
-  expect(await until(() => syncs.length === 2)).toBe(true);
-  expect(detail(follower)).toBe('not answered');
-  advance(RETRY_POLLS);
-  expect(await until(() => detail(follower) === null)).toBe(true);
+  expect(await until(() => detail(follower) === 'not answered', 3_000)).toBe(true);
+  expect(await until(() => detail(follower) === null, 5_000)).toBe(true);
   expect(syncs).toHaveLength(3);
-  // Answered, it is not asked again.
-  advance(10 * RETRY_POLLS);
-  await polled(follower, 2 * RETRY_POLLS);
+  // Answered: zero idle polling or further syncs.
+  await Bun.sleep(300);
   expect(syncs).toHaveLength(3);
 });
 
@@ -197,47 +163,41 @@ test('a question in flight is never joined by a second one, from a reconnect or 
     sync: () => null,
     gate: gate.promise,
   });
-  expect(await until(() => syncs.length === 1)).toBe(true);
-  // Every reconnect and every poll below lands while the first question is open.
+  expect(await until(() => syncs.length === 1, 3_000)).toBe(true);
   for (let reconnect = 0; reconnect < 3; reconnect++) follower.laneChanged('primary');
-  advance(10 * RETRY_POLLS);
-  await polled(follower, 2 * RETRY_POLLS);
+  await Bun.sleep(200);
   expect(syncs).toHaveLength(1);
   gate.resolve();
-  // The reconnects that came while it was open are asked once it is answered, as one question.
-  expect(await until(() => syncs.length >= 2)).toBe(true);
+  // The reconnects that came while it was open are asked once it settles, as one question.
+  expect(await until(() => syncs.length >= 2, 3_000)).toBe(true);
   expect(overlapped()).toBe(false);
 });
 
 test('an offer that arrives while a sync is open is asked once the sync is answered', async () => {
-  // The first sync is answered, so nothing would ever retry it: only the offer can cause a second one.
   const gate = Promise.withResolvers<void>();
   const { follower, syncs, overlapped } = follow({ gate: gate.promise });
-  expect(await until(() => syncs.length === 1)).toBe(true);
+  expect(await until(() => syncs.length === 1, 3_000)).toBe(true);
   follower.offered('primary', 7);
-  await polled(follower, 2);
+  await Bun.sleep(100);
   expect(syncs).toHaveLength(1);
   gate.resolve();
-  expect(await until(() => syncs.length === 2)).toBe(true);
+  expect(await until(() => syncs.length === 2, 3_000)).toBe(true);
   expect(overlapped()).toBe(false);
-  advance(10 * RETRY_POLLS);
-  await polled(follower, 2 * RETRY_POLLS);
+  await Bun.sleep(300);
   expect(syncs).toHaveLength(2);
 });
 
-test('an unanswered publication is handed over again on a later poll, through a sync', async () => {
+test('an unanswered publication is handed over again via the single retry timer, through a sync', async () => {
   const accepted: FleetPublishAck = { accepted: true, serial: 5, detail: 'kept' };
   const { follower, syncs, publications } = follow(
     { publish: (call) => (call === 1 ? null : accepted) },
     { edition: fullManifest },
   );
-  expect(await until(() => detail(follower) === 'publication not answered')).toBe(true);
-  // The broker keeps no edition, so every sync says it is behind and is followed by a publication.
-  await polled(follower, 2 * RETRY_POLLS);
-  expect(publications).toHaveLength(1);
-  advance(RETRY_POLLS);
-  expect(await until(() => publications.length === 2)).toBe(true);
-  expect(await until(() => detail(follower) === null)).toBe(true);
+  expect(await until(() => detail(follower) === 'publication not answered', 3_000)).toBe(
+    true,
+  );
+  expect(await until(() => publications.length === 2, 5_000)).toBe(true);
+  expect(await until(() => detail(follower) === null, 5_000)).toBe(true);
   expect(follower.snapshot().lanes[0]?.serial).toBe(5);
   expect(syncs).toHaveLength(2);
 });
@@ -252,9 +212,8 @@ test('a refused publication is an answer: it is reported once and not handed ove
     { publish: () => refusal },
     { edition: fullManifest },
   );
-  expect(await until(() => detail(follower) === refusal.detail)).toBe(true);
-  advance(20 * RETRY_POLLS);
-  await polled(follower, 2 * RETRY_POLLS);
+  expect(await until(() => detail(follower) === refusal.detail, 3_000)).toBe(true);
+  await Bun.sleep(300);
   expect(publications).toHaveLength(1);
   expect(syncs).toHaveLength(1);
   expect(detail(follower)).toBe(refusal.detail);

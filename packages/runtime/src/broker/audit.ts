@@ -10,9 +10,12 @@ import { wireLogger } from '../logger.ts';
 import {
   PublicationPhaseBatchRecordSchema,
   publicationTraceRecords,
-} from '../node/publication-trace.ts';
+} from '../node/publication-trace-schema.ts';
 import { ServiceAuditBatchSchema } from '../service/audit-schema.ts';
-import { ServicePhaseBatchRecordSchema, serviceTraceRecords } from '../service/trace.ts';
+import {
+  ServicePhaseBatchRecordSchema,
+  serviceTraceRecords,
+} from '../service/trace-schema.ts';
 import { describeLock } from './audit-lock.ts';
 import { type AuditEvent, AuditRecordSchema } from './audit-schema.ts';
 import { ServiceAuditBatcher, serviceAuditRecords } from './service-audit.ts';

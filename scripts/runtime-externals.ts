@@ -9,5 +9,4 @@ export const RUNTIME_EXTERNALS = [
   'ai',
   '@modelcontextprotocol/server',
   '@modelcontextprotocol/ext-apps',
-  'srvx',
 ];

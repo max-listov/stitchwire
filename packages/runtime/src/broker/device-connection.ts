@@ -42,28 +42,43 @@ export function bindDevice(
 
   events.on('service:call', (call) => {
     // The envelope is checked here because no door of a node checked it on the way.
-    if (call.device !== true || !isValidJson(call.payload)) {
+    // A device may never supply `devicePermissions`: only the broker stamps them from its registry.
+    if (
+      call.device !== true ||
+      call.devicePermissions !== undefined ||
+      !isValidJson(call.payload)
+    ) {
       events.emit('service:result', {
         id: call.id,
         from: call.to,
-        outcome: serviceFailure('invalid-request'),
+        outcome: serviceFailure(
+          call.devicePermissions !== undefined ? 'denied' : 'invalid-request',
+        ),
       });
       return;
     }
+    devices.touch(id);
     serviceRouter.call(raw.id, id, call);
   });
   events.on('service:cancel', (cancel) =>
     serviceRouter.cancel(raw.id, cancel.id, cancel.origin),
   );
   events.on('stream:open', (request, acknowledge) => {
-    if (request.device !== true || request.source.kind !== 'service') {
+    if (
+      request.device !== true ||
+      request.devicePermissions !== undefined ||
+      request.source.kind !== 'service'
+    ) {
       const refused =
-        request.source.kind === 'service'
-          ? requestRefusal('a device says that it is one')
-          : policyRefusal('a device opens services only');
+        request.devicePermissions !== undefined
+          ? policyRefusal('devicePermissions may only be set by the broker')
+          : request.source.kind === 'service'
+            ? requestRefusal('a device says that it is one')
+            : policyRefusal('a device opens services only');
       acknowledge({ accepted: false, ...refused, limits: null });
       return;
     }
+    devices.touch(id);
     handleStreamOpen(deps.streamPlane, id, raw.id, request, acknowledge);
   });
   events.on('stream:window', (window, acknowledge: (ack: StreamAck) => void) =>

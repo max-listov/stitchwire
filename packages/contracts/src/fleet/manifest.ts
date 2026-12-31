@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_NODES, MAX_TOPIC_RETAINED_BYTES } from '../protocol/bounds.ts';
+import { DirectCertSha256Schema } from '../protocol/direct.ts';
 import { TopicNameSchema } from '../protocol/event.ts';
 import { CommandNameSchema, NodeIdSchema, NodeZoneSchema } from '../protocol/identity.ts';
 import {
@@ -27,15 +28,15 @@ import { ServiceNamespaceSchema } from '../service/declaration.ts';
 
 export const FLEET_MANIFEST_VERSION = 1;
 
-const TargetSchema = z.union([NodeIdSchema, z.literal('*')]);
+export const TargetSchema = z.union([NodeIdSchema, z.literal('*')]);
 /** `service-read` admits every reading operation of a service; anything else names one operation. */
-const ScopeSchema = z.union([z.literal('service-read'), ServiceOperationIdSchema]);
+export const ScopeSchema = z.union([z.literal('service-read'), ServiceOperationIdSchema]);
 
 /**
  * A fleet topic: its producer, its readers and its profile. The profile is carried to the brokers
  * exactly as written, so it is checked here against the broker's own schema rather than reshaped.
  */
-const FleetTopicSchema = z
+export const FleetTopicSchema = z
   .looseObject({ producer: NodeIdSchema, subscribers: z.array(NodeIdSchema).min(1) })
   .superRefine((topic, ctx) => {
     const parsed = TopicDeclarationSchema.safeParse(topic);
@@ -63,6 +64,7 @@ const FleetAccessSchema = z
     commands: z.array(CommandNameSchema).min(1).optional(),
     peer: z.literal(true).optional(),
     stream: z.literal(true).optional(),
+    ssh: z.literal(true).optional(),
   })
   .superRefine((entry, ctx) => {
     if (entry.to === '*' && Object.keys(entry.services ?? {}).length > 0)
@@ -70,6 +72,12 @@ const FleetAccessSchema = z
         code: 'custom',
         path: ['to'],
         message: 'service grants require a concrete target node',
+      });
+    if (entry.to === '*' && entry.ssh === true)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'ssh grants require a concrete target node',
       });
   });
 
@@ -86,10 +94,19 @@ export const FleetCopySchema = z.enum(['full', 'own']);
  * part: the whole manifest is the map of the fleet it must not hold.
  */
 export const FleetMemberSchema = z
-  .strictObject({ copy: FleetCopySchema, zone: NodeZoneSchema })
+  .strictObject({
+    copy: FleetCopySchema,
+    zone: NodeZoneSchema,
+    /** Permanent mTLS DER SHA-256 certificate pin for direct LAN lanes (inner members only). */
+    directCertSha256: DirectCertSha256Schema.optional(),
+  })
   .refine((member) => member.zone === 'inner' || member.copy === 'own', {
     path: ['copy'],
     message: "an outer member keeps only its own part ('copy: own')",
+  })
+  .refine((member) => member.zone === 'inner' || member.directCertSha256 === undefined, {
+    path: ['directCertSha256'],
+    message: 'an outer member may not enable direct LAN peer certificates',
   });
 
 /**
@@ -99,13 +116,21 @@ export const FleetMemberSchema = z
  * replaces it.
  */
 export const FleetKeptMemberSchema = z
-  .strictObject({ copy: FleetCopySchema, zone: NodeZoneSchema.optional() })
+  .strictObject({
+    copy: FleetCopySchema,
+    zone: NodeZoneSchema.optional(),
+    directCertSha256: DirectCertSha256Schema.optional(),
+  })
   .refine((member) => member.zone !== 'outer' || member.copy === 'own', {
     path: ['copy'],
     message: "an outer member keeps only its own part ('copy: own')",
+  })
+  .refine((member) => member.zone !== 'outer' || member.directCertSha256 === undefined, {
+    path: ['directCertSha256'],
+    message: 'an outer member may not enable direct LAN peer certificates',
   });
 
-function fleetManifestShape<T extends z.ZodType>(memberSchema: T) {
+export function fleetManifestShape<T extends z.ZodType>(memberSchema: T) {
   return z.strictObject({
     version: z.literal(FLEET_MANIFEST_VERSION),
     // A fleet is bounded by the roster a broker accepts (`MAX_NODES`): a manifest naming more could
@@ -126,7 +151,7 @@ function fleetManifestShape<T extends z.ZodType>(memberSchema: T) {
   });
 }
 
-function refineFleetManifest(
+export function refineFleetManifest(
   manifest: {
     members: Record<string, { copy: 'full' | 'own'; zone?: 'inner' | 'outer' }>;
     access: Array<z.output<typeof FleetAccessSchema>>;
@@ -180,7 +205,7 @@ function refineFleetManifest(
         message: 'duplicate command',
       });
     // A pair that grants nothing is a line that reads as authority and carries none.
-    if (!entry.services && !entry.commands && !entry.peer && !entry.stream)
+    if (!entry.services && !entry.commands && !entry.peer && !entry.stream && !entry.ssh)
       ctx.addIssue({
         code: 'custom',
         path: ['access', index],

@@ -1,5 +1,100 @@
 # Changelog
 
+## 0.71.0 — 2026-12-31
+
+Transfer large files over services, manage service namespaces in one command, inspect caller processes, and reach NAT-behind sshd via ProxyCommand.
+
+### ⚠️ Breaking changes
+
+**Who must act:** operators upgrading a fleet (upgrade every broker before upgrading agents), services importing `createServiceIngress`, `serviceCaller`, `createFileUploadReceiver`, `createFileStreamResponse` or `FileUploadRejection` from `@stitchwire/client`, projects that install `@stitchwire/client` with `stitchkit` 0.154.0, and tests that construct a `ServiceCaller` by hand.
+
+- Upgrade every broker before upgrading any agent: a `0.70.0` broker admits protocol 1 only and rejects protocol-2 agent handshakes, while an upgraded broker continues serving `0.70.0` agents during rollout ([ADR 0015](docs/decisions/0015-narrow-ssh-byte-stream.md)).
+- Import owner-side service ingress and file-reception helpers from `@stitchwire/client/server` instead of the root `@stitchwire/client` entry ([client guide](packages/client/README.md)).
+  - Moves `createServiceIngress`, `serviceCaller`, `ServiceCaller`, `createFileUploadReceiver`, `createFileStreamResponse`, `FileUploadRejection`, `CommittedFileUpload`, and `FileStreamSource` to `@stitchwire/client/server` so the root entry loads only the client door transport without `stitchkit/server`.
+- Add `process` (`CallerProcess | null`) to a `ServiceCaller` that a test of yours makes by hand: the type asks for it now.
+- Install `stitchkit` 0.155.0 or later beside `@stitchwire/client` 0.42.0: the client imports entries that 0.154.0 does not have.
+- Upgrade every broker and every node that reads the fleet bundle before publishing an edition with `ssh: true` or `directCertSha256`: `0.70.0` rejects the whole edition ([ADR 0015](docs/decisions/0015-narrow-ssh-byte-stream.md), [ADR 0016](docs/decisions/0016-direct-lan-peer-lane.md)).
+
+### Added
+
+- Connect two inner machines on the same local network directly over mutual-TLS `node:tls` peer lanes without crossing a remote broker ([ADR 0016](docs/decisions/0016-direct-lan-peer-lane.md)).
+  - Opt-in per node (`direct.enabled: false` by default, zero port or overhead when disabled, forbidden for `outer` nodes): each opting-in node pins its permanent `createOwnCertificate()` DER SHA-256 digest in `members.<node>.directCertSha256` inside the signed fleet bundle, listens only on private RFC 1918 / ULA interfaces, dials only hinted addresses inside a local interface subnet with exponential backoff, and caches broker-relayed hints (`direct:announce` / `direct:peers`) in `direct-peers.json` (`0600`) for offline LAN operation.
+  - Carries unary services, service streams and SSH over shared `ServiceExecutor`, `StreamProducerManager` and `SshTargetManager` instances using priority-queued `lane-codec` frames (keeping legacy `rpc:call`, `profile` streams and `events` broker-only), converges mutual dials to one socket without dropping work, syncs newer signed fleet bundles directly across peers, guards against silent TCP drops via a 250 ms pre-dispatch probe after 2 s of silence and an active-only watchdog, and records `transport: 'direct'` and `direct-*` events in node audit journals and `stitchwire status`.
+- Find a direct peer on the local network without a broker, as DNS-SD `_stitchwire._tcp` ([configuration](docs/architecture/configuration.md)).
+  - Works only with `direct.enabled`; `direct.discovery: 'off'` keeps the machine silent.
+  - An answer is only a place to dial. The pinned certificate still decides who is there.
+- Hold parts of a file until a sleeping machine takes them, with the separate program `stitchwire parcels --config <file>` ([ADR 0017](docs/decisions/0017-parcel-receiver-beside-the-broker.md)).
+  - A machine books room and hears of each part through the service `stitchwire.parcels`; the sender uploads to signed HTTPS addresses.
+  - Nothing listens until the program is started.
+- Name a group of equal machines once in `roles` of a source manifest, with `forbidTargets` for the machines it must never call ([fleet bundle](docs/architecture/fleet-bundle.md)).
+  - Signed editions stay as they were: the roles are expanded before signing.
+- Follow the state of the local agent without polling with `client.followState()` ([client guide](packages/client/README.md)).
+  - A complete snapshot comes on connection and after each real change; an idle machine sends nothing.
+- Check before an upgrade which local services refuse the new request, with `stitchwire doctor --services` ([service diagnostics](docs/architecture/service-diagnostics.md)).
+  - It calls no handler and works beside an older running agent.
+- Reach a NAT-behind machine's own loopback `sshd` through `stitchwire ssh-proxy <node>` as an OpenSSH `ProxyCommand` over wire protocol version 2 ([ADR 0015](docs/decisions/0015-narrow-ssh-byte-stream.md), [product boundaries](docs/architecture/product.md)).
+  - Closed by default with explicit dual opt-in: a named-pair `ssh: true` grant in the fleet manifest / broker `sshGrants` (no wildcards, no `outer` callers, no paired devices) plus local `ssh.enabled: true` and `ssh.allowCallers` on the target node (never overwritten by fleet bundles).
+  - Target agents connect strictly to `127.0.0.1:<ssh.port>` with `TCP_NODELAY`, require an RFC 4253 `SSH-` server banner before forwarding any caller byte, bind all in-session frames to authenticated sockets without zstd compression, enforce dual credit windows and finite deadlines (24h lifetime, 1h idle, 4 per pair, 16 per target), revoke live and pending sessions immediately on grant removal, and audit open/close metadata (including kernel-verified `callerProcess` via `serveNode({ unix, onUpgrade })`) without contents.
+- Transfer files above 1 MiB through `@stitchwire/client` with `createFileTransferClient`, `createFileStreamResponse`, `createFileUploadReceiver` and `fileTransferOperations` ([service request bounds](docs/architecture/service-request-bounds.md), [client guide](packages/client/README.md)).
+  - Uploads use StitchKit `uploadInChunks` (4 concurrent parts by default, adapting downward to `maxInflight` on `capacity` `not-dispatched` refusals, with index-ordered whole-file SHA-256 verification) and `createChunkSpool` scoped per caller, retry lost part and finalize answers idempotently, sweep abandoned spools on a schedule and roll back failed commits without discarding the spool.
+  - Downloads stream backpressured `SWFT` v1 frames with one-pass SHA-256 verification into `createManagedFileBoundary().write()`, rejecting corrupted, truncated, aborted or revoked transfers before publishing the file.
+- Declare per-member fleet topics once in source manifests with `topicRules` (`FleetSourceManifestSchema`, `FleetTopicRuleSchema`, `expandFleetSourceManifest` in `@stitchwire/client/fleet`) ([fleet bundle](docs/architecture/fleet-bundle.md)).
+  - Keeps `FleetManifestSchema` unchanged for signed editions (`0.70.0`-compatible, no `topicRules` in signed bundles): `stitchwire fleet sign`, `publish` and `namespace` expand `{node}` templates across matching members (with optional `zones` and reasoned `exclude` entries, rejecting collisions and `outer` cross-node subscribers) before signing while preserving `topicRules` in the source file.
+- Manage a node's service namespaces in one command with `stitchwire fleet namespace <add|remove|list>` ([service declarations](docs/architecture/service-declarations.md)).
+  - Validates all flags before writing to disk, rejects overlapping prefixes on the same node, updates the fleet manifest, signs and installs the next fleet edition and waits for live convergence without restarting unrelated services.
+- Continue typed service streams across planned boundaries with `followServiceStream`, structured `plannedEnd`/`streamEndReason` markers, and silence/permanent-failure policies ([client guide](packages/client/README.md)).
+  - Protocol-2 `stream:end` carries `planned: true` when a service stream hits its post-header `lifetimeMs` ceiling (stripped for protocol-1 peers), separating planned rotations from opening timeouts and `idleTimeoutMs` stalls; `createServiceFetch` preserves existing `detail` text while exposing `streamEndReason`, `plannedEnd`, and browser-safe `isPlannedStreamEnd` / `streamEndReasonOf`.
+  - `followServiceStream(open, options)` calls `open(signal)` strictly after the caller consumes the last item, rotates without pause on `plannedEnd` or post-progress `limit` (refusing zero-item `limit`), delegates non-Wire errors to `onError` (stopping by default), and shares `silenceTimeoutMs` and `onPermanentFailure` (`wait | stop`) with `client.follow`.
+- Classify StitchWire failures in one browser-safe helper `classifyWireFailure` exported from `@stitchwire/client` and `@stitchwire/client/contracts`, backed by exhaustive contract tables ([client guide](packages/client/README.md)).
+  - Reports `delivery` (`not-dispatched | received | unknown`), `permanence`, `retry` (`safe | idempotent-only | do-not-retry`), `backpressure`, `side` and `retryAfterMs` uniformly across `WireServiceError`, `WireClientError`, `ServiceOutcome` (owner HTTP `429`/`5xx` as `received`, never `safe`; `501`/`505` as `permanent`), `call()`, `stream()` (protocol-2 `delivery` distinguishes open-time refusal from mid-stream revocation/abort), `subscribe()` and `publish()`; non-caller shutdown/disconnect cancellations classify as `transient` so idempotent callers retry across broker or agent restarts.
+  - `extractWireServiceError`, `extractWireClientError`, `wireErrorCode` and `classifyWireFailure` match Wire errors structurally across duplicate or newer minor copies of `@stitchwire/client` instead of relying solely on `instanceof`, tolerating additive fields and classifying unknown future codes cautiously without ever marking them `safe`.
+- Deliver kernel-verified caller process identity on `serviceCaller(context).process` across machines over wire protocol version 2 ([client composition](docs/architecture/client-composition.md), [product boundaries](docs/architecture/product.md)).
+  - Carries `pid`, `uid`, `executable`, `name` and macOS `pidVersion`, read from the calling node's local Unix door via `serveNode` and `unixPeerOf`; cannot be forged through HTTP headers or JSON payload fields, and omitted for paired devices and protocol-1 peers.
+- Report broker-observed ISO 3166-1 alpha-2 `country` (`string | null`) for each node in `PresenceSchema`, `status().nodes` and `/health` over wire protocol version 2 ([distribution](docs/architecture/distribution.md), [client guide](packages/client/README.md)).
+  - Resolved offline once per broker admission from the peer IP via StitchKit `lookupServerCountry` (never performing DNS or network lookups and never exposing raw peer IPs), returning `null` for private, loopback or unknown addresses, preserving the last observed country while offline, merging across multiple brokers (`same` or `country + null` wins, conflicting countries yield `null`), and omitting the field for protocol-1 peers (`0.70.0`).
+  - Bundles the compressed country database inside the compiled single-file program and in `geo-data/server-country.mmdb.gz` of the npm runtime package; only brokers load it, while agents never open the database.
+- Provide the blocking Rust local-door crate `stitchwire-client` in `rust/` and document the `agent.sock` HTTP/NDJSON protocol ([local door](docs/architecture/local-door.md), [Rust client](rust/README.md)).
+  - Implements `status` (parsed + raw JSON), `EventPublisher` (`bootId` + per-topic monotonic `seq`) with three post-send `publish` outcomes (`Accepted`, `Refused`, `DeliveryUnknown`) plus pre-send `NotSent` errors, reconnecting `follow` with `Missed` detection, unary and streaming service calls, drop-in declaration/descriptor writers, and a bounded-concurrency `ServiceIngressServer` (`0600` Unix socket, HTTP `503` above `maxInflight`, exact `createServiceIngress` 400 refusal details) with immediate `poll(2)` cross-thread cancellation and zero-panic Clippy lints (`panic = "abort"` safe).
+  - Verifies TypeScript and Rust parity against one schema-generated corpus (`packages/contracts/fixtures/door-contract-examples.json`) and includes `bun run check:rust` in `bun run check`.
+- Ship reusable service call helpers in `@stitchwire/client` and record `callerProgram` in broker service and stream audit journals ([client guide](packages/client/README.md), [service diagnostics](docs/architecture/service-diagnostics.md)).
+  - Exports `createServiceCallQueue`, `withServiceCallQueue`, `createWireClientPool`, and `serviceBindingLimitsFromDescriptor`.
+  - `createServiceCallQueue` / `withServiceCallQueue` queues calls up to each service's `maxInflight` and/or a global `maxConcurrent` cap, removes aborted waiters without dispatching (`cancelled`, `not-dispatched`), enforces optional `maxWaitMs` (`capacity`, `not-dispatched`), and isolates `onObserve` telemetry errors.
+  - `createWireClientPool` shares one `WireClient` per Unix socket with lease-based idle eviction (`acquire`) and long-lived pinned access (`get`), evicting entries immediately if closed by a holder; `serviceBindingLimitsFromDescriptor` derives valid unary `limits` and `streamLimits` from any `ServiceDescriptor`.
+  - Broker `service`, `service-batch` (grouped per `callerProgram`) and `stream-open` audit records carry kernel-observed `callerProgram` on protocol-2 calls and refusals without exposing full filesystem paths.
+
+### Changed
+
+- Apply compatible `node.json` and `broker.json` policy and descriptor updates in place without dropping connections, sockets, or unaffected SSH sessions, service streams and event subscriptions ([configuration](docs/architecture/configuration.md), [fleet bundle](docs/architecture/fleet-bundle.md)).
+  - Uses StitchKit's `startConfigReloader` `update` hook with two-phase validation and synchronous table commit (falling back to full replacement on static field changes or mid-commit errors), re-checks policy across async open boundaries to close mid-open races, and hands live commands during full agent replacement to a process-owned `DetachedCommandDrainer` that drains before exit with zero orphaned children.
+- Summarize high-frequency agent service and publication audit journals into bounded per-minute `service-summary` and `publication-summary` frames and cap `agent.log` in place ([service diagnostics](docs/architecture/service-diagnostics.md)).
+  - Preserves exact call and publication counts (`serviceTraceCounts` / `publicationTraceCounts`), records bounded OS `callerProgram` names in summary keys, writes the first failure per key/minute, slow calls (`>= 1000 ms`), and sampled successes (`1/50` services, `1/100` publications) in full, bounds summary memory with a 256-key ceiling plus overflow row and fixed-memory `p50Ms`/`p90Ms`/`maxMs` histograms, and keeps `agent.log` under 8 MiB (retaining a 2 MiB whole-line tail at mode `0600`) via StitchKit `keepServiceLogShort`.
+- Switch multi-broker `TargetLaneSelector` from EWMA to a 9-sample rolling lower median with a 3% / 1.5 ms tie band and 5% / 2.5 ms Schmitt-trigger hysteresis so 10% tail spikes no longer knock callers onto a slower cross-host broker while genuine degradation still switches within 5 calls.
+- Carry protocol-2 `stream:chunk` payloads as raw bytes without base64 and coalesce small producer reads up to 32 KiB without timers ([service request bounds](docs/architecture/service-request-bounds.md)).
+  - Avoids eager binary stringification in `@socket.io/bun-engine`.
+  - Keeps protocol-1 (`base64`) compatibility in both directions for `0.70.0` peers and paired devices and leaves the local Unix door JSON format unchanged.
+- Advance the wire protocol ceiling to version 2 and raise the default broker stream byte limit from 64 MiB to 1 GiB ([service request bounds](docs/architecture/service-request-bounds.md)).
+  - Keeps the `N` / `N-1` rolling compatibility window with protocol version 1, raises the maximum broker stream byte limit to 2 GiB, and caps protocol-1 peers at 256 MiB in both `stream:open` and `stream:invoke`.
+- Abort in-flight service streams immediately as `denied` on both broker and target agent when a grant, service declaration or device is revoked.
+- Refuse a file above the stream limit before its first byte, and name the limit; `admission.maxStreamBytes` of a broker changes without dropping connections ([service request bounds](docs/architecture/service-request-bounds.md)).
+
+### Fixed
+
+- Hear new service and event declarations on Linux after their folder was removed and made again at once. The new folder can keep the inode number of the old one, and the agent went on watching the removed folder.
+- Close the step of a command that is stopped right after it starts, instead of leaving it running in the step file.
+- Stop agents with quiet open service streams in fractions of a second instead of stalling ~5 s on `LANE_ACK_TIMEOUT_MS` after lane disconnect, and log per-phase stop timings for both agents and brokers ([configuration](docs/architecture/configuration.md)).
+  - Cancels stream producers synchronously before `ServiceExecutor.drain()` aborts owner HTTP bodies and settles in-flight lane stream and unsubscribe ACKs immediately when a broker lane disconnects.
+- Keep calling services built with `@stitchwire/client` 0.41.0 and earlier, which refuse a request that names the calling process ([service diagnostics](docs/architecture/service-diagnostics.md)).
+  - The agent repeats the refused request without `callerProcess` and remembers it until the service opens its socket again. The handler of such a service never saw the first request.
+  - Another `invalid-request` answer of a service is written in the audit and shown by `status` and `doctor` with its reason.
+- Accept a grant of an outer node to itself without a warning: its own agent serves such a call, so the broker neither keeps the grant nor reports it as refused ([service diagnostics](docs/architecture/service-diagnostics.md)).
+- Deliver the bytes of a service stream that fit below `responseBytes` before reporting `limit` ([client composition](docs/architecture/client-composition.md)).
+  - A busy machine could join two records into one read above the limit. The whole read was dropped, and `followServiceStream` stopped although the first record fitted.
+- Finish an enrollment while the agent replaces itself because another owner or the fleet changed the same configuration ([enrollment](docs/architecture/enrollment.md)).
+  - The proof call met the closed door of the agent and `apply` answered `proof-failed`, although the node was ready a moment later.
+- Find the configuration that the installed service names when the default folder of a Linux machine is empty ([distribution](docs/architecture/distribution.md)).
+  - `status`, `status --brief` and `doctor` no longer call a working machine unconfigured or its configuration a different one.
+  - An installation there again refuses a version above the oldest broker.
+
 ## 0.70.0 — 2026-12-29
 
 A phone or a tablet connects with a key of its own, paired by a QR code, and calls what the owners of services opened to it.

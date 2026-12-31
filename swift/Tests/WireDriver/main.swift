@@ -72,6 +72,10 @@ actor Driver {
         switch command.do {
         case "pair":
             return use(try await WireConnection.pair(link: command.link ?? "", name: "Pocket", vault: vault))
+        case "add":
+            guard let connection else { throw WireError.closed }
+            try await connection.add(link: command.link ?? "")
+            return ["added": true]
         case "restore":
             guard let restored = try await WireConnection.restore(from: vault) else { return ["restored": false] }
             return use(restored)

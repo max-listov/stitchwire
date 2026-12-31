@@ -63,11 +63,34 @@ export class UnansweredQuestions {
     }
   }
 
+  /** Clears retry tracking when a lane disconnects; reconnect asks fresh immediately. */
+  forget(id: string): void {
+    this.lostAt.delete(id);
+    this.deferred.delete(id);
+  }
+
   /** The lanes whose last question went unanswered long enough ago, with nothing open to them. */
   due(pollMs: number): string[] {
     const cutoff = Date.now() - RETRY_POLLS * pollMs;
     return [...this.lostAt]
       .filter(([id, at]) => at <= cutoff && !this.isOpen(id))
       .map(([id]) => id);
+  }
+
+  /**
+   * Milliseconds until the earliest unanswered non-open lane becomes due for retry, or `null` when
+   * no lane owes a retry. Lets callers arm one single `setTimeout` to the nearest deadline instead
+   * of running a periodic idle timer.
+   */
+  nextDueIn(pollMs: number): number | null {
+    const now = Date.now();
+    const spacing = RETRY_POLLS * pollMs;
+    let nearest: number | null = null;
+    for (const [id, at] of this.lostAt) {
+      if (this.isOpen(id)) continue;
+      const remaining = Math.max(0, at + spacing - now);
+      if (nearest === null || remaining < nearest) nearest = remaining;
+    }
+    return nearest;
   }
 }

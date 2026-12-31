@@ -20,10 +20,17 @@ import {
 import type { Presence } from '../../../contracts/src/protocol/presence.ts';
 import { bestKnownRelease } from '../../../contracts/src/protocol/release.ts';
 import { type Result, syntheticResult } from '../../../contracts/src/protocol/rpc.ts';
-import { serviceFailure } from '../../../contracts/src/service/contracts.ts';
+import {
+  type CallerProcess,
+  serviceFailure,
+} from '../../../contracts/src/service/contracts.ts';
+import type { Audit } from '../broker/audit.ts';
 import { dropInDirs } from '../config/drop-in.ts';
 import type { BrokerEndpoint, NodeConfig } from '../config/node.ts';
+import type { DirectConnectionTiming } from '../direct/connection.ts';
+import { DirectManager } from '../direct/manager.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
+import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import { serviceAbortOrigin } from '../service/cancellation.ts';
 import { ServiceExecutor } from '../service/executor.ts';
@@ -37,6 +44,8 @@ import type {
   LaneHealth,
 } from './agent-contract.ts';
 import { createLaneAgent } from './broker-lane.ts';
+import { canUpdateNodeInPlace, requiredServiceStreamKeys } from './config-update.ts';
+import type { DetachedCommandDrainer } from './detached-commands.ts';
 import { NodeDevices } from './devices.ts';
 import { topicAllowance } from './event-policy.ts';
 import { EventSubscriptions } from './event-subscriptions.ts';
@@ -50,12 +59,20 @@ import { PeerObserver } from './peer-observation.ts';
 import { mergePresence } from './presence.ts';
 import type { TracePublication } from './publication-trace.ts';
 import { RequestDeadline } from './request-deadline.ts';
+import { RevokedDeviceStore, revokedDevicesPath } from './revoked-devices.ts';
 import { RoutedStream } from './routed-stream.ts';
 import { ServiceDeclarer } from './service-declarations.ts';
+import type {
+  SshCallerCallbacks,
+  SshCallerOpenRequest,
+  SshCallerOpenResult,
+} from './ssh-caller.ts';
+import { SshTargetManager } from './ssh-target.ts';
+import { projectDoorStateSnapshot, StateStreamHub } from './state-stream.ts';
 import type { StreamConsumerEvent } from './stream-consumer.ts';
 import { TopicDeclarer } from './topic-declarations.ts';
 
-/** Intervals a test shortens so it waits for the condition rather than for a production timer. */
+/** Intervals and lifecycle hooks a caller or test supplies to `createAgent`. */
 interface AgentTiming {
   /** How often owners' declaration files are re-read. */
   declarationPollMs?: number;
@@ -63,6 +80,12 @@ interface AgentTiming {
   subscriptionRetry?: LaneRetryPolicy;
   /** Producer slow-consumer credit timeout override for local service-stream loopback tests. */
   streamSlowConsumerTimeoutMs?: number;
+  /** Process-owned drainer that adopts live remote commands so reloads do not stall on command grace. */
+  detachedCommands?: DetachedCommandDrainer;
+  /** Node audit journal receiving direct connection lifecycle, stream and SSH admission records. */
+  directAudit?: Audit;
+  /** Timing overrides for direct mTLS handshake/probe watchdogs (used in deterministic tests). */
+  directTiming?: DirectConnectionTiming;
 }
 /** Why nothing could be dispatched: no lane was connected, or presence never became authoritative. */
 function noLaneFailure(cause: 'no-connected-lane' | 'presence-pending-timeout'): Refused {
@@ -90,7 +113,14 @@ export function createAgent(
   traceService?: TraceService,
   timing: AgentTiming = {},
 ): Agent {
+  let currentConfig = config;
+  let currentOrigin = origin;
   const dropIn = dropInDirs(config, origin?.path);
+  const reservedServiceKeys = requiredServiceStreamKeys(
+    config,
+    dropIn.services !== undefined,
+  );
+  let directManager: DirectManager | undefined;
   /** The fleet bundle this node keeps, and the configuration it projects. */
   const fleet = new FleetFollower(
     config.nodeId,
@@ -98,13 +128,17 @@ export function createAgent(
     config,
     origin?.path,
     reload,
+    () => directManager?.pushFleetUpdateToAll(),
   );
+  const revokedDevices = new RevokedDeviceStore(revokedDevicesPath(config.agentSocket));
   const serviceExecutor = new ServiceExecutor(
     config.services,
     config.nodeId,
     undefined,
     traceService,
+    (device) => revokedDevices.isRevoked(device),
   );
+  const sshTargets = new SshTargetManager(config);
   const executionAdmission = new ExecutionAdmission(config.admission, config.allow);
   const streamAdmission = streamExecutionAdmission(config, dropIn.services !== undefined);
   // Shared across every broker lane and local service-stream loopback so `maxStreamConsumers`
@@ -133,17 +167,25 @@ export function createAgent(
     dropIn.events,
   );
   /** Services this node's owners declare: served here, and their callers told to every broker lane. */
+  let lanes: BrokerLane[] = [];
   const serviceDeclarer = new ServiceDeclarer(
     config.nodeId,
     config.services,
-    (policy) => serviceExecutor.replacePolicy(policy),
+    (policy) => {
+      serviceExecutor.replacePolicy(policy);
+      localServiceStreams.revokeDisallowed(policy);
+      for (const lane of lanes) lane.agent.revokeDisallowedStreams(policy);
+      directManager?.updatePolicy(currentConfig, policy);
+    },
     timing.declarationPollMs,
     dropIn.services,
   );
-  // Holds the selector once built below so lane RTT callbacks registered during construction
-  // never observe a TDZ while still routing passive RTT updates and disconnects into it.
+  // Holds the selector, device manager, and state hub once built below so lane callbacks registered
+  // during construction never observe a TDZ while still routing passive updates and reconnects.
   let activeSelector: TargetLaneSelector<LaneAgent> | undefined;
-  const lanes: BrokerLane[] = config.brokers.map((endpoint) => ({
+  let nodeDevices: NodeDevices | undefined;
+  let stateHub: StateStreamHub | undefined;
+  lanes = config.brokers.map((endpoint) => ({
     endpoint,
     agent: createLaneAgent(
       { ...config, ...endpoint },
@@ -157,6 +199,9 @@ export function createAgent(
         declarer.laneChanged(endpoint.id);
         serviceDeclarer.laneChanged(endpoint.id);
         fleet.laneChanged(endpoint.id);
+        nodeDevices?.laneChanged(endpoint.id);
+        stateHub?.notify();
+        void directManager?.refreshNetwork();
       },
       serviceExecutor,
       trace,
@@ -167,13 +212,63 @@ export function createAgent(
           activeSelector?.recordTargetRtt(endpoint.id, target, rttMs),
         onDisconnect: () => activeSelector?.clearLane(endpoint.id),
       },
+      sshTargets,
+      timing.detachedCommands,
     ),
   }));
+  stateHub = new StateStreamHub(() =>
+    projectDoorStateSnapshot({
+      config: currentConfig,
+      lanes: lanes.map((lane) => lane.agent.laneState()),
+      topicDeclarations: declarer.snapshot(),
+      serviceDeclarations: serviceDeclarer.snapshot(),
+      bundle: fleet.snapshot(),
+      devices: revokedDevices.status(),
+    }),
+  );
+  const notifyState = () => stateHub?.notify();
+  declarer.onStateChange(notifyState);
+  serviceDeclarer.onStateChange(notifyState);
+  fleet.onStateChange(notifyState);
+  revokedDevices.onChange(notifyState);
   for (const lane of lanes) {
     declarer.attach(lane.endpoint.id, lane.agent);
     serviceDeclarer.attach(lane.endpoint.id, lane.agent);
     fleet.attach(lane.endpoint.id, lane.agent);
+    lane.agent.presence.subscribe(notifyState);
     lane.agent.onFleetOffer((serial) => fleet.offered(lane.endpoint.id, serial));
+    lane.agent.onServiceDeclareAck((ack) =>
+      serviceDeclarer.applyLaneAck(lane.endpoint.id, ack),
+    );
+    lane.agent.onTopicDeclareAck((ack) => declarer.applyLaneAck(lane.endpoint.id, ack));
+  }
+  if (config.direct.enabled) {
+    directManager = new DirectManager({
+      getConfig: () => currentConfig,
+      serviceExecutor,
+      streamAdmission,
+      streamConsumerSlots,
+      sshTargets,
+      fleet,
+      audit: timing.directAudit,
+      traceService,
+      onAvailabilityChange: () => availability.advance(),
+      onEndpointsChanged: (endpoints) => {
+        for (const lane of lanes) lane.agent.announceDirectEndpoints(endpoints);
+      },
+      timing: timing.directTiming,
+    });
+    for (const lane of lanes) {
+      lane.agent.onDirectPeerHints((hints) =>
+        directManager?.ingestPeerHints(hints.peers),
+      );
+    }
+    void directManager.start().catch((error: unknown) => {
+      wireLogger.error('[wire:direct] failed to start direct LAN listener', {
+        node: config.nodeId,
+        error,
+      });
+    });
   }
   declarer.start();
   serviceDeclarer.start();
@@ -181,6 +276,11 @@ export function createAgent(
   // Stated once at construction: a lane that never manages to connect never fires a connection
   // change either, so without this a node that reached nothing would have nothing to report.
   report();
+  nodeDevices = new NodeDevices(config.nodeId, lanes, revokedDevices, (device) => {
+    for (const lane of lanes) lane.agent.revokeDeviceStreams(device);
+  });
+  for (const lane of lanes) nodeDevices.laneChanged(lane.endpoint.id);
+  const devicesManager = nodeDevices;
   const laneIds = new Map<LaneAgent, string>(
     lanes.map((lane) => [lane.agent, lane.endpoint.id]),
   );
@@ -263,7 +363,7 @@ export function createAgent(
   );
 
   const call = async (request: LocalCall, signal?: AbortSignal): Promise<Result> => {
-    const budgetMs = request.timeoutMs ?? config.defaultTimeoutMs;
+    const budgetMs = request.timeoutMs ?? currentConfig.defaultTimeoutMs;
     const deadline = new RequestDeadline(budgetMs);
     const selected = await selector.select(request.to, budgetMs, signal);
     if (selected.state === 'aborted' || signal?.aborted === true)
@@ -291,31 +391,65 @@ export function createAgent(
       streamId: crypto.randomUUID(),
       from: 'broker',
       reason,
+      delivery: 'not-dispatched',
       ...refused,
     };
   }
+  /**
+   * Attempts to acquire an alive direct mTLS lane to `target`. When idle longer than 2 s, runs a
+   * bounded pre-dispatch `direct:ping` (250 ms ceiling) so silently dropped links fall through to
+   * the broker with zero double execution.
+   */
+  const tryDirectLane = async (
+    target: string,
+    remainingMs: number,
+  ): Promise<ReturnType<DirectManager['readyLaneFor']>> => {
+    const candidate = directManager?.readyLaneFor(target);
+    if (candidate === undefined) return undefined;
+    const alive = await candidate.ensureAlive(Math.min(250, Math.max(50, remainingMs)));
+    return alive ? candidate : undefined;
+  };
+
   const openStream = (
     request: LocalStreamRequest,
+    callerProcess?: CallerProcess,
   ): AsyncIterableIterator<StreamConsumerEvent> => {
     /**
      * A service stream addressed to THIS serving node runs locally through `ServiceExecutor` and
      * `StreamConsumer` instead of crossing a broker lane — the same reasoning as unary self-call
      * below. `serves: false` and profile streams stay on the broker path deliberately.
      */
-    if (
-      request.to === config.nodeId &&
-      config.serves &&
-      'source' in request &&
-      request.source.kind === 'service'
-    ) {
-      return localServiceStreams.open(request);
+    const isServiceStream = 'source' in request && request.source.kind === 'service';
+    if (request.to === config.nodeId && config.serves && isServiceStream) {
+      return localServiceStreams.open(request, callerProcess);
     }
-    const budgetMs = request.timeoutMs ?? config.defaultTimeoutMs;
+    const budgetMs = request.timeoutMs ?? currentConfig.defaultTimeoutMs;
     const deadline = new RequestDeadline(budgetMs);
     const controller = new AbortController();
+    const routeSelection = (async () => {
+      if (isServiceStream && directManager !== undefined) {
+        const directLane = await tryDirectLane(request.to, deadline.remaining());
+        if (directLane !== undefined) {
+          return { state: 'direct' as const, lane: directLane };
+        }
+      }
+      return selector.select(request.to, deadline.remaining(), controller.signal);
+    })();
     return new RoutedStream(
-      selector.select(request.to, budgetMs, controller.signal),
+      routeSelection,
       (selected) => {
+        if (selected.state === 'direct') {
+          const timeoutMs = deadline.remaining();
+          if (timeoutMs <= 0)
+            return failedStream(
+              unclassifiedFailure(
+                'timeout',
+                'the stream deadline elapsed before dispatch',
+              ),
+              'timeout',
+            );
+          return selected.lane.openStream({ ...request, timeoutMs }, callerProcess);
+        }
         if (selected.state === 'aborted')
           return failedStream(
             unclassifiedFailure(
@@ -332,7 +466,7 @@ export function createAgent(
             unclassifiedFailure('timeout', 'the stream deadline elapsed before dispatch'),
             'timeout',
           );
-        return selected.lane.openStream({ ...request, timeoutMs });
+        return selected.lane.openStream({ ...request, timeoutMs }, callerProcess);
       },
       () => controller.abort(),
     );
@@ -347,7 +481,7 @@ export function createAgent(
       for (const presence of laneStatus.nodes) {
         const current = nodes.get(presence.nodeId);
         if (current === undefined) {
-          nodes.set(presence.nodeId, presence);
+          nodes.set(presence.nodeId, { ...presence, country: presence.country ?? null });
           continue;
         }
         nodes.set(presence.nodeId, mergePresence(current, presence));
@@ -397,16 +531,72 @@ export function createAgent(
           ),
         localDelivery: localBus.diagnostics(),
       },
-      services: { ...first.services, declarations: serviceDeclarer.snapshot() },
+      services: (() => {
+        const ingressRefusals = serviceExecutor.ingressRefusals();
+        return {
+          ...first.services,
+          declarations: serviceDeclarer.snapshot(),
+          ...(ingressRefusals.length === 0 ? {} : { ingressRefusals }),
+        };
+      })(),
       bundle: fleet.snapshot(),
       nodes: [...nodes.values()].sort((left, right) =>
         left.nodeId.localeCompare(right.nodeId),
       ),
+      ...(directManager === undefined ? {} : { direct: directManager.status() }),
+      ...(revokedDevices.status() === undefined
+        ? {}
+        : { devices: revokedDevices.status() }),
     };
   };
 
+  const openSsh = async (
+    request: SshCallerOpenRequest,
+    callbacks: SshCallerCallbacks,
+  ): Promise<SshCallerOpenResult> => {
+    const timeoutMs = Math.max(1_000, request.timeoutMs ?? 20_000);
+    const deadline = new RequestDeadline(timeoutMs);
+    if (directManager !== undefined) {
+      const directLane = await tryDirectLane(request.to, deadline.remaining());
+      if (directLane !== undefined) {
+        const remaining = deadline.remaining();
+        if (remaining <= 0) {
+          return {
+            ok: false,
+            refused: transportFailure(
+              'acknowledgement-timeout',
+              `ssh open timed out after ${timeoutMs}ms`,
+            ),
+          };
+        }
+        return directLane.openSsh({ ...request, timeoutMs: remaining }, callbacks);
+      }
+    }
+    const selected = await selector.select(request.to, deadline.remaining());
+    if (selected.state === 'aborted') {
+      return {
+        ok: false,
+        refused: unclassifiedFailure('cancelled', 'ssh open cancelled'),
+      };
+    }
+    if (selected.state === 'unavailable') {
+      return { ok: false, refused: noLaneFailure(selected.cause) };
+    }
+    const remaining = deadline.remaining();
+    if (remaining <= 0) {
+      return {
+        ok: false,
+        refused: transportFailure(
+          'acknowledgement-timeout',
+          `ssh open timed out after ${timeoutMs}ms`,
+        ),
+      };
+    }
+    return selected.lane.openSsh({ ...request, timeoutMs: remaining }, callbacks);
+  };
+
   const multiHome: Agent = {
-    invokeService: async (request, signal) => {
+    invokeService: async (request, signal, callerProcess, invocationId) => {
       if (signal?.aborted)
         return serviceFailure(
           'cancelled',
@@ -436,11 +626,46 @@ export function createAgent(
        */
       if (request.to === config.nodeId && config.serves)
         return serviceExecutor.execute(
-          { ...request, id: crypto.randomUUID(), from: config.nodeId },
+          {
+            ...request,
+            id: crypto.randomUUID(),
+            from: config.nodeId,
+            ...(callerProcess === undefined ? {} : { callerProcess }),
+          },
           signal ?? new AbortController().signal,
         );
       const deadline = new RequestDeadline(request.timeoutMs);
-      const selected = await selector.select(request.to, request.timeoutMs, signal);
+      if (directManager !== undefined) {
+        const directLane = await tryDirectLane(request.to, deadline.remaining());
+        if (signal?.aborted)
+          return serviceFailure(
+            'cancelled',
+            'not-dispatched',
+            null,
+            'none',
+            undefined,
+            serviceAbortOrigin(signal),
+          );
+        if (directLane !== undefined) {
+          const remaining = deadline.remaining();
+          if (remaining <= 0)
+            return serviceFailure(
+              'timeout',
+              'not-dispatched',
+              null,
+              'none',
+              undefined,
+              'caller-deadline',
+            );
+          return directLane.invokeService(
+            { ...request, timeoutMs: remaining },
+            signal,
+            callerProcess,
+            invocationId,
+          );
+        }
+      }
+      const selected = await selector.select(request.to, deadline.remaining(), signal);
       const timeoutMs = deadline.remaining();
       if (selected.state === 'aborted' || signal?.aborted)
         return serviceFailure(
@@ -462,20 +687,28 @@ export function createAgent(
           undefined,
           'caller-deadline',
         );
-      return selected.lane.invokeService({ ...request, timeoutMs }, signal);
+      return selected.lane.invokeService(
+        { ...request, timeoutMs },
+        signal,
+        callerProcess,
+        invocationId,
+      );
     },
     observePeer,
     brokerHealth,
-    devices: new NodeDevices(config.nodeId, lanes),
+    devices: devicesManager,
     call,
     openStream,
+    openSsh,
     publishEvent: (request, signal) => publisher.publish(request, signal),
     subscribeEvents: (request) => subscriptions.open(request),
+    followState: () => stateHub.subscribe(),
     status,
     get connected() {
       return lanes.some((lane) => lane.agent.connected);
     },
     drainLocal: async () => {
+      stateHub.close();
       executionAdmission.stopAdmission();
       streamAdmission.stopAdmission();
       streamConsumerSlots.stopAdmission();
@@ -483,28 +716,147 @@ export function createAgent(
       declarer.stop();
       serviceDeclarer.stop();
       fleet.stop();
+      sshTargets.stop();
       availability.close();
-      // Cancel every lane and active loopback stream synchronously before yielding: executor
-      // completion must not publish a result through a lane still waiting for unrelated cleanup.
+      // Cancel every lane's producers and active loopback streams synchronously BEFORE
+      // `serviceExecutor.drain()` aborts owner HTTP bodies so quiet open service streams never
+      // enter the error-reporting path into a closing lane.
       const localStreamDrain = localServiceStreams.drain();
+      const directProducerStop = directManager?.stopProducers() ?? Promise.resolve();
+      const producerStops = lanes.map((lane) => lane.agent.stopProducers());
       const laneDrains = lanes.map((lane) => lane.agent.drainLocal());
       const serviceDrain = serviceExecutor.drain();
       await Promise.all([
         localStreamDrain,
+        directProducerStop,
+        ...producerStops,
         serviceDrain,
         ...laneDrains,
         subscriptions.drain(),
       ]);
     },
-    stop: async () => {
-      await multiHome.drainLocal();
-      await Promise.all(lanes.map((lane) => lane.agent.stop()));
+    update: async (nextConfig, nextOrigin) => {
+      // Phase 1: resolve drop-in directories and read/plan all declarations without mutating state.
+      const effectiveOrigin = nextOrigin ?? currentOrigin;
+      const nextDropIn = dropInDirs(nextConfig, effectiveOrigin?.path);
+      if (
+        !canUpdateNodeInPlace(
+          currentConfig,
+          nextConfig,
+          reservedServiceKeys,
+          nextDropIn.services !== undefined,
+        )
+      ) {
+        return 'restart';
+      }
+      let servicePlan: ReturnType<typeof serviceDeclarer.prepareConfigUpdate>;
+      let topicPlan: ReturnType<typeof declarer.prepareConfigUpdate>;
+      let nextPublishAllowance: ReturnType<typeof topicAllowance>;
+      let nextSubscribeAllowance: ReturnType<typeof topicAllowance>;
+      try {
+        servicePlan = serviceDeclarer.prepareConfigUpdate(
+          nextConfig.services,
+          nextDropIn.services,
+        );
+        topicPlan = declarer.prepareConfigUpdate(nextConfig.events, nextDropIn.events);
+        nextPublishAllowance = topicAllowance(nextConfig.events, 'publish');
+        nextSubscribeAllowance = topicAllowance(nextConfig.events, 'subscribe');
+      } catch (error) {
+        wireLogger.error(
+          '[wire] agent in-place prepare failed; falling back to restart',
+          {
+            node: currentConfig.nodeId,
+            error,
+          },
+        );
+        return 'restart';
+      }
+      // Phase 2: commit all live policy tables synchronously with no awaits in between.
+      // Any unexpected error mid-commit signals full replacement so half-applied policy never runs.
+      try {
+        currentConfig = nextConfig;
+        currentOrigin = effectiveOrigin;
+        localServiceStreams.updateDefaultTimeoutMs(nextConfig.defaultTimeoutMs);
+        // Updates `ServiceExecutor` first and revokes disallowed service streams immediately.
+        serviceDeclarer.commitConfigUpdate(servicePlan);
+        declarer.commitConfigUpdate(topicPlan);
+        publisher.updateAllowance(nextPublishAllowance);
+        subscriptions.updateAllowance(nextSubscribeAllowance);
+        for (const lane of lanes) lane.agent.updateConfig(nextConfig, effectiveOrigin);
+        // Replaces SSH target policy first, then revokes disallowed pending/active SSH sessions.
+        sshTargets.updateConfig(nextConfig.ssh);
+        directManager?.updatePolicy(nextConfig, serviceExecutor.currentPolicy());
+        fleet.updateRunning(nextConfig);
+        // Phase 3: revoke active event subscriptions disallowed by the newly committed tables.
+        subscriptions.revokeDisallowed();
+        for (const lane of lanes) lane.agent.revokeDisallowedSubscriptions();
+        stateHub.notify();
+      } catch (error) {
+        wireLogger.error(
+          '[wire] agent in-place commit failed; restarting with fresh handle',
+          {
+            node: currentConfig.nodeId,
+            error,
+          },
+        );
+        throw error;
+      }
       await Promise.all([
-        executionAdmission.drain(),
-        streamAdmission.drain(),
-        streamConsumerSlots.drain(),
-        publisher.drain(),
+        servicePlan.changed ? serviceDeclarer.announceCurrent() : Promise.resolve(),
+        topicPlan.changed ? declarer.announceCurrent() : Promise.resolve(),
       ]);
+      return 'applied';
+    },
+    stop: async () => {
+      const stopStarted = performance.now();
+      const drainLocalStarted = performance.now();
+      await multiHome.drainLocal();
+      const drainLocalMs = Math.round(performance.now() - drainLocalStarted);
+
+      const lanesStopStarted = performance.now();
+      await Promise.all([
+        ...lanes.map((lane) => lane.agent.stop()),
+        directManager?.stop() ?? Promise.resolve(),
+      ]);
+      const lanesStopMs = Math.round(performance.now() - lanesStopStarted);
+
+      const admissionsStarted = performance.now();
+      const activeBeforeDrain = {
+        execution: executionAdmission.active,
+        streamProducer: streamAdmission.active,
+        streamConsumer: streamConsumerSlots.getSnapshot().active,
+        publish: publisher.pending,
+      };
+      const timed = async (work: Promise<unknown>): Promise<number> => {
+        const started = performance.now();
+        await work;
+        return Math.round(performance.now() - started);
+      };
+      const [executionMs, streamProducerMs, streamConsumerMs, publishMs] =
+        await Promise.all([
+          timing.detachedCommands === undefined
+            ? timed(executionAdmission.drain())
+            : Promise.resolve(0),
+          timed(streamAdmission.drain()),
+          timed(streamConsumerSlots.drain()),
+          timed(publisher.drain()),
+        ]);
+      const admissionsDrainMs = Math.round(performance.now() - admissionsStarted);
+      wireLogger.info('[wire] agent lanes stopped', {
+        node: config.nodeId,
+        totalMs: Math.round(performance.now() - stopStarted),
+        drainLocalMs,
+        lanesStopMs,
+        admissionsDrainMs,
+        activeBeforeDrain,
+        waitMs: {
+          execution: executionMs,
+          streamProducer: streamProducerMs,
+          streamConsumer: streamConsumerMs,
+          publish: publishMs,
+        },
+        detachedCommands: timing.detachedCommands?.pending ?? 0,
+      });
     },
   };
   return multiHome;

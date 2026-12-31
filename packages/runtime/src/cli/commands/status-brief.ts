@@ -5,8 +5,10 @@
  * a failure of the question.
  *
  * The ceiling is this product's rule, so this product states it: a node never runs ahead of its
- * brokers. A broker that does not answer, or does not state its release, could be the older one, so
- * the ceiling then stays at this build's own version: no upgrade.
+ * living brokers. At least one broker must answer with a rankable release; silent brokers (or ones
+ * that state no release) do not block an upgrade while a living broker permits it, and are named so
+ * the operator knows the node will stay connected through the remaining broker(s) if they return on
+ * an older release. When no broker answers with a release, upgrades are refused.
  */
 
 import { existsSync } from 'node:fs';
@@ -62,29 +64,82 @@ async function readBroker(lane: NodeConfig['brokers'][number]): Promise<BrokerRe
   }
 }
 
-/** The ceiling the node's brokers set: the oldest of them, or this build when one of them is silent. */
+interface BrokerCeilingDecision {
+  readonly ceiling: z.infer<typeof UpdateCeilingSchema>;
+  /** True when at least one broker answered with a rankable semver release. */
+  readonly hasLivingBroker: boolean;
+  /** Notice naming brokers that did not answer (or stated no release) alongside living ones. */
+  readonly silentNotice: string | null;
+}
+
+function formatSilentBrokers(silent: readonly BrokerReading[]): string {
+  return silent
+    .map(({ lane, error }) => `broker ${lane} ${error ?? 'did not answer'}`)
+    .join(', ');
+}
+
+/**
+ * The ceiling the node's living brokers set: the oldest living broker that stated a rankable
+ * release. Silent brokers (and brokers that state no release) are excluded from the ceiling while
+ * at least one living broker answers, and named with what happens if they return on an older
+ * release. When no broker answers with a release, the ceiling holds at this build's version.
+ */
+export function evaluateBrokerCeiling(
+  readings: readonly BrokerReading[],
+  currentVersion = RELEASE_VERSION,
+): BrokerCeilingDecision {
+  if (readings.length === 0) {
+    return {
+      ceiling: {
+        maxVersion: currentVersion,
+        reason: 'the brokers of this node are unknown',
+      },
+      hasLivingBroker: false,
+      silentNotice: null,
+    };
+  }
+  const living: Array<{ lane: string; version: string }> = [];
+  const silent: BrokerReading[] = [];
+  for (const reading of readings) {
+    if (reading.version === null) silent.push(reading);
+    else living.push({ lane: reading.lane, version: reading.version });
+  }
+  const [first, ...rest] = living;
+  if (first === undefined) {
+    return {
+      ceiling: {
+        maxVersion: currentVersion,
+        reason: `${formatSilentBrokers(silent)}, and no broker answered with a release`,
+      },
+      hasLivingBroker: false,
+      silentNotice: null,
+    };
+  }
+  let oldest = first;
+  for (const candidate of rest) {
+    if (compareVersions(candidate.version, oldest.version) < 0) oldest = candidate;
+  }
+  const pronoun = silent.length === 1 ? 'it returns' : 'they return';
+  const ref = silent.length === 1 ? 'it is' : 'they are';
+  const silentNotice =
+    silent.length === 0
+      ? null
+      : `${formatSilentBrokers(silent)}; if ${pronoun} on an older release, this node stays connected through the remaining broker(s) until ${ref} updated`;
+  const reason =
+    silentNotice === null
+      ? `broker ${oldest.lane} runs ${oldest.version}, and a node never runs ahead of its brokers`
+      : `broker ${oldest.lane} runs ${oldest.version}; ${silentNotice}`;
+  return {
+    ceiling: { maxVersion: oldest.version, reason },
+    hasLivingBroker: true,
+    silentNotice,
+  };
+}
+
 function brokerCeiling(
   readings: readonly BrokerReading[],
 ): z.infer<typeof UpdateCeilingSchema> {
-  let oldest: { lane: string; version: string } | null = null;
-  for (const { lane, version, error } of readings) {
-    if (version === null)
-      return {
-        maxVersion: RELEASE_VERSION,
-        reason: `broker ${lane} ${error ?? 'did not answer'}, and a node never runs ahead of its brokers`,
-      };
-    if (oldest === null || compareVersions(version, oldest.version) < 0)
-      oldest = { lane, version };
-  }
-  if (oldest === null)
-    return {
-      maxVersion: RELEASE_VERSION,
-      reason: 'the brokers of this node are unknown',
-    };
-  return {
-    maxVersion: oldest.version,
-    reason: `broker ${oldest.lane} runs ${oldest.version}, and a node never runs ahead of its brokers`,
-  };
+  return evaluateBrokerCeiling(readings).ceiling;
 }
 
 const NODE = agentReading(agentSocketPath);
@@ -151,18 +206,24 @@ function oldestDaemon(daemons: readonly DaemonReading[]): string | null {
 }
 
 /**
- * Why this build may not run on this node, or null: some broker is older or does not say. A machine
- * with a broker is its operator's to upgrade, in an order only the operator knows.
+ * Why this build may not run on this node, or null: no broker answered with a release, or a living
+ * broker is older. A machine with a broker is its operator's to upgrade, in an order only the
+ * operator knows. When allowed with silent brokers present, calls `say` with the silent-broker
+ * notice so the installer reports it.
  */
-export async function aboveCeiling(): Promise<string | null> {
+export async function aboveCeiling(say?: (line: string) => void): Promise<string | null> {
   if (!existsSync(paths.nodeConfig) || existsSync(paths.brokerConfig)) return null;
   const brokers = await readNodeBrokers();
-  const { maxVersion, reason } = brokerCeiling(brokers);
-  const isKnown = brokers.length > 0 && brokers.every(({ version }) => version !== null);
-  if (!isKnown) return reason;
-  return compareVersions(RELEASE_VERSION, maxVersion) > 0
-    ? `${reason}; the highest version is ${maxVersion}`
-    : null;
+  const { ceiling, hasLivingBroker, silentNotice } = evaluateBrokerCeiling(
+    brokers,
+    RELEASE_VERSION,
+  );
+  if (!hasLivingBroker) return ceiling.reason;
+  if (compareVersions(RELEASE_VERSION, ceiling.maxVersion) > 0) {
+    return `${ceiling.reason}; the highest version is ${ceiling.maxVersion}`;
+  }
+  if (silentNotice !== null) say?.(silentNotice);
+  return null;
 }
 
 async function briefStatus(): Promise<BriefStatus> {

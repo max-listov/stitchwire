@@ -1,9 +1,11 @@
 import { createBoundedAdmission } from 'stitchkit/application';
-import { createHandler, implement, type RawRoute } from 'stitchkit/server';
+import { createHandler, implement, type RawRoute, unixPeerOf } from 'stitchkit/node';
 import { z } from 'zod';
 import { LOCAL_API_VERSION } from '../../../contracts/src/door/common.ts';
 import { doorPath } from '../../../contracts/src/door/paths.ts';
 import {
+  type CallerProcess,
+  CallerProcessSchema,
   SERVICE_MAX_INFLIGHT,
   SERVICE_MAX_TIMEOUT_MS,
   type ServiceCall,
@@ -15,10 +17,29 @@ import { serviceContract } from '../../../contracts/src/service/service-contract
 import { serviceAbortOrigin } from './cancellation.ts';
 import type { TraceService } from './trace.ts';
 
+/** Reads kernel peer identity from the incoming Unix door request before it is cloned. */
+function readCallerProcess(req: Request): CallerProcess | undefined {
+  const peer = unixPeerOf({ req });
+  if (peer === undefined) return undefined;
+  const parsed = CallerProcessSchema.safeParse({
+    pid: peer.pid,
+    uid: peer.uid,
+    pidVersion: peer.pidVersion,
+    executable: peer.executable,
+    name: peer.name,
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
 /** Admission and deadline include body parsing, not just the typed handler. */
 export function createLocalServiceRoute(
   source: {
-    invokeService(input: ServiceCall, signal?: AbortSignal): Promise<ServiceOutcome>;
+    invokeService(
+      input: ServiceCall,
+      signal?: AbortSignal,
+      callerProcess?: CallerProcess,
+      invocationId?: string,
+    ): Promise<ServiceOutcome>;
   },
   trace?: TraceService,
 ): RawRoute {
@@ -29,7 +50,16 @@ export function createLocalServiceRoute(
   });
   const observations = new WeakMap<
     Request,
-    { traceId: string; started: number; outcome?: ServiceOutcome }
+    {
+      traceId: string;
+      invocationId: string;
+      started: number;
+      to?: string;
+      service?: string;
+      operation?: string;
+      callerProcess?: CallerProcess;
+      outcome?: ServiceOutcome;
+    }
   >();
   const handler = createHandler({
     services: [
@@ -43,10 +73,30 @@ export function createLocalServiceRoute(
             observation.outcome = outcome;
             return { v: LOCAL_API_VERSION, traceId: input.traceId, outcome };
           }
-          trace?.(input, 'door-parsed', performance.now() - observation.started);
-          const outcome = await source.invokeService(input, ctx.signal);
+          observation.to = input.to;
+          observation.service = input.service;
+          observation.operation = input.operation;
+          const traced = {
+            ...input,
+            invocationId: observation.invocationId,
+            ...(observation.callerProcess === undefined
+              ? {}
+              : { callerProcess: observation.callerProcess }),
+          };
+          trace?.(traced, 'door-parsed', performance.now() - observation.started);
+          const outcome = await source.invokeService(
+            input,
+            ctx.signal,
+            observation.callerProcess,
+            observation.invocationId,
+          );
           observation.outcome = outcome;
-          trace?.(input, 'door-result', performance.now() - observation.started, outcome);
+          trace?.(
+            traced,
+            'door-result',
+            performance.now() - observation.started,
+            outcome,
+          );
           return { v: LOCAL_API_VERSION, traceId: input.traceId, outcome };
         },
       }),
@@ -58,13 +108,21 @@ export function createLocalServiceRoute(
     serviceName: serviceContract.meta.prefix,
     action: 'invokeService',
     handler: async (req) => {
+      const callerProcess = readCallerProcess(req);
       const header = req.headers.get(SERVICE_TRACE_HEADER);
       const parsed = z.uuid().safeParse(header);
-      const observation: { traceId: string; started: number; outcome?: ServiceOutcome } =
-        {
-          traceId: parsed.success ? parsed.data : crypto.randomUUID(),
-          started: performance.now(),
-        };
+      const observation: {
+        traceId: string;
+        invocationId: string;
+        started: number;
+        callerProcess?: CallerProcess;
+        outcome?: ServiceOutcome;
+      } = {
+        traceId: parsed.success ? parsed.data : crypto.randomUUID(),
+        invocationId: crypto.randomUUID(),
+        started: performance.now(),
+        ...(callerProcess === undefined ? {} : { callerProcess }),
+      };
       trace?.(observation, 'door-entry', 0);
       let terminal = false;
       const finish = (outcome?: ServiceOutcome) => {
@@ -119,7 +177,12 @@ export function createLocalServiceRoute(
         () => controller.abort('door-deadline'),
         SERVICE_MAX_TIMEOUT_MS,
       );
-      const request = new Request(req, { signal: controller.signal });
+      const request = new Request(req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+        signal: controller.signal,
+      });
       observations.set(request, observation);
       try {
         return await handler(request);

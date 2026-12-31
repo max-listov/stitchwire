@@ -2,11 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bindUnixSocket } from 'stitchkit/files';
 import { runNativeCommand } from 'stitchkit/process';
-import {
-  createServiceFetch,
-  createServiceIngress,
-  createWireClient,
-} from '../packages/client/src/index.ts';
+import { createServiceFetch, createWireClient } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import type { ServiceClientTrace } from '../packages/contracts/src/service/diagnostics.ts';
 import type {
   ServiceDescriptor,

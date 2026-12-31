@@ -10,7 +10,10 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { readJsonOnce, writeFileAtomicSync } from 'stitchkit/files';
 import type { FleetBundle, FleetTrust } from '../../../contracts/src/fleet/bundle.ts';
-import { FleetManifestSchema } from '../../../contracts/src/fleet/manifest.ts';
+import {
+  expandFleetSourceManifest,
+  FleetSourceManifestSchema,
+} from '../../../contracts/src/fleet/source-manifest.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import { firstIssue } from '../../../contracts/src/protocol/schema-parse.ts';
 import { type BrokerConfig, BrokerConfigSchema } from '../config/broker.ts';
@@ -44,6 +47,7 @@ import {
 import { generateSigningKey, publicKeyOf, readSigningKey } from '../fleet/signature.ts';
 import type { Json } from '../json.ts';
 import { flagValue, positional } from './configuration.ts';
+import { runFleetNamespace } from './fleet-namespace.ts';
 import { fail } from './io.ts';
 import type { CliStepRecorder } from './step-outcome.ts';
 
@@ -54,7 +58,8 @@ const USAGE = `usage:
   stitchwire fleet install <bundle> [--config <node.json>]
   stitchwire fleet show [<bundle>] [--config <node.json>]
   stitchwire fleet apply [--config <path>] [--broker]
-  stitchwire fleet check [--config <path>] [--broker]`;
+  stitchwire fleet check [--config <path>] [--broker]
+  stitchwire fleet namespace <add|remove|list> [<prefix>] [--node <nodeId>] [--manifest <path>] [--id <key-id>] [--key <path>] [--no-wait] [--json]`;
 
 function required(argv: string[], flag: string, what: string): string {
   const value = flagValue(argv, flag);
@@ -67,7 +72,7 @@ function readManifest(path: string) {
   const reading = readJsonOnce(path, anyJson, { limit: MAX_CONFIG_FILE_BYTES });
   if (reading.state !== 'read')
     fail(`${path}: ${reading.state === 'missing' ? 'no such file' : reading.detail}`);
-  const parsed = FleetManifestSchema.safeParse(reading.value);
+  const parsed = FleetSourceManifestSchema.safeParse(reading.value);
   if (!parsed.success)
     fail(
       `${path} is not a valid fleet manifest:\n${parsed.error.issues
@@ -77,7 +82,7 @@ function readManifest(path: string) {
         )
         .join('\n')}`,
     );
-  return parsed.data;
+  return expandFleetSourceManifest(parsed.data);
 }
 
 function nodeSettings(configPath: string): {
@@ -168,6 +173,7 @@ export async function runFleet(
 ): Promise<number> {
   const action = argv[0];
   const rest = argv.slice(1);
+  if (action === 'namespace') return runFleetNamespace(rest, record);
   const configPath = flagValue(rest, '--config');
 
   if (action === 'keygen') {

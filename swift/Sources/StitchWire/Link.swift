@@ -17,6 +17,10 @@ actor Link {
     private static let windowBytes = 262_144
     /// The longest life the wire gives a stream; the service has its own, and the shorter one holds.
     private static let streamLifeMs: Int64 = 900_000
+    /// Silence threshold while a call or stream open is waiting before probing the connection immediately.
+    private static let quietCallProbeAfter = Duration.seconds(5)
+    /// Bound for that immediate probe so a silently dead server fails well under 10 seconds.
+    private static let quietCallProbeTimeout = Duration.seconds(3)
 
     private let access: WireAccess.Broker
     private let socket: URLSessionWebSocketTask
@@ -28,6 +32,7 @@ actor Link {
     private var admission: CheckedContinuation<Void, any Error>?
     private var header: String?
     private var heard = ContinuousClock.now
+    private var quietWatch: Task<Void, Never>?
     private var lastAck = 0
 
     private struct Waiting<Answer: Sendable> {
@@ -130,6 +135,8 @@ actor Link {
     private func finish(_ reason: End) {
         guard end == nil else { return }
         end = reason
+        quietWatch?.cancel()
+        quietWatch = nil
         socket.cancel(with: .goingAway, reason: nil)
         session.finishTasksAndInvalidate()
         admission?.resume(throwing: reason)
@@ -158,13 +165,43 @@ actor Link {
         }
     }
 
-    private func hear() { heard = .now }
+    private func hear() {
+        heard = .now
+        if hasWaitingRequests { armQuietWatch() }
+    }
     private func finishIfSilent(since moment: ContinuousClock.Instant) { if heard < moment { finish(.lost) } }
 
     private func watch(_ silence: Duration) async {
         while end == nil {
             try? await Task.sleep(until: heard + silence, clock: .continuous)
             finishIfSilent(since: .now - silence)
+        }
+    }
+
+    private var hasWaitingRequests: Bool {
+        !calls.isEmpty || !acks.isEmpty || feeds.values.contains { $0.head != nil }
+    }
+
+    /// Probes the socket once after 5 s of complete server silence while at least one call or
+    /// stream open is waiting, so a silently dead broker is detected well under 10 s instead of
+    /// waiting out the 30 s call deadline.
+    private func armQuietWatch() {
+        guard end == nil, quietWatch == nil, hasWaitingRequests else { return }
+        let target = heard + Self.quietCallProbeAfter
+        quietWatch = Task { [weak self] in
+            guard (try? await Task.sleep(until: target, clock: .continuous)) != nil else { return }
+            await self?.onQuietWatchFired(expectedDeadline: target)
+        }
+    }
+
+    private func onQuietWatchFired(expectedDeadline: ContinuousClock.Instant) {
+        quietWatch = nil
+        guard end == nil, hasWaitingRequests else { return }
+        if heard + Self.quietCallProbeAfter <= expectedDeadline {
+            probe(within: Self.quietCallProbeTimeout)
+        } else {
+            // The server spoke while we slept; arm one fresh wait from the latest `heard`.
+            armQuietWatch()
         }
     }
 
@@ -177,12 +214,47 @@ actor Link {
         }
     }
 
+    private typealias EncodedPacket = (header: String, frame: Data)
+
     /// Both messages are queued in one turn of the actor: nothing may come between a header and its body.
+    private func send(_ encoded: EncodedPacket) {
+        guard end == nil else { return }
+        write(.string(encoded.header))
+        write(.data(encoded.frame))
+    }
+
     private func emit(_ event: String, _ body: Value, id: Int? = nil) {
         guard end == nil else { return }
-        let (header, frame) = Packet(kind: .event, id: id, data: [.text(event), body]).encoded()
-        write(.string(header))
-        write(.data(frame))
+        send(Packet(kind: .event, id: id, data: [.text(event), body]).encoded())
+    }
+
+    /// Runs MessagePack serialization and zstd compression off the `Link` actor so a large outbound
+    /// frame never stalls heartbeats, acks, or concurrent replies on the connection.
+    private nonisolated static func pack(_ packet: Packet) async -> EncodedPacket {
+        packet.encoded()
+    }
+
+    private func reserveAck() throws -> Int {
+        guard end == nil else { throw URLError(.cannotConnectToHost) }
+        lastAck += 1
+        return lastAck
+    }
+
+    /// An event already encoded off-actor that the broker acknowledges under `id`.
+    private func ask(id: Int, encoded: EncodedPacket, by deadline: ContinuousClock.Instant) async throws -> Value {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            guard end == nil else { throw URLError(.cannotConnectToHost) }
+            return try await withCheckedThrowingContinuation { answer in
+                acks[id] = Waiting(
+                    answer: answer,
+                    timer: timer(deadline) { await $0.settle(ack: id, .failure(URLError(.timedOut))) })
+                send(encoded)
+                armQuietWatch()
+            }
+        } onCancel: {
+            Task { await self.settle(ack: id, .failure(CancellationError())) }
+        }
     }
 
     private func timer(_ deadline: ContinuousClock.Instant, _ act: @escaping @Sendable (Link) async -> Void)
@@ -191,24 +263,6 @@ actor Link {
         Task { [weak self] in
             guard (try? await Task.sleep(until: deadline, clock: .continuous)) != nil, let self else { return }
             await act(self)
-        }
-    }
-
-    /// An event that the broker acknowledges.
-    private func ask(_ event: String, _ body: Value, by deadline: ContinuousClock.Instant) async throws -> Value {
-        lastAck += 1
-        let id = lastAck
-        return try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            guard end == nil else { throw URLError(.cannotConnectToHost) }
-            return try await withCheckedThrowingContinuation { answer in
-                acks[id] = Waiting(
-                    answer: answer,
-                    timer: timer(deadline) { await $0.settle(ack: id, .failure(URLError(.timedOut))) })
-                emit(event, body, id: id)
-            }
-        } onCancel: {
-            Task { await self.settle(ack: id, .failure(CancellationError())) }
         }
     }
 
@@ -275,31 +329,44 @@ actor Link {
 
     // MARK: Calls
 
-    func call(_ route: WireRoute, by deadline: ContinuousClock.Instant) async throws -> WireAnswer {
+    nonisolated func call(_ route: WireRoute, by deadline: ContinuousClock.Instant) async throws -> WireAnswer {
+        try Task.checkCancellation()
         let id = UUID().uuidString.lowercased()
-        return try await withTaskCancellationHandler {
+        let packet = Packet(
+            kind: .event,
+            data: [
+                .text("service:call"),
+                [
+                    "id": .text(id), "from": .text(access.device), "to": .text(route.node), "device": true,
+                    "service": .text(route.service), "operation": .text(route.operation),
+                    "payload": .text(route.payload), "timeoutMs": .int(Self.milliseconds(until: deadline)),
+                ],
+            ])
+        let encoded = await Self.pack(packet)
+        return try await sendCall(id: id, node: route.node, encoded: encoded, by: deadline)
+    }
+
+    private func sendCall(
+        id: String, node: String, encoded: EncodedPacket, by deadline: ContinuousClock.Instant
+    ) async throws -> WireAnswer {
+        try await withTaskCancellationHandler {
             try Task.checkCancellation()
             guard end == nil else { throw URLError(.cannotConnectToHost) }
             return try await withCheckedThrowingContinuation { answer in
                 calls[id] = Waiting(
                     answer: answer,
                     timer: timer(deadline) {
-                        await $0.abandon(call: id, route.node, "caller-deadline", URLError(.timedOut))
+                        await $0.abandon(call: id, node, "caller-deadline", URLError(.timedOut))
                     })
-                emit(
-                    "service:call",
-                    [
-                        "id": .text(id), "from": .text(access.device), "to": .text(route.node), "device": true,
-                        "service": .text(route.service), "operation": .text(route.operation),
-                        "payload": .text(route.payload), "timeoutMs": .int(milliseconds(until: deadline)),
-                    ])
+                send(encoded)
+                armQuietWatch()
             }
         } onCancel: {
-            Task { await self.abandon(call: id, route.node, "caller-abort", CancellationError()) }
+            Task { await self.abandon(call: id, node, "caller-abort", CancellationError()) }
         }
     }
 
-    private func milliseconds(until deadline: ContinuousClock.Instant) -> Int64 {
+    private static func milliseconds(until deadline: ContinuousClock.Instant) -> Int64 {
         let left = (deadline - .now).components
         return min(30_000, max(1, left.seconds * 1000 + left.attoseconds / 1_000_000_000_000_000))
     }
@@ -363,12 +430,14 @@ actor Link {
         var end: Result<Void, any Error>?
     }
 
-    func open(_ route: WireRoute, by deadline: ContinuousClock.Instant) async throws -> WireAnswer {
+    nonisolated func open(_ route: WireRoute, by deadline: ContinuousClock.Instant) async throws -> WireAnswer {
+        try Task.checkCancellation()
         let id = UUID().uuidString.lowercased()
-        feeds[id] = Feed(node: route.node)
-        do {
-            let admission = try await ask(
-                "stream:open",
+        let ackId = try await reserveAck()
+        let packet = Packet(
+            kind: .event, id: ackId,
+            data: [
+                .text("stream:open"),
                 [
                     "streamId": .text(id), "ts": .text(Date.now.formatted(.iso8601)), "device": true,
                     "from": .text(access.device), "to": .text(route.node),
@@ -377,7 +446,19 @@ actor Link {
                         "payload": .text(route.payload),
                     ],
                     "timeoutMs": .int(Self.streamLifeMs), "requestedWindowBytes": .int(Int64(Self.windowBytes)),
-                ], by: deadline)
+                ],
+            ])
+        let encoded = await Self.pack(packet)
+        return try await finishOpen(id: id, node: route.node, ackId: ackId, encoded: encoded, by: deadline)
+    }
+
+    private func finishOpen(
+        id: String, node: String, ackId: Int, encoded: EncodedPacket, by deadline: ContinuousClock.Instant
+    ) async throws -> WireAnswer {
+        guard end == nil else { throw URLError(.cannotConnectToHost) }
+        feeds[id] = Feed(node: node)
+        do {
+            let admission = try await ask(id: ackId, encoded: encoded, by: deadline)
             guard admission["accepted"]?.bool == true, let limits = admission["limits"],
                 let most = limits["maxWindowBytes"]?.int, let chunk = limits["maxChunkBytes"]?.int
             else {
@@ -407,6 +488,7 @@ actor Link {
                 feeds[id]?.head = Waiting(
                     answer: answer,
                     timer: timer(deadline) { await $0.settle(head: id, .failure(URLError(.timedOut))) })
+                armQuietWatch()
             }
         } onCancel: {
             Task { await self.settle(head: id, .failure(CancellationError())) }

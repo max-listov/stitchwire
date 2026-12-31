@@ -1,3 +1,4 @@
+import { unixPeerOf } from 'stitchkit/node';
 import { implement } from 'stitchkit/server';
 import {
   type StreamConsumerFrame,
@@ -6,11 +7,18 @@ import {
 import type { LocalStreamRequest } from '../../../contracts/src/door/requests.ts';
 import { streamDoorContract } from '../../../contracts/src/door/streams.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
+import {
+  type CallerProcess,
+  CallerProcessSchema,
+} from '../../../contracts/src/service/contracts.ts';
 import { endOnDeparture } from './departure.ts';
 
 /** The source yields WIRE frames; the route below converts each one at the door. */
 interface LocalStreamSource {
-  openStream(request: LocalStreamRequest): AsyncIterableIterator<StreamConsumerFrame>;
+  openStream(
+    request: LocalStreamRequest,
+    callerProcess?: CallerProcess,
+  ): AsyncIterableIterator<StreamConsumerFrame>;
 }
 
 /**
@@ -25,8 +33,21 @@ interface LocalStreamSource {
  */
 export function createStreamDoorService(source: LocalStreamSource) {
   return implement(streamDoorContract, {
-    stream: ({ input, signal }) => {
-      const frames = source.openStream(input);
+    stream: (ctx) => {
+      const { input, signal } = ctx;
+      const peer = unixPeerOf(ctx);
+      const parsedPeer =
+        peer === undefined
+          ? undefined
+          : CallerProcessSchema.safeParse({
+              pid: peer.pid,
+              uid: peer.uid,
+              pidVersion: peer.pidVersion,
+              executable: peer.executable,
+              name: peer.name,
+            });
+      const callerProcess = parsedPeer?.success ? parsedPeer.data : undefined;
+      const frames = source.openStream(input, callerProcess);
       endOnDeparture(signal, frames);
       return {
         [Symbol.asyncIterator]: async function* () {
@@ -46,6 +67,7 @@ export function createStreamDoorService(source: LocalStreamSource) {
                 'local stream source closed',
               ),
               reason: 'disconnect',
+              delivery: 'unknown',
             });
         },
       };

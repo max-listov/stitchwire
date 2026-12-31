@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 import { LocalBrokerHealthRequestSchema } from '../../contracts/src/door/broker-health.ts';
 import {
   LocalDeviceInviteRequestSchema,
@@ -31,6 +31,11 @@ import { localError, WireClientError } from './errors.ts';
 import { eventSequence } from './event-sequence.ts';
 import { createFeed, type WireFeed } from './feed.ts';
 import { createFollow, type FollowItem, type FollowOptions } from './follow.ts';
+import {
+  createFollowState,
+  type FollowStateItem,
+  type FollowStateOptions,
+} from './follow-state.ts';
 import { ClientSession } from './operation.ts';
 import {
   ClientOptionsSchema,
@@ -50,6 +55,7 @@ import {
   readStreamItem,
   ServiceResultReaderSchema,
   StatusResultSchema,
+  type StreamItem,
 } from './readers.ts';
 import { emitTrace } from './trace.ts';
 import { unary } from './unary.ts';
@@ -131,7 +137,7 @@ function createWireClientWithTimeoutMode(
         }
         return item;
       },
-      z.object({ kind: z.literal('error') }),
+      (item) => item.kind === 'error',
       options.signal,
       undefined,
       lifecycle
@@ -207,6 +213,21 @@ function createWireClientWithTimeoutMode(
         signal: options.signal,
         versioned: true,
       });
+    },
+    /**
+     * Push-based stream of local door state snapshots: emits the current state on connect and a
+     * new complete snapshot only when agent state changes, reconnecting automatically across agent
+     * restarts with explicit `door-unavailable` notifications while the door is away.
+     *
+     * Peer departure (`nodes[].online === false` or empty `nodes[].lanes`) is an advisory hint,
+     * never a fencing or takeover right: a partitioned or sleeping machine can still be alive.
+     * Leaving one broker lane shrinks `nodes[].lanes` without marking the peer offline while
+     * another lane still sees it. Broker restarts are distinguished from peer departures by the
+     * lane transitioning through `connected: false` / `presence: 'disconnected'` and returning
+     * with a newer `observingSince` and `departure: null`.
+     */
+    followState(options: FollowStateOptions = {}): WireFeed<FollowStateItem> {
+      return createFollowState(session, options);
     },
     peerObservation(input: PeerRequest, options: RequestOptions = {}) {
       return unary(
@@ -307,11 +328,12 @@ function createWireClientWithTimeoutMode(
       let streamId: string | undefined;
       let nextSeq = 0;
       let bytes = 0;
+      let receivedChunk = false;
       return createFeed(
         session,
         DOOR.stream,
         request,
-        (value) => {
+        (value): StreamItem => {
           const item = readStreamItem(value);
           streamId ??= item.frame.streamId;
           if (streamId !== item.frame.streamId)
@@ -321,6 +343,7 @@ function createWireClientWithTimeoutMode(
               'unknown',
             );
           if (item.kind === 'chunk') {
+            receivedChunk = true;
             if (item.frame.from !== parsed.to || item.frame.seq !== nextSeq++)
               throw new WireClientError(
                 'invalid-response',
@@ -345,9 +368,14 @@ function createWireClientWithTimeoutMode(
               'unknown',
             );
           }
+          // Once any chunk arrived, the producer has already executed: never allow a subsequent
+          // error frame to report `delivery: 'not-dispatched'`.
+          if (item.kind === 'error' && receivedChunk) {
+            return { kind: 'error', frame: { ...item.frame, delivery: 'unknown' } };
+          }
           return item;
         },
-        z.object({ kind: z.enum(['end', 'error']) }),
+        (item) => item.kind === 'end' || item.kind === 'error',
         options.signal,
         durationMs,
       );

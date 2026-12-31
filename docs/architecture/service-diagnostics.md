@@ -63,32 +63,77 @@ or the operator journal. There is no diagnostic RPC, polling, retained request r
 promise to recover lost history. If an outer wrapper loses the cause,
 the consumer keeps onTrace itself.
 
+## Services built with an earlier client
+
+A service ingress of `@stitchwire/client` 0.41.0 or earlier answers a request that carries
+`callerProcess` with HTTP 400 `service envelope is not a version 1 ingress`, before its handler runs.
+The agent then repeats the request once without `callerProcess`, for a `write` operation too, and
+leaves it out for that socket until the service opens its socket again. An updated service receives
+`callerProcess` from its first request on.
+
+Any other `invalid-request` answer of a service is a failure with its reason in the service audit of
+the node. `status.services.ingressRefusals` lists the services in either state. `doctor` calls the
+first state `ok`, because the calls are served, and the second one `fail`.
+
+`stitchwire doctor --services [--config <node.json>] [--json]` asks every local service the same
+question before an upgrade: `OK` accepts `callerProcess`, `WARN` needs the fallback, `UNKNOWN` could not be
+asked. The probe names an operation that no service declares, so no handler runs, and it reads the
+configuration itself, so the running agent may be an earlier version.
+
+Check: `service-ingress-compat.test.ts`.
+
 ## Bounded journal
 
 The agent writes `${agentSocket}.service-audit.jsonl` separately from publication history:
 8 MiB per file, two rolled generations kept compressed, 2048 pending frames and a shared byte
 ceiling of the diagnostic journal. `status.serviceAudit` shows drops/write failures and counts both
-queued journal frames and buffered trace phases in `queued` (and all logical phases of any
-refused batch in `dropped`). Only fixed identifiers, phases, durations, outcome code and
-`cancellationOrigin` are projected; payload, arbitrary headers and `AbortSignal.reason` are
-not written.
+queued journal frames and buffered in-flight trace phases in `queued` (and all logical phases of any
+refused batch in `dropped`). Only fixed identifiers, bounded OS `callerProgram` names (never full
+paths), phases, durations, outcome code and `cancellationOrigin` are projected; payload, arbitrary
+headers and `AbortSignal.reason` are not written.
 
-To avoid losing phase records during concurrent call bursts, the agent shares one lossless
-per-trace batcher across its door and lane resources. Multi-phase traces are written as
-`service-phase-batch` records (up to 32 phases per frame, with single-phase traces written as
-individual `service-phase` records); `serviceTraceRecords` expands both forms into flat
-per-phase records while preserving every phase's exact timestamp, elapsed offset, outcome,
-`cancellationOrigin`, and field absence before body parsing. Target phases share
-`(node, traceId, requestId, target, service, operation)` on the batch header, while caller
-phases retain per-phase route fields only on phases where those fields are known. A trace
-batch flushes synchronously on terminal or failure phases (`terminal`, `door-terminal`, any
-failure outcome, or non-door `lane-result`/`door-result`), when hitting its row or byte
-budget, on an unreferenced 1000 ms timer for slow or abandoned traces, and before
-`audit.flush()` or `audit.close()`. The pending-trace map is bounded at 4096 entries
-(flushing the oldest trace on overflow). Under tight rotation ceilings, a batch that would
-exceed the active file or event byte limit is split into smaller frames or individual
-`service-phase` records rather than refused. Tiny queue ceilings (`queueLimit <= 2`) bypass
-batching so per-record refusal bounds remain directly observable.
+To avoid losing phase records during concurrent call bursts and to prevent repetitive polling from
+churning hundreds of megabytes per day, the agent pairs its lossless per-trace batcher with a
+bounded per-minute summary aggregator (`WindowedSummaryAccumulator`):
+
+- Multi-phase traces are written as `service-phase-batch` records (up to 32 phases per frame, with
+  single-phase traces written as individual `service-phase` records); `serviceTraceRecords` expands
+  both forms into flat per-phase records while preserving every phase's exact timestamp, elapsed
+  offset, outcome, `cancellationOrigin`, `callerProgram`, and field absence before body parsing.
+- Target phases share `(node, traceId, requestId, target, service, operation, callerProgram)` on the
+  batch header, while caller phases retain per-phase route fields only on phases where those fields
+  are known. Caller batches are keyed by the door's per-invocation identity (or per-dispatch
+  `requestId` when `serviceTrace` is invoked directly), never by the caller-supplied `traceId`, so
+  sequential or concurrent calls sharing one `traceId` are never merged or dropped. A trace batch
+  waits for its terminal phase (`terminal`, `door-terminal`, or non-door `lane-result`/`door-result`),
+  flushes on a 35 000 ms unreferenced sweep for abandoned traces (above `SERVICE_MAX_TIMEOUT_MS` so
+  slow calls do not fragment mid-flight), and drops trailing post-terminal echoes
+  (`lane-result`/`door-result` after `door-terminal` for that same invocation) so disconnects are
+  counted once.
+- On completion, each trace updates a bounded per-minute summary bucket keyed by
+  `(side, target, service, operation, callerProgram, outcome, cancellationOrigin)` (max 256 distinct
+  keys per window; excess keys fold into one `overflow: true` row so totals never lose counts).
+  Latency quantiles (`p50Ms`, `p90Ms`, exact `maxMs`) are tracked with a fixed 312-byte log-linear
+  `LatencyHistogram` without retaining individual samples.
+- Full `service-phase-batch` frames are written for: the first occurrence of each failure key per
+  minute (with `permanence` from `classifyWireFailure`), every slow call (`>= 1000 ms`), and the
+  first plus every 50th fast successful call per key. Remaining completions fold into one
+  `service-summary` frame per key per minute (emitted only when `count > fullCount`, plus on
+  `audit.flush()`/`audit.close()`). `serviceTraceCounts` reconciles exact call totals across full
+  frames and summaries (`full + sum(count - fullCount)`).
+- `${agentSocket}.publication-audit.jsonl` applies the same bounded per-minute summarization
+  (`publication-summary`, sampling 1st + every 100th fast `accepted` publication, first failure/abort
+  per minute, and slow `>= 1000 ms` calls; intermediate `pending` phases are never treated as
+  failures; `publicationTraceCounts` separates `door-response-ready` publication totals from trailing
+  `lane-result` broker acknowledgements).
+- Under tight rotation ceilings, a batch that would exceed the active file or event byte limit is
+  split into smaller frames or individual phase records rather than refused. Tiny queue ceilings
+  (`queueLimit <= 2`) bypass batching and summarization so per-record refusal bounds remain directly
+  observable.
+- When the agent's stdout/stderr is attached to `${dirname(agentSocket)}/agent.log` (such as under
+  macOS launchd), `startAgent` runs StitchKit's `keepServiceLogShort` (`maxBytes: 8 MiB`,
+  `keepBytes: 2 MiB`, mode `0600`) so `agent.log` stays bounded and continues appending in place;
+  interactive terminals and systemd journald streams are untouched.
 The broker service audit contains traceId, requestId and its own terminal observation.
 
 ### Size on the disk
@@ -149,15 +194,20 @@ only the existing audit success states `admitted`/`received` and delivery `deliv
 These are transport observations, not business results of the owner operation. AuditStatus uses
 the shared door schema, not a separate hand-written DTO writer.
 
-Broker success facts use `service-batch`: shared `from`, `to`, `service`, `operation`,
-a `calls` dictionary with `id`, optional `traceId` and `requestBytes`, and up to 64 `rows`.
+Broker success facts use `service-batch`: shared `from`, `to`, `service`, `operation`, optional
+`callerProgram` (bounded OS program name derived from protocol-2 `callerProcess` without full
+filesystem paths, omitted for protocol-1 peers and paired devices; distinct programs on the same
+machine are batched separately), a `calls` dictionary with `id`, optional `traceId` and
+`requestBytes`, and up to 64 `rows`.
 Each row contains the `call` index, the exact `ts`, the writer-owned `ordinal`, phase, outcome,
 duration, responseBytes, delivery and transportCause. `serviceAuditRecords` expands
 the current contract without guessing the operation effect. `ordinal` orders service facts
 within a journal epoch independently of physical grouping; the epoch comes from the envelope.
 It is required on a written individual `service` and on every batch row.
 
-Unsuccessful transport outcomes and cancellation remain individual `service` records;
+Unsuccessful transport outcomes and cancellation remain individual `service` records (retaining
+optional `callerProgram` on broker- and target-side refusals alike); broker `stream-open` records
+also carry optional `callerProgram` on both accepted and refused stream opens.
 a single fact and a batch that does not fit the file/event ceiling are also written
 individually. These are two forms of the current contract, not a reading of an old format.
 The broker has no owner descriptor with the operation's effect: a grant or a `*.read` name

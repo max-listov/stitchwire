@@ -5,7 +5,7 @@ import {
   compareVersions,
   type ReleaseStanding,
 } from '../../../../contracts/src/protocol/release.ts';
-import { declarationChecks } from '../declaration-checks.ts';
+import { declarationChecks, serviceDeclarationChecks } from '../declaration-checks.ts';
 import { localClient } from '../door.ts';
 import { out } from '../io.ts';
 import { renderNodes } from '../render.ts';
@@ -85,7 +85,13 @@ export async function runStatus(
     console.log(`${check.code} ${check.detail}`);
   for (const check of declarationChecks(status))
     console.log(`${check.code} ${check.detail}`);
+  for (const check of serviceDeclarationChecks(status))
+    console.log(`${check.code} ${check.detail}`);
   console.log(`event pubs  ${status.events.pendingPublishes} pending`);
+  if (status.devices?.damage != null)
+    console.log(`devices     DAMAGED — ${status.devices.damage} (all devices refused)`);
+  else if (status.devices && status.devices.pendingRevocations > 0)
+    console.log(`devices     ${status.devices.pendingRevocations} pending revocation(s)`);
   // Two numbers, deliberately separate: the agent's release and the door's own version. A node on
   // a compatible wire protocol version stays connected during a rolling upgrade, while its release
   // standing below reports whether it is level, behind, or ahead of the observed broker release.

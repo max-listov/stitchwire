@@ -23,6 +23,18 @@ import {
 } from '../../../contracts/src/protocol/identity.ts';
 import { AbsoluteFilePathSchema } from '../../../contracts/src/protocol/paths.ts';
 import {
+  SSH_DEFAULT_IDLE_TIMEOUT_MS,
+  SSH_DEFAULT_MAX_LIFETIME_MS,
+  SSH_DEFAULT_MAX_SESSIONS_PER_PAIR,
+  SSH_DEFAULT_MAX_SESSIONS_PER_TARGET,
+  SSH_DEFAULT_MAX_SESSIONS_TOTAL,
+  SSH_DEFAULT_SLOW_CONSUMER_TIMEOUT_MS,
+  SSH_DEFAULT_WINDOW_BYTES,
+  SSH_MAX_IDLE_TIMEOUT_MS,
+  SSH_MAX_LIFETIME_MS,
+  SSH_MAX_WINDOW_BYTES,
+} from '../../../contracts/src/protocol/ssh.ts';
+import {
   isTopicInNamespace,
   MAX_DECLARED_TOPICS,
   namespacesOverlap,
@@ -93,6 +105,17 @@ const CommandGrantSchema = z
       .min(1)
       .max(128),
     command: CommandNameSchema,
+  })
+  .strict();
+
+/**
+ * Explicit named-pair authorization for the narrow SSH byte-stream exception (ADR 0015).
+ * Wildcard targets and outer callers are forbidden; the target node must also opt in locally.
+ */
+const SshGrantSchema = z
+  .object({
+    caller: NodeIdSchema,
+    target: NodeIdSchema,
   })
   .strict();
 
@@ -189,6 +212,20 @@ const BROKER_ADMISSION_FIELD_SCHEMAS = {
   /** The ceiling on every topic ring added together — the one place that answers "how much memory
    *  can retention cost this broker" without reading every topic. */
   maxRetainedBytesTotal: z.number().int().min(0).max(MAX_RETAINED_BYTES_TOTAL),
+  /** Broker-wide cap on concurrent active SSH sessions (ADR 0015). */
+  maxSshSessionsTotal: z.number().int().min(1).max(1_024),
+  /** Per caller-target pair cap on concurrent SSH sessions (default 4). */
+  maxSshSessionsPerPair: z.number().int().min(1).max(64),
+  /** Per target node cap on concurrent SSH sessions (default 16). */
+  maxSshSessionsPerTarget: z.number().int().min(1).max(256),
+  /** Per-direction credit window on SSH sessions (default 256 KiB, max 1 MiB). */
+  sshWindowBytes: z.number().int().min(4_096).max(SSH_MAX_WINDOW_BYTES),
+  /** Maximum SSH session lifetime (default 24 hours). */
+  sshMaxLifetimeMs: z.number().int().min(1_000).max(SSH_MAX_LIFETIME_MS),
+  /** Maximum SSH idle time without data in either direction (default 1 hour). */
+  sshIdleTimeoutMs: z.number().int().min(1_000).max(SSH_MAX_IDLE_TIMEOUT_MS),
+  /** Deadline before tearing down a stalled SSH reader at zero credit (default 30 seconds). */
+  sshSlowConsumerTimeoutMs: z.number().int().min(1_000).max(300_000),
 } as const;
 
 export const BrokerAdmissionOverridesSchema = z
@@ -214,7 +251,7 @@ const BrokerAdmissionSchema = z
       MAX_STREAM_WINDOW_BYTES,
     ),
     maxStreamBytes: BROKER_ADMISSION_FIELD_SCHEMAS.maxStreamBytes.default(
-      64 * 1024 * 1024,
+      1024 * 1024 * 1024,
     ),
     streamSlowConsumerTimeoutMs:
       BROKER_ADMISSION_FIELD_SCHEMAS.streamSlowConsumerTimeoutMs.default(
@@ -232,6 +269,29 @@ const BrokerAdmissionSchema = z
     maxRetainedBytesTotal: BROKER_ADMISSION_FIELD_SCHEMAS.maxRetainedBytesTotal.default(
       64 * 1024 * 1024,
     ),
+    maxSshSessionsTotal: BROKER_ADMISSION_FIELD_SCHEMAS.maxSshSessionsTotal.default(
+      SSH_DEFAULT_MAX_SESSIONS_TOTAL,
+    ),
+    maxSshSessionsPerPair: BROKER_ADMISSION_FIELD_SCHEMAS.maxSshSessionsPerPair.default(
+      SSH_DEFAULT_MAX_SESSIONS_PER_PAIR,
+    ),
+    maxSshSessionsPerTarget:
+      BROKER_ADMISSION_FIELD_SCHEMAS.maxSshSessionsPerTarget.default(
+        SSH_DEFAULT_MAX_SESSIONS_PER_TARGET,
+      ),
+    sshWindowBytes: BROKER_ADMISSION_FIELD_SCHEMAS.sshWindowBytes.default(
+      SSH_DEFAULT_WINDOW_BYTES,
+    ),
+    sshMaxLifetimeMs: BROKER_ADMISSION_FIELD_SCHEMAS.sshMaxLifetimeMs.default(
+      SSH_DEFAULT_MAX_LIFETIME_MS,
+    ),
+    sshIdleTimeoutMs: BROKER_ADMISSION_FIELD_SCHEMAS.sshIdleTimeoutMs.default(
+      SSH_DEFAULT_IDLE_TIMEOUT_MS,
+    ),
+    sshSlowConsumerTimeoutMs:
+      BROKER_ADMISSION_FIELD_SCHEMAS.sshSlowConsumerTimeoutMs.default(
+        SSH_DEFAULT_SLOW_CONSUMER_TIMEOUT_MS,
+      ),
   })
   .strict()
   .prefault({});
@@ -283,6 +343,7 @@ export const BrokerConfigSchema = z
       .record(NodeIdSchema, z.array(CapabilityGrantSchema).max(32))
       .default({}),
     commandGrants: z.array(CommandGrantSchema).max(512).default([]),
+    sshGrants: z.array(SshGrantSchema).max(256).default([]),
     serviceGrants: ServiceGrantsSchema.default([]),
     /**
      * Service-name prefixes each node may serve and grant callers for itself. A node declares the
@@ -354,6 +415,23 @@ export const BrokerConfigSchema = z
       }
     for (const [index, grant] of config.commandGrants.entries())
       callerIssue(grant.caller, ['commandGrants', index, 'caller']);
+    for (const [index, grant] of config.sshGrants.entries()) {
+      callerIssue(grant.caller, ['sshGrants', index, 'caller']);
+      if (!ids.has(grant.caller)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sshGrants', index, 'caller'],
+          message: `ssh caller '${grant.caller}' is not registered`,
+        });
+      }
+      if (!ids.has(grant.target)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sshGrants', index, 'target'],
+          message: `ssh target '${grant.target}' is not registered`,
+        });
+      }
+    }
     for (const [index, grant] of config.serviceGrants.entries())
       callerIssue(grant.caller, ['serviceGrants', index, 'caller']);
     for (const [name, topic] of Object.entries(config.topics))

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { EnrollmentNodeRequest } from '../../packages/contracts/src/enrollment/request.ts';
+import type { EnrollmentResult } from '../../packages/contracts/src/enrollment/result.ts';
 import { openBundle, tablesFor } from '../../packages/runtime/src/fleet/bundle.ts';
 import { nodeTablesOf, sameTables } from '../../packages/runtime/src/fleet/projection.ts';
 import { withFixtureConfigLock } from '../enrollment-lock.ts';
@@ -9,6 +10,14 @@ import type { enrollmentStand } from '../enrollment-stand.ts';
 
 type Stand = Awaited<ReturnType<typeof enrollmentStand>>;
 type Check = (condition: unknown, label: string) => void;
+
+/** A result in one line; the system code tells a denied proof from one that ran out of time. */
+function saidBy(result: EnrollmentResult): string {
+  const refusal = refusalOf(result);
+  return refusal === null
+    ? `${result.status}/ok@done`
+    : `${result.status}/${refusal.code}@${refusal.phase} ${refusal.systemCode ?? 'no system code'}`;
+}
 
 /** Real artifact processes contend for the same resource as the live fleet reconciler. */
 export async function parallelBindingControls(
@@ -86,7 +95,7 @@ export async function parallelBindingControls(
   ]);
   check(
     left.status === 'ready' && right.status === 'ready' && fleet.code === 0,
-    `concurrent CLI owners and fleet converge (first=${left.status}/${refusalOf(left)?.code ?? 'ok'}@${refusalOf(left)?.phase ?? 'done'}, second=${right.status}/${refusalOf(right)?.code ?? 'ok'}@${refusalOf(right)?.phase ?? 'done'}, fleet=${fleet.code})`,
+    `concurrent CLI owners and fleet converge (first=${saidBy(left)}, second=${saidBy(right)}, fleet=${fleet.code})`,
   );
   const config = stand.config();
   check(

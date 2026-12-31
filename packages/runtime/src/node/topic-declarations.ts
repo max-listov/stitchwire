@@ -17,7 +17,11 @@ import {
   TOPIC_MAX_DESCRIPTOR_BYTES,
   type TopicProfile,
 } from '../../../contracts/src/protocol/topic.ts';
-import { DeclarationFileSet, declarationReadingDetail } from '../config/drop-in.ts';
+import {
+  DeclarationFileSet,
+  declarationReadingDetail,
+  readDeclarationSetSync,
+} from '../config/drop-in.ts';
 import { wireLogger } from '../logger.ts';
 import {
   DECLARATION_POLL_MS,
@@ -125,6 +129,25 @@ function descriptorReading(
  * `events.d/` drop-in directory, keeps only names inside the namespaces the fleet granted it, and
  * announces every change to all connected broker lanes without restarting the agent.
  */
+type NodeTopicDeclarerEvents = {
+  descriptors: readonly string[];
+  namespaces: { publish: readonly string[] };
+  /** Topics this node's configuration already declares; a descriptor may not declare them again. */
+  publish?: readonly string[];
+};
+
+export interface PreparedTopicDeclarerUpdate {
+  readonly events: NodeTopicDeclarerEvents;
+  readonly dropInDir: string | undefined;
+  readonly dropInPresent: boolean;
+  readonly descriptors: DescriptorReading[];
+  readonly local: EventDeclareRefusal[];
+  readonly lastValid: Map<string, Record<string, TopicProfile>>;
+  readonly request: EventDeclare;
+  readonly fingerprint: string;
+  readonly changed: boolean;
+}
+
 export class TopicDeclarer extends PolledDeclarer<
   TopicDeclaringLane,
   EventDeclare,
@@ -133,7 +156,7 @@ export class TopicDeclarer extends PolledDeclarer<
   private descriptors: DescriptorReading[] = [];
   private local: EventDeclareRefusal[] = [];
   /** What each descriptor declared the last time it parsed, by path; removed paths are pruned. */
-  private readonly lastValid = new Map<string, Record<string, TopicProfile>>();
+  private lastValid = new Map<string, Record<string, TopicProfile>>();
   private readonly files = new DeclarationFileSet(
     parseTopicDescriptor,
     TOPIC_MAX_DESCRIPTOR_BYTES,
@@ -141,12 +164,7 @@ export class TopicDeclarer extends PolledDeclarer<
 
   constructor(
     private readonly nodeId: string,
-    private readonly events: {
-      descriptors: readonly string[];
-      namespaces: { publish: readonly string[] };
-      /** Topics this node's configuration already declares; a descriptor may not declare them again. */
-      publish?: readonly string[];
-    },
+    private events: NodeTopicDeclarerEvents,
     pollMs = DECLARATION_POLL_MS,
     /** The `events.d/` drop-in directory (`dropInDirs`), or `undefined` for none. */
     dropInDir?: string,
@@ -154,12 +172,97 @@ export class TopicDeclarer extends PolledDeclarer<
     super(pollMs, events.descriptors, dropInDir);
   }
 
+  /**
+   * Phase 1: read and plan all explicit and drop-in topic declarations for `nextEvents` without
+   * mutating this declarer.
+   */
+  prepareConfigUpdate(
+    nextEvents: NodeTopicDeclarerEvents,
+    nextDropInDir: string | undefined,
+  ): PreparedTopicDeclarerUpdate {
+    const read = readDeclarationSetSync(
+      nextEvents.descriptors,
+      nextDropInDir,
+      MAX_TOPIC_DESCRIPTOR_FILES,
+      parseTopicDescriptor,
+      TOPIC_MAX_DESCRIPTOR_BYTES,
+      undefined,
+    );
+    const nextLastValid = new Map<string, Record<string, TopicProfile>>();
+    const readings = read.files.map((entry) => {
+      const prior = this.lastValid.get(entry.path);
+      const reading = descriptorReading(entry.path, entry.reading, prior);
+      if (entry.reading.state === 'read')
+        nextLastValid.set(entry.path, entry.reading.value.topics);
+      else if (entry.reading.state !== 'missing' && prior !== undefined)
+        nextLastValid.set(entry.path, prior);
+      return reading;
+    });
+    const { topics, refused: local } = planTopicDeclarations(
+      readings.map(({ topics: declared }, index) => ({
+        path: read.files[index]?.path ?? '',
+        topics: declared,
+      })),
+      nextEvents.namespaces.publish,
+      nextEvents.publish,
+    );
+    const summaryDescriptors = readings.map(({ reading }) => reading);
+    if (read.issue !== null) {
+      summaryDescriptors.push({
+        path: read.issue.path,
+        state: 'invalid',
+        topics: 0,
+        detail: read.issue.detail,
+      });
+    }
+    const request: EventDeclare = {
+      producer: this.nodeId,
+      topics: Object.fromEntries(
+        Object.entries(topics).sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
+      ),
+    };
+    const fingerprint = JSON.stringify(request);
+    const dropInPresent =
+      nextDropInDir !== undefined &&
+      (read.issue !== null || read.files.some((entry) => entry.dropIn));
+    return {
+      events: nextEvents,
+      dropInDir: nextDropInDir,
+      dropInPresent,
+      descriptors: summaryDescriptors,
+      local,
+      lastValid: nextLastValid,
+      request,
+      fingerprint,
+      changed: fingerprint !== this.fingerprint,
+    };
+  }
+
+  /** Phase 2: commit prepared topic declarations synchronously. */
+  commitConfigUpdate(prepared: PreparedTopicDeclarerUpdate): void {
+    this.events = prepared.events;
+    this.descriptors = prepared.descriptors;
+    this.local = prepared.local;
+    this.lastValid = prepared.lastValid;
+    this.request = prepared.request;
+    this.fingerprint = prepared.fingerprint;
+    this.files.invalidate();
+    this.reconfigureSources(
+      prepared.events.descriptors,
+      prepared.dropInDir,
+      prepared.dropInPresent,
+    );
+  }
+
   async refresh(): Promise<void> {
+    const epoch = this.configEpoch;
     const scan = this.scanSources(MAX_TOPIC_DESCRIPTOR_FILES);
     const issueSignature =
       scan.issue === null ? '' : `${scan.issue.path}:${scan.issue.detail}`;
     const files = await this.files.readChanged(scan.entries, issueSignature);
-    if (files === null) return;
+    if (files === null || epoch !== this.configEpoch) return;
     const activePaths = new Set(scan.entries.map((entry) => entry.path));
     for (const kept of [...this.lastValid.keys()]) {
       if (!activePaths.has(kept)) this.lastValid.delete(kept);
@@ -190,6 +293,7 @@ export class TopicDeclarer extends PolledDeclarer<
     }
     this.descriptors = summaryDescriptors;
     this.local = local;
+    this.notifyStateChanged();
     const request: EventDeclare = {
       producer: this.nodeId,
       topics: Object.fromEntries(
@@ -211,6 +315,16 @@ export class TopicDeclarer extends PolledDeclarer<
       refused: this.local,
       lanes: this.laneResults(),
     };
+  }
+
+  /** Applies an updated broker verdict pushed after an in-place broker topic policy update. */
+  applyLaneAck(lane: string, ack: EventDeclareAck): void {
+    this.applyExternalResult(lane, {
+      lane,
+      declaredAt: nowIso(),
+      accepted: ack.accepted.length,
+      refused: ack.refused,
+    });
   }
 
   protected async ask(

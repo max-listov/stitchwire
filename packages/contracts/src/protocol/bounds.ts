@@ -11,7 +11,10 @@ export const MAX_STREAM_TIMEOUT_MS = 900_000;
 export const MAX_STREAM_CHUNK_BYTES = 32 * 1024;
 /** One MiB keeps WAN pipelines saturated while the consumer's buffer cap bounds agent memory. */
 export const MAX_STREAM_WINDOW_BYTES = 1024 * 1024;
-export const MAX_STREAM_TOTAL_BYTES = 256 * 1024 * 1024;
+/** Wire protocol 1 stream total-byte ceiling; brokers cap protocol-1 peers at this limit for N/N-1 compatibility. */
+export const PROTOCOL_1_MAX_STREAM_TOTAL_BYTES = 256 * 1024 * 1024;
+/** Two GiB ceiling for backpressured streams; broker and agent memory stays bounded by `MAX_STREAM_WINDOW_BYTES`. */
+export const MAX_STREAM_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 /** Default ceiling a producer waits for consumer credit replenishment before terminating as slow-consumer. */
 export const DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS = 30_000;
 export const MAX_EVENT_BYTES = 256 * 1024;

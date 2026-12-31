@@ -5,6 +5,7 @@ import {
   ServiceFailureOutcomeSchema,
 } from '../../../contracts/src/service/contracts.ts';
 import { ServiceCancellationOriginSchema } from '../../../contracts/src/service/diagnostics.ts';
+import { CallerProgramSchema } from './audit-summary.ts';
 
 export const ServiceAuditSchema = z.object({
   kind: z.literal('service'),
@@ -12,6 +13,8 @@ export const ServiceAuditSchema = z.object({
   ordinal: z.number().int().positive().optional(),
   traceId: z.uuid().optional(),
   cancellationOrigin: ServiceCancellationOriginSchema.optional(),
+  /** Kernel-observed calling program name when carried by a protocol-2 agent. */
+  callerProgram: CallerProgramSchema.optional(),
   id: z.string(),
   from: z.string(),
   to: z.string(),
@@ -49,6 +52,7 @@ const rowSchema = ServiceAuditRecordSchema.omit({
   id: true,
   traceId: true,
   requestBytes: true,
+  callerProgram: true,
   ...shared,
 }).extend({ call: z.number().int().nonnegative() });
 export const MAX_SERVICE_AUDIT_ROWS = 64;
@@ -56,6 +60,7 @@ export const SERVICE_AUDIT_FLUSH_MS = 1000;
 export const ServiceAuditBatchSchema = ServiceAuditSchema.pick(shared)
   .extend({
     kind: z.literal('service-batch'),
+    callerProgram: CallerProgramSchema.optional(),
     calls: z.array(callSchema).min(1).max(MAX_SERVICE_AUDIT_ROWS),
     rows: z.array(rowSchema).min(1).max(MAX_SERVICE_AUDIT_ROWS),
   })

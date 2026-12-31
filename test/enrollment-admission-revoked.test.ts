@@ -55,9 +55,12 @@ function admissionRequest(
 
 /**
  * Wait until the running broker has finished fleet table reconciliation and reports the expected
- * worker presence, so FleetKeeper is idle before byte-for-byte broker.json assertions run.
+ * worker presence, so FleetKeeper is idle before byte-for-byte broker.json assertions run. A revoked
+ * digest replaces the whole broker, and the one before it still looks aligned until it stops, so the
+ * broker has to name the very file that is on disk.
  */
 async function waitBrokerAligned(
+  brokerConfig: string,
   url: string,
   expectedVersion: string,
   expectWorker: boolean,
@@ -66,7 +69,11 @@ async function waitBrokerAligned(
     try {
       const health = await brokerObservation({ url: url }, expectedVersion);
       const hasWorker = health.fleet.machines.some((node) => node.nodeId === 'worker');
-      return health.bundle.config === 'aligned' && hasWorker === expectWorker;
+      return (
+        health.configSha256 === sha256(readFileSync(brokerConfig)) &&
+        health.bundle.config === 'aligned' &&
+        hasWorker === expectWorker
+      );
     } catch {
       return false;
     }
@@ -84,7 +91,7 @@ async function seedBroker(
   expectedVersion: string,
   options: { revoked: string[]; workerDigests?: string[] },
 ): Promise<void> {
-  await waitBrokerAligned(url, expectedVersion, false);
+  await waitBrokerAligned(brokerConfig, url, expectedVersion, false);
   if (options.revoked.length > 0) {
     await updateConfig('broker', brokerConfig, {
       operation: 'revoke',
@@ -102,7 +109,12 @@ async function seedBroker(
       ],
     });
   }
-  await waitBrokerAligned(url, expectedVersion, options.workerDigests !== undefined);
+  await waitBrokerAligned(
+    brokerConfig,
+    url,
+    expectedVersion,
+    options.workerDigests !== undefined,
+  );
 }
 
 test('unlisted node with a revoked digest is refused at preflight across plan, status and apply without writing broker.json', async () => {

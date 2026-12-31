@@ -11,52 +11,56 @@ import { createEventDoorService } from '../packages/runtime/src/node/event-local
 import {
   publicationRequestObserver,
   publicationTrace,
-  publicationTraceRecords,
 } from '../packages/runtime/src/node/publication-trace.ts';
+import { publicationTraceRecords } from '../packages/runtime/src/node/publication-trace-schema.ts';
 
 test('publication evidence retains tuple and stages but never payload or cursor; journal is bounded', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wire-trace-'));
   const path = join(directory, 'trace.jsonl');
   const audit = await createAudit(path, 256, { maxBytes: 1024, keep: 2 });
-  const trace = publicationTrace(audit, 'worker');
-  const request = LocalEventPublishSchema.parse({
-    topic: 'generic.events',
-    bootId: crypto.randomUUID(),
-    seq: 7,
-    data: 'PRIVATE-PAYLOAD-SENTINEL',
-    cursor: 'PRIVATE-CURSOR-SENTINEL',
-  });
-  for (let index = 0; index < 12; index++)
-    trace(request, 'lane-result', {
-      lane: 'primary',
-      elapsedMs: 12,
-      outcome: 'accepted',
+  try {
+    const trace = publicationTrace(audit, 'worker', { summarize: false });
+    const request = LocalEventPublishSchema.parse({
+      topic: 'generic.events',
+      bootId: crypto.randomUUID(),
+      seq: 7,
+      data: 'PRIVATE-PAYLOAD-SENTINEL',
+      cursor: 'PRIVATE-CURSOR-SENTINEL',
     });
-  await audit.flush();
-  const status = audit.status();
-  expect(status.journal.rotations).toBeGreaterThan(0);
-  expect(status.journal.generations).toBeLessThanOrEqual(2);
-  expect(status.journal.bytes).toBeLessThanOrEqual(1024);
-  expect(status.dropped + status.writeFailures).toBe(0);
-  expect((await stat(path)).mode & 0o777).toBe(0o600);
-  await audit.close();
-  const bytes = await readFile(path, 'utf8');
-  expect(bytes).not.toContain('PRIVATE-');
-  // Records are framed by the journal now: `{ schemaVersion, epoch, sequence, event }`. The event
-  // is what this project writes; the frame is what makes the file ordered and resumable.
-  const parsed = publicationTraceRecords(
-    bytes
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line).event),
-  )[0];
-  expect(parsed).toMatchObject({
-    producer: 'worker',
-    topic: request.topic,
-    bootId: request.bootId,
-    seq: 7,
-    phase: 'lane-result',
-  });
+    for (let index = 0; index < 12; index++)
+      trace(request, 'lane-result', {
+        lane: 'primary',
+        elapsedMs: 12,
+        outcome: 'accepted',
+      });
+    await audit.flush();
+    const status = audit.status();
+    expect(status.journal.rotations).toBeGreaterThan(0);
+    expect(status.journal.generations).toBeLessThanOrEqual(2);
+    expect(status.journal.bytes).toBeLessThanOrEqual(1024);
+    expect(status.dropped + status.writeFailures).toBe(0);
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    await audit.close();
+    const bytes = await readFile(path, 'utf8');
+    expect(bytes).not.toContain('PRIVATE-');
+    // Records are framed by the journal now: `{ schemaVersion, epoch, sequence, event }`. The event
+    // is what this project writes; the frame is what makes the file ordered and resumable.
+    const parsed = publicationTraceRecords(
+      bytes
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).event),
+    )[0];
+    expect(parsed).toMatchObject({
+      producer: 'worker',
+      topic: request.topic,
+      bootId: request.bootId,
+      seq: 7,
+      phase: 'lane-result',
+    });
+  } finally {
+    await audit.close();
+  }
 });
 
 test('request observer is absent without tracing and snapshots only bounded tuple metadata', async () => {

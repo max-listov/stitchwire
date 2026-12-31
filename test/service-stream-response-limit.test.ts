@@ -3,10 +3,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { bindUnixSocket } from 'stitchkit/files';
 import {
   createServiceFetch,
-  createServiceIngress,
   createWireClient,
   WireServiceError,
 } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import { LOCAL_API_VERSION } from '../packages/contracts/src/door/common.ts';
 import type {
   ServiceDescriptor,
@@ -303,7 +303,8 @@ test('multi-chunk response exceeding responseBytes after the first fragment repo
     releaseSecondChunk.resolve();
     bodyReader.releaseLock();
   }
-  expect(received).toBe('abc');
+  // The fifth byte is over the ceiling of 4: what fits arrives, wherever the owner's reads ended.
+  expect(received).toBe('abcd');
   expect(ownerCalls).toBe(1);
   expectOversizeOutcome(failure);
 });
@@ -377,7 +378,7 @@ test('service stream adapter distinguishes mid-flight limits and post-chunk erro
   const errorItem = (
     fields: Pick<
       Extract<StreamItem, { kind: 'error' }>['frame'],
-      'failure' | 'refusal' | 'retryAfterMs' | 'reason' | 'detail'
+      'failure' | 'refusal' | 'retryAfterMs' | 'reason' | 'detail' | 'delivery'
     >,
   ): StreamItem => ({
     kind: 'error',
@@ -424,6 +425,7 @@ test('service stream adapter distinguishes mid-flight limits and post-chunk erro
         transportCause: null,
         refusal: 'none',
         detail: 'stream exceeds the total byte ceiling',
+        streamEndReason: 'limit',
       },
     },
     // Mid-flight local consumer buffer overflow: owner already dispatched chunks.
@@ -456,6 +458,7 @@ test('service stream adapter distinguishes mid-flight limits and post-chunk erro
           retryAfterMs: 50,
           reason: 'limit',
           detail: 'busy',
+          delivery: 'not-dispatched',
         }),
       ],
       expected: {

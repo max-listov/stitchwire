@@ -1,5 +1,5 @@
-import { createBoundedAdmission } from 'stitchkit/application';
-import { createUnixClientTransport } from 'stitchkit/server';
+import { createBoundedAdmission } from 'stitchkit/application/admission';
+import { createUnixClientTransport } from 'stitchkit/unix-client';
 import {
   DOOR_MAX_REQUEST_BYTES,
   MAX_COMMAND_TIMEOUT_MS,

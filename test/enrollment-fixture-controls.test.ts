@@ -87,10 +87,13 @@ test(
       ).toBe(73);
       await withFixtureConfigLock(detach.config, async () => {
         // A held lock alone does not turn an aligned node into a drifted one: its reconciler has
-        // nothing to write and takes no lock. The verdict is read after reconciliations that ran
-        // while this test held the lock, never before the agent had a chance to meet it.
+        // nothing to write and takes no lock. Trigger two real reconciliations by rewriting the
+        // aligned configuration file under the held lock so the watcher invokes the reconciler
+        // without relying on periodic idle polling.
+        const alignedConfig = JSON.parse(before.toString());
         for (let reading = 0; reading < 2; reading++) {
           const last = (await client.status()).bundle.checkedAt;
+          stand.write(detach.config, alignedConfig);
           expect(
             await until(async () => (await client.status()).bundle.checkedAt !== last),
           ).toBe(true);

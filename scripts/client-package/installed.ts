@@ -1,10 +1,15 @@
 import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import manifest from '../../packages/client/package.json' with { type: 'json' };
 import { assertArtifactPrivacy } from '../artifact-privacy.ts';
 import { assertClientSupport } from '../client-support.ts';
 import { installedCopies } from '../installed-copies.ts';
-import { run } from './run.ts';
+import { root, run } from './run.ts';
+
+function resolvePeerSpec(spec: string): string {
+  if (!spec.startsWith('file:')) return spec;
+  return `file:${resolve(root, 'packages/client', spec.slice('file:'.length))}`;
+}
 
 /**
  * Install the packed client into a consumer that owns these peer versions, and hold the installed
@@ -16,13 +21,14 @@ export async function installPacked(
   stitchkitVersion: string,
   zodVersion: string,
 ): Promise<string> {
+  const resolvedStitchkit = resolvePeerSpec(stitchkitVersion);
   await Bun.write(
     join(scratch, 'package.json'),
     JSON.stringify({
       name: 'wire-package-proof',
       private: true,
       type: 'module',
-      dependencies: { stitchkit: stitchkitVersion, zod: zodVersion },
+      dependencies: { stitchkit: resolvedStitchkit, zod: resolvePeerSpec(zodVersion) },
     }),
   );
   await run(['bun', 'add', '--ignore-scripts', archive], scratch);
@@ -61,9 +67,12 @@ export async function installPacked(
       `Expected one installed zod, found ${zodCopies.length}: ${zodCopies.join(', ')}`,
     );
   const copy = await Bun.file(join(only, 'package.json')).json();
-  if (copy.version !== stitchkitVersion)
+  const expectedStitchkitVersion = stitchkitVersion.startsWith('file:')
+    ? (await Bun.file(join(root, 'node_modules/stitchkit/package.json')).json()).version
+    : stitchkitVersion;
+  if (copy.version !== expectedStitchkitVersion)
     throw new Error(
-      `The consumer's stitchkit ${stitchkitVersion} was replaced by ${copy.version}`,
+      `The consumer's stitchkit ${expectedStitchkitVersion} was replaced by ${copy.version}`,
     );
   const files = await readdir(installed, { recursive: true });
   for (const file of files) {

@@ -1,12 +1,12 @@
-import { waitForDirectory } from 'stitchkit/files';
+import { watchFile } from 'stitchkit/files';
 import { type DropInScanResult, scanDropInFiles } from '../config/drop-in.ts';
-import { backgroundInterval } from '../interval.ts';
+import { watchDirectory } from '../config/watch-directory.ts';
 import { wireLogger } from '../logger.ts';
 import { UnansweredQuestions } from './unanswered.ts';
 
 /**
- * How often bound declaration files and an existing drop-in directory are re-read. An owner's edit
- * reaches the brokers within this.
+ * Base spacing unit for retrying unanswered broker declaration acknowledgements (`6 × retryMs`,
+ * i.e. 30 s in production). No periodic disk polling timer runs while idle.
  */
 export const DECLARATION_POLL_MS = 5_000;
 
@@ -16,19 +16,15 @@ export interface DeclaringLane {
 }
 
 /**
- * What topic and service declarers have in common: files polled for change, the complete current
- * request sent to every connected broker lane on each connect and whenever it changes, the broker's
- * answer per lane kept for the node's status, and a send nobody answered asked again later. A changed
- * request is sent at once, even beside an unanswered one; only the answer to the latest send per lane
- * is kept, so a late answer to an older request never replaces a newer one.
+ * What topic and service declarers have in common: explicit descriptor files and an optional
+ * drop-in directory watched by OS filesystem events (zero periodic idle timer), the complete
+ * current request sent to every connected broker lane on each connect and whenever it changes, the
+ * broker's answer per lane kept for the node's status, and any unanswered send retried by a single
+ * timer armed to the nearest deadline. Missed filesystem events are caught on startup, broker lane
+ * reconnect, and sibling watch churn (`watching.onMissed`).
  *
  * A subclass says what the files mean (`refresh`), how a lane is asked (`ask`) and what an answer
  * is worth keeping (`report`).
- *
- * Nothing on disk is polled that cannot change on its own: explicit files and an existing drop-in
- * directory are re-read every `pollMs`; a drop-in directory that does not exist is only watched for
- * its appearance (`waitForDirectory` with `match: 'entry'`), so an idle node with neither holds no
- * timer at all.
  */
 export abstract class PolledDeclarer<
   Lane extends DeclaringLane,
@@ -40,23 +36,24 @@ export abstract class PolledDeclarer<
   protected readonly lanes = new Map<string, Lane>();
   private readonly results = new Map<string, LaneResult>();
   private readonly questions = new UnansweredQuestions();
-  private timer: ReturnType<typeof setInterval> | undefined;
-  /** Direct refresh is usable before start; a stopped instance must never resurrect its timer. */
+  /** Single one-shot timer armed to the nearest unanswered-lane retry deadline; undefined in idle. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Direct refresh is usable before start; a stopped instance must never resurrect its watches. */
   private lifecycle: 'idle' | 'running' | 'stopped' = 'idle';
 
-  /** Active appearance watch for a missing drop-in directory; `undefined` when not watching. */
-  private watchAbort: AbortController | undefined;
-  private watchFailure: { cause: unknown } | undefined;
-  /** The drop-in directory existed at the last scan, so its files are polled. */
-  private dropInPresent = false;
+  private boundStops: Array<() => void> = [];
+  private dropInStop: (() => void) | undefined;
   private watchFailureLogged = false;
+  /** Incremented on every in-place source reconfiguration so an in-flight `refresh()` discards stale reads. */
+  protected configEpoch = 0;
+  private stateListener: (() => void) | undefined;
 
   constructor(
     protected readonly pollMs: number,
-    /** Bound files need polling; an empty set needs only its current withdrawal acknowledged. */
-    private readonly bound: readonly string[],
+    /** Explicit descriptor file paths bound in `node.json`. */
+    protected bound: readonly string[],
     /** The drop-in directory read beside the bound files, or `undefined` for none. */
-    private readonly dropInDir: string | undefined,
+    protected dropInDir: string | undefined,
   ) {}
 
   /** Reads the files and, when the request they make changed, sends it to every connected lane. */
@@ -74,24 +71,49 @@ export abstract class PolledDeclarer<
     this.lanes.set(id, lane);
   }
 
+  /** Registers an observer notified whenever declarations or broker acknowledgements change. */
+  onStateChange(listener: () => void): void {
+    this.stateListener = listener;
+  }
+
+  protected notifyStateChanged(): void {
+    this.stateListener?.();
+  }
+
   start(): void {
     this.lifecycle = 'running';
-    void this.poll();
-    this.syncTimer();
+    this.armWatches();
+    void this.refreshAndRetry();
   }
 
   stop(): void {
     this.lifecycle = 'stopped';
-    this.closeWatch();
-    clearInterval(this.timer);
-    this.timer = undefined;
+    this.closeWatches();
+    this.clearRetryTimer();
   }
 
-  /** A lane that just connected is a broker that may know nothing: it hears the whole set again. */
+  /**
+   * A lane that just connected is a broker that may know nothing, and disk changes missed while
+   * offline must be caught before announcing: re-read disk once, then announce if unchanged.
+   */
   laneChanged(id: string): void {
     this.results.delete(id);
-    if (this.lanes.get(id)?.connected) void this.sendTo(id);
-    this.syncTimer();
+    this.notifyStateChanged();
+    if (!this.lanes.get(id)?.connected) {
+      this.questions.forget(id);
+      this.syncRetryTimer();
+      return;
+    }
+    void this.onLaneReconnected(id);
+  }
+
+  private async onLaneReconnected(id: string): Promise<void> {
+    const before = this.fingerprint;
+    await this.refresh();
+    if (this.stopped() || !this.lanes.get(id)?.connected) return;
+    // When `refresh()` saw a disk change it already sent to every connected lane; otherwise send now.
+    if (this.fingerprint === before) await this.sendTo(id);
+    this.syncRetryTimer();
   }
 
   /** The answers the lanes gave, in lane order. */
@@ -101,78 +123,106 @@ export abstract class PolledDeclarer<
     );
   }
 
-  /**
-   * The bound files and the drop-in directory's files, in force order. While running, the
-   * appearance watch is armed before the directory is looked at and closed only once it is seen,
-   * so an entry created at any moment is noticed by the watch or by this scan.
-   */
+  /** The bound files and the drop-in directory's files, in force order. */
   protected scanSources(maxTotal: number): DropInScanResult {
-    if (this.lifecycle === 'running') this.armWatch();
-    const scan = scanDropInFiles(this.bound, this.dropInDir, maxTotal);
-    this.dropInPresent = this.dropInDir !== undefined && !scan.absent;
-    if (this.dropInPresent) {
-      this.closeWatch();
-      this.watchFailure = undefined;
+    return scanDropInFiles(this.bound, this.dropInDir, maxTotal);
+  }
+
+  /** Updates the bound descriptor list and drop-in directory in place without stopping the declarer. */
+  protected reconfigureSources(
+    nextBound: readonly string[],
+    nextDropInDir: string | undefined,
+    _dropInPresent: boolean,
+  ): void {
+    this.configEpoch += 1;
+    const boundChanged =
+      nextBound.length !== this.bound.length ||
+      nextBound.some((path, index) => path !== this.bound[index]);
+    const dirChanged = this.dropInDir !== nextDropInDir;
+    this.bound = nextBound;
+    this.dropInDir = nextDropInDir;
+    if (this.lifecycle === 'running' && (boundChanged || dirChanged)) {
       this.watchFailureLogged = false;
+      this.closeWatches();
+      this.armWatches();
     }
-    return scan;
+    this.syncRetryTimer();
+  }
+
+  /** Announces the current request to every connected lane after an in-place config update. */
+  announceCurrent(): Promise<unknown> {
+    return this.sendToAll();
+  }
+
+  /**
+   * Records a broker-pushed verdict (after an in-place broker policy update) when no newer
+   * declaration request is currently in flight on this lane.
+   */
+  protected applyExternalResult(id: string, result: LaneResult): void {
+    if (this.stopped() || this.request === null || this.questions.isOpen(id)) return;
+    if (!this.lanes.get(id)?.connected) return;
+    this.results.set(id, result);
+    this.report(result);
+    this.notifyStateChanged();
+    this.syncRetryTimer();
   }
 
   protected sendToAll(): Promise<unknown> {
     return Promise.all([...this.lanes.keys()].map((id) => this.sendTo(id)));
   }
 
-  private armWatch(): void {
-    if (this.dropInDir === undefined || this.watchAbort !== undefined) return;
-    const abort = new AbortController();
-    this.watchAbort = abort;
-    void waitForDirectory(this.dropInDir, {
-      match: 'entry',
-      settleMs: this.pollMs,
-      keepAlive: false,
-      signal: abort.signal,
-    }).then(
-      () => {
-        if (this.watchAbort !== abort) return;
-        this.watchAbort = undefined;
-        this.watchFailure = undefined;
-        this.watchFailureLogged = false;
-        void this.poll();
-      },
-      (cause: unknown) => {
-        if (this.watchAbort !== abort) return;
-        this.watchAbort = undefined;
-        if (abort.signal.aborted || this.lifecycle !== 'running') return;
-        this.watchFailure = { cause };
-        if (!this.watchFailureLogged) {
-          this.watchFailureLogged = true;
-          wireLogger.error(
-            '[wire] cannot watch for the drop-in directory; polling for it instead',
-            {
-              path: this.dropInDir,
-              cause: String(cause).slice(0, 200),
-            },
-          );
-        }
-        this.syncTimer();
-      },
-    );
-  }
-
-  private closeWatch(): void {
-    const abort = this.watchAbort;
-    this.watchAbort = undefined;
-    abort?.abort();
-  }
-
-  private async poll(): Promise<void> {
+  private armWatches(): void {
     if (this.lifecycle !== 'running') return;
-    await this.refresh();
-    for (const id of this.questions.due(this.pollMs)) void this.sendTo(id);
-    this.syncTimer();
+    const onWatchEvent = () => {
+      if (this.lifecycle !== 'running') return;
+      this.watchFailureLogged = false;
+      void this.refreshAndRetry();
+    };
+    const onWatchError = (path: string) => (cause: unknown) => {
+      if (this.lifecycle !== 'running' || this.watchFailureLogged) return;
+      this.watchFailureLogged = true;
+      wireLogger.error(
+        '[wire] cannot watch declaration source; retrying watch with backoff',
+        {
+          path,
+          cause: String(cause).slice(0, 200),
+        },
+      );
+    };
+    for (const filePath of this.bound) {
+      this.boundStops.push(
+        watchFile(filePath, onWatchEvent, {
+          keepAlive: false,
+          onError: onWatchError(filePath),
+        }),
+      );
+    }
+    if (this.dropInDir !== undefined) {
+      this.dropInStop = watchDirectory(this.dropInDir, onWatchEvent, {
+        keepAlive: false,
+        acceptName: (name) => !name.startsWith('.') && name.endsWith('.json'),
+        onError: onWatchError(this.dropInDir),
+      });
+    }
   }
 
-  /** Connected lanes that have not answered the current request: what the next poll asks again. */
+  private closeWatches(): void {
+    for (const stop of this.boundStops) stop();
+    this.boundStops = [];
+    this.dropInStop?.();
+    this.dropInStop = undefined;
+  }
+
+  private async refreshAndRetry(): Promise<void> {
+    if (this.lifecycle !== 'running') return;
+    const epoch = this.configEpoch;
+    await this.refresh();
+    if (epoch !== this.configEpoch || this.lifecycle !== 'running') return;
+    for (const id of this.questions.due(this.pollMs)) void this.sendTo(id);
+    this.syncRetryTimer();
+  }
+
+  /** Connected lanes that have not answered the current request: what the retry timer asks again. */
   get owing(): string[] {
     if (this.request === null) return [];
     return [...this.lanes].flatMap(([id, lane]) =>
@@ -180,31 +230,38 @@ export abstract class PolledDeclarer<
     );
   }
 
-  /**
-   * Whether a poll is scheduled: bound files or an existing drop-in directory are re-read, a missing
-   * one could not be watched, or a lane still owes an answer.
-   */
+  /** Whether a single retry timer is currently armed for an unanswered declaration acknowledgement. */
   get polling(): boolean {
-    return this.timer !== undefined;
+    return this.retryTimer !== undefined;
   }
 
-  /** Whether an appearance watch is currently armed for a missing drop-in directory. */
+  /** Whether a filesystem watch is currently armed for the configured drop-in directory. */
   get watchingForDropIn(): boolean {
-    return this.watchAbort !== undefined;
+    return this.dropInStop !== undefined;
   }
 
-  private syncTimer(): void {
-    const needsPoll =
-      this.bound.length > 0 ||
-      this.dropInPresent ||
-      (this.watchFailure !== undefined && !this.dropInPresent) ||
-      this.owing.length > 0;
-    if (this.lifecycle === 'running' && needsPoll) {
-      this.timer ??= backgroundInterval(() => void this.poll(), this.pollMs);
-    } else {
-      clearInterval(this.timer);
-      this.timer = undefined;
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
     }
+  }
+
+  private syncRetryTimer(): void {
+    this.clearRetryTimer();
+    if (this.lifecycle !== 'running') return;
+    const delayMs = this.questions.nextDueIn(this.pollMs);
+    if (delayMs === null) return;
+    // One timer armed to the earliest unanswered lane deadline; never runs in idle.
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.lifecycle !== 'running') return;
+      for (const id of this.questions.due(this.pollMs)) {
+        if (this.lanes.get(id)?.connected) void this.sendTo(id);
+      }
+      this.syncRetryTimer();
+    }, delayMs);
+    this.retryTimer.unref();
   }
 
   private async sendTo(id: string): Promise<void> {
@@ -214,15 +271,18 @@ export abstract class PolledDeclarer<
     if (lane === undefined || request === null) return;
     // Status must not mistake a prior edition's positive answer for this pending request.
     this.results.delete(id);
-    this.syncTimer();
+    this.syncRetryTimer();
     if (!lane.connected) return;
     const { answer: result, current } = await this.questions.track(id, () =>
       this.ask(id, lane, request),
     );
-    if (result === null || !current || this.stopped()) return;
-    this.results.set(id, result);
-    this.report(result);
-    this.syncTimer();
+    if (this.stopped()) return;
+    if (result !== null && current) {
+      this.results.set(id, result);
+      this.report(result);
+      this.notifyStateChanged();
+    }
+    this.syncRetryTimer();
   }
 
   private stopped(): boolean {

@@ -1,0 +1,1888 @@
+{
+  "schema": "stitchwire-door-contract-examples/v1",
+  "doorVersion": 7,
+  "traceHeader": "x-stitchwire-trace-id",
+  "doorPaths": {
+    "call": "/wire/call",
+    "status": "/wire/status",
+    "peerObservation": "/wire/peer-observation",
+    "brokerHealth": "/wire/broker-health",
+    "inviteDevice": "/wire/devices/invite",
+    "listDevices": "/wire/devices",
+    "revokeDevice": "/wire/devices/revoke",
+    "stream": "/wire/stream",
+    "state": "/wire/state",
+    "publish": "/wire/events/publish",
+    "subscribe": "/wire/events/subscribe",
+    "invokeService": "/wire/services/invoke"
+  },
+  "bounds": {
+    "DOOR_MAX_REQUEST_BYTES": 8388608,
+    "DOOR_MAX_RESPONSE_BYTES": 54525952,
+    "DOOR_MAX_FRAME_BYTES": 524288,
+    "MAX_EVENT_BYTES": 262144,
+    "MAX_STREAM_CHUNK_BYTES": 32768,
+    "MAX_STREAM_TOTAL_BYTES": 2147483648,
+    "MAX_STREAM_TIMEOUT_MS": 900000,
+    "SERVICE_MAX_REQUEST_BYTES": 1048576,
+    "SERVICE_MAX_RESPONSE_BYTES": 1048576,
+    "SERVICE_MAX_TIMEOUT_MS": 30000,
+    "SERVICE_MAX_INFLIGHT": 128,
+    "SERVICE_MAX_DECLARATION_BYTES": 65536,
+    "SERVICE_MAX_DESCRIPTOR_BYTES": 262144
+  },
+  "defaultPathCases": [
+    {
+      "name": "darwin-user-default",
+      "options": {
+        "platform": "darwin",
+        "euid": 501,
+        "homeDir": "/Users/example",
+        "env": {}
+      },
+      "ok": true,
+      "socketPath": "/Users/example/.local/state/stitchwire/agent.sock",
+      "configDir": "/Users/example/.config/stitchwire",
+      "stateDir": "/Users/example/.local/state/stitchwire",
+      "serviceDropInDir": "/Users/example/.config/stitchwire/services.d",
+      "eventDropInDir": "/Users/example/.config/stitchwire/events.d"
+    },
+    {
+      "name": "linux-non-root-default",
+      "options": {
+        "platform": "linux",
+        "euid": 1000,
+        "homeDir": "/home/example",
+        "env": {}
+      },
+      "ok": true,
+      "socketPath": "/home/example/.local/state/stitchwire/agent.sock",
+      "configDir": "/home/example/.config/stitchwire",
+      "stateDir": "/home/example/.local/state/stitchwire",
+      "serviceDropInDir": "/home/example/.config/stitchwire/services.d",
+      "eventDropInDir": "/home/example/.config/stitchwire/events.d"
+    },
+    {
+      "name": "linux-root-machine",
+      "options": {
+        "platform": "linux",
+        "euid": 0,
+        "env": {}
+      },
+      "ok": true,
+      "socketPath": "/var/lib/stitchwire/state/agent.sock",
+      "configDir": "/etc/stitchwire",
+      "stateDir": "/var/lib/stitchwire/state",
+      "serviceDropInDir": "/etc/stitchwire/services.d",
+      "eventDropInDir": "/etc/stitchwire/events.d"
+    },
+    {
+      "name": "env-agent-socket-override",
+      "options": {
+        "platform": "linux",
+        "euid": 1000,
+        "homeDir": "/home/example",
+        "env": {
+          "STITCHWIRE_AGENT_SOCKET": "/run/custom/agent.sock"
+        }
+      },
+      "ok": true,
+      "socketPath": "/run/custom/agent.sock",
+      "configDir": "/home/example/.config/stitchwire",
+      "stateDir": "/home/example/.local/state/stitchwire",
+      "serviceDropInDir": "/home/example/.config/stitchwire/services.d",
+      "eventDropInDir": "/home/example/.config/stitchwire/events.d"
+    },
+    {
+      "name": "env-state-and-config-override",
+      "options": {
+        "platform": "darwin",
+        "euid": 501,
+        "homeDir": "/Users/example",
+        "env": {
+          "STITCHWIRE_STATE_DIR": "/tmp/custom-state",
+          "STITCHWIRE_CONFIG_DIR": "/tmp/custom-config"
+        }
+      },
+      "ok": true,
+      "socketPath": "/tmp/custom-state/agent.sock",
+      "configDir": "/tmp/custom-config",
+      "stateDir": "/tmp/custom-state",
+      "serviceDropInDir": "/tmp/custom-config/services.d",
+      "eventDropInDir": "/tmp/custom-config/events.d"
+    },
+    {
+      "name": "env-empty-counts-as-unset",
+      "options": {
+        "platform": "linux",
+        "euid": 1000,
+        "homeDir": "/home/example",
+        "env": {
+          "STITCHWIRE_AGENT_SOCKET": "",
+          "STITCHWIRE_STATE_DIR": "",
+          "STITCHWIRE_CONFIG_DIR": ""
+        }
+      },
+      "ok": true,
+      "socketPath": "/home/example/.local/state/stitchwire/agent.sock",
+      "configDir": "/home/example/.config/stitchwire",
+      "stateDir": "/home/example/.local/state/stitchwire",
+      "serviceDropInDir": "/home/example/.config/stitchwire/services.d",
+      "eventDropInDir": "/home/example/.config/stitchwire/events.d"
+    },
+    {
+      "name": "env-relative-socket-rejected",
+      "options": {
+        "platform": "linux",
+        "euid": 1000,
+        "homeDir": "/home/example",
+        "env": {
+          "STITCHWIRE_AGENT_SOCKET": "relative/agent.sock"
+        }
+      },
+      "ok": false,
+      "errorContains": "STITCHWIRE_AGENT_SOCKET must be an absolute path, not \"relative/agent.sock\""
+    }
+  ],
+  "statusCases": [
+    {
+      "name": "valid-status-with-country",
+      "raw": {
+        "v": 7,
+        "nodeId": "alpha",
+        "connected": true,
+        "lanes": [
+          {
+            "id": "primary",
+            "url": "https://broker.example.invalid",
+            "connected": true,
+            "eventSubscriptions": {
+              "observedAt": "2026-12-30T00:00:00.000Z",
+              "activeSubscriptions": 1
+            },
+            "serves": true,
+            "nodesVisible": 2,
+            "presence": "ready",
+            "lastFailure": null
+          }
+        ],
+        "serves": true,
+        "version": "0.70.0",
+        "publicationAudit": {
+          "queued": 0,
+          "dropped": 0,
+          "writeFailures": 0,
+          "lastFailure": null,
+          "journal": {
+            "path": "/tmp/sample-state/agent.sock.publication-audit.jsonl",
+            "bytes": 128,
+            "generations": 1,
+            "maxBytes": 8388608,
+            "keep": 2,
+            "rotations": 0,
+            "totalBytes": 128,
+            "compressionFailures": 0
+          }
+        },
+        "allow": [],
+        "streams": [],
+        "events": {
+          "publish": ["sample.metrics"],
+          "subscribe": ["sample.metrics"],
+          "namespaces": {
+            "publish": ["sample."],
+            "subscribe": ["sample."]
+          },
+          "declarations": {
+            "descriptors": [],
+            "refused": [],
+            "lanes": []
+          },
+          "activeSubscriptions": 1,
+          "observedAt": "2026-12-30T00:00:00.000Z",
+          "subscriptions": [
+            {
+              "subscriptionId": "11111111-1111-4111-8111-111111111111",
+              "topic": "sample.metrics"
+            }
+          ],
+          "topics": [
+            {
+              "topic": "sample.metrics",
+              "activeSubscriptions": 1
+            }
+          ],
+          "pendingPublishes": 0,
+          "localDelivery": {
+            "accepted": 3,
+            "dropped": 0
+          }
+        },
+        "services": {
+          "namespaces": ["sample."],
+          "declarations": {
+            "descriptors": [],
+            "refused": [],
+            "lanes": []
+          }
+        },
+        "bundle": {
+          "serial": 1,
+          "issuedAt": "2026-12-30T00:00:00.000Z",
+          "signer": "aaaaaaaaaaaaaaaa",
+          "config": "aligned",
+          "detail": null,
+          "checkedAt": "2026-12-30T00:00:00.000Z",
+          "copy": "full",
+          "lanes": []
+        },
+        "admission": {
+          "maxInflight": 32,
+          "maxCallsPerMinute": 600,
+          "maxStreamProducers": 16,
+          "maxStreamConsumers": 16,
+          "maxStreamBufferedBytes": 4194304,
+          "maxEventSubscriptions": 32,
+          "maxPendingPublishes": 64,
+          "maxPublishesPerMinute": 1200
+        },
+        "config": null,
+        "release": {
+          "current": "0.70.0",
+          "latest": "0.70.0",
+          "latestAt": null,
+          "checkedAt": "2026-12-30T00:00:00.000Z",
+          "ok": true
+        },
+        "application": {
+          "id": "stitchwire-agent",
+          "lifecycle": "running",
+          "health": "healthy",
+          "ready": true,
+          "capturedAt": "2026-12-30T00:00:00.000Z",
+          "resources": {
+            "total": 4,
+            "ready": 4,
+            "degraded": 0,
+            "failed": 0
+          }
+        },
+        "nodes": [
+          {
+            "nodeId": "alpha",
+            "online": true,
+            "serves": true,
+            "connections": 1,
+            "since": "2026-12-30T00:00:00.000Z",
+            "version": "0.70.0",
+            "behind": null,
+            "versionSeenAt": "2026-12-30T00:00:00.000Z",
+            "departure": null,
+            "zone": "inner",
+            "country": "DE",
+            "observingSince": "2026-12-30T00:00:00.000Z"
+          },
+          {
+            "nodeId": "bravo",
+            "online": false,
+            "serves": false,
+            "connections": 0,
+            "since": null,
+            "version": null,
+            "behind": null,
+            "versionSeenAt": null,
+            "departure": {
+              "at": "2026-12-30T00:00:00.000Z",
+              "reason": "ping timeout",
+              "kind": "lost"
+            },
+            "zone": "outer",
+            "country": null,
+            "observingSince": "2026-12-30T00:00:00.000Z"
+          }
+        ]
+      },
+      "expectedOk": true,
+      "expectedNodeId": "alpha",
+      "expectedConnected": true,
+      "expectedNodes": [
+        {
+          "nodeId": "alpha",
+          "online": true,
+          "zone": "inner",
+          "country": "DE"
+        },
+        {
+          "nodeId": "bravo",
+          "online": false,
+          "zone": "outer",
+          "country": null
+        }
+      ]
+    },
+    {
+      "name": "forward-compat-additive-and-unknown-enums",
+      "raw": {
+        "v": 7,
+        "nodeId": "alpha",
+        "connected": true,
+        "lanes": [
+          {
+            "id": "primary",
+            "url": "https://broker.example.invalid",
+            "connected": true,
+            "eventSubscriptions": {
+              "observedAt": "2026-12-30T00:00:00.000Z",
+              "activeSubscriptions": 0,
+              "futureSubField": 1
+            },
+            "serves": true,
+            "nodesVisible": 1,
+            "presence": "future-presence-state",
+            "lastFailure": null,
+            "futureLaneField": true
+          }
+        ],
+        "serves": true,
+        "version": "0.70.0",
+        "publicationAudit": {
+          "queued": 0,
+          "dropped": 0,
+          "writeFailures": 0,
+          "lastFailure": null,
+          "journal": {
+            "path": "/tmp/sample-state/agent.sock.publication-audit.jsonl",
+            "bytes": 128,
+            "generations": 1,
+            "maxBytes": 8388608,
+            "keep": 2,
+            "rotations": 0,
+            "totalBytes": 128,
+            "compressionFailures": 0
+          }
+        },
+        "allow": [],
+        "streams": [],
+        "events": {
+          "publish": ["sample.metrics"],
+          "subscribe": ["sample.metrics"],
+          "namespaces": {
+            "publish": ["sample."],
+            "subscribe": ["sample."]
+          },
+          "declarations": {
+            "descriptors": [],
+            "refused": [],
+            "lanes": []
+          },
+          "activeSubscriptions": 1,
+          "observedAt": "2026-12-30T00:00:00.000Z",
+          "subscriptions": [
+            {
+              "subscriptionId": "11111111-1111-4111-8111-111111111111",
+              "topic": "sample.metrics"
+            }
+          ],
+          "topics": [
+            {
+              "topic": "sample.metrics",
+              "activeSubscriptions": 1
+            }
+          ],
+          "pendingPublishes": 0,
+          "localDelivery": {
+            "accepted": 3,
+            "dropped": 0
+          }
+        },
+        "services": {
+          "namespaces": ["sample."],
+          "declarations": {
+            "descriptors": [],
+            "refused": [],
+            "lanes": []
+          }
+        },
+        "bundle": {
+          "serial": 1,
+          "issuedAt": "2026-12-30T00:00:00.000Z",
+          "signer": "aaaaaaaaaaaaaaaa",
+          "config": "aligned",
+          "detail": null,
+          "checkedAt": "2026-12-30T00:00:00.000Z",
+          "copy": "full",
+          "lanes": []
+        },
+        "admission": {
+          "maxInflight": 32,
+          "maxCallsPerMinute": 600,
+          "maxStreamProducers": 16,
+          "maxStreamConsumers": 16,
+          "maxStreamBufferedBytes": 4194304,
+          "maxEventSubscriptions": 32,
+          "maxPendingPublishes": 64,
+          "maxPublishesPerMinute": 1200
+        },
+        "config": null,
+        "release": {
+          "current": "0.70.0",
+          "latest": "0.70.0",
+          "latestAt": null,
+          "checkedAt": "2026-12-30T00:00:00.000Z",
+          "ok": true
+        },
+        "application": {
+          "id": "stitchwire-agent",
+          "lifecycle": "running",
+          "health": "healthy",
+          "ready": true,
+          "capturedAt": "2026-12-30T00:00:00.000Z",
+          "resources": {
+            "total": 4,
+            "ready": 4,
+            "degraded": 0,
+            "failed": 0
+          }
+        },
+        "nodes": [
+          {
+            "nodeId": "alpha",
+            "online": true,
+            "serves": true,
+            "connections": 1,
+            "since": "2026-12-30T00:00:00.000Z",
+            "version": "0.71.0",
+            "behind": "future-behind",
+            "versionSeenAt": "2026-12-30T00:00:00.000Z",
+            "departure": null,
+            "zone": "future-zone",
+            "country": "US",
+            "observingSince": "2026-12-30T00:00:00.000Z",
+            "futureNodeField": 42
+          }
+        ],
+        "futureTopLevelField": "ignored-by-reader"
+      },
+      "expectedOk": true,
+      "expectedNodeId": "alpha",
+      "expectedConnected": true,
+      "expectedNodes": [
+        {
+          "nodeId": "alpha",
+          "online": true,
+          "zone": "unrecognized",
+          "country": "US"
+        }
+      ]
+    },
+    {
+      "name": "wrong-door-version",
+      "raw": {
+        "v": 6,
+        "nodeId": "alpha",
+        "connected": true,
+        "lanes": [
+          {
+            "id": "primary",
+            "url": "https://broker.example.invalid",
+            "connected": true,
+            "eventSubscriptions": {
+              "observedAt": "2026-12-30T00:00:00.000Z",
+              "activeSubscriptions": 1
+            },
+            "serves": true,
+            "nodesVisible": 2,
+            "presence": "ready",
+            "lastFailure": null
+          }
+        ],
+        "serves": true,
+        "version": "0.70.0",
+        "publicationAudit": {
+          "queued": 0,
+          "dropped": 0,
+          "writeFailures": 0,
+          "lastFailure": null,
+          "journal": {
+            "path": "/tmp/sample-state/agent.sock.publication-audit.jsonl",
+            "bytes": 128,
+            "generations": 1,
+            "maxBytes": 8388608,
+            "keep": 2,
+            "rotations": 0,
+            "totalBytes": 128,
+            "compressionFailures": 0
+          }
+        },
+        "allow": [],
+        "streams": [],
+        "events": {
+          "publish": ["sample.metrics"],
+          "subscribe": ["sample.metrics"],
+          "namespaces": {
+            "publish": ["sample."],
+            "subscribe": ["sample."]
+          },
+          "declarations": {
+            "descriptors": [],
+            "refused": [],
+            "lanes": []
+          },
+          "activeSubscriptions": 1,
+          "observedAt": "2026-12-30T00:00:00.000Z",
+          "subscriptions": [
+            {
+              "subscriptionId": "11111111-1111-4111-8111-111111111111",
+              "topic": "sample.metrics"
+            }
+          ],
+          "topics": [
+            {
+              "topic": "sample.metrics",
+              "activeSubscriptions": 1
+            }
+          ],
+          "pendingPublishes": 0,
+          "localDelivery": {
+            "accepted": 3,
+            "dropped": 0
+          }
+        },
+        "services": {
+          "namespaces": ["sample."],
+          "declarations": {
+            "descriptors": [],
+            "refused": [],
+            "lanes": []
+          }
+        },
+        "bundle": {
+          "serial": 1,
+          "issuedAt": "2026-12-30T00:00:00.000Z",
+          "signer": "aaaaaaaaaaaaaaaa",
+          "config": "aligned",
+          "detail": null,
+          "checkedAt": "2026-12-30T00:00:00.000Z",
+          "copy": "full",
+          "lanes": []
+        },
+        "admission": {
+          "maxInflight": 32,
+          "maxCallsPerMinute": 600,
+          "maxStreamProducers": 16,
+          "maxStreamConsumers": 16,
+          "maxStreamBufferedBytes": 4194304,
+          "maxEventSubscriptions": 32,
+          "maxPendingPublishes": 64,
+          "maxPublishesPerMinute": 1200
+        },
+        "config": null,
+        "release": {
+          "current": "0.70.0",
+          "latest": "0.70.0",
+          "latestAt": null,
+          "checkedAt": "2026-12-30T00:00:00.000Z",
+          "ok": true
+        },
+        "application": {
+          "id": "stitchwire-agent",
+          "lifecycle": "running",
+          "health": "healthy",
+          "ready": true,
+          "capturedAt": "2026-12-30T00:00:00.000Z",
+          "resources": {
+            "total": 4,
+            "ready": 4,
+            "degraded": 0,
+            "failed": 0
+          }
+        },
+        "nodes": [
+          {
+            "nodeId": "alpha",
+            "online": true,
+            "serves": true,
+            "connections": 1,
+            "since": "2026-12-30T00:00:00.000Z",
+            "version": "0.70.0",
+            "behind": null,
+            "versionSeenAt": "2026-12-30T00:00:00.000Z",
+            "departure": null,
+            "zone": "inner",
+            "country": "DE",
+            "observingSince": "2026-12-30T00:00:00.000Z"
+          },
+          {
+            "nodeId": "bravo",
+            "online": false,
+            "serves": false,
+            "connections": 0,
+            "since": null,
+            "version": null,
+            "behind": null,
+            "versionSeenAt": null,
+            "departure": {
+              "at": "2026-12-30T00:00:00.000Z",
+              "reason": "ping timeout",
+              "kind": "lost"
+            },
+            "zone": "outer",
+            "country": null,
+            "observingSince": "2026-12-30T00:00:00.000Z"
+          }
+        ]
+      },
+      "expectedOk": false,
+      "expectedErrorCode": "version"
+    }
+  ],
+  "publishCases": [
+    {
+      "name": "accepted",
+      "raw": {
+        "ok": true,
+        "failure": "none",
+        "refusal": "none",
+        "retryAfterMs": null,
+        "transportCause": null,
+        "detail": ""
+      },
+      "expectedOk": true,
+      "expectedAccepted": true,
+      "expectedClassification": null
+    },
+    {
+      "name": "accepted-with-local-delivery",
+      "raw": {
+        "ok": true,
+        "failure": "none",
+        "refusal": "none",
+        "retryAfterMs": null,
+        "transportCause": null,
+        "detail": "",
+        "localDelivery": {
+          "accepted": 2,
+          "dropped": 1
+        }
+      },
+      "expectedOk": true,
+      "expectedAccepted": true,
+      "expectedClassification": null
+    },
+    {
+      "name": "refused-policy",
+      "raw": {
+        "ok": false,
+        "failure": "denied",
+        "refusal": "policy",
+        "retryAfterMs": null,
+        "transportCause": null,
+        "detail": "topic not granted"
+      },
+      "expectedOk": true,
+      "expectedAccepted": false,
+      "expectedClassification": {
+        "source": "event",
+        "code": "denied",
+        "delivery": "not-dispatched",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "policy",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "refused-capacity-with-retry-after",
+      "raw": {
+        "ok": false,
+        "failure": "denied",
+        "refusal": "capacity",
+        "retryAfterMs": 1500,
+        "transportCause": null,
+        "detail": "publish rate limit"
+      },
+      "expectedOk": true,
+      "expectedAccepted": false,
+      "expectedClassification": {
+        "source": "event",
+        "code": "denied",
+        "delivery": "not-dispatched",
+        "permanence": "transient",
+        "retry": "safe",
+        "backpressure": true,
+        "side": "target",
+        "retryAfterMs": 1500
+      }
+    },
+    {
+      "name": "refused-no-connected-lane",
+      "raw": {
+        "ok": false,
+        "failure": "transport",
+        "refusal": "none",
+        "retryAfterMs": null,
+        "transportCause": "no-connected-lane",
+        "detail": "no broker lane connected"
+      },
+      "expectedOk": true,
+      "expectedAccepted": false,
+      "expectedClassification": {
+        "source": "event",
+        "code": "transport",
+        "delivery": "not-dispatched",
+        "permanence": "transient",
+        "retry": "safe",
+        "backpressure": false,
+        "side": "transport",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "invalid-contradicting-refusal",
+      "raw": {
+        "ok": false,
+        "failure": "none",
+        "refusal": "policy",
+        "retryAfterMs": null,
+        "transportCause": null,
+        "detail": "bad combination"
+      },
+      "expectedOk": false,
+      "expectedErrorCode": "invalid-response"
+    }
+  ],
+  "eventItemCases": [
+    {
+      "name": "subscription-opening",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "subscriptionState": "opening",
+        "lanes": []
+      },
+      "expectedOk": true,
+      "expectedKind": "subscription"
+    },
+    {
+      "name": "subscription-ready",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "subscriptionState": "ready",
+        "lanes": ["primary"]
+      },
+      "expectedOk": true,
+      "expectedKind": "subscription"
+    },
+    {
+      "name": "event-valid-base64",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "producer": "alpha",
+        "bootId": "22222222-2222-4222-8222-222222222222",
+        "seq": 0,
+        "observedAt": "2026-12-30T00:00:00.000Z",
+        "cursor": "c-0",
+        "encoding": "base64",
+        "data": "aGVsbG8td2lyZQ==",
+        "bytes": 10
+      },
+      "expectedOk": true,
+      "expectedKind": "event",
+      "expectedText": "hello-wire"
+    },
+    {
+      "name": "event-mismatched-byte-count",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "producer": "alpha",
+        "bootId": "22222222-2222-4222-8222-222222222222",
+        "seq": 1,
+        "observedAt": "2026-12-30T00:00:00.000Z",
+        "cursor": null,
+        "encoding": "base64",
+        "data": "aGVsbG8td2lyZQ==",
+        "bytes": 9
+      },
+      "expectedOk": false,
+      "expectedErrorCode": "invalid-response"
+    },
+    {
+      "name": "gap-overflow",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "producer": "alpha",
+        "bootId": "22222222-2222-4222-8222-222222222222",
+        "fromSeq": 2,
+        "toSeq": 5,
+        "reason": "overflow"
+      },
+      "expectedOk": true,
+      "expectedKind": "gap"
+    },
+    {
+      "name": "gap-boot-change",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "producer": "alpha",
+        "bootId": "22222222-2222-4222-8222-222222222222",
+        "fromSeq": 0,
+        "toSeq": 5,
+        "reason": "boot-change",
+        "nextBootId": "33333333-3333-4333-8333-333333333333"
+      },
+      "expectedOk": true,
+      "expectedKind": "gap"
+    },
+    {
+      "name": "gap-invalid-inverted-range",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "producer": "alpha",
+        "bootId": "22222222-2222-4222-8222-222222222222",
+        "fromSeq": 5,
+        "toSeq": 2,
+        "reason": "overflow"
+      },
+      "expectedOk": false,
+      "expectedErrorCode": "invalid-response"
+    },
+    {
+      "name": "gap-invalid-missing-next-boot",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "producer": "alpha",
+        "bootId": "22222222-2222-4222-8222-222222222222",
+        "fromSeq": 0,
+        "toSeq": 5,
+        "reason": "boot-change"
+      },
+      "expectedOk": false,
+      "expectedErrorCode": "invalid-response"
+    },
+    {
+      "name": "event-error-policy",
+      "raw": {
+        "v": 7,
+        "subscriptionId": "11111111-1111-4111-8111-111111111111",
+        "topic": "sample.metrics",
+        "from": "broker",
+        "failure": "denied",
+        "refusal": "policy",
+        "retryAfterMs": null,
+        "transportCause": null,
+        "detail": "subscribe not granted"
+      },
+      "expectedOk": true,
+      "expectedKind": "error",
+      "expectedClassification": {
+        "source": "event",
+        "code": "denied",
+        "delivery": "not-dispatched",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "policy",
+        "retryAfterMs": null
+      }
+    }
+  ],
+  "streamItemCases": [
+    {
+      "name": "chunk-data",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "bravo",
+        "seq": 0,
+        "channel": "data",
+        "encoding": "base64",
+        "data": "aGVsbG8td2lyZQ==",
+        "bytes": 10,
+        "cursor": "cur-1"
+      },
+      "expectedOk": true,
+      "expectedKind": "chunk",
+      "expectedText": "hello-wire",
+      "expectedPlannedEnd": false,
+      "expectedStreamEndReason": null,
+      "expectedClassification": null
+    },
+    {
+      "name": "end-completed",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "bravo",
+        "lastSeq": 0,
+        "code": 0,
+        "reason": "completed",
+        "cursor": "cur-1"
+      },
+      "expectedOk": true,
+      "expectedKind": "end",
+      "expectedPlannedEnd": false,
+      "expectedStreamEndReason": null,
+      "expectedClassification": null
+    },
+    {
+      "name": "end-planned-rotation",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "bravo",
+        "lastSeq": 0,
+        "code": 0,
+        "reason": "timeout",
+        "cursor": "cur-1",
+        "planned": true
+      },
+      "expectedOk": true,
+      "expectedKind": "end",
+      "expectedPlannedEnd": true,
+      "expectedStreamEndReason": "timeout",
+      "expectedClassification": {
+        "source": "stream",
+        "code": "timeout",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "target",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "error-denied-not-dispatched",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "broker",
+        "failure": "denied",
+        "refusal": "policy",
+        "retryAfterMs": null,
+        "transportCause": null,
+        "reason": "error",
+        "detail": "service stream denied",
+        "delivery": "not-dispatched"
+      },
+      "expectedOk": true,
+      "expectedKind": "error",
+      "expectedPlannedEnd": false,
+      "expectedStreamEndReason": "error",
+      "expectedClassification": {
+        "source": "stream",
+        "code": "denied",
+        "delivery": "not-dispatched",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "policy",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "error-lane-lost-unknown",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "broker",
+        "failure": "transport",
+        "refusal": "none",
+        "retryAfterMs": null,
+        "transportCause": "lane-lost-after-dispatch",
+        "reason": "disconnect",
+        "detail": "lane disconnected",
+        "delivery": "unknown"
+      },
+      "expectedOk": true,
+      "expectedKind": "error",
+      "expectedPlannedEnd": false,
+      "expectedStreamEndReason": "disconnect",
+      "expectedClassification": {
+        "source": "stream",
+        "code": "transport",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "transport",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "end-exit-code-above-i32",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "bravo",
+        "lastSeq": 0,
+        "code": 4294967296,
+        "reason": "completed",
+        "cursor": null
+      },
+      "expectedOk": true,
+      "expectedKind": "end",
+      "expectedPlannedEnd": false,
+      "expectedStreamEndReason": null,
+      "expectedClassification": null
+    },
+    {
+      "name": "chunk-bad-base64-whitespace",
+      "raw": {
+        "v": 7,
+        "streamId": "11111111-1111-4111-8111-111111111111",
+        "from": "bravo",
+        "seq": 0,
+        "channel": "data",
+        "encoding": "base64",
+        "data": "aGVsbG8td2lyZQ==\n",
+        "bytes": 10,
+        "cursor": null
+      },
+      "expectedOk": false,
+      "expectedErrorCode": "invalid-response"
+    }
+  ],
+  "serviceResultCases": [
+    {
+      "name": "response-200-json",
+      "raw": {
+        "v": 7,
+        "traceId": "11111111-1111-4111-8111-111111111111",
+        "outcome": {
+          "status": "response",
+          "delivery": "received",
+          "httpStatus": 200,
+          "payload": "{\"ok\":true}"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": null
+    },
+    {
+      "name": "response-204-empty",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "response",
+          "delivery": "received",
+          "httpStatus": 204,
+          "payload": ""
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": null
+    },
+    {
+      "name": "response-429-backpressure-not-safe",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "response",
+          "delivery": "received",
+          "httpStatus": 429,
+          "payload": "{\"retry\":true}"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "http-429",
+        "delivery": "received",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": true,
+        "side": "target",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "response-503-transient-not-safe",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "response",
+          "delivery": "received",
+          "httpStatus": 503,
+          "payload": "{\"busy\":true}"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "http-503",
+        "delivery": "received",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "target",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "response-501-permanent",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "response",
+          "delivery": "received",
+          "httpStatus": 501,
+          "payload": "{}"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "http-501",
+        "delivery": "received",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "target",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "failure-capacity-safe",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "failure",
+          "code": "capacity",
+          "delivery": "not-dispatched",
+          "retryAfterMs": 250,
+          "refusal": "capacity",
+          "transportCause": null,
+          "detail": "busy"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "capacity",
+        "delivery": "not-dispatched",
+        "permanence": "transient",
+        "retry": "safe",
+        "backpressure": true,
+        "side": "target",
+        "retryAfterMs": 250
+      }
+    },
+    {
+      "name": "failure-offline-safe",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "failure",
+          "code": "offline",
+          "delivery": "not-dispatched",
+          "retryAfterMs": null,
+          "refusal": "none",
+          "transportCause": "target-offline",
+          "detail": "target offline"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "offline",
+        "delivery": "not-dispatched",
+        "permanence": "transient",
+        "retry": "safe",
+        "backpressure": false,
+        "side": "target",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "failure-timeout-unknown-idempotent-only",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "failure",
+          "code": "timeout",
+          "delivery": "unknown",
+          "retryAfterMs": null,
+          "refusal": "none",
+          "transportCause": "acknowledgement-timeout",
+          "detail": "timed out"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "timeout",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "transport",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "failure-cancelled-caller-abort",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "failure",
+          "code": "cancelled",
+          "delivery": "unknown",
+          "retryAfterMs": null,
+          "refusal": "none",
+          "transportCause": null,
+          "cancellationOrigin": "caller-abort",
+          "detail": "caller aborted"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "cancelled",
+        "delivery": "unknown",
+        "permanence": "cancelled",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "caller",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "failure-cancelled-broker-shutdown-transient",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "failure",
+          "code": "cancelled",
+          "delivery": "unknown",
+          "retryAfterMs": null,
+          "refusal": "none",
+          "transportCause": null,
+          "cancellationOrigin": "broker-shutdown",
+          "detail": "broker shutting down"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "cancelled",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "transport",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "failure-denied-permanent",
+      "raw": {
+        "v": 7,
+        "outcome": {
+          "status": "failure",
+          "code": "denied",
+          "delivery": "not-dispatched",
+          "retryAfterMs": null,
+          "refusal": "policy",
+          "transportCause": null,
+          "detail": "grant missing"
+        }
+      },
+      "expectedOk": true,
+      "expectedClassification": {
+        "source": "service",
+        "code": "denied",
+        "delivery": "not-dispatched",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "policy",
+        "retryAfterMs": null
+      }
+    }
+  ],
+  "clientErrorClassificationCases": [
+    {
+      "name": "unavailable-not-sent",
+      "code": "unavailable",
+      "delivery": "not-sent",
+      "metadata": {},
+      "expectedClassification": {
+        "source": "client",
+        "code": "unavailable",
+        "delivery": "not-dispatched",
+        "permanence": "transient",
+        "retry": "safe",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "timeout-unknown",
+      "code": "timeout",
+      "delivery": "unknown",
+      "metadata": {},
+      "expectedClassification": {
+        "source": "client",
+        "code": "timeout",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "unexpected-eof-unknown",
+      "code": "unexpected-eof",
+      "delivery": "unknown",
+      "metadata": {},
+      "expectedClassification": {
+        "source": "client",
+        "code": "unexpected-eof",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "permission-not-sent",
+      "code": "permission",
+      "delivery": "not-sent",
+      "metadata": {},
+      "expectedClassification": {
+        "source": "client",
+        "code": "permission",
+        "delivery": "not-dispatched",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "policy",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "http-429-unknown",
+      "code": "http",
+      "delivery": "unknown",
+      "metadata": {
+        "status": 429
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "http",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": true,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "http-503-unknown",
+      "code": "http",
+      "delivery": "unknown",
+      "metadata": {
+        "status": 503
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "http",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "http-501-unknown",
+      "code": "http",
+      "delivery": "unknown",
+      "metadata": {
+        "status": 501
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "http",
+        "delivery": "unknown",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "http-505-unknown",
+      "code": "http",
+      "delivery": "unknown",
+      "metadata": {
+        "status": 505
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "http",
+        "delivery": "unknown",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "http-403-unknown",
+      "code": "http",
+      "delivery": "unknown",
+      "metadata": {
+        "status": 403
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "http",
+        "delivery": "unknown",
+        "permanence": "permanent",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "policy",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "cancelled-caller-abort",
+      "code": "cancelled",
+      "delivery": "unknown",
+      "metadata": {
+        "cancellationOrigin": "caller-abort"
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "cancelled",
+        "delivery": "unknown",
+        "permanence": "cancelled",
+        "retry": "do-not-retry",
+        "backpressure": false,
+        "side": "caller",
+        "retryAfterMs": null
+      }
+    },
+    {
+      "name": "cancelled-agent-shutdown",
+      "code": "cancelled",
+      "delivery": "unknown",
+      "metadata": {
+        "cancellationOrigin": "agent-shutdown"
+      },
+      "expectedClassification": {
+        "source": "client",
+        "code": "cancelled",
+        "delivery": "unknown",
+        "permanence": "transient",
+        "retry": "idempotent-only",
+        "backpressure": false,
+        "side": "local-agent",
+        "retryAfterMs": null
+      }
+    }
+  ],
+  "declarationCases": [
+    {
+      "name": "valid-declaration",
+      "raw": {
+        "binding": {
+          "service": "sample.telemetry",
+          "descriptorPath": "/var/lib/sample/descriptor.json",
+          "socketPath": "/var/lib/sample/service.sock",
+          "endpointPath": "/rpc",
+          "maxInflight": 8,
+          "limits": {
+            "requestBytes": 65536,
+            "responseBytes": 262144,
+            "timeoutMs": 5000
+          },
+          "streamLimits": {
+            "responseBytes": 1048576,
+            "lifetimeMs": 60000
+          }
+        },
+        "callers": [
+          {
+            "caller": "alpha",
+            "scope": {
+              "kind": "service-read"
+            }
+          },
+          {
+            "caller": "bravo",
+            "scope": {
+              "kind": "operation",
+              "operation": "snapshot.read"
+            }
+          }
+        ]
+      },
+      "expectedOk": true
+    },
+    {
+      "name": "invalid-root-endpoint-path",
+      "raw": {
+        "binding": {
+          "service": "sample.telemetry",
+          "descriptorPath": "/var/lib/sample/descriptor.json",
+          "socketPath": "/var/lib/sample/service.sock",
+          "endpointPath": "/",
+          "maxInflight": 8,
+          "limits": {
+            "requestBytes": 65536,
+            "responseBytes": 262144,
+            "timeoutMs": 5000
+          }
+        },
+        "callers": []
+      },
+      "expectedOk": false
+    },
+    {
+      "name": "invalid-duplicate-caller-scope",
+      "raw": {
+        "binding": {
+          "service": "sample.telemetry",
+          "descriptorPath": "/var/lib/sample/descriptor.json",
+          "socketPath": "/var/lib/sample/service.sock",
+          "endpointPath": "/rpc",
+          "maxInflight": 8,
+          "limits": {
+            "requestBytes": 65536,
+            "responseBytes": 262144,
+            "timeoutMs": 5000
+          }
+        },
+        "callers": [
+          {
+            "caller": "alpha",
+            "scope": {
+              "kind": "service-read"
+            }
+          },
+          {
+            "caller": "alpha",
+            "scope": {
+              "kind": "service-read"
+            }
+          }
+        ]
+      },
+      "expectedOk": false
+    },
+    {
+      "name": "invalid-relative-socket-path",
+      "raw": {
+        "binding": {
+          "service": "sample.telemetry",
+          "descriptorPath": "/var/lib/sample/descriptor.json",
+          "socketPath": "relative/service.sock",
+          "endpointPath": "/rpc",
+          "maxInflight": 8,
+          "limits": {
+            "requestBytes": 65536,
+            "responseBytes": 262144,
+            "timeoutMs": 5000
+          }
+        },
+        "callers": []
+      },
+      "expectedOk": false
+    }
+  ],
+  "ingress": {
+    "descriptor": {
+      "service": "sample.telemetry",
+      "revision": "1",
+      "maxInflight": 8,
+      "operations": [
+        {
+          "id": "snapshot.read",
+          "path": "/snapshot/read",
+          "effect": "read",
+          "limits": {
+            "requestBytes": 128,
+            "responseBytes": 4096,
+            "timeoutMs": 5000
+          },
+          "response": {
+            "kind": "unary"
+          }
+        },
+        {
+          "id": "events.stream",
+          "path": "/events/stream",
+          "effect": "read",
+          "limits": {
+            "requestBytes": 256,
+            "responseBytes": 65536,
+            "timeoutMs": 5000
+          },
+          "response": {
+            "kind": "stream",
+            "lifetimeMs": 60000,
+            "idleTimeoutMs": 10000
+          }
+        }
+      ]
+    },
+    "cases": [
+      {
+        "name": "valid-node-with-trace-and-process",
+        "method": "POST",
+        "headers": {
+          "x-stitchwire-trace-id": "33333333-3333-4333-8333-333333333333"
+        },
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 200,
+        "expectedBody": {
+          "ok": true,
+          "operation": "snapshot.read"
+        },
+        "expectedForwardedPath": "/snapshot/read",
+        "expectedPayload": "{\"scope\":\"summary\"}",
+        "expectedCaller": {
+          "caller": "bravo",
+          "device": false,
+          "process": {
+            "pid": 4242,
+            "uid": 501,
+            "pidVersion": 7,
+            "executable": "/usr/local/bin/sample-app",
+            "name": "sample-app"
+          },
+          "operation": "snapshot.read",
+          "id": "11111111-1111-4111-8111-111111111111",
+          "traceId": "33333333-3333-4333-8333-333333333333"
+        }
+      },
+      {
+        "name": "valid-device-without-trace-header",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"22222222-2222-4222-8222-222222222222\",\"caller\":\"phone-1\",\"device\":true,\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{}\"}",
+        "expectedStatus": 200,
+        "expectedBody": {
+          "ok": true,
+          "operation": "snapshot.read"
+        },
+        "expectedForwardedPath": "/snapshot/read",
+        "expectedPayload": "{}",
+        "expectedCaller": {
+          "caller": "phone-1",
+          "device": true,
+          "process": null,
+          "operation": "snapshot.read",
+          "id": "22222222-2222-4222-8222-222222222222",
+          "traceId": "22222222-2222-4222-8222-222222222222"
+        }
+      },
+      {
+        "name": "non-post-method",
+        "method": "GET",
+        "headers": {},
+        "body": "",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service requests are POST envelopes"
+        }
+      },
+      {
+        "name": "invalid-json",
+        "method": "POST",
+        "headers": {},
+        "body": "{not-json",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not JSON"
+        }
+      },
+      {
+        "name": "wrong-version",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":2,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "wrong-service",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"other.svc\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service is not served here"
+        }
+      },
+      {
+        "name": "wrong-revision",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"2\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service revision is not served here"
+        }
+      },
+      {
+        "name": "undeclared-operation",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"unknown.op\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "operation is not declared"
+        }
+      },
+      {
+        "name": "payload-exceeds-operation-limit",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"pad\\\":\\\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "payload exceeds the operation request limit"
+        }
+      },
+      {
+        "name": "envelope-exceeds-declared-content-length",
+        "method": "POST",
+        "headers": {
+          "content-length": "9999999"
+        },
+        "body": "{}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope exceeds the descriptor request limit"
+        }
+      },
+      {
+        "name": "caller-process-null",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":null,\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "caller-process-missing-pid-version",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "caller-process-missing-executable",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "caller-process-missing-name",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "caller-process-extra-field",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\",\"extra\":1},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "caller-as-uuid",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"11111111-1111-4111-8111-111111111111\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "caller-with-underscore",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bad_node\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\"}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      },
+      {
+        "name": "device-null",
+        "method": "POST",
+        "headers": {},
+        "body": "{\"v\":1,\"id\":\"11111111-1111-4111-8111-111111111111\",\"caller\":\"bravo\",\"callerProcess\":{\"pid\":4242,\"uid\":501,\"pidVersion\":7,\"executable\":\"/usr/local/bin/sample-app\",\"name\":\"sample-app\"},\"service\":\"sample.telemetry\",\"revision\":\"1\",\"operation\":\"snapshot.read\",\"payload\":\"{\\\"scope\\\":\\\"summary\\\"}\",\"device\":null}",
+        "expectedStatus": 400,
+        "expectedBody": {
+          "error": "invalid-request",
+          "detail": "service envelope is not a version 1 ingress"
+        }
+      }
+    ]
+  }
+}

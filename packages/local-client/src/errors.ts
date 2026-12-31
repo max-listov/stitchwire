@@ -1,6 +1,6 @@
-import { ApiError, StreamTruncatedLineError } from 'stitchkit';
-import { errnoOf } from 'stitchkit/primitives';
-import { UnixClientTransportError } from 'stitchkit/server';
+import { errnoOf } from 'stitchkit/primitives/errors';
+import { StreamLineLimitError, StreamTruncatedLineError } from 'stitchkit/streams';
+import { UnixClientTransportError } from 'stitchkit/unix-client';
 import {
   type ClientErrorCode,
   ClientErrorCodeSchema,
@@ -9,6 +9,17 @@ import {
 import type { ServiceCancellationOrigin } from '../../contracts/src/service/diagnostics.ts';
 
 export { type ClientErrorCode, ClientErrorCodeSchema, type DeliveryCertainty };
+
+/** Structural match for StitchKit's `ApiError` so the client does not import the root `stitchkit` entry. */
+function isApiErrorLike(
+  error: unknown,
+): error is Error & { readonly code: string; readonly cause?: unknown } {
+  return (
+    error instanceof Error &&
+    error.name === 'ApiError' &&
+    typeof Reflect.get(error, 'code') === 'string'
+  );
+}
 
 /** Local failure is not a remote command's exit code or a proof of non-execution. */
 export class WireClientError extends Error {
@@ -39,8 +50,26 @@ export class WireClientError extends Error {
 
 export function localError(error: unknown, delivery: DeliveryCertainty): WireClientError {
   if (error instanceof WireClientError) return error;
-  if (error instanceof ApiError) {
+  if (isApiErrorLike(error)) {
     if (error.cause instanceof WireClientError) return error.cause;
+    // Unwrap underlying transport/EOF/limit causes from wrapped `ApiError` instances so transient
+    // door restarts are never misclassified as permanent `invalid-response` format errors.
+    if (
+      error.cause instanceof UnixClientTransportError ||
+      error.cause instanceof StreamTruncatedLineError ||
+      error.cause instanceof StreamLineLimitError ||
+      error.cause instanceof RangeError
+    ) {
+      return localError(error.cause, delivery);
+    }
+    if (
+      error.cause !== undefined &&
+      (error.code === 'UNKNOWN_ERROR' ||
+        error.code === 'NETWORK_ERROR' ||
+        error.code === 'CONNECTION_REQUEST_FAILED')
+    ) {
+      return localError(error.cause, delivery);
+    }
     const code: ClientErrorCode =
       error.code === 'STREAM_TERMINAL_MISSING' || error.code === 'STREAM_TRUNCATED'
         ? 'unexpected-eof'
@@ -48,19 +77,33 @@ export function localError(error: unknown, delivery: DeliveryCertainty): WireCli
           ? 'timeout'
           : error.code === 'REQUEST_ABORTED'
             ? 'cancelled'
-            : 'invalid-response';
+            : error.code === 'NETWORK_ERROR' || error.code === 'CONNECTION_REQUEST_FAILED'
+              ? 'transport'
+              : error.code === 'SERVICE_UNAVAILABLE'
+                ? 'unavailable'
+                : error.code === 'STREAM_FRAME_TOO_LARGE' ||
+                    error.code === 'REQUEST_TOO_LARGE'
+                  ? 'limit'
+                  : 'invalid-response';
     return new WireClientError(code, 'Wire stream failed', delivery, { cause: error });
   }
-  if (error instanceof RangeError)
+  if (error instanceof StreamLineLimitError || error instanceof RangeError)
     return new WireClientError('limit', 'Wire frame exceeds byte limit', delivery, {
       cause: error,
     });
-  if (error instanceof SyntaxError || error instanceof TypeError) {
-    const code =
-      error instanceof StreamTruncatedLineError ? 'unexpected-eof' : 'invalid-response';
-    return new WireClientError(code, 'Invalid Wire stream frame', delivery, {
+  if (error instanceof StreamTruncatedLineError)
+    return new WireClientError('unexpected-eof', 'Invalid Wire stream frame', delivery, {
       cause: error,
     });
+  if (error instanceof SyntaxError || error instanceof TypeError) {
+    return new WireClientError(
+      'invalid-response',
+      'Invalid Wire stream frame',
+      delivery,
+      {
+        cause: error,
+      },
+    );
   }
   if (error instanceof UnixClientTransportError) {
     if (error.code === 'UNIX_TARGET_REFUSED')

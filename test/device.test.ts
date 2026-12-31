@@ -26,6 +26,7 @@ import { NodeDevices } from '../packages/runtime/src/node/devices.ts';
 import {
   deviceStand,
   LONG_TEXT,
+  makeDeviceIdentity,
   type Phone,
   phone,
   readPairingLink,
@@ -104,7 +105,13 @@ async function open(from: Phone, to: string, service: string, operation: string)
       request,
     );
   const text = () =>
-    chunks.map((chunk) => Buffer.from(chunk.data, 'base64').toString()).join('');
+    chunks
+      .map((chunk) =>
+        chunk.encoding === 'raw'
+          ? Buffer.from(chunk.data).toString()
+          : Buffer.from(chunk.data, 'base64').toString(),
+      )
+      .join('');
   return { streamId, admission, heads, chunks, ends, text };
 }
 
@@ -136,8 +143,14 @@ describe('a device and the machine that invited it', () => {
         device: pocket.device,
         name: 'Pocket',
         nodes: ['desk'],
-        lane: 'primary',
         connected: true,
+        brokers: [
+          expect.objectContaining({
+            lane: 'primary',
+            paired: true,
+            connected: true,
+          }),
+        ],
       }),
     ]);
     // Another machine of the same broker is told of none.
@@ -168,7 +181,8 @@ describe('a device and the machine that invited it', () => {
     phones.push(brief);
     expect(await devices.revoke({ device: brief.device, lane: 'primary' })).toEqual({
       status: 'revoked',
-      lane: 'primary',
+      revoked: ['primary'],
+      pending: [],
     });
     expect(await until(() => brief.refused === 'unknown-device')).toBe(true);
   });
@@ -364,19 +378,22 @@ describe('a device and the machine that invited it', () => {
 
   test('an invitation lets in one key: the same one again, and no other', async () => {
     const { pairing } = await stand.invite();
-    const first = await phone(stand.port, pairing, OTHER_KEY);
+    const id = makeDeviceIdentity();
+    const first = await phone(stand.port, pairing, OTHER_KEY, { identity: id });
     phones.push(first);
     expect(first.welcomed).toBe(true);
-    const again = await phone(stand.port, pairing, OTHER_KEY);
+    const again = await phone(stand.port, pairing, OTHER_KEY, { identity: id });
     phones.push(again);
     expect(again.welcomed).toBe(true);
-    const stranger = await phone(stand.port, pairing, 'stolen-code'.padEnd(43, 's'));
+    const stranger = await phone(stand.port, pairing, 'stolen-code'.padEnd(43, 's'), {
+      identity: id,
+    });
     phones.push(stranger);
     expect(stranger.refused).toBe('pairing-refused');
     expect(stranger.welcomed).toBe(false);
     const guessed = await phone(
       stand.port,
-      { device: pairing.device, code: 'A'.repeat(22) },
+      { code: 'A'.repeat(22) },
       'another-key'.padEnd(43, 'a'),
     );
     phones.push(guessed);
@@ -385,17 +402,22 @@ describe('a device and the machine that invited it', () => {
 
   test('a build of the client the broker does not speak with is told so, and spends no invitation', async () => {
     const { pairing } = await stand.invite();
-    const old = await phone(stand.port, pairing, OTHER_KEY, { protocolVersion: 99 });
+    const id = makeDeviceIdentity();
+    const old = await phone(stand.port, pairing, OTHER_KEY, {
+      protocolVersion: 99,
+      identity: id,
+    });
     phones.push(old);
     expect(old.refused).toBe('protocol');
-    const updated = await phone(stand.port, pairing, OTHER_KEY);
+    const updated = await phone(stand.port, pairing, OTHER_KEY, { identity: id });
     phones.push(updated);
     expect(updated.welcomed).toBe(true);
   });
 
   test('a revoked device is put out at once and stays out; the others work on', async () => {
     const { pairing } = await stand.invite();
-    const lost = await phone(stand.port, pairing, KEY);
+    const id = makeDeviceIdentity();
+    const lost = await phone(stand.port, pairing, KEY, { identity: id });
     phones.push(lost);
     const feed = await open(lost, 'desk', 'owner.board', 'ticks');
     expect(await until(() => feed.chunks.length > 0)).toBe(true);
@@ -409,15 +431,16 @@ describe('a device and the machine that invited it', () => {
 
     expect(await stand.wire.devices.revoke({ device: lost.device })).toEqual({
       status: 'revoked',
-      lane: 'primary',
+      revoked: ['primary'],
+      pending: [],
     });
     expect(await until(() => lost.refused === 'unknown-device')).toBe(true);
     expect(await until(() => seen?.signal.aborted === true)).toBe(true);
-    const back = await phone(stand.port, pairing, KEY, { pair: false });
+    const back = await phone(stand.port, pairing, KEY, { pair: false, identity: id });
     phones.push(back);
     expect(back.refused).toBe('unknown-device');
     // The spent invitation does not bring it back either.
-    const repaired = await phone(stand.port, pairing, KEY);
+    const repaired = await phone(stand.port, pairing, KEY, { identity: id });
     phones.push(repaired);
     expect(repaired.refused).toBe('pairing-refused');
 
@@ -432,36 +455,45 @@ describe('a device and the machine that invited it', () => {
 
   test('a restart of the broker keeps the paired and the revoked as they were', async () => {
     const { pairing } = await stand.invite();
-    const kept = await phone(stand.port, pairing, OTHER_KEY);
+    const keptId = makeDeviceIdentity();
+    const kept = await phone(stand.port, pairing, OTHER_KEY, { identity: keptId });
     phones.push(kept);
     const { pairing: gone } = await stand.invite();
-    phones.push(await phone(stand.port, gone, KEY));
-    await stand.wire.devices.revoke({ device: gone.device });
+    const goneId = makeDeviceIdentity();
+    phones.push(await phone(stand.port, gone, KEY, { identity: goneId }));
+    await stand.wire.devices.revoke({ device: goneId.device });
     const file = join(stand.root, 'devices.json');
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readFileSync(file, 'utf8')).not.toContain(OTHER_KEY);
 
     await stand.restartBroker();
-    const back = await phone(stand.port, pairing, OTHER_KEY, { pair: false });
+    const back = await phone(stand.port, pairing, OTHER_KEY, {
+      pair: false,
+      identity: keptId,
+    });
     phones.push(back);
     expect(back.welcomed).toBe(true);
-    const out = await phone(stand.port, gone, KEY, { pair: false });
+    const out = await phone(stand.port, gone, KEY, { pair: false, identity: goneId });
     phones.push(out);
     expect(out.refused).toBe('unknown-device');
   });
 
   test('a broker heard on this machine only gives no invitation a phone could not use', async () => {
     const invited = await stand.wire.devices.invite();
-    expect(invited).toMatchObject({ status: 'unavailable', reason: 'unreachable' });
+    expect(invited).toMatchObject({
+      status: 'unavailable',
+      unanswered: [expect.objectContaining({ reason: 'unreachable' })],
+    });
     const named = await stand.wire.devices.invite({ url: 'https://wire.example.com' });
     if (named.status !== 'invited') throw new Error(JSON.stringify(named));
     expect(readPairingLink(named.link)).toMatchObject({
+      v: 2,
       brokers: [{ urls: ['https://wire.example.com'] }],
       nodes: ['desk'],
     });
     expect(await stand.wire.devices.invite({ lane: 'nowhere' })).toMatchObject({
       status: 'unavailable',
-      reason: 'unknown-lane',
+      unanswered: [expect.objectContaining({ lane: 'nowhere', reason: 'unknown-lane' })],
     });
   });
 });
@@ -485,8 +517,12 @@ describe('a device of several machines', () => {
   test('an invitation names only machines this broker has', async () => {
     expect(await stand.wire.devices.invite({ nodes: ['nowhere'] })).toMatchObject({
       status: 'unavailable',
-      reason: 'refused',
-      detail: expect.stringContaining('nowhere'),
+      unanswered: [
+        expect.objectContaining({
+          reason: 'refused',
+          detail: expect.stringContaining('nowhere'),
+        }),
+      ],
     });
   });
 
@@ -566,7 +602,8 @@ describe('the devices of a node with two brokers', () => {
     expect(await devices.list({ lane: 'new' })).toEqual({ devices: [], unanswered: [] });
     expect(await devices.revoke({ device: 'device-1', lane: 'new' })).toEqual({
       status: 'revoked',
-      lane: 'new',
+      revoked: ['new'],
+      pending: [],
     });
     expect(asked).toEqual(['new', 'new']);
 
@@ -600,19 +637,25 @@ describe('the list of devices of a broker', () => {
     const devices = registry('form.json');
     const invited = devices.invite('desk', [], []);
     if (invited.status !== 'invited') throw new Error('refused');
-    const pairing = { code: invited.code, name: 'a' };
+    const id = makeDeviceIdentity();
+    const pairing = {
+      code: invited.code,
+      name: 'a',
+      publicKey: id.publicKey,
+      signature: id.sign(invited.code),
+    };
     for (const key of ['k'.repeat(42), `${'k'.repeat(42)}=`, 'k'.repeat(64)])
-      expect(devices.admit(invited.device, key, { pairing })).toMatchObject({
+      expect(devices.admit(id.device, key, { pairing })).toMatchObject({
         ok: false,
         reason: 'pairing-refused',
       });
-    expect(devices.admit(invited.device, KEY, { pairing })).toMatchObject({
+    expect(devices.admit(id.device, KEY, { pairing })).toMatchObject({
       ok: true,
       paired: true,
     });
     // From then on by the key alone.
-    expect(devices.admit(invited.device, KEY, {})).toMatchObject({ ok: true });
-    expect(devices.admit(invited.device, OTHER_KEY, {})).toMatchObject({ ok: false });
+    expect(devices.admit(id.device, KEY, {})).toMatchObject({ ok: true });
+    expect(devices.admit(id.device, OTHER_KEY, {})).toMatchObject({ ok: false });
   });
 
   test('an invitation ends with its time', () => {
@@ -622,13 +665,29 @@ describe('the list of devices of a broker', () => {
     const late = devices.invite('desk', [], []);
     if (early.status !== 'invited' || late.status !== 'invited')
       throw new Error('refused');
+    const earlyId = makeDeviceIdentity();
+    const lateId = makeDeviceIdentity();
     now = Date.parse(early.expiresAt) - 1;
     expect(
-      devices.admit(early.device, KEY, { pairing: { code: early.code, name: 'a' } }),
+      devices.admit(earlyId.device, KEY, {
+        pairing: {
+          code: early.code,
+          name: 'a',
+          publicKey: earlyId.publicKey,
+          signature: earlyId.sign(early.code),
+        },
+      }),
     ).toMatchObject({ ok: true, paired: true });
     now += 1;
     expect(
-      devices.admit(late.device, KEY, { pairing: { code: late.code, name: 'b' } }),
+      devices.admit(lateId.device, KEY, {
+        pairing: {
+          code: late.code,
+          name: 'b',
+          publicKey: lateId.publicKey,
+          signature: lateId.sign(late.code),
+        },
+      }),
     ).toMatchObject({ ok: false, reason: 'pairing-refused' });
   });
 
@@ -644,12 +703,20 @@ describe('the list of devices of a broker', () => {
     const devices = registry('left.json', undefined, (node) => roster.has(node));
     const invited = devices.invite('desk', ['rack'], []);
     if (invited.status !== 'invited') throw new Error('refused');
-    const pairing = { pairing: { code: invited.code, name: 'a' } };
-    expect(devices.admit(invited.device, KEY, pairing)).toMatchObject({ ok: true });
+    const id = makeDeviceIdentity();
+    const pairing = {
+      pairing: {
+        code: invited.code,
+        name: 'a',
+        publicKey: id.publicKey,
+        signature: id.sign(invited.code),
+      },
+    };
+    expect(devices.admit(id.device, KEY, pairing)).toMatchObject({ ok: true });
     roster.delete('desk');
-    expect(devices.admit(invited.device, KEY, {})).toMatchObject({ ok: true });
+    expect(devices.admit(id.device, KEY, {})).toMatchObject({ ok: true });
     roster.delete('rack');
-    expect(devices.admit(invited.device, KEY, {})).toMatchObject({
+    expect(devices.admit(id.device, KEY, {})).toMatchObject({
       ok: false,
       reason: 'unknown-device',
     });

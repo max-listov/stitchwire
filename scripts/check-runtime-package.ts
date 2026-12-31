@@ -22,7 +22,11 @@ import { freePort, until } from '../test/support.ts';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
 import { assertRootReadmeClientSupport } from './client-support.ts';
 import { githubRepository, packRuntimePackage } from './pack-runtime-package.ts';
-import { DARWIN_ARCHITECTURES, nativeAssetPath } from './runtime-assets.ts';
+import {
+  DARWIN_ARCHITECTURES,
+  GEO_DATA_PATH,
+  nativeAssetPath,
+} from './runtime-assets.ts';
 
 const InitialNodeSchema = z.object({ brokers: z.array(z.object({ token: z.string() })) });
 const LockRecordSchema = z.object({
@@ -95,6 +99,7 @@ try {
     'README.md',
     'THIRD_PARTY_NOTICES.txt',
     'bin/stitchwire',
+    GEO_DATA_PATH,
     ...DARWIN_ARCHITECTURES.map(nativeAssetPath),
   ]) {
     if (!existsSync(join(installed, required))) {

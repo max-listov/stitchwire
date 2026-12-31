@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lazySchema } from './lazy-schema.ts';
 
 /**
  * Wire protocol version spoken between brokers and agents on the transport lane.
@@ -6,8 +7,16 @@ import { z } from 'zod';
  * Incremented ONLY when an incompatible wire contract change is introduced — ordinary releases
  * keep the same `WIRE_PROTOCOL_VERSION` so brokers and agents roll independently without a
  * fleet-wide disconnect window.
+ *
+ * - Version 1: initial typed transport protocol.
+ * - Version 2: adds optional kernel-observed `callerProcess` on `service:call` / `service:invoke`
+ *   and `stream:open` / `stream:invoke`. Brokers and agents omit `callerProcess` on protocol-1 hops
+ *   so rolling `N` / `N-1` upgrades stay seamless.
  */
-export const WIRE_PROTOCOL_VERSION = 1;
+export const WIRE_PROTOCOL_VERSION = 2;
+
+/** Minimum wire protocol version that carries kernel-observed `callerProcess`. */
+export const WIRE_PROTOCOL_CALLER_PROCESS_VERSION = 2;
 
 /**
  * Lowest wire protocol version this broker still admits alongside `WIRE_PROTOCOL_VERSION`.
@@ -17,26 +26,30 @@ export const WIRE_PROTOCOL_VERSION = 1;
  */
 const MIN_SUPPORTED_WIRE_PROTOCOL_VERSION = 1;
 
-export const ProtocolWindowSchema = z
-  .strictObject({
-    current: z.number().int().min(1).max(1_000_000),
-    min: z.number().int().min(1).max(1_000_000),
-  })
-  .refine((window) => window.min <= window.current, {
-    message: 'protocol window min must not exceed current',
-  });
+export const ProtocolWindowSchema = lazySchema(() =>
+  z
+    .strictObject({
+      current: z.number().int().min(1).max(1_000_000),
+      min: z.number().int().min(1).max(1_000_000),
+    })
+    .refine((window) => window.min <= window.current, {
+      message: 'protocol window min must not exceed current',
+    }),
+);
 export type ProtocolWindow = z.infer<typeof ProtocolWindowSchema>;
 
 /** Forward-compatible reader for `/health.protocol`: strips additive fields from newer brokers. */
-export const ProtocolWindowReaderSchema = z
-  .object({
-    current: z.number().int().min(1).max(1_000_000),
-    min: z.number().int().min(1).max(1_000_000),
-  })
-  .strip()
-  .refine((window) => window.min <= window.current, {
-    message: 'protocol window min must not exceed current',
-  });
+export const ProtocolWindowReaderSchema = lazySchema(() =>
+  z
+    .object({
+      current: z.number().int().min(1).max(1_000_000),
+      min: z.number().int().min(1).max(1_000_000),
+    })
+    .strip()
+    .refine((window) => window.min <= window.current, {
+      message: 'protocol window min must not exceed current',
+    }),
+);
 
 export const DEFAULT_WIRE_PROTOCOL_WINDOW: ProtocolWindow = {
   min: MIN_SUPPORTED_WIRE_PROTOCOL_VERSION,
@@ -47,10 +60,12 @@ export const DEFAULT_WIRE_PROTOCOL_WINDOW: ProtocolWindow = {
  * Sent point-to-point by the broker immediately after admitting a node so the agent learns the
  * broker's actual release version and protocol without assuming `brokerVersion === ownVersion`.
  */
-export const BrokerWelcomeSchema = z.strictObject({
-  brokerVersion: z.string().min(1).max(64),
-  protocolVersion: z.number().int().min(1).max(1_000_000),
-});
+export const BrokerWelcomeSchema = lazySchema(() =>
+  z.strictObject({
+    brokerVersion: z.string().min(1).max(64),
+    protocolVersion: z.number().int().min(1).max(1_000_000),
+  }),
+);
 export type BrokerWelcome = z.infer<typeof BrokerWelcomeSchema>;
 
 export function isProtocolVersionSupported(

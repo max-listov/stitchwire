@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_NODES } from '../protocol/bounds.ts';
+import { DirectCertSha256Schema } from '../protocol/direct.ts';
 import { TopicNameSchema } from '../protocol/event.ts';
 import { NodeIdSchema } from '../protocol/identity.ts';
 import { TopicNamespaceSchema } from '../protocol/topic.ts';
@@ -53,6 +54,17 @@ export const FleetSignedSchema = z.strictObject({
 });
 export type FleetSigned = z.infer<typeof FleetSignedSchema>;
 
+/** Fleet-projected direct LAN peer pins and incoming SSH callers for an inner node. */
+export const FleetNodeDirectTablesSchema = z.strictObject({
+  peers: z
+    .record(NodeIdSchema, z.strictObject({ certSha256: DirectCertSha256Schema }))
+    .refine((peers) => Object.keys(peers).length <= MAX_NODES, {
+      message: `direct peers list at most ${MAX_NODES} nodes`,
+    }),
+  sshCallers: z.array(NodeIdSchema).max(MAX_NODES),
+});
+export type FleetNodeDirectTables = z.infer<typeof FleetNodeDirectTablesSchema>;
+
 /** What one node's configuration takes from the fleet — nothing else of the fleet is in it. */
 export const FleetNodeTablesSchema = z.strictObject({
   events: z.strictObject({
@@ -67,6 +79,8 @@ export const FleetNodeTablesSchema = z.strictObject({
     grants: ServiceGrantsSchema,
     namespaces: z.array(ServiceNamespaceSchema).max(16),
   }),
+  /** Omitted when no direct peer certificates or incoming SSH grants apply, keeping legacy bundles unchanged. */
+  direct: FleetNodeDirectTablesSchema.optional(),
 });
 export type FleetNodeTables = z.infer<typeof FleetNodeTablesSchema>;
 

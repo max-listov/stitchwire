@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BrokerHealthContractSchema } from '../protocol/broker-health.ts';
 import { SLUG_PATTERN } from '../protocol/identity.ts';
+import { lazySchema } from '../protocol/lazy-schema.ts';
 
 /*
  * A broker's whole health snapshot, read through the local agent over its own authenticated lane.
@@ -8,10 +9,12 @@ import { SLUG_PATTERN } from '../protocol/identity.ts';
  * reads it here, with the agent's credential, and never holds that credential itself.
  */
 
-const LaneIdSchema = z.string().regex(SLUG_PATTERN);
+const LaneIdSchema = lazySchema(() => z.string().regex(SLUG_PATTERN));
 
 /** Which broker lane to ask, by the id this node's configuration gives it. */
-export const LocalBrokerHealthRequestSchema = z.strictObject({ lane: LaneIdSchema });
+export const LocalBrokerHealthRequestSchema = lazySchema(() =>
+  z.strictObject({ lane: LaneIdSchema }),
+);
 export type LocalBrokerHealthRequest = z.infer<typeof LocalBrokerHealthRequestSchema>;
 
 /**
@@ -22,27 +25,26 @@ export type LocalBrokerHealthRequest = z.infer<typeof LocalBrokerHealthRequestSc
  *   refused        the broker refused this node (an outer node is never given the fleet)
  *   failed         the lane did not answer in time or answered with something unreadable
  */
-export const LocalBrokerHealthUnavailableReasonSchema = z.enum([
-  'unknown-lane',
-  'offline',
-  'refused',
-  'failed',
-]);
+export const LocalBrokerHealthUnavailableReasonSchema = lazySchema(() =>
+  z.enum(['unknown-lane', 'offline', 'refused', 'failed']),
+);
 export type LocalBrokerHealthUnavailableReason = z.infer<
   typeof LocalBrokerHealthUnavailableReasonSchema
 >;
 
-export const LocalBrokerHealthSchema = z.discriminatedUnion('status', [
-  z.strictObject({
-    status: z.literal('read'),
-    lane: LaneIdSchema,
-    health: BrokerHealthContractSchema,
-  }),
-  z.strictObject({
-    status: z.literal('unavailable'),
-    lane: LaneIdSchema,
-    reason: LocalBrokerHealthUnavailableReasonSchema,
-    detail: z.string().max(512).nullable(),
-  }),
-]);
+export const LocalBrokerHealthSchema = lazySchema(() =>
+  z.discriminatedUnion('status', [
+    z.strictObject({
+      status: z.literal('read'),
+      lane: LaneIdSchema,
+      health: BrokerHealthContractSchema,
+    }),
+    z.strictObject({
+      status: z.literal('unavailable'),
+      lane: LaneIdSchema,
+      reason: LocalBrokerHealthUnavailableReasonSchema,
+      detail: z.string().max(512).nullable(),
+    }),
+  ]),
+);
 export type LocalBrokerHealth = z.infer<typeof LocalBrokerHealthSchema>;

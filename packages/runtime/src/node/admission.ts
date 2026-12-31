@@ -47,6 +47,9 @@ export class ExecutionAdmission {
       },
     });
   }
+  get active(): number {
+    return this.pool.getSnapshot().active;
+  }
   stopAdmission(): void {
     this.pool.stopAdmission();
   }

@@ -7,6 +7,13 @@
  */
 import type { z } from 'zod';
 import {
+  type DevicePermission,
+  DevicePermissionSchema,
+  type DevicePermissions,
+  DevicePermissionsSchema,
+  MAX_DEVICE_PERMISSIONS,
+} from '../../contracts/src/device/contracts.ts';
+import {
   type ClientErrorCode,
   ClientErrorCodeSchema,
   type DeliveryCertainty,
@@ -17,6 +24,27 @@ import {
   LocalEventPublishResultSchema,
   LocalResultSchema,
 } from '../../contracts/src/door/results.ts';
+import {
+  CANCELLATION_ORIGIN_CLASSIFICATION,
+  CLIENT_ERROR_CLASSIFICATION,
+  classifyWireFailure,
+  isPlannedStreamEnd,
+  isWireClientErrorLike,
+  isWireServiceErrorLike,
+  SERVICE_FAILURE_CLASSIFICATION,
+  STREAM_TERMINAL_REASON_CLASSIFICATION,
+  streamEndReasonOf,
+  WIRE_FAILURE_CLASSIFICATION,
+  type WireClientErrorLike,
+  type WireFailureClassification,
+  type WireFailureDelivery,
+  type WireFailurePermanence,
+  type WireFailureRetry,
+  type WireFailureSide,
+  type WireFailureSource,
+  type WireServiceErrorLike,
+  type WireServiceFailureOutcomeLike,
+} from '../../contracts/src/failure-classification.ts';
 import { PeerObservationSchema } from '../../contracts/src/peer-contract.ts';
 import {
   brokerHealthUrl,
@@ -24,6 +52,15 @@ import {
   type TransportObservationSnapshot,
 } from '../../contracts/src/protocol/broker-health.ts';
 import type { TransportCause } from '../../contracts/src/protocol/failure.ts';
+import { lazySchema } from '../../contracts/src/protocol/lazy-schema.ts';
+import {
+  type CountryCode,
+  CountryCodeSchema,
+} from '../../contracts/src/protocol/presence.ts';
+import type {
+  NonCompletedStreamTerminalReason,
+  StreamTerminalReason,
+} from '../../contracts/src/protocol/stream-reason.ts';
 import {
   isTopicAuthorized,
   isTopicInNamespace,
@@ -43,6 +80,8 @@ import {
   TopicRetentionSchema,
 } from '../../contracts/src/protocol/topic.ts';
 import {
+  type CallerProcess,
+  CallerProcessSchema,
   SERVICE_MAX_DESCRIPTOR_BYTES,
   SERVICE_MAX_INFLIGHT,
   SERVICE_MAX_RESPONSE_BYTES,
@@ -55,10 +94,12 @@ import {
 import {
   parseServiceDeclaration,
   SERVICE_MAX_DECLARATION_BYTES,
+  type ServiceBindingLimitsFromDescriptor,
   type ServiceDeclaration,
   type ServiceDeclarationInput,
   ServiceDeclarationSchema,
   ServiceNamespaceSchema,
+  serviceBindingLimitsFromDescriptor,
   serviceInNamespace,
 } from '../../contracts/src/service/declaration.ts';
 import type {
@@ -68,6 +109,41 @@ import type {
   ServicePhase,
 } from '../../contracts/src/service/diagnostics.ts';
 import {
+  DEFAULT_FILE_TRANSFER_OPERATIONS,
+  type DecodedFileFrame,
+  encodeFileDataFrame,
+  encodeFileHeaderFrame,
+  encodeFileTrailerFrame,
+  FILE_TRANSFER_DEFAULT_CHUNK_BYTES,
+  FILE_TRANSFER_DEFAULT_STALE_MS,
+  FILE_TRANSFER_MAGIC,
+  FILE_TRANSFER_MAX_CHUNK_BYTES,
+  FILE_TRANSFER_VERSION,
+  FileFrameDecoder,
+  type FileTransferHeader,
+  FileTransferHeaderSchema,
+  type FileTransferOperationNames,
+  type FileTransferTrailer,
+  FileTransferTrailerSchema,
+  type FileUploadFinalizeInput,
+  FileUploadFinalizeInputSchema,
+  type FileUploadFinalizeOutput,
+  FileUploadFinalizeOutputSchema,
+  FileUploadIdSchema,
+  type FileUploadInitInput,
+  FileUploadInitInputSchema,
+  type FileUploadInitOutput,
+  FileUploadInitOutputSchema,
+  type FileUploadPartInput,
+  FileUploadPartInputSchema,
+  type FileUploadPartOutput,
+  FileUploadPartOutputSchema,
+  fileTransferOperations,
+  Sha256HexSchema,
+} from '../../contracts/src/service/file-transfer.ts';
+import {
+  type DeviceServiceScope,
+  DeviceServiceScopeSchema,
   type ServiceBinding,
   ServiceBindingSchema,
   type ServiceDescriptor,
@@ -84,14 +160,18 @@ import {
   SERVICE_MAX_REQUEST_BYTES,
 } from '../../contracts/src/service/request-bounds.ts';
 
-export const CallResultSchema = LocalResultSchema.strip();
-export const PublishResultSchema = LocalEventPublishResultSchema.strip().safeExtend({
-  localDelivery: LocalEventDeliveryCountsSchema.strip().optional(),
-});
+export const CallResultSchema = lazySchema(() => LocalResultSchema.strip());
+export const PublishResultSchema = lazySchema(() =>
+  LocalEventPublishResultSchema.strip().safeExtend({
+    localDelivery: LocalEventDeliveryCountsSchema.strip().optional(),
+  }),
+);
 
-export const PeerResultSchema = PeerObservationSchema.extend({
-  route: PeerObservationSchema.shape.route.unwrap().strip().nullable(),
-}).strip();
+export const PeerResultSchema = lazySchema(() =>
+  PeerObservationSchema.extend({
+    route: PeerObservationSchema.shape.route.unwrap().strip().nullable(),
+  }).strip(),
+);
 
 export {
   type AuditStatus,
@@ -101,6 +181,8 @@ export {
   BrokerHealthResultSchema,
   BrokerHealthSchema,
   BrokerHealthWithheldReaderSchema,
+  type DoorStateSnapshot,
+  DoorStateSnapshotSchema,
   type FleetConfigState,
   FleetConfigStateSchema,
   type FleetEditionStatus,
@@ -121,18 +203,67 @@ export { MAX_EVENT_BYTES } from '../../contracts/src/protocol/bounds.ts';
 
 export {
   brokerHealthUrl,
+  CANCELLATION_ORIGIN_CLASSIFICATION,
+  type CallerProcess,
+  CallerProcessSchema,
+  CLIENT_ERROR_CLASSIFICATION,
   type ClientErrorCode,
   ClientErrorCodeSchema,
+  type CountryCode,
+  CountryCodeSchema,
+  classifyWireFailure,
+  DEFAULT_FILE_TRANSFER_OPERATIONS,
+  type DecodedFileFrame,
   type DeliveryCertainty,
+  type DevicePermission,
+  DevicePermissionSchema,
+  type DevicePermissions,
+  DevicePermissionsSchema,
+  type DeviceServiceScope,
+  DeviceServiceScopeSchema,
   type EventLoopDelaySnapshot,
+  encodeFileDataFrame,
+  encodeFileHeaderFrame,
+  encodeFileTrailerFrame,
+  FILE_TRANSFER_DEFAULT_CHUNK_BYTES,
+  FILE_TRANSFER_DEFAULT_STALE_MS,
+  FILE_TRANSFER_MAGIC,
+  FILE_TRANSFER_MAX_CHUNK_BYTES,
+  FILE_TRANSFER_VERSION,
+  FileFrameDecoder,
+  type FileTransferHeader,
+  FileTransferHeaderSchema,
+  type FileTransferOperationNames,
+  type FileTransferTrailer,
+  FileTransferTrailerSchema,
+  type FileUploadFinalizeInput,
+  FileUploadFinalizeInputSchema,
+  type FileUploadFinalizeOutput,
+  FileUploadFinalizeOutputSchema,
+  FileUploadIdSchema,
+  type FileUploadInitInput,
+  FileUploadInitInputSchema,
+  type FileUploadInitOutput,
+  FileUploadInitOutputSchema,
+  type FileUploadPartInput,
+  FileUploadPartInputSchema,
+  type FileUploadPartOutput,
+  FileUploadPartOutputSchema,
+  fileTransferOperations,
+  isPlannedStreamEnd,
   isTopicAuthorized,
   isTopicInNamespace,
+  isWireClientErrorLike,
+  isWireServiceErrorLike,
   LOCAL_API_VERSION,
   MAX_DECLARED_TOPICS,
+  MAX_DEVICE_PERMISSIONS,
   MAX_TOPIC_DESCRIPTOR_FILES,
+  type NonCompletedStreamTerminalReason,
   parseServiceDeclaration,
   parseTopicDescriptor,
   SERVICE_DEFAULT_REQUEST_BYTES,
+  SERVICE_FAILURE_CLASSIFICATION,
   SERVICE_MAX_DECLARATION_BYTES,
   SERVICE_MAX_DESCRIPTOR_BYTES,
   SERVICE_MAX_INFLIGHT,
@@ -140,6 +271,7 @@ export {
   SERVICE_MAX_RESPONSE_BYTES,
   SERVICE_MAX_TIMEOUT_MS,
   type ServiceBinding,
+  type ServiceBindingLimitsFromDescriptor,
   ServiceBindingSchema,
   type ServiceCall,
   type ServiceCancellationOrigin,
@@ -161,7 +293,12 @@ export {
   type ServiceStreamLimits,
   ServiceStreamLimitsSchema,
   ServiceStreamOperationLimitsSchema,
+  Sha256HexSchema,
+  STREAM_TERMINAL_REASON_CLASSIFICATION,
+  type StreamTerminalReason,
+  serviceBindingLimitsFromDescriptor,
   serviceInNamespace,
+  streamEndReasonOf,
   TOPIC_MAX_DESCRIPTOR_BYTES,
   type TopicAccessMode,
   type TopicAuthorizationGrants,
@@ -175,4 +312,14 @@ export {
   TopicRetentionSchema,
   type TransportCause,
   type TransportObservationSnapshot,
+  WIRE_FAILURE_CLASSIFICATION,
+  type WireClientErrorLike,
+  type WireFailureClassification,
+  type WireFailureDelivery,
+  type WireFailurePermanence,
+  type WireFailureRetry,
+  type WireFailureSide,
+  type WireFailureSource,
+  type WireServiceErrorLike,
+  type WireServiceFailureOutcomeLike,
 };

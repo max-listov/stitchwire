@@ -94,6 +94,7 @@ class LegacyReferenceRegistry {
         since: first,
         version: server?.version ?? conns[0]?.version ?? null,
         zone: this.known.get(nodeId) ?? null,
+        country: server?.country ?? conns[0]?.country ?? null,
         departure: this.departures.get(nodeId) ?? null,
         observingSince: this.observingSince,
       };

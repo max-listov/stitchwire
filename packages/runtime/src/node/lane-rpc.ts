@@ -16,6 +16,7 @@ import {
 } from '../../../contracts/src/protocol/rpc.ts';
 import { wireLogger } from '../logger.ts';
 import type { ExecutionAdmission } from './admission.ts';
+import type { DetachedCommandDrainer } from './detached-commands.ts';
 import { execute } from './exec.ts';
 import type { LaneClient, LaneConfig } from './lane-contract.ts';
 
@@ -31,7 +32,7 @@ const LOCAL_GRACE_MS = 4_000;
  * this long, then kills every group it still owns — while it is still alive to do so. Kept well
  * inside the application's shutdown grace.
  */
-const SHUTDOWN_COMMAND_GRACE_MS = 5_000;
+export const SHUTDOWN_COMMAND_GRACE_MS = 5_000;
 
 /** One running command: the caller's withdrawal, and the agent's own decision to stop waiting. */
 export interface RunningCommand {
@@ -134,8 +135,23 @@ export class LaneRpc {
       command.withdrawal.abort();
     }
   }
-  drain(): Promise<void> {
-    return drainLaneRpc(this.pending, this.running, this.runningTasks);
+  drain(detached?: DetachedCommandDrainer): Promise<void> {
+    if (detached === undefined) {
+      return drainLaneRpc(this.pending, this.running, this.runningTasks);
+    }
+    for (const [id, call] of this.pending) {
+      clearTimeout(call.timer);
+      call.settle(
+        syntheticResult(
+          id,
+          unclassifiedFailure('cancelled', 'the local agent is shutting down'),
+        ),
+      );
+    }
+    this.pending.clear();
+    for (const id of this.running.keys()) this.laneLost.add(id);
+    detached.adopt(this.running, this.runningTasks);
+    return Promise.resolve();
   }
 }
 

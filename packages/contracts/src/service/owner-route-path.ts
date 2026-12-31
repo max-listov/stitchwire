@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lazySchema } from '../protocol/lazy-schema.ts';
 
 /**
  * The path of one route an owner serves: an operation's `path` and a binding's `endpointPath`.
@@ -9,14 +10,16 @@ import { z } from 'zod';
  * ordinary character and stays allowed. The alphabet is the characters a URL path carries
  * unescaped; no percent escapes, so no spelling of a dot segment the check cannot see.
  */
-export const OwnerRoutePathSchema = z
-  .string()
-  .max(512)
-  .regex(/^\/[a-zA-Z0-9._/-]+$/)
-  .refine(
-    (path) =>
-      !path.endsWith('/') &&
-      !path.includes('//') &&
-      !path.split('/').some((segment) => segment === '.' || segment === '..'),
-    'route path must have no empty, "." or ".." segment and no trailing "/"',
-  );
+export const OwnerRoutePathSchema = lazySchema(() =>
+  z
+    .string()
+    .max(512)
+    .regex(/^\/[a-zA-Z0-9._/-]+$/)
+    .refine(
+      (path) =>
+        !path.endsWith('/') &&
+        !path.includes('//') &&
+        !path.split('/').some((segment) => segment === '.' || segment === '..'),
+      'route path must have no empty, "." or ".." segment and no trailing "/"',
+    ),
+);

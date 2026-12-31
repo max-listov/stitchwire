@@ -3,6 +3,7 @@ import { MAX_DEVICES } from '../../../contracts/src/device/contracts.ts';
 import { FleetOfferSchema } from '../../../contracts/src/fleet/bundle.ts';
 import { CancelSchema, ResultSchema } from '../../../contracts/src/protocol/rpc.ts';
 import type { BrokerConfig } from '../config/broker.ts';
+import { sshGrantsFor } from '../fleet/projection.ts';
 import type { SelfReload } from '../fleet/reconcile.ts';
 import { ServiceRouter } from '../service/broker.ts';
 import { ServiceGrantRegistry } from '../service/grant-registry.ts';
@@ -13,7 +14,14 @@ import { EventRouter, type EventSink } from './events.ts';
 import { FleetKeeper } from './fleet-keeper.ts';
 import { PeerProbes } from './peer-probes.ts';
 import type { Registry } from './registry.ts';
-import { serviceSink, streamSink, type WireRealtime } from './sinks.ts';
+import {
+  type SshAcceptTarget,
+  serviceSink,
+  sshSink,
+  streamSink,
+  type WireRealtime,
+} from './sinks.ts';
+import { SshRouter } from './ssh.ts';
 import { StreamRouter } from './streams.ts';
 
 type EventDelivery = Parameters<EventSink['deliver']>[1];
@@ -69,8 +77,15 @@ export function createWireParts(input: {
 
   const streams = new StreamRouter(
     config.admission,
-    streamSink(realtime, audit),
+    streamSink(realtime, audit, registry),
     serviceCallers,
+  );
+
+  const sshAcceptTargets = new Map<string, SshAcceptTarget>();
+  const ssh = new SshRouter(
+    config.admission,
+    sshSink(realtime, audit, sshAcceptTargets),
+    declaredNodes,
   );
 
   const eventTargets = new Map<string, EventDeliveryTarget>();
@@ -94,6 +109,7 @@ export function createWireParts(input: {
       realtime.to(socketId).emit('rpc:result', ResultSchema.parse(result)),
   });
 
+  const fleetRoster = new Set(config.nodes.map((node) => node.id));
   const fleet = new FleetKeeper(
     config.fleet,
     config,
@@ -101,6 +117,11 @@ export function createWireParts(input: {
     input.reload,
     (event) => audit.write(event),
     (serial) => realtime.emit('fleet:offer', FleetOfferSchema.parse({ serial })),
+    (opened) => {
+      if (opened.manifest === null) return;
+      registry.replaceSshGrants(sshGrantsFor(opened.manifest, fleetRoster));
+      ssh.revokeDisallowed((caller, target) => registry.mayOpenSsh(caller, target));
+    },
   );
   fleet.start();
 
@@ -117,12 +138,15 @@ export function createWireParts(input: {
       declaredNodes: serviceCallers,
     },
     (device) => devices.nodesOf(device),
+    (device) => devices.permissionsOf(device),
   );
 
   return {
     calls,
     peers,
     streams,
+    ssh,
+    sshAcceptTargets,
     eventTargets,
     eventsRouter,
     commands,
@@ -136,8 +160,10 @@ export function createWireParts(input: {
       calls.stopAdmission();
       commands.stop();
       streams.stop();
+      ssh.stop();
       eventsRouter.stop();
       peers.stop();
+      devices.flush();
     },
   };
 }

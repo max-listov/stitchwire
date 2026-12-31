@@ -6,6 +6,7 @@ import {
 } from 'stitchkit/application';
 import {
   capacityRefusal,
+  policyRefusal,
   type Refused,
   requestRefusal,
   transportFailure,
@@ -88,7 +89,7 @@ export class StreamRouter {
   private readonly producers;
 
   constructor(
-    private readonly admission: BrokerConfig['admission'],
+    private admission: BrokerConfig['admission'],
     private readonly sink: StreamSink,
     declaredNodes = 1,
   ) {
@@ -121,10 +122,23 @@ export class StreamRouter {
     return { active: this.streams.size };
   }
 
+  /** Updates per-stream byte ceiling and window cap for newly opened streams without affecting open ones. */
+  updateStreamLimits(limits: {
+    readonly maxStreamBytes: number;
+    readonly maxStreamWindowBytes: number;
+  }): void {
+    this.admission = {
+      ...this.admission,
+      maxStreamBytes: limits.maxStreamBytes,
+      maxStreamWindowBytes: limits.maxStreamWindowBytes,
+    };
+  }
+
   open(
     open: StreamOpen,
     callerSocketId: string,
     producerSocketId: string,
+    maxStreamBytesCap?: number,
   ): StreamOpenDecision {
     if (this.streams.has(open.streamId)) {
       // `denied` stays the failure a client keys on; the refusal class says why.
@@ -158,13 +172,17 @@ export class StreamRouter {
         ),
       };
     }
+    const maxStreamBytes =
+      maxStreamBytesCap === undefined
+        ? this.admission.maxStreamBytes
+        : Math.min(this.admission.maxStreamBytes, maxStreamBytesCap);
     const limits: StreamLimits = {
       maxChunkBytes: this.admission.maxStreamChunkBytes,
       maxWindowBytes: Math.min(
         open.requestedWindowBytes,
         this.admission.maxStreamWindowBytes,
       ),
-      maxStreamBytes: this.admission.maxStreamBytes,
+      maxStreamBytes,
       slowConsumerTimeoutMs: this.admission.streamSlowConsumerTimeoutMs,
     };
     const state: StreamState = {
@@ -372,6 +390,44 @@ export class StreamRouter {
     return { ok: true, detail: '' };
   }
 
+  /**
+   * Immediately terminates every active service stream whose grant was revoked while it was open,
+   * sending `policy` refusal (`denied`) to the caller and `stream:cancel` to the producer.
+   */
+  revokeServiceStreams(isAllowed: (open: StreamOpen) => boolean): number {
+    let revoked = 0;
+    for (const state of [...this.streams.values()]) {
+      if (state.open.source.kind !== 'service') continue;
+      if (isAllowed(state.open)) continue;
+      this.fail(
+        state,
+        policyRefusal('service grant was revoked while stream was open'),
+        'error',
+      );
+      revoked += 1;
+    }
+    return revoked;
+  }
+
+  /**
+   * Immediately terminates every active profile stream whose `(from, to)` stream capability was
+   * revoked while it was open, leaving unaffected profile streams untouched.
+   */
+  revokeProfileStreams(isAllowed: (from: NodeId, to: NodeId) => boolean): number {
+    let revoked = 0;
+    for (const state of [...this.streams.values()]) {
+      if (state.open.source.kind !== 'profile') continue;
+      if (isAllowed(state.open.from, state.open.to)) continue;
+      this.fail(
+        state,
+        policyRefusal('stream capability was revoked while stream was open'),
+        'error',
+      );
+      revoked += 1;
+    }
+    return revoked;
+  }
+
   disconnect(socketId: string): void {
     for (const state of [...this.streams.values()]) {
       if (state.callerSocketId === socketId) {
@@ -395,6 +451,7 @@ export class StreamRouter {
             'producer disconnected before a terminal event',
           ),
           reason: 'disconnect',
+          delivery: 'unknown',
         });
         this.sink.terminal?.({
           streamId: state.open.streamId,
@@ -449,6 +506,7 @@ export class StreamRouter {
       from: 'broker',
       ...refused,
       reason,
+      delivery: 'unknown',
     });
     this.sink.cancel(state.producerSocketId, {
       streamId: state.open.streamId,

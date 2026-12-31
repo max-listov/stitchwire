@@ -38,10 +38,10 @@ test('a phone is invited, listed and put out from the terminal', async () => {
   try {
     expect(pocket.welcomed).toBe(true);
     const listed = await cli('list');
-    expect(listed.stdout).toContain(`${pairing.device}  connected  Pocket`);
-    expect(await cli('revoke', pairing.device)).toMatchObject({ code: 0 });
+    expect(listed.stdout).toContain(`${pocket.device}  connected  Pocket`);
+    expect(await cli('revoke', pocket.device)).toMatchObject({ code: 0 });
     expect((await cli('list')).stdout).toBe('no device may call this machine\n');
-    expect(await cli('revoke', pairing.device)).toMatchObject({ code: 1 });
+    expect(await cli('revoke', pocket.device)).toMatchObject({ code: 1 });
   } finally {
     pocket.close();
   }

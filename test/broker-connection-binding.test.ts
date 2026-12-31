@@ -438,7 +438,12 @@ describe('broker connection binding', () => {
     expect(
       await until(() => seenCallerA.chunks.length === 1 && seenCallerA.ends.length === 1),
     ).toBe(true);
-    expect(decodeBase64(seenCallerA.chunks[0]?.data)).toBe('alpha');
+    const chunkA = seenCallerA.chunks[0];
+    expect(
+      chunkA?.encoding === 'raw'
+        ? Buffer.from(chunkA.data).toString()
+        : decodeBase64(chunkA?.data),
+    ).toBe('alpha');
     expect(seenCallerA.ends[0]?.reason).toBe('completed');
     expect((await brokerHealth(port)).streams.active).toBe(1);
 
@@ -462,7 +467,12 @@ describe('broker connection binding', () => {
     expect(
       await until(() => seenCallerB.chunks.length === 1 && seenCallerB.ends.length === 1),
     ).toBe(true);
-    expect(decodeBase64(seenCallerB.chunks[0]?.data)).toBe('beta');
+    const chunkB = seenCallerB.chunks[0];
+    expect(
+      chunkB?.encoding === 'raw'
+        ? Buffer.from(chunkB.data).toString()
+        : decodeBase64(chunkB?.data),
+    ).toBe('beta');
     expect(seenCallerB.ends[0]?.reason).toBe('completed');
     expect((await brokerHealth(port)).streams.active).toBe(0);
   });

@@ -17,6 +17,8 @@ export function runBroker(argv: string[]): Promise<number> {
     load: parseEffectiveBrokerConfigBytes,
     start: (config, reload, { sha256 }) =>
       startBroker(config, { configPath, reload, configSha256: sha256 }),
+    update: (handle, config, { sha256 }) =>
+      handle.update(config, { configSha256: sha256 }),
     announce: (config, handle) =>
       console.error(
         `[wire] broker listening on ${config.host}:${handle.port}, ${config.nodes.length} node(s) registered`,

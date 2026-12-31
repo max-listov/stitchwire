@@ -2,6 +2,7 @@ import { createBoundedChannel } from 'stitchkit/application';
 import { MAX_EVENT_BYTES } from '../../../contracts/src/protocol/bounds.ts';
 import {
   capacityRefusal,
+  type Refused,
   transportFailure,
 } from '../../../contracts/src/protocol/failure.ts';
 import { eventDeliverySize } from '../event-delivery-size.ts';
@@ -53,6 +54,17 @@ export class SharedEventReader implements AsyncIterableIterator<EventDelivery> {
       ),
     });
     return 'seq' in delivery ? 'dropped' : 'ignored';
+  }
+
+  /** Terminates this reader immediately when its topic or namespace is revoked in place. */
+  revoke(refused: Refused): void {
+    if (this.closed) return;
+    this.finish({
+      subscriptionId: this.subscriptionId,
+      topic: this.topic,
+      from: 'broker',
+      ...refused,
+    });
   }
 
   private finish(delivery: EventDelivery): void {

@@ -1,17 +1,17 @@
+import CryptoKit
 import Foundation
 import Security
 
-/// What the QR code says: where to connect, and the one-time code that lets this device in.
+/// What the QR code (or `add(link:)`) says: where to connect, and the one-time code per broker.
 public struct WirePairing: Sendable, Equatable {
     static let prefix = "stitchwire-pair:"
 
     struct Broker: Sendable, Equatable, Decodable {
         var urls: [URL]
         var certificateSha256: String?
-        var device: String
         var code: String
     }
-    /// The brokers that let this device in, the likelier first. A connection uses the first one.
+    /// The brokers that let this device in, the likelier first (1..4).
     let brokers: [Broker]
     /// The machines this device may call, the inviting one first.
     public let nodes: [String]
@@ -27,20 +27,28 @@ public struct WirePairing: Sendable, Equatable {
             let json = Data(base64URL: String(text.dropFirst(Self.prefix.count))),
             let version = try? JSONDecoder().decode(Version.self, from: json)
         else { throw WireError.notAPairingLink }
-        guard version.v == 1 else { throw WireError.pairingLinkIsNewer }
+        if version.v < 2 { throw WireError.pairingLinkIsOlder }
+        guard version.v == 2 else { throw WireError.pairingLinkIsNewer }
         guard let read = try? JSONDecoder().decode(Link.self, from: json),
-            read.brokers.first?.urls.isEmpty == false, !read.nodes.isEmpty
+            !read.brokers.isEmpty, read.brokers.allSatisfy({ !$0.urls.isEmpty }), !read.nodes.isEmpty
         else { throw WireError.notAPairingLink }
         (brokers, nodes) = (read.brokers, read.nodes)
     }
 }
 
-/// How this device enters: where to, and with which key. A secret; it is kept in the Keychain only.
+/// How this device enters: its Ed25519 identity key (for v2 pairings) and independent per-broker
+/// session tokens. Legacy v1 accesses stored in Keychain without `identityKey` keep decoding and
+/// working against their single broker unchanged.
 struct WireAccess: Codable, Sendable, Equatable {
-    struct Pairing: Codable, Sendable, Equatable { var code, name: String }
+    struct Pairing: Codable, Sendable, Equatable {
+        var code: String
+        var name: String
+        var publicKey: String?
+        var signature: String?
+    }
 
-    /// One broker that let this device in. Each knows the device by a name and a key of its own, so none
-    /// of them can enter another one as this device.
+    /// One broker that let this device in. Each broker receives its own random session token so no
+    /// broker can impersonate this device to another broker.
     struct Broker: Codable, Sendable, Equatable {
         var urls: [URL]
         var certificateSha256: String?
@@ -50,21 +58,66 @@ struct WireAccess: Codable, Sendable, Equatable {
         var pairing: Pairing?
     }
 
-    /// The likelier first; a connection uses the first one. A list, so that a device with a second way to
-    /// its machines keeps what it has when it is given one.
     var brokers: [Broker]
     var nodes: [String]
+    /// 32-byte raw Ed25519 private key from which `device` is derived (`nil` on legacy v1 access).
+    var identityKey: Data?
+    /// Human-readable device name chosen at initial pairing, reused when adding another broker.
+    var deviceName: String?
 
-    init(_ link: WirePairing, name: String) {
-        let broker = link.brokers[0]
+    static func deviceId(for publicKeyRaw: Data) -> String {
+        let hex = SHA256.hash(data: publicKeyRaw).map { String(format: "%02x", $0) }.joined()
+        return "device-" + String(hex.prefix(20))
+    }
+
+    static func signPairing(privateKey: Curve25519.Signing.PrivateKey, code: String, device: String) throws -> String {
+        let payload = "stitchwire-device-pair:v2\n\(code)\n\(device)"
+        let signature = try privateKey.signature(for: Data(payload.utf8))
+        return signature.base64URL
+    }
+
+    static func randomToken() -> String {
         var random = SystemRandomNumberGenerator()
-        let key = Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &random) })
-        brokers = [
-            Broker(
-                urls: broker.urls, certificateSha256: broker.certificateSha256, device: broker.device,
-                key: key.base64URL, pairing: .init(code: broker.code, name: name))
-        ]
+        return Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &random) }).base64URL
+    }
+
+    static func makeBrokerEntries(
+        from link: WirePairing,
+        privateKey: Curve25519.Signing.PrivateKey,
+        name: String,
+        reusing previous: [Broker] = []
+    ) throws -> (device: String, brokers: [Broker]) {
+        let pubRaw = privateKey.publicKey.rawRepresentation
+        let pubB64 = pubRaw.base64URL
+        let device = Self.deviceId(for: pubRaw)
+        let brokers: [Broker] = try link.brokers.map { entry in
+            let reusedKey = previous.first(where: { $0.pairing?.code == entry.code })?.key
+            let signature = try Self.signPairing(privateKey: privateKey, code: entry.code, device: device)
+            return Broker(
+                urls: entry.urls,
+                certificateSha256: entry.certificateSha256,
+                device: device,
+                key: reusedKey ?? Self.randomToken(),
+                pairing: Pairing(code: entry.code, name: name, publicKey: pubB64, signature: signature))
+        }
+        return (device, brokers)
+    }
+
+    init(_ link: WirePairing, name: String, reusing previous: WireAccess? = nil) throws {
+        let privateKey: Curve25519.Signing.PrivateKey
+        if let prevKey = previous?.identityKey,
+            let restored = try? Curve25519.Signing.PrivateKey(rawRepresentation: prevKey)
+        {
+            privateKey = restored
+        } else {
+            privateKey = Curve25519.Signing.PrivateKey()
+        }
+        let (_, entries) = try Self.makeBrokerEntries(
+            from: link, privateKey: privateKey, name: name, reusing: previous?.brokers ?? [])
+        brokers = entries
         nodes = link.nodes
+        identityKey = privateKey.rawRepresentation
+        deviceName = name
     }
 }
 

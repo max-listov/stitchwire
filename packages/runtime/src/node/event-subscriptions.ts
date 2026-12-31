@@ -8,7 +8,11 @@ import { nowIso } from '../../../contracts/src/protocol/identity.ts';
 import type { NodeConfig } from '../config/node.ts';
 import type { LaneAgent } from './agent-contract.ts';
 import type { EventDelivery } from './event-consumer.ts';
-import { eventTopicRefusal, topicAllowance } from './event-policy.ts';
+import {
+  eventTopicRefusal,
+  type TopicAllowance,
+  topicAllowance,
+} from './event-policy.ts';
 import {
   type LaneRetryPolicy,
   ResilientLaneEventIterator,
@@ -30,6 +34,7 @@ export class EventSubscriptions {
   private readonly consumers = new Set<SharedEventReader>();
   private readonly live = new Map<string, SharedEventSource>();
   private readonly retiring = new Set<Promise<void>>();
+  private allowance: TopicAllowance;
 
   constructor(
     private readonly config: NodeConfig,
@@ -40,17 +45,27 @@ export class EventSubscriptions {
     private readonly localBus: LocalEventBus,
     private readonly retry?: LaneRetryPolicy,
   ) {
+    this.allowance = topicAllowance(config.events, 'subscribe');
     this.slots = createBoundedAdmission({
       policy: { global: { maxConcurrent: config.admission.maxEventSubscriptions } },
     });
   }
 
+  /** Replaces the subscribe allowlist synchronously before `revokeDisallowed()` runs. */
+  updateAllowance(allowance: TopicAllowance): void {
+    this.allowance = allowance;
+  }
+
+  /** Immediately terminates active readers whose topic is no longer authorized. */
+  revokeDisallowed(): void {
+    for (const consumer of [...this.consumers]) {
+      const denied = eventTopicRefusal(this.allowance, consumer.topic, 'subscribe');
+      if (denied !== null) consumer.revoke(denied);
+    }
+  }
+
   open(request: LocalEventSubscribe): AsyncIterableIterator<EventDelivery> {
-    const denied = eventTopicRefusal(
-      topicAllowance(this.config.events, 'subscribe'),
-      request.topic,
-      'subscribe',
-    );
+    const denied = eventTopicRefusal(this.allowance, request.topic, 'subscribe');
     if (denied !== null) return refusedSubscription(request.topic, denied);
     const admitted = this.slots.acquire();
     if (admitted.outcome === 'refused')

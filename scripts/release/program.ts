@@ -4,6 +4,7 @@
  */
 
 import { resolve } from 'node:path';
+import { SERVER_COUNTRY_EMBEDDED_FILE, serverCountryDatabasePath } from 'stitchkit/geo';
 import { type BuiltBunProgram, buildBunProgram } from 'stitchkit/service-host';
 import type { MacosCommandRunner } from 'stitchkit/service-host/macos';
 import { SERVICE_PROGRAM_ID } from '../../packages/runtime/src/macos/identity.ts';
@@ -59,8 +60,13 @@ export type ProgramOptions = Signing & {
 export async function buildProgram(options: ProgramOptions): Promise<BuiltBunProgram> {
   const { system, outputPath, release, identity, build, runner } = options;
   const { identifier = SERVICE_PROGRAM_ID } = options;
+  const geoDb = serverCountryDatabasePath();
+  if (geoDb === undefined) {
+    throw new Error('stitchkit/geo server-country.mmdb.gz is missing from node_modules');
+  }
   const built = await buildBunProgram({
     ...{ entry: ENTRY, outputPath, target: `bun-${system}`, external: RUNTIME_EXTERNALS },
+    files: { [SERVER_COUNTRY_EMBEDDED_FILE]: geoDb },
     ...(isMacos(system) && {
       signing: { identifier, timestamp: release, ...(identity && { identity }) },
     }),

@@ -1,6 +1,6 @@
 {
   "name": "stitchwire",
-  "version": "0.70.0",
+  "version": "0.71.0",
   "description": "Broker-mediated typed RPC, bounded streams and volatile events between machines that cannot reach each other directly.",
   "license": "MIT",
   "author": "Max Listov",
@@ -36,7 +36,8 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "build:release": "bun scripts/release/assemble.ts",
-    "check": "bun run typecheck && bun run lint && bun run test",
+    "check": "bun run typecheck && bun run lint && bun run check:rust && bun run test",
+    "check:rust": "bun scripts/check-rust.ts",
     "lint": "devkit quality check",
     "format": "bun x --no-install biome check --write .",
     "verify": "bun scripts/verify.ts",
@@ -56,6 +57,7 @@
     "benchmark:presence": "bun scripts/benchmark-presence.ts",
     "benchmark:utf8-length": "bun scripts/benchmark-utf8-length.ts",
     "benchmark:throughput": "bun scripts/benchmark-throughput.ts",
+    "benchmark:release-compare": "bun scripts/benchmark-release-compare.ts",
     "profile:background": "bun scripts/profile-background.ts",
     "soak:memory": "bun scripts/soak-memory.ts",
     "memory:compare": "bun scripts/memory/compare.ts",
@@ -76,7 +78,8 @@
     "@socket.io/bun-engine": "^0.1.2",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
-    "stitchkit": "0.154.0",
+    "srvx": "^1.0.11",
+    "stitchkit": "0.155.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -108,5 +111,8 @@
       "members": [],
       "zeroMajorBreaking": "minor"
     }
-  ]
+  ],
+  "patchedDependencies": {
+    "@socket.io/bun-engine@0.1.2": "patches/@socket.io%2Fbun-engine@0.1.2.patch"
+  }
 }

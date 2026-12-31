@@ -9,8 +9,8 @@
  */
 
 import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
+import { loadOnDemand } from '../../../contracts/src/protocol/load-on-demand.ts';
 import { processEnv } from '../../../local-client/src/env.ts';
-import { loadOnDemand } from '../load-on-demand.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import { CliExitError } from './io.ts';
 import type { CliStepRecorder } from './step-outcome.ts';
@@ -51,6 +51,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     (await loadOnDemand(() => import('./commands/broker.ts'))()).runBroker(argv),
   agent: async (argv) =>
     (await loadOnDemand(() => import('./commands/agent.ts'))()).runAgent(argv),
+  parcels: async (argv) =>
+    (await loadOnDemand(() => import('./commands/parcels.ts'))()).runParcels(argv),
   service: async (argv, _, record) =>
     (await loadOnDemand(() => import('./commands/service.ts'))()).runService(
       argv.slice(1),
@@ -79,6 +81,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
       json,
       record,
     ),
+  'ssh-proxy': async (argv) =>
+    (await loadOnDemand(() => import('./commands/ssh-proxy.ts'))()).runSshProxy(argv),
   events: async (argv, json, record) =>
     (await loadOnDemand(() => import('./commands/events.ts'))()).runEvents(
       argv,
@@ -118,7 +122,9 @@ const SKIP_STEP_COMMANDS = new Set([
   '--version',
   'broker',
   'agent',
+  'parcels',
   'settings',
+  'ssh-proxy',
 ]);
 
 /** Help, version, `--dry-run` and long-running commands that run until stopped are not steps. */

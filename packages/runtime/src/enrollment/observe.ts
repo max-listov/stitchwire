@@ -14,7 +14,10 @@ import { sameRelease } from '../../../contracts/src/protocol/release.ts';
 import { SERVICE_MAX_DESCRIPTOR_BYTES } from '../../../contracts/src/service/contracts.ts';
 import { ServiceDescriptorSchema } from '../../../contracts/src/service/policy-schema.ts';
 import { createWireClient, type WireClient } from '../../../local-client/src/client.ts';
-import { WireClientError } from '../../../local-client/src/errors.ts';
+import {
+  type ClientErrorCode,
+  WireClientError,
+} from '../../../local-client/src/errors.ts';
 import {
   readBrokerLivenessObservation,
   readBrokerObservation,
@@ -317,6 +320,13 @@ export function checkNode(
  */
 const SETTLING_PROOF = new Set(['offline', 'unavailable']);
 
+/**
+ * The agent's own door gone for a moment is the same settling: another writer of this configuration
+ * makes the agent replace itself, and its socket is closed until the new one listens. Either the door
+ * was not there, or it was lost while it answered. A door that refuses this program is final at once.
+ */
+const SETTLING_DOOR = new Set<ClientErrorCode>(['unavailable', 'transport']);
+
 function proofToken(code: string): string {
   return code.toUpperCase().replaceAll('-', '_');
 }
@@ -324,8 +334,7 @@ function proofToken(code: string): string {
 /**
  * The requested read, made through a broker; null when the request asked for no proof. `connect`
  * opens the client the read is made with: the agent's door, unless a test stands in for it.
- * `ceilingMs` bounds how long settling `offline`/`unavailable` answers are waited out, defaulting
- * to `OWN_EFFECT_MS`.
+ * `ceilingMs` bounds how long a settling route or door is waited out, defaulting to `OWN_EFFECT_MS`.
  */
 export async function serviceProof(
   request: ProofRequest & Pick<EnrollmentNodeRequest, 'agentSocket'>,
@@ -341,8 +350,18 @@ export async function serviceProof(
   const started = Date.now();
   try {
     for (;;) {
-      // A proof is a declared read, so asking again after a lost lane repeats nothing.
-      const { outcome } = await client.invokeService(proof.call);
+      const settling = Date.now() - started < ceilingMs;
+      // A proof is a declared read, so asking again after a lost lane or door repeats nothing.
+      const answer = await client.invokeService(proof.call).catch((cause: unknown) => {
+        if (settling && cause instanceof WireClientError && SETTLING_DOOR.has(cause.code))
+          return null;
+        throw cause;
+      });
+      if (answer === null) {
+        await Bun.sleep(100);
+        continue;
+      }
+      const { outcome } = answer;
       if (outcome.status === 'response') {
         if (outcome.httpStatus < 200 || outcome.httpStatus >= 300)
           throw new EnrollmentError('proof-failed', {

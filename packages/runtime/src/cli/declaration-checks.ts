@@ -73,43 +73,60 @@ export function declarationChecks(status: StatusResult): DiagnosticCheck[] {
  * declaration is bound, for the same reason as topics.
  */
 export function serviceDeclarationChecks(status: StatusResult): DiagnosticCheck[] {
-  const { declarations } = status.services;
-  if (declarations.descriptors.length === 0) return [];
-  const checks: DiagnosticCheck[] = declarations.descriptors.map((descriptor) => ({
-    code: 'services.descriptor',
-    level: descriptorLevel(descriptor.state),
-    detail:
-      descriptor.state === 'loaded'
-        ? `${descriptor.path}: ${descriptor.service}, ${descriptor.callers} caller grant(s)`
-        : `${descriptor.path}: ${descriptor.state} — ${descriptor.detail ?? 'no detail'}`,
-  }));
-  for (const refusal of declarations.refused)
-    checks.push({
-      code: 'services.declared',
-      level: 'fail',
-      detail: `${refusal.service}: not served — ${refusal.detail} (${refusal.path})`,
-    });
-  for (const lane of status.lanes) {
-    const answer = declarations.lanes.find((entry) => entry.lane === lane.id);
-    if (answer === undefined) {
+  const { declarations, ingressRefusals } = status.services;
+  const checks: DiagnosticCheck[] = [];
+  if (declarations.descriptors.length > 0) {
+    checks.push(
+      ...declarations.descriptors.map((descriptor) => ({
+        code: 'services.descriptor',
+        level: descriptorLevel(descriptor.state),
+        detail:
+          descriptor.state === 'loaded'
+            ? `${descriptor.path}: ${descriptor.service}, ${descriptor.callers} caller grant(s)`
+            : `${descriptor.path}: ${descriptor.state} — ${descriptor.detail ?? 'no detail'}`,
+      })),
+    );
+    for (const refusal of declarations.refused)
       checks.push({
         code: 'services.declared',
-        level: 'unknown',
-        detail: `${lane.id}: no declaration answered yet`,
+        level: 'fail',
+        detail: `${refusal.service}: not served — ${refusal.detail} (${refusal.path})`,
       });
-      continue;
+    for (const lane of status.lanes) {
+      const answer = declarations.lanes.find((entry) => entry.lane === lane.id);
+      if (answer === undefined) {
+        checks.push({
+          code: 'services.declared',
+          level: 'unknown',
+          detail: `${lane.id}: no declaration answered yet`,
+        });
+        continue;
+      }
+      checks.push({
+        code: 'services.declared',
+        level: answer.refused.length > 0 ? 'warn' : 'ok',
+        detail:
+          answer.refused.length > 0
+            ? `${lane.id}: ${answer.accepted} accepted; refused ${answer.refused
+                .map(
+                  (refusal) =>
+                    `${refusal.service} ← ${refusal.caller} (${refusal.detail})`,
+                )
+                .join('; ')}`
+            : `${lane.id}: ${answer.accepted} accepted at ${answer.declaredAt}`,
+      });
     }
+  }
+  for (const refusal of ingressRefusals ?? []) {
     checks.push({
-      code: 'services.declared',
-      level: answer.refused.length > 0 ? 'warn' : 'ok',
+      code: 'services.ingress',
+      // The calls of a service with an earlier client are served, so nothing here is wrong; the line
+      // only says which service has not taken the new client yet.
+      level: refusal.legacyFallback === true ? 'ok' : 'fail',
       detail:
-        answer.refused.length > 0
-          ? `${lane.id}: ${answer.accepted} accepted; refused ${answer.refused
-              .map(
-                (refusal) => `${refusal.service} ← ${refusal.caller} (${refusal.detail})`,
-              )
-              .join('; ')}`
-          : `${lane.id}: ${answer.accepted} accepted at ${answer.declaredAt}`,
+        refusal.legacyFallback === true
+          ? `${refusal.service}: rejected callerProcess, retrying without it (${refusal.detail}; count=${refusal.count}, last=${refusal.at})`
+          : `${refusal.service}: owner refused request with 400 invalid-request — ${refusal.detail} (count=${refusal.count}, last=${refusal.at})`,
     });
   }
   return checks;

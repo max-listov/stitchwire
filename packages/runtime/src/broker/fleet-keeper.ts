@@ -1,4 +1,4 @@
-import { PolledJsonFile } from 'stitchkit/files';
+import { PolledJsonFile, watchFile } from 'stitchkit/files';
 import type {
   FleetPublish,
   FleetPublishAck,
@@ -20,13 +20,13 @@ import {
   sameEdition,
 } from '../fleet/bundle.ts';
 import { writeFileAtomic } from '../fleet/copy.ts';
-import { applyBrokerTables, brokerTablesOf } from '../fleet/projection.ts';
+import { applyBrokerTables, brokerTablesOf, sameTables } from '../fleet/projection.ts';
 import {
   type EditionSource,
   FleetConfigReconciler,
   type SelfReload,
 } from '../fleet/reconcile.ts';
-import { backgroundInterval } from '../interval.ts';
+import { asJson } from '../json.ts';
 import { wireLogger } from '../logger.ts';
 import type { AuditEvent } from './audit-schema.ts';
 
@@ -42,17 +42,20 @@ import type { AuditEvent } from './audit-schema.ts';
 export class FleetKeeper {
   private opened: OpenedBundle | null = null;
   private seen: string | null = null;
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private stopWatch: (() => void) | undefined;
+  private stopConfigWatch: (() => void) | undefined;
+  private pollDeferred = false;
   private readonly file: PolledJsonFile<unknown> | undefined;
   private readonly reconciler: FleetConfigReconciler<BrokerConfig>;
 
   constructor(
     private readonly settings: BrokerFleet | undefined,
-    private readonly running: BrokerConfig,
+    private running: BrokerConfig,
     private readonly configPath: string | undefined,
     reload: SelfReload | undefined,
     private readonly record: (event: AuditEvent) => void,
     private readonly offer: (serial: number) => void,
+    private readonly onEdition?: (opened: OpenedBundle) => void,
   ) {
     this.file =
       settings === undefined
@@ -61,20 +64,70 @@ export class FleetKeeper {
     this.reconciler = new FleetConfigReconciler(configPath, {
       configured: settings !== undefined,
       reload,
+      onReloadSettled: () => {
+        if (!this.pollDeferred) return;
+        this.pollDeferred = false;
+        void this.poll();
+      },
     });
   }
 
   start(): void {
     this.reconciler.start();
     if (this.settings === undefined) return;
+    const copyPath = this.settings.copy;
+    this.stopWatch?.();
+    this.stopWatch = watchFile(copyPath, () => void this.poll(), {
+      keepAlive: false,
+      onError: (cause) => {
+        wireLogger.error(
+          '[wire] cannot watch kept fleet bundle; retrying watch with backoff',
+          {
+            path: copyPath,
+            cause: String(cause).slice(0, 200),
+          },
+        );
+      },
+    });
+    this.stopConfigWatch?.();
+    if (this.configPath !== undefined) {
+      const cfgPath = this.configPath;
+      this.stopConfigWatch = watchFile(cfgPath, () => void this.checkConfig(), {
+        keepAlive: false,
+        onError: (cause) => {
+          wireLogger.error(
+            '[wire] cannot watch broker configuration for fleet drift; retrying watch with backoff',
+            {
+              path: cfgPath,
+              cause: String(cause).slice(0, 200),
+            },
+          );
+        },
+      });
+    }
     void this.poll();
-    this.timer = backgroundInterval(() => void this.poll(), this.settings.pollMs);
   }
 
   stop(): void {
     this.reconciler.stop();
-    clearInterval(this.timer);
-    this.timer = undefined;
+    this.stopWatch?.();
+    this.stopWatch = undefined;
+    this.stopConfigWatch?.();
+    this.stopConfigWatch = undefined;
+    this.pollDeferred = false;
+  }
+
+  /** Updates the running config snapshot after an in-place broker reload and repairs hand edits. */
+  updateRunning(next: BrokerConfig): void {
+    this.running = next;
+    const manifest = this.opened?.manifest ?? null;
+    if (manifest === null) return;
+    const projected = applyBrokerTables(asJson(next), manifest);
+    if (sameTables(brokerTablesOf(asJson(next)), brokerTablesOf(projected))) {
+      this.reconciler.markAligned();
+    } else {
+      void this.checkConfig();
+    }
   }
 
   sync(nodeId: string, request: FleetSync): FleetSyncAck {
@@ -145,6 +198,7 @@ export class FleetKeeper {
     writeFileAtomic(settings.copy, text);
     this.seen = text;
     this.opened = offered;
+    this.onEdition?.(offered);
     const ack = answer(true, `kept edition ${offered.serial}`, offered.signer);
     this.offer(offered.serial);
     // After the acknowledgement has left: a reload here would close the socket that is waiting for it.
@@ -169,8 +223,12 @@ export class FleetKeeper {
    */
   async poll(): Promise<void> {
     const settings = this.settings;
-    if (settings === undefined || this.reconciler.reloading || this.reconciler.stopped)
+    if (settings === undefined || this.reconciler.stopped) return;
+    if (this.reconciler.reloading) {
+      this.pollDeferred = true;
       return;
+    }
+    this.pollDeferred = false;
     const reading = this.file?.read();
     if (reading === undefined) return;
     if (reading.state === 'read' && reading.text !== this.seen) {
@@ -196,6 +254,7 @@ export class FleetKeeper {
         });
       } else if (this.opened === null || opening.opened.serial > this.opened.serial) {
         this.opened = opening.opened;
+        this.onEdition?.(opening.opened);
         this.offer(opening.opened.serial);
       }
     } else if (

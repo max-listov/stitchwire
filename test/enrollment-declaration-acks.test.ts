@@ -303,15 +303,19 @@ describe('the proof waits out a settling route and nothing else', () => {
     agentSocket: join(dir, 'agent.sock'),
     proof: { descriptor, call, responseSha256: sha256(payload) },
   };
-  /** A client whose answers are these outcomes in turn, counting the calls it was asked. */
-  function scripted(outcomes: Outcome[]) {
+  /** A client whose answers are these in turn, an error being thrown, counting the calls it was asked. */
+  function scripted(answers: (Outcome | Error)[]) {
     const asked = { calls: 0 };
     const client: ProofClient = {
-      invokeService: async () => ({
-        v: LOCAL_API_VERSION,
-        traceId: crypto.randomUUID(),
-        outcome: present(outcomes[Math.min(asked.calls++, outcomes.length - 1)]),
-      }),
+      invokeService: async () => {
+        const answer = present(answers[Math.min(asked.calls++, answers.length - 1)]);
+        if (answer instanceof Error) throw answer;
+        return {
+          v: LOCAL_API_VERSION,
+          traceId: crypto.randomUUID(),
+          outcome: answer,
+        };
+      },
       close: () => {},
     };
     return { asked, connect: () => client };
@@ -361,6 +365,32 @@ describe('the proof waits out a settling route and nothing else', () => {
     ]);
     expect(await serviceProof(proven, connect)).toEqual({ httpStatus: 200 });
     expect(asked.calls).toBe(4);
+  });
+
+  test('the door of an agent that replaces itself is waited out, a door that refuses is final', async () => {
+    const door = (code: 'unavailable' | 'transport' | 'permission') =>
+      new WireClientError(code, 'Local Wire transport failed', 'unknown');
+    const { asked, connect } = scripted([
+      door('unavailable'),
+      door('transport'),
+      response(200, payload),
+    ]);
+    expect(await serviceProof(proven, connect)).toEqual({ httpStatus: 200 });
+    expect(asked.calls).toBe(3);
+
+    const refusing = scripted([door('permission'), response(200, payload)]);
+    expect(await proofFailure(refusing.connect)).toMatchObject({
+      code: 'proof-failed',
+      systemCode: 'PROOF_CLIENT_PERMISSION',
+    });
+    expect(refusing.asked.calls).toBe(1);
+
+    // A door that never comes back is still a failure with its own cause, once the ceiling is over.
+    const gone = scripted([door('transport')]);
+    expect(await proofFailure(gone.connect, 0)).toMatchObject({
+      code: 'proof-failed',
+      systemCode: 'PROOF_CLIENT_TRANSPORT',
+    });
   });
 
   test('a policy refusal is final at its first answer and surfaces PROOF_DENIED without detail text', async () => {
@@ -469,7 +499,7 @@ describe('the proof waits out a settling route and nothing else', () => {
         cause: osRefused,
       }),
     );
-    const wrappedTransportResult = await proofFailure(wrappedTransport.connect);
+    const wrappedTransportResult = await proofFailure(wrappedTransport.connect, 0);
     expect(wrappedTransportResult).toMatchObject({
       code: 'proof-failed',
       phase: 'verification',

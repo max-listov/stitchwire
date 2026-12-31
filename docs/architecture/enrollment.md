@@ -134,7 +134,8 @@ its own effects to appear — an agent restart, acknowledged declarations. That 
 the default periods those effects pass through — the agent's configuration watch (5 s), a broker's
 fleet `pollMs` (5 s) and a lane's `reconnect.maxDelayMs` (10 s) — not a measurement; a node
 configured with longer periods can need more. The service proof waits the same 20 seconds for a
-route that is still settling (`offline`, `unavailable`); any other answer is final. Each ceiling bounds the
+route that is still settling (`offline`, `unavailable`) and for the agent's own door while the agent
+replaces itself after another writer changed the configuration; any other answer is final. Each ceiling bounds the
 start of the last attempt, so a wait ends at most one attempt later. What cannot change during one
 operation — the bytes of the artifact and the version it reports — is measured once and
 remembered; a repeated attempt reads observations only. `status` writes nothing while it waits.

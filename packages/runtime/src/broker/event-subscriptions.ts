@@ -297,6 +297,53 @@ export class EventSubscriptions {
     }
   }
 
+  /**
+   * Re-checks every live subscription after an in-place broker configuration update.
+   *
+   * Topics removed from policy and subscribers whose allowlist or capability disappeared terminate
+   * immediately with `policyRefusal` (`denied`). Unaffected subscriptions keep their open socket
+   * and cursor without reconnecting unless the topic's queue shape outgrew its current channel.
+   */
+  reauthorizeAll(
+    resolve: (topicName: string) => TopicDeclaration | undefined,
+    canSubscribe: (subscriber: NodeId, declaration: TopicDeclaration) => Refused | null,
+  ): void {
+    for (const [topicName, subscribers] of [...this.byTopic.entries()]) {
+      const declaration = resolve(topicName);
+      if (declaration === undefined) {
+        for (const state of [...subscribers]) {
+          this.terminate(
+            state,
+            policyRefusal(`topic '${topicName}' is no longer authorized`),
+          );
+        }
+        continue;
+      }
+      for (const state of [...subscribers]) {
+        const refusal = canSubscribe(state.request.subscriber, declaration);
+        if (refusal !== null) {
+          this.terminate(state, refusal);
+          continue;
+        }
+        const built = state.topic;
+        state.topic = declaration;
+        if (
+          declaration.delivery !== built.delivery ||
+          declaration.queueDepth > built.queueDepth ||
+          declaration.maxEventBytes > built.maxEventBytes
+        ) {
+          this.terminate(
+            state,
+            transportFailure(
+              'target-offline',
+              `topic '${topicName}' was redeclared with another queue shape`,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   unsubscribe(socketId: string, nodeId: NodeId, request: EventUnsubscribe): EventAck {
     const state = this.states.get(request.subscriptionId);
     if (state === undefined)

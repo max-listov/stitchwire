@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { ZodError } from 'zod';
-import { createServiceIngress, serviceCaller } from '../packages/client/src/index.ts';
+import { createServiceIngress, serviceCaller } from '../packages/client/src/server.ts';
 import { jsonEnvelopeBytes } from '../packages/contracts/src/protocol/json-bounds.ts';
 import type { ServiceDescriptor } from '../packages/contracts/src/service/policy-schema.ts';
 
@@ -95,6 +95,7 @@ test('a valid envelope reaches the handler as the declared POST with the payload
   expect(serviceCaller({ req: request })).toEqual({
     caller: 'reader',
     device: false,
+    process: null,
     operation: 'lookup',
     id: call.id,
     traceId,

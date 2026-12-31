@@ -25,15 +25,11 @@ import {
 } from '../packages/contracts/src/service/policy-schema.ts';
 import { DOOR } from '../packages/local-client/src/door-paths.ts';
 import { type Audit, createAudit } from '../packages/runtime/src/broker/audit.ts';
-import {
-  PublicationTraceJournalEventSchema,
-  publicationTrace,
-} from '../packages/runtime/src/node/publication-trace.ts';
+import { publicationTrace } from '../packages/runtime/src/node/publication-trace.ts';
+import { PublicationTraceJournalEventSchema } from '../packages/runtime/src/node/publication-trace-schema.ts';
 import { ServiceExecutor } from '../packages/runtime/src/service/executor.ts';
-import {
-  ServiceTraceJournalEventSchema,
-  serviceTrace,
-} from '../packages/runtime/src/service/trace.ts';
+import { serviceTrace } from '../packages/runtime/src/service/trace.ts';
+import { ServiceTraceJournalEventSchema } from '../packages/runtime/src/service/trace-schema.ts';
 import { UnixTransportPool } from '../packages/runtime/src/service/transport-pool.ts';
 import { fieldsOf } from './narrow.ts';
 
@@ -727,7 +723,7 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
 
     // Batched path via `serviceTrace` (5 complete traces -> 5 `service-phase-batch` frames)
     // plus 5 direct single `service-phase` submits = 10 journal frames -> exactly 10 safeParse calls.
-    const sTrace = serviceTrace(serviceAudit, 'reader');
+    const sTrace = serviceTrace(serviceAudit, 'reader', { summarize: false });
     const okOutcome = ServiceOutcomeSchema.parse({
       status: 'response',
       delivery: 'received',
@@ -754,7 +750,7 @@ test('agent trace journals hit StitchKit single-pass safeParse fast-path for bat
 
     // Batched path via `publicationTrace` (including a RealtimeRequestPhaseSchema phase `'engine-handoff'`)
     // plus 5 direct single `publication-phase` submits = 10 journal frames -> exactly 10 safeParse calls.
-    const pTrace = publicationTrace(pubAudit, 'worker');
+    const pTrace = publicationTrace(pubAudit, 'worker', { summarize: false });
     const bootId = crypto.randomUUID();
     for (let i = 0; i < 5; i += 1) {
       const tuple = { topic: 'generic.burst', bootId, seq: i };

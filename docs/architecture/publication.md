@@ -132,8 +132,11 @@ unable to run this gate at all.
 
 **Both version pins and the protocol compatibility mode move at release time.** The script asserts
 the exact candidate and rollback versions it was given and declares an explicit `MIXED_PROTOCOL_MODE`
-(`'refused'` on a protocol-bump cutover, `'compatible'` when candidate and rollback share a wire
-protocol window). Under `'refused'` it proves incompatible handshakes are audited and stranded; under
+(`'refused'` on a protocol-bump cutover, `'brokers-first'` when the candidate raises the protocol and
+still admits the predecessor's, `'compatible'` when candidate and rollback share a wire protocol
+window). Under `'refused'` it proves incompatible handshakes are audited and stranded; under
+`'brokers-first'` it proves that the `N` broker serves an `N-1` agent and that the `N-1` broker refuses
+an `N` agent for its protocol, so brokers go first on the way up and last on the way back; under
 `'compatible'` it exercises both rolling-upgrade directions (`N` broker + `N-1` agent and `N-1`
 broker + `N` agent) alongside release-lag reporting. Bump the pins and mode intentionally; never
 loosen the guard to make a run pass.

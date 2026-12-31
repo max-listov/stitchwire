@@ -1,5 +1,7 @@
 import { createBoundedAdmission } from 'stitchkit/application';
+import type { DevicePermission } from '../../../contracts/src/device/contracts.ts';
 import type { TransportCause } from '../../../contracts/src/protocol/failure.ts';
+import { WIRE_PROTOCOL_VERSION } from '../../../contracts/src/protocol/protocol-version.ts';
 import {
   SERVICE_MAX_INFLIGHT,
   type ServiceResult,
@@ -23,6 +25,8 @@ interface Pending {
 /** Where a service router's calls, results and cancellations go, and where its journal entries are written. */
 export interface ServiceSink {
   target(node: string): string | undefined;
+  /** Wire protocol version of the currently serving socket for `node`, when known. */
+  targetProtocol?(node: string): number | undefined;
   invoke(socket: string, call: ServiceRoute): void;
   result(socket: string, result: ServiceResult): void;
   cancel(socket: string, id: string, to: string, origin: ServiceCancellationOrigin): void;
@@ -58,6 +62,10 @@ export class ServiceRouter {
     private readonly deviceNodes: (
       caller: string,
     ) => readonly string[] | undefined = () => undefined,
+    /** Optional permission set restricting a paired device; undefined when unrestricted. */
+    private readonly devicePermissions: (
+      caller: string,
+    ) => readonly DevicePermission[] | undefined = () => undefined,
   ) {
     // Keyed admission sizes `maxKeys` to the authenticated roster (`declaredNodes`) so large fleets
     // do not reject distinct callers on key-table capacity while staying strictly bounded.
@@ -130,17 +138,28 @@ export class ServiceRouter {
       return;
     }
     // Which services a device may call is for each node it calls, by the declarations of their owners;
-    // here it is held to its list of nodes, and one outside it is refused like one that does not exist. A node that says it is a device, or the reverse, is refused.
-    const nodes = this.deviceNodes(node);
-    if ((nodes !== undefined) !== (input.device === true)) {
+    // here it is held to its list of nodes, and one outside it is refused like one that does not exist.
+    // A node that says it is a device, the reverse, or any caller supplying `devicePermissions` is refused.
+    if (input.devicePermissions !== undefined) {
       reject('denied');
       return;
     }
+    const nodes = this.deviceNodes(node);
+    if (
+      (nodes !== undefined) !== (input.device === true) ||
+      (nodes !== undefined && input.callerProcess !== undefined)
+    ) {
+      reject('denied');
+      return;
+    }
+    const permissions = nodes === undefined ? undefined : this.devicePermissions(node);
     const call =
       nodes === undefined
         ? authorizeServiceRoute(this.grants(), input)
         : nodes.includes(input.to)
-          ? input
+          ? permissions === undefined
+            ? input
+            : { ...input, devicePermissions: [...permissions] }
           : null;
     if (!call) {
       reject('denied');
@@ -149,6 +168,15 @@ export class ServiceRouter {
     const target = this.io.target(call.to);
     if (!target) {
       reject('offline', 'target-offline');
+      return;
+    }
+    // Fail closed if a restricted device targets a protocol-1 node that cannot enforce `devicePermissions`.
+    if (
+      call.devicePermissions !== undefined &&
+      this.io.targetProtocol !== undefined &&
+      (this.io.targetProtocol(call.to) ?? 1) < WIRE_PROTOCOL_VERSION
+    ) {
+      reject('denied');
       return;
     }
     const admitted = this.admission.acquire(node);

@@ -19,6 +19,10 @@ export async function proveBrowserContracts(
       files: ['contracts.ts'],
     }),
   );
+  const stitchkitPeer = stitchkit.startsWith('file:')
+    ? (await Bun.file(join(scratch, 'node_modules/stitchkit/package.json')).json())
+        .version
+    : stitchkit;
   const result = await buildClientPackage({
     name: 'wire-contracts-consumer',
     version: '0.0.0',
@@ -26,7 +30,11 @@ export async function proveBrowserContracts(
     tsconfig,
     outDir: join(scratch, 'proof'),
     executables: { tsc: join(root, 'node_modules/.bin/tsc') },
-    peerDependencies: { [manifest.name]: manifest.version, stitchkit, zod },
+    peerDependencies: {
+      [manifest.name]: manifest.version,
+      stitchkit: stitchkitPeer,
+      zod,
+    },
     forbiddenModules: ['stitchkit', 'stitchdevkit', 'bun:sqlite'],
     proof: {
       browserEntries: ['.'],

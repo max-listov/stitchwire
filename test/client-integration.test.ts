@@ -8,7 +8,7 @@ import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import type { AgentHandle } from '../packages/runtime/src/node/agent-contract.ts';
-import { publicationTraceRecords } from '../packages/runtime/src/node/publication-trace.ts';
+import { publicationTraceRecords } from '../packages/runtime/src/node/publication-trace-schema.ts';
 import { brokerConfig, freePort, until, waitConnected } from './support.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'wire-sdk-integration-'));

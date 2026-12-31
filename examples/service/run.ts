@@ -6,12 +6,11 @@ import { createHandler, implement } from 'stitchkit/server';
 import { z } from 'zod';
 import {
   createServiceFetch,
-  createServiceIngress,
   createWireClient,
-  serviceCaller,
   serviceDescriptorFromContract,
   WireClientError,
 } from '../../packages/client/src/index.ts';
+import { createServiceIngress, serviceCaller } from '../../packages/client/src/server.ts';
 import type { ServiceGrant } from '../../packages/contracts/src/service/policy-schema.ts';
 import type { BrokerHandle } from '../../packages/runtime/src/broker/contracts.ts';
 import { startBroker } from '../../packages/runtime/src/broker/runtime.ts';

@@ -149,7 +149,7 @@ test('a node on the wire is running and is bounded by the oldest of its brokers'
   expect(answer.problem).toBeUndefined();
 });
 
-test('a broker that does not answer holds the version and says so', async () => {
+test('a silent broker alongside a living broker lets the living broker decide and names the silent one', async () => {
   const silentPort = freePort();
   configure(
     'node.json',
@@ -158,8 +158,7 @@ test('a broker that does not answer holds the version and says so', async () => 
   const answer = await brief();
   expect(answer.update).toEqual({
     maxVersion: RELEASE_VERSION,
-    reason:
-      'broker silent did not answer (unavailable), and a node never runs ahead of its brokers',
+    reason: `broker level runs ${RELEASE_VERSION}; broker silent did not answer (unavailable); if it returns on an older release, this node stays connected through the remaining broker(s) until it is updated`,
   });
   expect(answer.brokers[1]?.version).toBeNull();
   expect(answer.servers).toEqual([
@@ -217,52 +216,75 @@ test('a stopped agent and an unreadable configuration are answers too', async ()
   expect(broken.problem).not.toContain('JSON');
 });
 
-test('a machine with an empty HOME and unreachable brokers exits 0 with no keys in output', async () => {
-  const emptyHome = join(root, `empty-home-${index}`);
-  mkdirSync(emptyHome);
-  const emptyChild = Bun.spawn(['bun', CLI, 'status', '--brief', '--json'], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-    env: { PATH: process.env.PATH, HOME: emptyHome },
-  });
-  const [emptyOut, emptyErr, emptyCode] = await Promise.all([
-    new Response(emptyChild.stdout).text(),
-    new Response(emptyChild.stderr).text(),
-    emptyChild.exited,
-  ]);
-  expect({ emptyCode, emptyErr, lines: emptyOut.split('\n').length }).toEqual({
-    emptyCode: 0,
-    emptyErr: '',
-    lines: 2,
-  });
-  const emptyParsed = BriefStatusSchema.parse(
-    ProductBriefStatusSchema.parse(JSON.parse(emptyOut)),
-  );
-  expect(emptyParsed).toMatchObject({
-    configured: false,
-    daemonState: 'unconfigured',
-    build: { kind: 'development' },
-    servers: [],
-    problem: 'No node or broker is configured',
-  });
+// Root also reads the configuration of the machine itself, which an empty HOME does not hide.
+test.skipIf(process.getuid?.() === 0)(
+  'a machine with an empty HOME and unreachable brokers exits 0 with no keys in output',
+  async () => {
+    const emptyHome = join(root, `empty-home-${index}`);
+    mkdirSync(emptyHome);
+    const emptyChild = Bun.spawn(['bun', CLI, 'status', '--brief', '--json'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { PATH: process.env.PATH, HOME: emptyHome },
+    });
+    const [emptyOut, emptyErr, emptyCode] = await Promise.all([
+      new Response(emptyChild.stdout).text(),
+      new Response(emptyChild.stderr).text(),
+      emptyChild.exited,
+    ]);
+    expect({ emptyCode, emptyErr, lines: emptyOut.split('\n').length }).toEqual({
+      emptyCode: 0,
+      emptyErr: '',
+      lines: 2,
+    });
+    const emptyParsed = BriefStatusSchema.parse(
+      ProductBriefStatusSchema.parse(JSON.parse(emptyOut)),
+    );
+    expect(emptyParsed).toMatchObject({
+      configured: false,
+      daemonState: 'unconfigured',
+      build: { kind: 'development' },
+      servers: [],
+      problem: 'No node or broker is configured',
+    });
 
-  // Two unreachable brokers (offline): still exit 0, both servers reported, zero tokens leaked.
-  const closedA = freePort();
-  const closedB = freePort();
-  configure(
-    'node.json',
-    nodeConfig(
-      [lane('alpha', closedA, TOKEN), lane('beta', closedB, SECOND_TOKEN)],
-      join(root, 'offline.sock'),
-    ),
-  );
-  const offline = await brief();
-  expect(offline.servers).toEqual([
-    { name: 'alpha', url: `http://127.0.0.1:${closedA}`, key: 'kept', selected: true },
-    { name: 'beta', url: `http://127.0.0.1:${closedB}`, key: 'kept', selected: true },
-  ]);
-  expect(offline.build).toEqual({ kind: 'development' });
-});
+    // Two unreachable brokers (offline): still exit 0, both servers reported, zero tokens leaked.
+    const closedA = freePort();
+    const closedB = freePort();
+    configure(
+      'node.json',
+      nodeConfig(
+        [lane('alpha', closedA, TOKEN), lane('beta', closedB, SECOND_TOKEN)],
+        join(root, 'offline.sock'),
+      ),
+    );
+    const offline = await brief();
+    expect(offline.servers).toEqual([
+      { name: 'alpha', url: `http://127.0.0.1:${closedA}`, key: 'kept', selected: true },
+      { name: 'beta', url: `http://127.0.0.1:${closedB}`, key: 'kept', selected: true },
+    ]);
+    expect(offline.update).toEqual({
+      maxVersion: RELEASE_VERSION,
+      reason:
+        'broker alpha did not answer (unavailable), broker beta did not answer (unavailable), and no broker answered with a release',
+    });
+    expect(offline.build).toEqual({ kind: 'development' });
+
+    // Living older broker alongside a dead broker: the living older broker still caps maxVersion.
+    configure(
+      'node.json',
+      nodeConfig([
+        lane('older', ports.older, TOKEN),
+        lane('dead', closedA, SECOND_TOKEN),
+      ]),
+    );
+    const olderAndDead = await brief();
+    expect(olderAndDead.update).toEqual({
+      maxVersion: OLDER,
+      reason: `broker older runs ${OLDER}; broker dead did not answer (unavailable); if it returns on an older release, this node stays connected through the remaining broker(s) until it is updated`,
+    });
+  },
+);
 
 test('the machine of a broker holds its version and reports the broker it runs', async () => {
   configure('broker.json', brokerConfig({ worker: TOKEN }, { port: ports.older }));

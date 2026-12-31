@@ -4,6 +4,8 @@ export class ServiceDispatchBudget {
   private readonly startedAt = performance.now();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private expired = false;
+  private phase: 'opening' | 'lifetime' = 'opening';
+  private expiredPhase: 'opening' | 'lifetime' | null = null;
   private readonly abort = () => {
     clearTimeout(this.timer);
     if (!this.controller.signal.aborted) this.controller.abort(this.caller.reason);
@@ -22,11 +24,18 @@ export class ServiceDispatchBudget {
     return this.expired;
   }
 
+  /** True only when the post-header stream lifetime ceiling expired (never an opening timeout). */
+  get lifetimeExpired(): boolean {
+    return this.expiredPhase === 'lifetime';
+  }
+
   opening(timeoutMs: number): void {
+    this.phase = 'opening';
     this.arm(timeoutMs - (performance.now() - this.startedAt));
   }
 
   lifetime(timeoutMs: number): void {
+    this.phase = 'lifetime';
     this.arm(timeoutMs);
   }
 
@@ -36,6 +45,7 @@ export class ServiceDispatchBudget {
     const expire = () => {
       if (this.controller.signal.aborted) return;
       this.expired = true;
+      this.expiredPhase = this.phase;
       this.controller.abort('executor-deadline');
     };
     if (remainingMs <= 0) expire();

@@ -1,4 +1,7 @@
-import type { FleetNodeTables } from '../../../contracts/src/fleet/bundle.ts';
+import type {
+  FleetNodeDirectTables,
+  FleetNodeTables,
+} from '../../../contracts/src/fleet/bundle.ts';
 import type { FleetKeptManifest } from '../../../contracts/src/fleet/manifest.ts';
 import type { ServiceGrant } from '../../../contracts/src/service/policy-schema.ts';
 import { asJson, type Json, ownEntry, sortedDeep } from '../json.ts';
@@ -24,16 +27,21 @@ interface CommandGrantRow {
   targets: string[];
   command: string;
 }
+interface SshGrantRow {
+  caller: string;
+  target: string;
+}
 interface CapabilityRow {
   operation: 'peer' | 'stream' | 'publish' | 'subscribe';
   targets: string[];
 }
 type NamespaceGrantRow = FleetKeptManifest['topicNamespaces'][string];
 
-/** The six tables of broker configuration that belong to the fleet rather than to the machine. */
+/** The seven tables of broker configuration that belong to the fleet rather than to the machine. */
 interface BrokerTables {
   capabilities: Record<string, CapabilityRow[]>;
   commandGrants: CommandGrantRow[];
+  sshGrants: SshGrantRow[];
   serviceGrants: ServiceGrant[];
   topics: Record<string, unknown>;
   topicNamespaces: Record<string, NamespaceGrantRow>;
@@ -101,6 +109,17 @@ export function commandGrantsFor(
       const [caller = '', command = ''] = key.split(' ');
       return { caller, targets: [...group].sort(), command };
     })
+    .sort(rowOrder);
+}
+
+/** Named-pair SSH grants projected strictly for rostered brokers (never wildcards, never outer). */
+export function sshGrantsFor(
+  manifest: FleetKeptManifest,
+  nodes: ReadonlySet<string>,
+): SshGrantRow[] {
+  return reaching(manifest, roster(nodes))
+    .filter((entry) => entry.ssh === true && entry.to !== '*')
+    .map((entry): SshGrantRow => ({ caller: entry.from, target: entry.to }))
     .sort(rowOrder);
 }
 
@@ -211,6 +230,60 @@ export function capabilitiesFor(
   return capabilities;
 }
 
+/**
+ * Direct LAN peer certificate pins and incoming SSH callers for one inner node.
+ * Returns `undefined` when this node is outer or when neither direct peer pins nor incoming SSH
+ * callers exist so pre-direct bundles and configurations stay byte-for-byte unchanged.
+ */
+function directTablesFor(
+  manifest: FleetKeptManifest,
+  nodeId: string,
+): FleetNodeDirectTables | undefined {
+  const self = ownEntry(manifest.members, nodeId);
+  if (self === undefined || self.zone === 'outer') return undefined;
+  const sshCallers = manifest.access
+    .filter(
+      (entry) =>
+        entry.to === nodeId &&
+        entry.ssh === true &&
+        ownEntry(manifest.members, entry.from)?.zone !== 'outer',
+    )
+    .map((entry) => entry.from)
+    .sort();
+  const hasAnyDirectPin = Object.values(manifest.members).some(
+    (member) => member.zone !== 'outer' && member.directCertSha256 !== undefined,
+  );
+  if (!hasAnyDirectPin && sshCallers.length === 0) return undefined;
+  const relatedPeers = new Set<string>();
+  for (const entry of manifest.access) {
+    if (entry.from === nodeId) {
+      if (entry.to === '*') {
+        for (const [peerId, member] of Object.entries(manifest.members)) {
+          if (peerId !== nodeId && member.zone !== 'outer') relatedPeers.add(peerId);
+        }
+      } else if (entry.to !== nodeId) {
+        relatedPeers.add(entry.to);
+      }
+    } else if (entry.to === nodeId || entry.to === '*') {
+      if (entry.from !== nodeId) relatedPeers.add(entry.from);
+    }
+  }
+  const peers: Record<string, { certSha256: string }> = {};
+  for (const peerId of [...relatedPeers].sort()) {
+    const member = ownEntry(manifest.members, peerId);
+    if (
+      member === undefined ||
+      member.zone === 'outer' ||
+      member.directCertSha256 === undefined
+    ) {
+      continue;
+    }
+    peers[peerId] = { certSha256: member.directCertSha256 };
+  }
+  if (Object.keys(peers).length === 0 && sshCallers.length === 0) return undefined;
+  return { peers, sshCallers };
+}
+
 /** Everything one node's configuration takes from the fleet. Also exactly what its slice carries. */
 export function nodeTables(manifest: FleetKeptManifest, nodeId: string): FleetNodeTables {
   const topics = Object.entries(manifest.topics);
@@ -220,6 +293,7 @@ export function nodeTables(manifest: FleetKeptManifest, nodeId: string): FleetNo
       .filter(([, value]) => keep(value))
       .map(([name]) => name)
       .sort();
+  const direct = directTablesFor(manifest, nodeId);
   return {
     events: {
       publish: names(topics, (declaration) => declaration.producer === nodeId),
@@ -233,6 +307,7 @@ export function nodeTables(manifest: FleetKeptManifest, nodeId: string): FleetNo
       grants: serviceGrantsFor(manifest, servedBy(nodeId)),
       namespaces: [...(ownEntry(manifest.serviceNamespaces, nodeId) ?? [])].sort(),
     },
+    ...(direct === undefined ? {} : { direct }),
   };
 }
 
@@ -243,6 +318,7 @@ export function brokerTables(
   return {
     capabilities: capabilitiesFor(manifest, nodes),
     commandGrants: commandGrantsFor(manifest, nodes),
+    sshGrants: sshGrantsFor(manifest, nodes),
     serviceGrants: serviceGrantsFor(manifest, roster(nodes)),
     topics: topicsFor(manifest, nodes),
     topicNamespaces: namespacesFor(manifest, nodes),
@@ -271,6 +347,22 @@ function rosterOf(brokerConfig: Json): Set<string> {
 export function applyNodeTables(config: Json, tables: FleetNodeTables): Json {
   const events = asJson(config.events);
   const services = asJson(config.services);
+  const hasDirectConfig = config.direct !== undefined;
+  const direct = asJson(config.direct);
+  const nextDirect =
+    tables.direct !== undefined
+      ? {
+          ...direct,
+          peers: tables.direct.peers,
+          sshCallers: tables.direct.sshCallers,
+        }
+      : hasDirectConfig
+        ? {
+            ...direct,
+            peers: {},
+            sshCallers: [],
+          }
+        : undefined;
   return {
     ...config,
     events: {
@@ -285,6 +377,7 @@ export function applyNodeTables(config: Json, tables: FleetNodeTables): Json {
       grants: tables.services.grants,
       namespaces: tables.services.namespaces,
     },
+    ...(nextDirect === undefined ? {} : { direct: nextDirect }),
   };
 }
 
@@ -328,6 +421,11 @@ export function nodeTablesOf(config: Json): unknown {
   const events = asJson(config.events);
   const namespaces = asJson(events.namespaces);
   const services = asJson(config.services);
+  const direct = asJson(config.direct);
+  const directPeers = asJson(direct.peers);
+  const directSshCallers = strings(direct.sshCallers);
+  const hasDirectTables =
+    Object.keys(directPeers).length > 0 || directSshCallers.length > 0;
   return {
     events: {
       publish: strings(events.publish),
@@ -341,6 +439,9 @@ export function nodeTablesOf(config: Json): unknown {
       grants: Array.isArray(services.grants) ? services.grants : [],
       namespaces: strings(services.namespaces),
     },
+    ...(hasDirectTables
+      ? { direct: { peers: directPeers, sshCallers: directSshCallers } }
+      : {}),
   };
 }
 
@@ -348,6 +449,7 @@ export function brokerTablesOf(config: Json): unknown {
   return {
     capabilities: config.capabilities ?? {},
     commandGrants: config.commandGrants ?? [],
+    sshGrants: config.sshGrants ?? [],
     serviceGrants: config.serviceGrants ?? [],
     topics: config.topics ?? {},
     topicNamespaces: config.topicNamespaces ?? {},

@@ -8,6 +8,7 @@ import {
 } from '../../../contracts/src/protocol/event.ts';
 import {
   policyRefusal,
+  type Refused,
   requestRefusal,
   unclassifiedFailure,
 } from '../../../contracts/src/protocol/failure.ts';
@@ -15,6 +16,7 @@ import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type {
   EventDeclare,
   EventDeclareAck,
+  TopicDeclaration,
 } from '../../../contracts/src/protocol/topic.ts';
 import type { BrokerConfig } from '../config/broker.ts';
 import { type EventSink, EventSubscriptions } from './event-subscriptions.ts';
@@ -23,7 +25,11 @@ import {
   type TopicFlow,
   type TopicPublishDecision,
 } from './event-topic-state.ts';
-import { type TopicLookup, TopicRegistry } from './topic-registry.ts';
+import {
+  type PreparedTopicRegistryConfig,
+  type TopicLookup,
+  TopicRegistry,
+} from './topic-registry.ts';
 
 export type { EventSink } from './event-subscriptions.ts';
 
@@ -127,6 +133,30 @@ export class EventRouter {
   disconnect(socketId: string, nodeId: NodeId): void {
     this.subscriptions.disconnect(socketId);
     this.topicsState.disconnect(socketId, nodeId);
+  }
+
+  prepareConfigUpdate(
+    config: Pick<BrokerConfig, 'topics' | 'topicNamespaces'>,
+  ): PreparedTopicRegistryConfig {
+    return this.registry.prepareConfigUpdate(config);
+  }
+
+  /**
+   * Commits prepared topic tables synchronously first, then forgets removed topic states and
+   * revokes/reauthorizes live subscriptions against the new policy.
+   */
+  commitConfigUpdate(
+    prepared: PreparedTopicRegistryConfig,
+    canSubscribe: (subscriber: NodeId, declaration: TopicDeclaration) => Refused | null,
+  ): void {
+    this.registry.commitConfigUpdate(prepared);
+    if (prepared.removedTopics.length > 0) {
+      this.topicsState.forget(prepared.removedTopics);
+    }
+    this.subscriptions.reauthorizeAll(
+      (topicName) => this.registry.resolve(topicName),
+      canSubscribe,
+    );
   }
 
   stop(): void {

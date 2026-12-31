@@ -11,6 +11,7 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     join(scratch, 'consumer.ts'),
     `import {
     brokerHealthUrl,
+    classifyWireFailure,
     createWireClient,
     defaultEventDropInDir,
     defaultNodeConfigPath,
@@ -18,6 +19,8 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     defaultWireSocketPath,
     extractWireClientError,
     extractWireServiceError,
+    followServiceStream,
+    isPlannedStreamEnd,
     isTopicAuthorized,
     isTopicInNamespace,
     parseServiceDeclaration,
@@ -28,6 +31,7 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     removeTopicDescriptorFile,
     SERVICE_MAX_DECLARATION_BYTES,
     ServiceDescriptorSchema,
+    streamEndReasonOf,
     TOPIC_MAX_DESCRIPTOR_BYTES,
     wireErrorCode,
     writeServiceDeclarationFile,
@@ -36,12 +40,26 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     type BrokerHealthResult,
     type BrokerLiveness,
     type CallResult,
+    type FollowPermanentFailurePolicy,
+    type FollowServiceItem,
+    type FollowServiceOptions,
     type ServiceDescriptor,
     type StreamItem,
     type TopicDescriptor,
+    type WireFailureClassification,
     type WireFeed,
   } from '@stitchwire/client';
   import { connectMachines, type ConnectMachine, type ConnectOutcome } from '@stitchwire/client/connect';
+  import {
+    createFileStreamResponse,
+    createFileUploadReceiver,
+    createServiceIngress,
+    FileUploadRejection,
+    serviceCaller,
+    type CommittedFileUpload,
+    type FileStreamSource,
+    type ServiceCaller,
+  } from '@stitchwire/client/server';
   const client = createWireClient({ socketPath: defaultWireSocketPath() });
   const call: Promise<CallResult> = client.call({ to: 'worker', argv: ['read'] });
   const stream: WireFeed<StreamItem> = client.stream({ to: 'worker', profile: 'logs' });
@@ -67,11 +85,25 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
   const authorized: boolean = isTopicInNamespace('owner.', 'owner.x') && isTopicAuthorized('owner.x', { subscribe: [] }, 'subscribe');
   const failure = wireErrorCode(new Error('x'));
   const code: string | undefined = failure?.source === 'service' ? failure.code : failure?.code;
-  void maxBytes; void descriptor; void healthPromise; void authorized; void code;
+  const verdict: WireFailureClassification | undefined = classifyWireFailure(new Error('x'));
+  const planned: boolean = isPlannedStreamEnd(new Error('x'));
+  const endReason = streamEndReasonOf(new Error('x'));
+  const permPolicy: FollowPermanentFailurePolicy = 'stop';
+  const followedService: WireFeed<FollowServiceItem<number>> = followServiceStream<number>(
+    async () => (async function* () { yield 1; })(),
+    { silenceTimeoutMs: 5_000, onPermanentFailure: permPolicy, onComplete: 'reconnect' } satisfies FollowServiceOptions,
+  );
+  const followedTopic = client.follow({ topic: 'example.events' }, { silenceTimeoutMs: 5_000, onPermanentFailure: permPolicy });
+  void maxBytes; void descriptor; void healthPromise; void authorized; void code; void verdict;
+  void planned; void endReason; void followedService; void followedTopic;
   void extractWireServiceError; void extractWireClientError;
   void defaultNodeConfigPath; void defaultServiceDropInDir; void defaultEventDropInDir;
   void writeServiceDeclarationFile; void removeServiceDeclarationFile;
   void writeTopicDescriptorFile; void removeTopicDescriptorFile;
+  void createServiceIngress; void serviceCaller; void createFileStreamResponse;
+  void createFileUploadReceiver; void FileUploadRejection;
+  const _serverTypes: [ServiceCaller?, CommittedFileUpload?, FileStreamSource?] = [];
+  void _serverTypes;
   `,
   );
   // Browser-only typecheck for `@stitchwire/client/contracts`: no `@types/node`, only ES2022 + DOM.
@@ -81,10 +113,12 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     AuditStatusSchema,
     BrokerHealthSchema,
     brokerHealthUrl,
+    classifyWireFailure,
     ClientErrorCodeSchema,
     FleetConfigStateSchema,
     FleetEditionStatusSchema,
     FleetNodeStatusSchema,
+    isPlannedStreamEnd,
     isTopicAuthorized,
     isTopicInNamespace,
     LaneStatusSchema,
@@ -96,19 +130,35 @@ export async function proveConsumerTypes(scratch: string): Promise<void> {
     ServiceDeclarationSchema,
     ServiceFailureCodeSchema,
     StatusResultSchema,
+    streamEndReasonOf,
     TopicDescriptorSchema,
     TopicProfileSchema,
     type BrokerHealth,
     type StatusResult,
+    type WireFailureClassification,
   } from '@stitchwire/client/contracts';
+  import {
+    expandFleetSourceManifest,
+    FleetManifestSchema,
+    FleetSourceManifestSchema,
+    FleetTopicRuleSchema,
+    type FleetManifest,
+    type FleetSourceManifest,
+  } from '@stitchwire/client/fleet';
   import { product } from '@stitchwire/client/product';
   const described: { id: 'stitchwire'; publicKeys: Readonly<Record<string, string>> } = product;
   void described;
+  const sourceManifest: FleetSourceManifest = FleetSourceManifestSchema.parse({});
+  const expandedManifest: FleetManifest = expandFleetSourceManifest(sourceManifest);
+  void FleetManifestSchema; void FleetTopicRuleSchema; void expandedManifest;
   const health: BrokerHealth = BrokerHealthSchema.parse({});
   const limits: number[] = [MAX_EVENT_BYTES, SERVICE_MAX_RESPONSE_BYTES];
   void limits;
   const status: StatusResult = StatusResultSchema.parse({});
-  void health; void status;
+  const classified: WireFailureClassification | undefined = classifyWireFailure(new Error('x'));
+  const plannedBrowser: boolean = isPlannedStreamEnd(new Error('x'));
+  const reasonBrowser = streamEndReasonOf(new Error('x'));
+  void health; void status; void classified; void plannedBrowser; void reasonBrowser;
   void AuditStatusSchema; void LaneStatusSchema; void FleetNodeStatusSchema;
   void FleetEditionStatusSchema; void FleetConfigStateSchema; void PeerResultSchema;
   void ClientErrorCodeSchema; void ServiceFailureCodeSchema; void ServiceDeclarationSchema;

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { DiagnosticJournalFrameSchema } from 'stitchkit/application';
 import type { WireClient } from '../../packages/local-client/src/client.ts';
 import { serviceAuditRecords } from '../../packages/runtime/src/broker/service-audit.ts';
+import { sha256 } from '../../packages/runtime/src/config/io.ts';
 import { brokerObservation } from '../../packages/runtime/src/enrollment/observe.ts';
 import {
   ServiceAuditBatchSchema,
@@ -77,8 +78,6 @@ export async function remoteProofControls(
   );
   const original = readFileSync(stand.brokerConfig);
   const target = readFileSync(stand.observer.config);
-  const before = (await brokerObservation({ url: stand.url }, request.expectedVersion))
-    .observingSince;
   await withFixtureConfigLock(stand.brokerConfig, async () => {
     try {
       // Deliberately drift only this disposable broker. The held shared lock prevents its signed
@@ -87,6 +86,7 @@ export async function remoteProofControls(
         ...JSON.parse(original.toString()),
         serviceGrants: [],
       });
+      const driftedSha256 = sha256(readFileSync(stand.brokerConfig));
       check(
         await until(async () => {
           try {
@@ -95,7 +95,7 @@ export async function remoteProofControls(
               request.expectedVersion,
             );
             return (
-              health.observingSince !== before &&
+              health.configSha256 === driftedSha256 &&
               health.nodes.some(
                 (node) => node.nodeId === request.nodeId && node.online,
               ) &&

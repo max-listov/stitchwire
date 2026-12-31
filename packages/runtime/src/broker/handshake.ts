@@ -11,6 +11,7 @@ import type { HandshakeSchema } from '../../../contracts/src/protocol/rpc.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { Audit } from './audit.ts';
 import type { WireIdentity } from './contracts.ts';
+import { lookupPeerCountry } from './country.ts';
 import type { DeviceRegistry } from './devices.ts';
 import { canonicalAddress, type Registry } from './registry.ts';
 
@@ -40,11 +41,13 @@ export function admitNode(
   protocolWindow: ProtocolWindow = DEFAULT_WIRE_PROTOCOL_WINDOW,
   /** Effective broker release version; defaults to `RELEASE_VERSION` (injectable for mixed-release tests). */
   brokerVersion: string = RELEASE_VERSION,
+  /** Offline IP-to-country lookup run once on admitted nodes; never exposed with the raw IP. */
+  lookupCountry: (address: string | null) => Promise<string | null> = lookupPeerCountry,
 ): (
   parsed: z.infer<typeof HandshakeSchema>,
   context: { handshake: PeerHandshake },
-) => WireIdentity | null {
-  return (parsed, { handshake }) => {
+) => Promise<WireIdentity | null> {
+  return async (parsed, { handshake }) => {
     if (parsed.device !== undefined) {
       const turnAway = (reason: DeviceRefusalReason, detail: string): WireIdentity => {
         audit.write({ kind: 'connect-refused', nodeId: parsed.nodeId, detail });
@@ -103,12 +106,14 @@ export function admitNode(
       return null;
     }
     stranded.delete(parsed.nodeId);
+    const country = await lookupCountry(address);
     return {
       kind: 'node',
       nodeId: parsed.nodeId,
       serves: parsed.serves,
       version: parsed.version,
       protocolVersion: parsed.protocolVersion,
+      country,
     };
   };
 }

@@ -4,7 +4,7 @@ description: Supported artifacts, isolated installation checks and the boundary 
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-26 09:28 +04:00
+updated: 2026-12-30 06:30 +04:00
 ---
 
 ## Artifacts
@@ -101,8 +101,9 @@ takes the program of the previous release beside the new one.
 There are two ways to install the runtime:
 
 - From npm with `bun add -g stitchwire`: one script that Bun runs, `bin/stitchwire`, beside
-  `native/darwin-*.node`, without external runtime dependencies.
-- From GitHub Releases with `install.sh`: one compiled program with its Bun inside. Nothing has to be on
+  `native/darwin-*.node` and `geo-data/server-country.mmdb.gz`, without external runtime dependencies.
+- From GitHub Releases with `install.sh`: one compiled program with its Bun and compressed offline
+  country database inside (loaded only by brokers; agents never open it). Nothing has to be on
   the machine but `sh`, `curl` and `openssl`; on macOS its own Perl checks the signature.
 
 ```bash
@@ -177,6 +178,11 @@ settled in its turn.
 - `servers`: the brokers this node is configured for, each with its address and whether a key is kept. The
   key itself is never printed;
 - `problem`: one sentence when nothing is configured or a configuration cannot be read, absent otherwise.
+
+A command that is given no folder takes the default one. On a Linux machine whose default folder has
+neither `node.json` nor `broker.json`, it takes the folder that the installed `stitchwire-agent` or
+`stitchwire-broker` unit names with `--config`, and the state folder of that unit. `STITCHWIRE_CONFIG_DIR`
+and `STITCHWIRE_STATE_DIR` win over both.
 
 An installation puts itself in the list of programs that StitchMux reads, as
 `~/.config/stitchmux/programs/stitchwire.json` with the path of the command, and leaves it with the last

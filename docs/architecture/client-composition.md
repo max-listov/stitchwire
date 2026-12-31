@@ -4,7 +4,7 @@ description: Fetch and invocation recipes preserve correlation, cancellation and
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 12:59 +08:00
+updated: 2026-12-29 17:05 +04:00
 ---
 
 ## Ownership
@@ -40,7 +40,9 @@ Wire refusals throw `WireServiceError` with the original refusal, retry hint, tr
 diagnostic and delivery certainty; actual owner HTTP status/payload becomes a Response.
 An oversized streamed owner response (exceeding `responseBytes` on the first chunk or after earlier
 fragments) throws `WireServiceError` with `code: 'invalid-response'`, `delivery: 'unknown'` and
-`refusal: 'none'`, preserving that the owner already executed the operation.
+`refusal: 'none'`, preserving that the owner already executed the operation. The bytes that fit below
+the ceiling arrive before that error, wherever the owner's writes were cut; an answer that names a
+longer length is refused before its first byte.
 An owner client wrapping errors must preserve `cause`. Never turn an exception into HTTP200.
 
 ## Invocation-shaped client
@@ -92,6 +94,23 @@ The caller is not carried in a header. It is attached to the `Request` the helpe
 `defineRequestIngress` channel, and `serviceCaller(context)` reads it back from the endpoint context, so a header sent to the handler through another door, or a copy of a delivered
 request, carries no caller. The node's cancellation of the owner request is the `signal` of the forwarded
 one. The protocol of the door does not change, and an owner that parses the envelope itself keeps working.
+
+`serviceCaller(context)` also exposes `process: CallerProcess | null` (`pid`, `uid`, `executable`,
+`name`, and optional macOS `pidVersion`). On wire protocol version 2, the calling node's local Unix
+door reads peer credentials directly from the OS kernel (`SO_PEERCRED` on Linux,
+`LOCAL_PEERTOKEN` and `proc_pidpath` on macOS) via StitchKit's `serveNode` and `unixPeerOf` and
+attaches `callerProcess` before forwarding. A caller cannot forge or override `process` through
+HTTP headers or JSON payload fields. `process` is `null` for paired devices, for hops through
+protocol-1 peers, or when the calling platform cannot resolve peer credentials.
+
+**Trust boundary under `root` and same-UID processes:** `agent.sock` is `0600` for the agent's OS
+user. A hostile process running as `root` — or as the same OS user that owns `node.json` and the
+agent binary — can read the node's broker token from `node.json` and connect directly to the broker,
+`ptrace` or replace the agent, or `exec` an arbitrary binary. Likewise, for interpreted runtimes
+(`bun`, `node`, `python`), `executable` identifies the interpreter binary rather than a
+kernel-verified script path. `CallerProcess` therefore prevents header/payload spoofing and
+distinguishes local binaries and OS users on honest hosts, while the hard cryptographic isolation
+boundary under `root` remains the fleet node (`nodeId`).
 
 ## Outcomes and lifetime
 

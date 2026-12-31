@@ -90,7 +90,10 @@ afterAll(async () => {
   await broker?.stop();
 });
 
-const text = (frame: StreamChunk): string => Buffer.from(frame.data, 'base64').toString();
+const text = (frame: StreamChunk): string =>
+  frame.encoding === 'raw'
+    ? Buffer.from(frame.data).toString()
+    : Buffer.from(frame.data, 'base64').toString();
 
 describe('a node that is neither end of a stream', () => {
   test('cannot fail, end or feed it, and the stream carries on to its own end', async () => {

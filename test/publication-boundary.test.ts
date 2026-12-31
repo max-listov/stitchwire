@@ -434,12 +434,19 @@ test('the skip list skips exactly what it names, and nothing else', async () => 
     // Inside each named skip: invisible, and the reason each is named is that the subject cannot
     // legitimately live there. `.git` is the one exception in kind — it is not ignored but walked
     // by `auditHistory`, which the test above already covers.
-    for (const skipped of ['node_modules', 'dist', '.git']) {
+    for (const skipped of ['node_modules', 'dist', '.git', 'rust/target']) {
       mkdirSync(join(root, skipped), { recursive: true });
       writeFileSync(join(root, skipped, 'hidden.md'), `${planted}\n`);
     }
+    // `rust/target` is skipped strictly at its exact root-relative path; a `target` directory
+    // elsewhere in the tree is still audited.
+    mkdirSync(join(root, 'other', 'target'), { recursive: true });
+    writeFileSync(join(root, 'other', 'target', 'visible.md'), `${planted}\n`);
     writeFileSync(join(root, '.DS_Store'), `${planted}\n`);
-    expect((await auditContent(root, rules)).map((f) => f.path)).toEqual(['visible.md']);
+    expect((await auditContent(root, rules)).map((f) => f.path)).toEqual([
+      'other/target/visible.md',
+      'visible.md',
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

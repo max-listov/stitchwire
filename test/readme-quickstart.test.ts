@@ -12,13 +12,14 @@ import * as clientEnrollment from '../packages/client/src/enrollment.ts';
 import * as clientFleet from '../packages/client/src/fleet.ts';
 import * as clientSdk from '../packages/client/src/index.ts';
 import {
-  createServiceIngress,
   createWireClient,
   type ServiceCall,
   type ServiceOutcome,
   type WireClient,
 } from '../packages/client/src/index.ts';
 import * as clientProduct from '../packages/client/src/product.ts';
+import * as clientServer from '../packages/client/src/server.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import { ServiceCallSchema } from '../packages/contracts/src/service/contracts.ts';
 import type { ServiceGrant } from '../packages/contracts/src/service/policy-schema.ts';
 import type { BrokerHandle } from '../packages/runtime/src/broker/contracts.ts';
@@ -63,6 +64,7 @@ const clientEntries = new Map<string, object>([
   ['@stitchwire/client/enrollment', clientEnrollment],
   ['@stitchwire/client/fleet', clientFleet],
   ['@stitchwire/client/product', clientProduct],
+  ['@stitchwire/client/server', clientServer],
 ]);
 
 test('the entries the READMEs are checked against are the ones the package exports', () => {

@@ -4,7 +4,7 @@ description: Sources, artifacts, authorization and delivery semantics of the gen
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 12:59 +08:00
+updated: 2026-12-29 19:45 +04:00
 ---
 
 ## Source and artifact ownership
@@ -55,6 +55,12 @@ contract; node configuration stores only its absolute descriptor path.
 
 Command and stream children receive authenticated node attribution as `STITCHWIRE_CALLER`.
 It overrides inherited or profile-supplied values and is not an application end-user identity.
+For service calls and service streams over wire protocol version 2, the calling node's local Unix
+door (`serveNode` and `unixPeerOf`) attaches kernel-verified `callerProcess` metadata (`pid`,
+`uid`, `executable`, `name`, optional `pidVersion`), never accepted from paired devices, HTTP
+headers or JSON payloads. On honest hosts this distinguishes local binaries and users across
+machines; under `root` or the agent's own OS user (which can read `node.json`, `ptrace` the agent
+or run an interpreter binary), the hard cryptographic isolation boundary remains the node (`nodeId`).
 
 Before dispatch, one node-level selector waits within the request deadline for either a connected
 lane or an authoritative presence snapshot. Service, command and stream select once; confirmed
@@ -69,6 +75,30 @@ be `unknown`. A received owner response proves receipt, not business success.
 
 A command call's deadline, cancellation and cleanup on the target are described in
 [the declared command lifecycle](command-lifecycle.md).
+
+## Narrow SSH byte stream (ADR 0015)
+
+Protocol version 2 adds one explicitly opted-in bidirectional byte stream (`ssh:open`, `ssh:accept`,
+`ssh:data`, `ssh:window`, `ssh:half-close`, `ssh:close`) exposed via `stitchwire ssh-proxy <node>`
+as an OpenSSH `ProxyCommand` ([ADR 0015](../decisions/0015-narrow-ssh-byte-stream.md)). Callers
+name only a target `nodeId`; host, address and port never cross the wire. Enabling SSH requires
+both an explicit named-pair `ssh: true` grant in the fleet manifest / broker `sshGrants` (never
+`to: '*'`, never `outer` callers, never paired devices) and local `ssh.enabled: true` plus
+`ssh.allowCallers` on the target node (never modified by fleet bundle projection). Before
+acknowledging `ssh:accept` or forwarding a single caller byte, the target agent dials
+`127.0.0.1:<ssh.port>` with `TCP_NODELAY` and verifies an RFC 4253 `SSH-` server banner.
+
+Every in-session frame identifies its side strictly by the authenticated broker/agent socket (never a
+frame field), skips zstd compression, and runs under two independent credit windows (default
+`256 KiB` per direction, max `1 MiB`), finite deadlines (24 hours lifetime, 1 hour idle, 30 seconds
+slow-consumer), and concurrency caps (default `4` per caller-target pair, `16` per target node,
+`64` broker-wide). Broker and target journals record session open and close metadata without
+payload bytes. Revoking an `ssh` grant in a newer signed fleet edition immediately terminates
+active and pending sessions as `denied`. Drop-in `services.d/` and `events.d/` changes do not
+interrupt open SSH sessions; fleet editions that rewrite `broker.json` or `node.json` currently
+restart the affected process and disconnect active sessions. Because `0.70.0` rejects fleet
+editions containing `ssh: true`, upgrade every broker and fleet-bundle reader before publishing an
+edition with `ssh` grants.
 
 ## Streams and events
 
@@ -98,7 +128,11 @@ unclassified (`refusal: 'none'`), and `createServiceFetch` maps post-dispatch `l
 consumer buffer overflow), never `not-dispatched`. Every active broker stream binds its window,
 chunk, cancel, end and error frames to the exact `callerSocketId` and `producerSocketId` that opened
 the stream: frames from a sibling connection of the same node are rejected without interrupting the
-active stream, and `cancel` routes by socket (including two-socket self-streams). Everything else a
+active stream, and `cancel` routes by socket (including two-socket self-streams). Revoking a
+service grant, declaration or device immediately aborts active service streams as `denied` on both
+broker and target agent. Protocol-2 brokers default to 1 GiB per stream (up to `MAX_STREAM_TOTAL_BYTES`,
+2 GiB), while protocol-1 peers are capped at 256 MiB (`PROTOCOL_1_MAX_STREAM_TOTAL_BYTES`) in both
+`stream:open` and `stream:invoke`. Everything else a
 producer fails on stays unclassified and therefore retryable.
 
 Event publication fans out to the lanes connected at the single dispatch point. The first accepted

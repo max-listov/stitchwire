@@ -47,6 +47,17 @@ function instantOrder(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function mergeCountry(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): string | null {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (a === null) return b;
+  if (b === null) return a;
+  return a === b ? a : null;
+}
+
 export function mergePresence(left: Presence, right: Presence): Presence {
   const worst = worseBehind(left.behind, right.behind);
   const observation =
@@ -74,6 +85,9 @@ export function mergePresence(left: Presence, right: Presence): Presence {
       left.zone === 'outer' || right.zone === 'outer'
         ? 'outer'
         : (left.zone ?? right.zone),
+    // One broker seeing a public IP and another seeing null (e.g. local/private) resolves to that
+    // country; two disagreeing countries resolve to null rather than picking by lane order.
+    country: mergeCountry(left.country, right.country),
     // The LATER of the two, and the direction matters. A broker watching since 08:00 that recorded
     // no departure vouches for that whole span; one that started at 10:00 vouches for nothing
     // before it. So the merged claim "nobody recorded a departure" holds only back to the point

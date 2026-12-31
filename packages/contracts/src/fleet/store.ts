@@ -2,13 +2,16 @@ import { z } from 'zod';
 import { IpAddressesSchema, NodeIdSchema } from '../protocol/identity.ts';
 import { Sha256Schema } from '../protocol/paths.ts';
 import { FleetBundleSchema, FleetFullPayloadSchema, FleetTrustSchema } from './bundle.ts';
-import { FleetManifestSchema } from './manifest.ts';
+import {
+  expandFleetSourceManifest,
+  FleetSourceManifestSchema,
+} from './source-manifest.ts';
 
 /**
  * Canonical schemas for the local-first StitchWire operator fleet store (`~/.config/stitchwire/fleet/`).
  *
  * Three JSON files declare the operator's fleet outside any source repository and carry no secrets:
- * - `fleet-access.json`: members, zones, access grants, topics and namespaces (`FleetManifestSchema`).
+ * - `fleet-access.json`: members, zones, access grants, topics, topic rules and namespaces (`FleetSourceManifestSchema`).
  * - `fleet-replicas.json`: broker and node runtimes, service units and optional outer IP bindings (`FleetInventorySchema`).
  * - `fleet-trust.json`: public Ed25519 keys trusted to verify signed bundles (`FleetTrustFileSchema`).
  *
@@ -139,14 +142,15 @@ function canonicalSort(value: unknown): unknown {
 }
 
 /**
- * Check whether an authored `fleet-access.json` matches the manifest carried in a signed full
- * `fleet-bundle.json` (schema-valid on both sides, ignoring key order and omitted empty defaults).
+ * Check whether an authored `fleet-access.json` (plain or carrying `topicRules`) expands to the
+ * exact manifest carried in a signed full `fleet-bundle.json` (schema-valid on both sides, ignoring
+ * key order and omitted empty defaults).
  *
  * Returns `false` when either value fails schema validation, when the bundle is a reduced own-slice
  * copy (`full === null`), or when the authored manifest has unpublished edits.
  */
 export function fleetManifestMatchesBundle(manifest: unknown, bundle: unknown): boolean {
-  const parsedManifest = FleetManifestSchema.safeParse(manifest);
+  const parsedManifest = FleetSourceManifestSchema.safeParse(manifest);
   if (!parsedManifest.success) return false;
   const parsedBundle = FleetBundleSchema.safeParse(bundle);
   if (!parsedBundle.success || parsedBundle.data.full === null) return false;
@@ -159,7 +163,7 @@ export function fleetManifestMatchesBundle(manifest: unknown, bundle: unknown): 
   const parsedPayload = FleetFullPayloadSchema.safeParse(payloadValue);
   if (!parsedPayload.success) return false;
   return (
-    JSON.stringify(canonicalSort(parsedManifest.data)) ===
+    JSON.stringify(canonicalSort(expandFleetSourceManifest(parsedManifest.data))) ===
     JSON.stringify(canonicalSort(parsedPayload.data.manifest))
   );
 }

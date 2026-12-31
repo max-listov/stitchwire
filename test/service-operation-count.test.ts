@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { defineContract, type EndpointDef } from 'stitchkit';
 import { z } from 'zod';
 import {
-  createServiceIngress,
   parseServiceDeclaration,
   SERVICE_MAX_DESCRIPTOR_BYTES,
   ServiceBindingSchema,
   serviceDescriptorFromContract,
 } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import { ServiceDescriptorStore } from '../packages/runtime/src/service/descriptor-store.ts';
 import {
   catalogDescriptor,

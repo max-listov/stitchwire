@@ -12,6 +12,7 @@ import type {
   StreamOpen,
   StreamWindow,
 } from '../../../contracts/src/protocol/stream.ts';
+import type { CallerProcess } from '../../../contracts/src/service/contracts.ts';
 import { LANE_ACK_TIMEOUT_MS, type LaneClient } from './lane-contract.ts';
 import { StreamConsumer, type StreamConsumerEvent } from './stream-consumer.ts';
 import type { StreamProducerManager } from './stream-producer.ts';
@@ -54,6 +55,8 @@ export function openLaneStream(
   slots: BoundedAdmission,
   transport: LaneStreamTransport,
   request: LocalStreamRequest,
+  callerProcess?: CallerProcess,
+  onClosed?: () => void,
 ): AsyncIterableIterator<StreamConsumerEvent> {
   const streamId = crypto.randomUUID();
   let admissionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,15 +70,19 @@ export function openLaneStream(
       clearTimeout(admissionTimer);
       consumers.delete(streamId);
       if (slot.outcome === 'leased') slot.lease.release();
+      onClosed?.();
     },
   );
   if (slot.outcome === 'refused') {
-    consumer.pushFailure({
-      streamId,
-      from: 'broker',
-      ...capacityRefusal(LOCAL_STREAM_CONSUMER_LIMIT_DETAIL),
-      reason: 'limit',
-    });
+    consumer.pushFailure(
+      {
+        streamId,
+        from: 'broker',
+        ...capacityRefusal(LOCAL_STREAM_CONSUMER_LIMIT_DETAIL),
+        reason: 'limit',
+      },
+      'not-dispatched',
+    );
     return consumer;
   }
   consumers.set(streamId, consumer);
@@ -107,6 +114,7 @@ export function openLaneStream(
               stdin: request.stdin,
               cursor: request.cursor,
             },
+      ...(callerProcess === undefined ? {} : { callerProcess }),
       timeoutMs,
       requestedWindowBytes: Math.min(config.maxBufferedBytes, MAX_STREAM_WINDOW_BYTES),
     },
@@ -116,33 +124,39 @@ export function openLaneStream(
         void consumer.start(admission.limits);
         return;
       }
-      consumer.pushFailure({
-        streamId,
-        from: 'broker',
-        failure: admission.failure,
-        refusal: admission.refusal,
-        retryAfterMs: admission.retryAfterMs,
-        transportCause: admission.transportCause ?? null,
-        reason:
-          admission.refusal === 'capacity'
-            ? 'limit'
-            : admission.failure === 'denied'
-              ? 'error'
-              : admission.failure === 'timeout'
-                ? 'timeout'
-                : 'disconnect',
-        detail: admission.detail,
-      });
+      consumer.pushFailure(
+        {
+          streamId,
+          from: 'broker',
+          failure: admission.failure,
+          refusal: admission.refusal,
+          retryAfterMs: admission.retryAfterMs,
+          transportCause: admission.transportCause ?? null,
+          reason:
+            admission.refusal === 'capacity'
+              ? 'limit'
+              : admission.failure === 'denied'
+                ? 'error'
+                : admission.failure === 'timeout'
+                  ? 'timeout'
+                  : 'disconnect',
+          detail: admission.detail,
+        },
+        'not-dispatched',
+      );
     },
   );
   if (!handed) {
     clearTimeout(admissionTimer);
-    consumer.pushFailure({
-      streamId,
-      from: 'broker',
-      ...transportFailure('no-connected-lane', 'not connected to the broker'),
-      reason: 'disconnect',
-    });
+    consumer.pushFailure(
+      {
+        streamId,
+        from: 'broker',
+        ...transportFailure('no-connected-lane', 'not connected to the broker'),
+        reason: 'disconnect',
+      },
+      'not-dispatched',
+    );
   }
   return consumer;
 }

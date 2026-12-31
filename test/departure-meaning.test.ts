@@ -130,6 +130,7 @@ test('the registry records a departure and the presence row carries it', () => {
       version: null,
       departure: null,
       zone: null,
+      country: null,
       observingSince: registry.observingSince,
     },
   ]);

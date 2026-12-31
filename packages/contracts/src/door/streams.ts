@@ -2,6 +2,7 @@ import type { EndpointStreamDescriptor } from 'stitchkit';
 import { z } from 'zod';
 import { defineContract } from '../define-contract.ts';
 import { DOOR_MAX_FRAME_BYTES } from '../protocol/bounds.ts';
+import { DOOR_ROUTE_SPEC } from './paths.ts';
 import {
   LOCAL_PUBLISH_ENVELOPE_BYTES,
   LOCAL_STREAM_ENVELOPE_BYTES,
@@ -20,9 +21,14 @@ import {
   LocalStreamErrorSchema,
   LocalStreamEventSchema,
 } from './results.ts';
+import {
+  LocalStateEndSchema,
+  LocalStateFrameSchema,
+  LocalStateRequestSchema,
+} from './state.ts';
 
 /** Wire owns its frames; Kit owns framing, bounded parsing and terminal lifetime. */
-export function itemStream<T>(
+function itemStream<T>(
   item: z.ZodType<T>,
   terminal: z.ZodType,
   maxFrameBytes = DOOR_MAX_FRAME_BYTES,
@@ -39,11 +45,11 @@ export function itemStream<T>(
 }
 
 export const streamDoorContract = defineContract(
-  { prefix: 'wire', scope: 'public' },
+  { prefix: DOOR_ROUTE_SPEC.stream.prefix, scope: 'public' },
   {
     stream: {
       method: 'POST',
-      path: '/stream',
+      path: DOOR_ROUTE_SPEC.stream.paths.stream,
       desc: 'Bounded command stream',
       input: LocalStreamRequestSchema,
       maxJsonBodyBytes: LOCAL_STREAM_ENVELOPE_BYTES,
@@ -55,7 +61,7 @@ export const streamDoorContract = defineContract(
   },
 );
 export const eventDoorContract = defineContract(
-  { prefix: 'wire/events', scope: 'public' },
+  { prefix: DOOR_ROUTE_SPEC.events.prefix, scope: 'public' },
   {
     /**
      * Publishing is described by the contract like every other door endpoint: `maxJsonBodyBytes`
@@ -63,7 +69,7 @@ export const eventDoorContract = defineContract(
      */
     publish: {
       method: 'POST',
-      path: '/publish',
+      path: DOOR_ROUTE_SPEC.events.paths.publish,
       desc: 'Publish one bounded event on a declared topic',
       input: LocalEventPublishSchema,
       output: LocalEventPublishResultSchema,
@@ -71,11 +77,25 @@ export const eventDoorContract = defineContract(
     },
     subscribe: {
       method: 'POST',
-      path: '/subscribe',
+      path: DOOR_ROUTE_SPEC.events.paths.subscribe,
       desc: 'Quiet live events with explicit gaps',
       input: LocalEventSubscribeSchema,
       maxJsonBodyBytes: LOCAL_SUBSCRIBE_ENVELOPE_BYTES,
       stream: itemStream(LocalEventDeliverySchema, LocalEventErrorSchema),
+    },
+  },
+);
+
+export const stateDoorContract = defineContract(
+  { prefix: DOOR_ROUTE_SPEC.stream.prefix, scope: 'public' },
+  {
+    state: {
+      method: 'POST',
+      path: DOOR_ROUTE_SPEC.stream.paths.state,
+      desc: 'Push stream of local door state snapshots on actual state changes',
+      input: LocalStateRequestSchema,
+      maxJsonBodyBytes: 1_024,
+      stream: itemStream(LocalStateFrameSchema, LocalStateEndSchema),
     },
   },
 );

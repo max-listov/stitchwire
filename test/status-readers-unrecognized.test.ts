@@ -11,6 +11,7 @@ import { EventLoopDelaySnapshotSchema } from '../packages/contracts/src/protocol
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import {
   BrokerHealthSchema,
+  DoorStateSnapshotSchema,
   StatusResultSchema,
 } from '../packages/local-client/src/contracts.ts';
 import { nodeChecks } from '../packages/runtime/src/cli/doctor-node.ts';
@@ -317,8 +318,9 @@ function closedSets(schema: z.ZodType): string[] {
   return found;
 }
 
-test('no reader of /status or /health keeps a closed set the writer could grow', () => {
+test('no reader of /status, /state or /health keeps a closed set the writer could grow', () => {
   expect(closedSets(StatusResultSchema)).toEqual(['.v']);
+  expect(closedSets(DoorStateSnapshotSchema)).toEqual(['.v']);
   expect(closedSets(BrokerHealthSchema)).toEqual([]);
   // Negative control: the strict writer is full of closed sets, and the walk finds them.
   expect(closedSets(LocalStatusSchema).length).toBeGreaterThan(10);

@@ -112,10 +112,16 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
     this.onDone();
   }
 
-  pushFailure(error: StreamError): void {
+  pushFailure(error: StreamError, delivery?: 'not-dispatched' | 'unknown'): void {
     if (this.terminal) return;
     this.terminal = true;
-    this.channel.offer(error);
+    // Once any chunk arrived, delivery can never be `not-dispatched`. Before chunk 0, preserve
+    // an explicit pre-dispatch certification from local admission or target preflight; default
+    // cautiously to `unknown` whenever dispatch certainty is absent.
+    const explicit = delivery ?? error.delivery;
+    const effectiveDelivery: 'not-dispatched' | 'unknown' =
+      this.expectedSeq > 0 ? 'unknown' : (explicit ?? 'unknown');
+    this.channel.offer({ ...error, delivery: effectiveDelivery });
     this.channel.close();
     this.onDone();
   }
@@ -123,7 +129,7 @@ export class StreamConsumer implements AsyncIterableIterator<StreamConsumerEvent
   /** Local termination also withdraws a possibly dispatched producer, even before admission ACK. */
   abort(error: StreamError): void {
     if (this.terminal) return;
-    this.pushFailure(error);
+    this.pushFailure(error, 'unknown');
     void this.cancel(error.detail);
   }
 

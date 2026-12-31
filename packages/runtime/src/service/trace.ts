@@ -1,27 +1,46 @@
-import { z } from 'zod';
-import { NodeIdSchema, nowIso } from '../../../contracts/src/protocol/identity.ts';
 import {
-  ServiceIdSchema,
-  ServiceOperationIdSchema,
-  type ServiceOutcome,
-  type ServiceRoute,
+  classifyWireFailure,
+  type WireFailurePermanence,
+} from '../../../contracts/src/failure-classification.ts';
+import { nowIso } from '../../../contracts/src/protocol/identity.ts';
+import type {
+  CallerProcess,
+  ServiceOutcome,
+  ServiceRoute,
 } from '../../../contracts/src/service/contracts.ts';
-import {
-  ServiceCancellationOriginSchema,
-  type ServicePhase,
-  ServicePhaseSchema,
+import type {
+  ServiceCancellationOrigin,
+  ServicePhase,
 } from '../../../contracts/src/service/diagnostics.ts';
 import type { Audit } from '../broker/audit.ts';
-
-/** Maximum phase entries packed into one `service-phase-batch` journal frame. */
-const MAX_SERVICE_PHASE_BATCH_ROWS = 32;
+import {
+  type CallerProgram,
+  callerProgramName,
+  type SummaryWindowOptions,
+  WindowedSummaryAccumulator,
+} from './audit-summary.ts';
+import { parseOwnerInvalidRequest } from './ingress-compat.ts';
+import { CallerTraceKeyTracker } from './trace-keys.ts';
+import {
+  estimateBatchHeaderBytes,
+  estimateBatchRowBytes,
+  MAX_SERVICE_PHASE_BATCH_ROWS,
+  type ServicePhaseBatchRow,
+  type ServiceTrace,
+  TARGET_SERVICE_PHASES,
+  toSingleServiceTrace,
+} from './trace-schema.ts';
 
 /**
  * Maximum time an incomplete trace batch stays buffered before flushing on its own.
- * Completed and failed calls flush synchronously on their terminal phase; this unreferenced timer
- * only bounds memory latency for slow or abandoned in-flight traces.
+ * Exceeds `SERVICE_MAX_TIMEOUT_MS` (30 s) so slow unary calls finish intact in one trace rather
+ * than splitting mid-flight into orphan phase fragments; completed and failed calls flush
+ * synchronously on their terminal phase.
  */
-const SERVICE_PHASE_FLUSH_MS = 1_000;
+const SERVICE_PHASE_FLUSH_MS = 35_000;
+
+/** Default full-trace sampling cadence for fast successful service calls per summary key. */
+const DEFAULT_SERVICE_SAMPLE_EVERY_N = 50;
 
 /**
  * Ceiling on concurrently buffered traces in memory so abandoned calls cannot grow memory
@@ -35,202 +54,156 @@ const AUDIT_FRAME_HEADROOM_BYTES = 512;
 /** Default per-event byte ceiling matching the diagnostic journal when an audit omits `maxFileBytes`. */
 const DEFAULT_MAX_BATCH_BYTES = 256 * 1024;
 
-export const ServiceTraceSchema = z.strictObject({
-  kind: z.literal('service-phase'),
-  node: NodeIdSchema,
-  traceId: z.uuid(),
-  requestId: z.uuid().optional(),
-  target: NodeIdSchema.optional(),
-  service: ServiceIdSchema.optional(),
-  operation: ServiceOperationIdSchema.optional(),
-  phase: z.enum([
-    'door-entry',
-    'door-parsed',
-    'door-terminal',
-    'door-result',
-    'lane-dispatch',
-    'lane-result',
-    ...ServicePhaseSchema.shape.phase.options,
-  ]),
-  elapsedMs: z.number().nonnegative(),
-  outcome: z.string().max(32).optional(),
-  cancellationOrigin: ServiceCancellationOriginSchema.optional(),
-});
-type ServiceTrace = z.infer<typeof ServiceTraceSchema>;
-
-const ServicePhaseBatchRowSchema = z.strictObject({
-  phase: ServiceTraceSchema.shape.phase,
-  elapsedMs: z.number().nonnegative(),
-  ts: z.iso.datetime(),
-  requestId: z.uuid().optional(),
-  target: NodeIdSchema.optional(),
-  service: ServiceIdSchema.optional(),
-  operation: ServiceOperationIdSchema.optional(),
-  outcome: z.string().max(32).optional(),
-  cancellationOrigin: ServiceCancellationOriginSchema.optional(),
-});
-type ServicePhaseBatchRow = z.infer<typeof ServicePhaseBatchRowSchema>;
-
-/** Lossless per-trace batch of service phases sharing node/trace identity (and target route metadata when uniform). */
-export const ServicePhaseBatchSchema = z.strictObject({
-  kind: z.literal('service-phase-batch'),
-  node: NodeIdSchema,
-  traceId: z.uuid(),
-  requestId: z.uuid().optional(),
-  target: NodeIdSchema.optional(),
-  service: ServiceIdSchema.optional(),
-  operation: ServiceOperationIdSchema.optional(),
-  phases: z.array(ServicePhaseBatchRowSchema).min(1).max(MAX_SERVICE_PHASE_BATCH_ROWS),
-});
-
-export const ServiceTraceRecordSchema = ServiceTraceSchema.extend({
-  ts: z.iso.datetime(),
-});
-export type ServiceTraceRecord = z.infer<typeof ServiceTraceRecordSchema>;
-
-export const ServicePhaseBatchRecordSchema = ServicePhaseBatchSchema.extend({
-  ts: z.iso.datetime(),
-});
-
-export const ServiceTraceJournalEventSchema = z.discriminatedUnion('kind', [
-  ServiceTraceRecordSchema,
-  ServicePhaseBatchRecordSchema,
-]);
-
-/** Normalize both single `service-phase` and batched `service-phase-batch` journal records into flat per-phase entries. */
-export function serviceTraceRecords(records: readonly unknown[]): ServiceTraceRecord[] {
-  const expanded: ServiceTraceRecord[] = [];
-  for (const raw of records) {
-    const entry = ServiceTraceJournalEventSchema.parse(raw);
-    if (entry.kind === 'service-phase') {
-      expanded.push(entry);
-      continue;
-    }
-    for (const row of entry.phases) {
-      const requestId = row.requestId ?? entry.requestId;
-      const target = row.target ?? entry.target;
-      const service = row.service ?? entry.service;
-      const operation = row.operation ?? entry.operation;
-      expanded.push({
-        kind: 'service-phase',
-        node: entry.node,
-        traceId: entry.traceId,
-        ...(requestId === undefined ? {} : { requestId }),
-        ...(target === undefined ? {} : { target }),
-        ...(service === undefined ? {} : { service }),
-        ...(operation === undefined ? {} : { operation }),
-        phase: row.phase,
-        elapsedMs: row.elapsedMs,
-        ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
-        ...(row.cancellationOrigin === undefined
-          ? {}
-          : { cancellationOrigin: row.cancellationOrigin }),
-        ts: row.ts,
-      });
-    }
-  }
-  return expanded;
-}
-
 export type TraceService = (
   call: {
     traceId?: string;
+    invocationId?: string;
     id?: string;
     to?: string;
     service?: string;
     operation?: string;
+    callerProcess?: CallerProcess;
+    lane?: string;
   },
   phase: ServiceTrace['phase'],
   elapsedMs: number,
   outcome?: ServiceOutcome,
 ) => void;
 
-const TARGET_SERVICE_PHASES = new Set<ServiceTrace['phase']>(
-  ServicePhaseSchema.shape.phase.options,
-);
+type ServiceSummaryMeta = {
+  readonly side: 'caller' | 'target';
+  readonly target?: string;
+  readonly service?: string;
+  readonly operation?: string;
+  readonly callerProgram?: CallerProgram;
+  readonly transport?: 'direct';
+  readonly outcome: string;
+  readonly detail?: string;
+  readonly permanence?: WireFailurePermanence;
+  readonly cancellationOrigin?: ServiceCancellationOrigin;
+};
+
+/** Classifies a `ServiceOutcome` for agent audit logs, surfacing owner `400 invalid-request` refusals as failures. */
+function classifyTraceOutcome(outcome: ServiceOutcome | undefined): {
+  readonly code: string | undefined;
+  readonly detail: string | undefined;
+  readonly isFailure: boolean;
+  readonly permanence: WireFailurePermanence | undefined;
+} {
+  if (outcome === undefined) {
+    return {
+      code: undefined,
+      detail: undefined,
+      isFailure: false,
+      permanence: undefined,
+    };
+  }
+  if (outcome.status === 'failure') {
+    return {
+      code: outcome.code,
+      detail: undefined,
+      isFailure: true,
+      permanence: classifyWireFailure(outcome)?.permanence,
+    };
+  }
+  const ownerRefusal = parseOwnerInvalidRequest(outcome.httpStatus, outcome.payload);
+  if (ownerRefusal !== null) {
+    return {
+      code: 'invalid-request',
+      detail: ownerRefusal.detail,
+      isFailure: true,
+      permanence: 'permanent',
+    };
+  }
+  return { code: 'received', detail: undefined, isFailure: false, permanence: undefined };
+}
 
 type PendingServiceBatch = {
   node: string;
   traceId: string;
+  isTarget: boolean;
   requestId?: string;
   target?: string;
   service?: string;
   operation?: string;
+  callerProgram?: CallerProgram;
+  lane?: string;
   hasDoorEntry: boolean;
+  finalOutcome?: ServiceOutcome;
   startedAt: number;
   estimatedBytes: number;
   phases: ServicePhaseBatchRow[];
 };
 
-function estimateBatchHeaderBytes(batch: {
-  node: string;
-  traceId: string;
-  requestId?: string;
-  target?: string;
-  service?: string;
-  operation?: string;
-}): number {
-  return (
-    140 +
-    batch.node.length +
-    batch.traceId.length +
-    (batch.requestId === undefined ? 0 : 16 + batch.requestId.length) +
-    (batch.target === undefined ? 0 : 13 + batch.target.length) +
-    (batch.service === undefined ? 0 : 14 + batch.service.length) +
-    (batch.operation === undefined ? 0 : 16 + batch.operation.length)
-  );
-}
-
-function estimateBatchRowBytes(row: ServicePhaseBatchRow): number {
-  return (
-    110 +
-    row.phase.length +
-    (row.requestId === undefined ? 0 : 16 + row.requestId.length) +
-    (row.target === undefined ? 0 : 13 + row.target.length) +
-    (row.service === undefined ? 0 : 14 + row.service.length) +
-    (row.operation === undefined ? 0 : 16 + row.operation.length) +
-    (row.outcome === undefined ? 0 : 14 + row.outcome.length) +
-    (row.cancellationOrigin === undefined ? 0 : 25 + row.cancellationOrigin.length)
-  );
-}
-
-function toSingleServiceTrace(
-  batch: PendingServiceBatch,
-  row: ServicePhaseBatchRow,
-): ServiceTrace {
-  const requestId = row.requestId ?? batch.requestId;
-  const target = row.target ?? batch.target;
-  const service = row.service ?? batch.service;
-  const operation = row.operation ?? batch.operation;
-  return {
-    kind: 'service-phase',
-    node: batch.node,
-    traceId: batch.traceId,
-    ...(requestId === undefined ? {} : { requestId }),
-    ...(target === undefined ? {} : { target }),
-    ...(service === undefined ? {} : { service }),
-    ...(operation === undefined ? {} : { operation }),
-    phase: row.phase,
-    elapsedMs: row.elapsedMs,
-    ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
-    ...(row.cancellationOrigin === undefined
-      ? {}
-      : { cancellationOrigin: row.cancellationOrigin }),
-  };
-}
-
 /** No spreads from calls, outcomes or headers: only fixed metadata crosses the journal boundary. */
-export function serviceTrace(audit: Audit, node: string): TraceService {
+export function serviceTrace(
+  audit: Audit,
+  node: string,
+  options: SummaryWindowOptions = {},
+): TraceService {
   // Tiny queue ceilings (<= 2) exist specifically to assert per-record drop/refusal bounds;
-  // bypass batching so those ceilings remain directly observable rather than masked by compaction.
+  // bypass batching and summarization so those ceilings remain directly observable.
   const bypassBatching = audit.queueLimit !== undefined && audit.queueLimit <= 2;
+  const summarizeEnabled = !bypassBatching && options.summarize !== false;
   const maxBatchBytes = Math.max(
     256,
     Math.min(DEFAULT_MAX_BATCH_BYTES, audit.maxFileBytes ?? DEFAULT_MAX_BATCH_BYTES) -
       AUDIT_FRAME_HEADROOM_BYTES,
   );
+  const iso = options.nowIso ?? nowIso;
+  const summaryFor = (side: 'caller' | 'target') =>
+    new WindowedSummaryAccumulator<ServiceSummaryMeta>(
+      (bucket) => {
+        audit.write({
+          kind: 'service-summary',
+          node,
+          side,
+          windowStart: bucket.windowStart,
+          windowEnd: bucket.windowEnd,
+          ...(bucket.overflow
+            ? { outcome: 'mixed', overflow: true as const }
+            : {
+                ...(bucket.meta?.target === undefined
+                  ? {}
+                  : { target: bucket.meta.target }),
+                ...(bucket.meta?.service === undefined
+                  ? {}
+                  : { service: bucket.meta.service }),
+                ...(bucket.meta?.operation === undefined
+                  ? {}
+                  : { operation: bucket.meta.operation }),
+                ...(bucket.meta?.callerProgram === undefined
+                  ? {}
+                  : { callerProgram: bucket.meta.callerProgram }),
+                ...(bucket.meta?.transport === undefined
+                  ? {}
+                  : { transport: bucket.meta.transport }),
+                outcome: bucket.meta?.outcome ?? 'unknown',
+                ...(bucket.meta?.detail === undefined
+                  ? {}
+                  : { detail: bucket.meta.detail }),
+                ...(bucket.meta?.permanence === undefined
+                  ? {}
+                  : { permanence: bucket.meta.permanence }),
+                ...(bucket.meta?.cancellationOrigin === undefined
+                  ? {}
+                  : { cancellationOrigin: bucket.meta.cancellationOrigin }),
+              }),
+          count: bucket.count,
+          fullCount: bucket.fullCount,
+          p50Ms: bucket.p50Ms,
+          p90Ms: bucket.p90Ms,
+          maxMs: bucket.maxMs,
+        });
+      },
+      { ...options, defaultSampleEveryN: DEFAULT_SERVICE_SAMPLE_EVERY_N },
+    );
+  const summaries = summarizeEnabled
+    ? { caller: summaryFor('caller'), target: summaryFor('target') }
+    : null;
   /** In-flight traces awaiting their terminal phase, bounded by `MAX_PENDING_SERVICE_TRACES`. */
   const pending = new Map<string, PendingServiceBatch>();
+  const callerKeys = new CallerTraceKeyTracker<PendingServiceBatch>();
   let pendingPhases = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -240,7 +213,7 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
     timer = undefined;
   };
 
-  const emitBatch = (batch: PendingServiceBatch): void => {
+  const writeFullBatch = (batch: PendingServiceBatch): void => {
     if (batch.phases.length === 1) {
       const only = batch.phases[0];
       if (only !== undefined) audit.write(toSingleServiceTrace(batch, only));
@@ -254,16 +227,75 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
       ...(batch.target === undefined ? {} : { target: batch.target }),
       ...(batch.service === undefined ? {} : { service: batch.service }),
       ...(batch.operation === undefined ? {} : { operation: batch.operation }),
+      ...(batch.callerProgram === undefined
+        ? {}
+        : { callerProgram: batch.callerProgram }),
+      ...(batch.lane === undefined ? {} : { lane: batch.lane }),
       phases: batch.phases,
     });
   };
 
-  const flushKey = (key: string): void => {
+  const emitBatch = (batch: PendingServiceBatch, completed: boolean): void => {
+    const finalOutcome = batch.finalOutcome;
+    if (!completed || summaries === null || finalOutcome === undefined) {
+      writeFullBatch(batch);
+      return;
+    }
+    const last = batch.phases.at(-1);
+    const elapsedMs = last?.elapsedMs ?? 0;
+    const classified = classifyTraceOutcome(finalOutcome);
+    const isFailure = classified.isFailure;
+    const outcome = classified.code ?? 'received';
+    const detail = classified.detail;
+    const permanence = classified.permanence;
+    const cancellationOrigin =
+      finalOutcome.status === 'failure' && finalOutcome.cancellationOrigin !== undefined
+        ? finalOutcome.cancellationOrigin
+        : undefined;
+    const side = batch.isTarget ? 'target' : 'caller';
+    let target = batch.target;
+    let service = batch.service;
+    let operation = batch.operation;
+    for (let i = batch.phases.length - 1; i >= 0; i -= 1) {
+      const row = batch.phases[i];
+      if (row === undefined) continue;
+      if (target === undefined && row.target !== undefined) target = row.target;
+      if (service === undefined && row.service !== undefined) service = row.service;
+      if (operation === undefined && row.operation !== undefined)
+        operation = row.operation;
+      if (target !== undefined && service !== undefined && operation !== undefined) break;
+    }
+    const transport = batch.lane?.startsWith('direct:') ? ('direct' as const) : undefined;
+    const key = `${target ?? ''}\0${service ?? ''}\0${operation ?? ''}\0${batch.callerProgram ?? ''}\0${transport ?? ''}\0${outcome}\0${detail ?? ''}\0${cancellationOrigin ?? ''}`;
+    const emitFull = summaries[side].record({
+      key,
+      meta: {
+        side,
+        ...(target === undefined ? {} : { target }),
+        ...(service === undefined ? {} : { service }),
+        ...(operation === undefined ? {} : { operation }),
+        ...(batch.callerProgram === undefined
+          ? {}
+          : { callerProgram: batch.callerProgram }),
+        ...(transport === undefined ? {} : { transport }),
+        outcome,
+        ...(detail === undefined ? {} : { detail }),
+        ...(permanence === undefined ? {} : { permanence }),
+        ...(cancellationOrigin === undefined ? {} : { cancellationOrigin }),
+      },
+      elapsedMs,
+      isFailure,
+    });
+    if (emitFull) writeFullBatch(batch);
+  };
+
+  const flushKey = (key: string, completed = false): void => {
     const batch = pending.get(key);
     if (batch === undefined) return;
     pending.delete(key);
+    callerKeys.onFlush(batch.traceId, key);
     pendingPhases -= batch.phases.length;
-    emitBatch(batch);
+    emitBatch(batch, completed);
   };
 
   /**
@@ -278,7 +310,7 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
       const now = performance.now();
       let oldestRemaining = Number.POSITIVE_INFINITY;
       for (const [key, batch] of [...pending.entries()]) {
-        if (now - batch.startedAt >= SERVICE_PHASE_FLUSH_MS) flushKey(key);
+        if (now - batch.startedAt >= SERVICE_PHASE_FLUSH_MS) flushKey(key, false);
         else if (batch.startedAt < oldestRemaining) oldestRemaining = batch.startedAt;
       }
       if (pending.size > 0 && Number.isFinite(oldestRemaining)) {
@@ -292,11 +324,15 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
 
   const flushAll = (): void => {
     clearFlushTimer();
-    if (pending.size === 0) return;
-    const batches = [...pending.values()];
-    pending.clear();
-    pendingPhases = 0;
-    for (const batch of batches) emitBatch(batch);
+    callerKeys.clearUnbound();
+    if (pending.size > 0) {
+      const batches = [...pending.values()];
+      pending.clear();
+      pendingPhases = 0;
+      for (const batch of batches) emitBatch(batch, false);
+    }
+    summaries?.caller.flush();
+    summaries?.target.flush();
   };
 
   if (!bypassBatching) {
@@ -308,12 +344,10 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
 
   return (call, phase, elapsedMs, outcome) => {
     if (call.traceId === undefined) return;
-    const outcomeCode =
-      outcome === undefined
-        ? undefined
-        : outcome.status === 'failure'
-          ? outcome.code
-          : 'received';
+    const callerProgram = callerProgramName(call.callerProcess);
+    const classified = classifyTraceOutcome(outcome);
+    const outcomeCode = classified.code;
+    const outcomeDetail = classified.detail;
     const cancellationOrigin =
       outcome?.status === 'failure' && outcome.cancellationOrigin !== undefined
         ? outcome.cancellationOrigin
@@ -327,9 +361,12 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
         ...(call.to === undefined ? {} : { target: call.to }),
         ...(call.service === undefined ? {} : { service: call.service }),
         ...(call.operation === undefined ? {} : { operation: call.operation }),
+        ...(callerProgram === undefined ? {} : { callerProgram }),
+        ...(call.lane === undefined ? {} : { lane: call.lane }),
         phase,
         elapsedMs,
         ...(outcomeCode === undefined ? {} : { outcome: outcomeCode }),
+        ...(outcomeDetail === undefined ? {} : { detail: outcomeDetail }),
         ...(cancellationOrigin === undefined ? {} : { cancellationOrigin }),
       });
       return;
@@ -338,16 +375,18 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
     const isTarget = TARGET_SERVICE_PHASES.has(phase);
     const key = isTarget
       ? `target:${call.traceId}:${call.id ?? ''}`
-      : `caller:${call.traceId}`;
+      : callerKeys.resolve(pending, call.traceId, call.invocationId, call.id, phase);
+    if (key === null) return;
     const row: ServicePhaseBatchRow = {
       phase,
       elapsedMs,
-      ts: nowIso(),
+      ts: iso(),
       ...(!isTarget && call.id !== undefined ? { requestId: call.id } : {}),
       ...(!isTarget && call.to !== undefined ? { target: call.to } : {}),
       ...(!isTarget && call.service !== undefined ? { service: call.service } : {}),
       ...(!isTarget && call.operation !== undefined ? { operation: call.operation } : {}),
       ...(outcomeCode === undefined ? {} : { outcome: outcomeCode }),
+      ...(outcomeDetail === undefined ? {} : { detail: outcomeDetail }),
       ...(cancellationOrigin === undefined ? {} : { cancellationOrigin }),
     };
     const rowBytes = estimateBatchRowBytes(row);
@@ -360,7 +399,7 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
         batch.service !== call.service ||
         batch.operation !== call.operation)
     ) {
-      flushKey(key);
+      flushKey(key, false);
       batch = undefined;
     }
     if (
@@ -368,23 +407,26 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
       (batch.phases.length >= MAX_SERVICE_PHASE_BATCH_ROWS ||
         batch.estimatedBytes + rowBytes + 1 > maxBatchBytes)
     ) {
-      flushKey(key);
+      flushKey(key, false);
       batch = undefined;
     }
     if (batch === undefined) {
       if (pending.size >= MAX_PENDING_SERVICE_TRACES) {
         const oldestKey = pending.keys().next().value;
-        if (oldestKey !== undefined) flushKey(oldestKey);
+        if (oldestKey !== undefined) flushKey(oldestKey, false);
       }
       batch = {
         node,
         traceId: call.traceId,
+        isTarget,
         ...(isTarget && call.id !== undefined ? { requestId: call.id } : {}),
         ...(isTarget && call.to !== undefined ? { target: call.to } : {}),
         ...(isTarget && call.service !== undefined ? { service: call.service } : {}),
         ...(isTarget && call.operation !== undefined
           ? { operation: call.operation }
           : {}),
+        ...(callerProgram === undefined ? {} : { callerProgram }),
+        ...(call.lane === undefined ? {} : { lane: call.lane }),
         hasDoorEntry: phase === 'door-entry',
         startedAt: performance.now(),
         estimatedBytes: 0,
@@ -392,24 +434,34 @@ export function serviceTrace(audit: Audit, node: string): TraceService {
       };
       batch.estimatedBytes = estimateBatchHeaderBytes(batch);
       pending.set(key, batch);
+    } else {
+      if (batch.callerProgram === undefined && callerProgram !== undefined) {
+        batch.callerProgram = callerProgram;
+      }
+      if (batch.lane === undefined && call.lane !== undefined) {
+        batch.lane = call.lane;
+      }
     }
 
     batch.phases.push(row);
     batch.estimatedBytes += rowBytes + 1;
     pendingPhases += 1;
     if (phase === 'door-entry') batch.hasDoorEntry = true;
+    if (outcome !== undefined) batch.finalOutcome = outcome;
 
-    const isFailure = outcome?.status === 'failure';
-    const shouldFlush =
+    const isCompleted =
       phase === 'terminal' ||
       phase === 'door-terminal' ||
-      isFailure ||
-      ((phase === 'door-result' || phase === 'lane-result') && !batch.hasDoorEntry) ||
+      ((phase === 'door-result' || phase === 'lane-result') && !batch.hasDoorEntry);
+    const hitCap =
       batch.phases.length >= MAX_SERVICE_PHASE_BATCH_ROWS ||
       batch.estimatedBytes >= maxBatchBytes;
 
-    if (shouldFlush) {
-      flushKey(key);
+    if (isCompleted) {
+      if (phase === 'door-terminal') callerKeys.markTerminal(key);
+      flushKey(key, true);
+    } else if (hitCap) {
+      flushKey(key, false);
     } else {
       scheduleSweep();
     }
@@ -423,11 +475,17 @@ export class TargetServiceTrace {
   constructor(
     private readonly call: ServiceRoute,
     private readonly write?: TraceService,
+    private readonly lane?: string,
   ) {}
   mark(phase: ServicePhase['phase'], outcome?: ServiceOutcome): void {
     const elapsedMs = performance.now() - this.start;
     if (this.phases.length < 16) this.phases.push({ phase, elapsedMs });
-    this.write?.(this.call, phase, elapsedMs, outcome);
+    this.write?.(
+      this.lane === undefined ? this.call : { ...this.call, lane: this.lane },
+      phase,
+      elapsedMs,
+      outcome,
+    );
   }
   finish(outcome: ServiceOutcome): ServiceOutcome {
     this.mark('terminal', outcome);

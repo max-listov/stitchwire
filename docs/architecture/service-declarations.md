@@ -178,10 +178,21 @@ The deployment does this once per owner and per node that will serve the owner's
    either declare the other's service names; the owner's own identifier, not a topic word such as
    `notify.`, is the prefix, and the service is `<owner>.<name>`. One owner may hold the same
    prefix on several nodes.
-2. Add it to `serviceNamespaces` of each serving node in the manifest, and to nothing else. Two
-   nodes' lists are independent; a node holds exactly the prefixes written for it, at most 16.
-3. Sign and publish the manifest. `stitchwire fleet check` answers `0` on every broker and node once
-   the edition arrived; each process reloads its own tables in place, with no restart by hand.
+2. Grant the prefix to each serving node in one command:
+
+   ```sh
+   stitchwire fleet namespace add <prefix> --node <nodeId>
+   ```
+
+   `fleet namespace` (`add`, `remove`, `list`) validates all flags (including `--timeout`) before
+   touching disk, updates the fleet manifest (explicit `--manifest`, local-first
+   `fleet/fleet-access.json` beside `node.json`, or `fleet.copy`), rejects overlapping prefixes on
+   the same node (each node holds at most 16 independent prefixes), signs and installs the next
+   fleet edition, and waits for live convergence without restarting unrelated services.
+3. Verify convergence with `stitchwire fleet check` (exit `0` once every broker and node holds the
+   edition and has reloaded its tables in place). When editing the manifest manually instead of
+   using `fleet namespace`, update `serviceNamespaces` on the target node and sign and publish the
+   manifest as usual.
 4. The owner's installer writes the declaration (binding and `callers`) and binds it in the node's
    `services.descriptors`, or places it in the node's drop-in directory. Within one poll, node status lists the descriptor as `loaded` with its
    callers, `lanes[].accepted` counts the grants every connected broker took, and `doctor` reports

@@ -20,6 +20,8 @@ import {
   type EventLoopDelaySnapshot,
   type TransportObservationSnapshot,
 } from '../../../contracts/src/protocol/broker-health.ts';
+import type { BrokerConfig } from '../config/broker.ts';
+import type { InPlaceUpdateResult } from './config-update.ts';
 
 export type { EventLoopDelaySnapshot, TransportObservationSnapshot };
 
@@ -33,6 +35,8 @@ export interface NodeIdentity {
   serves: boolean;
   version: string;
   protocolVersion: number;
+  /** Offline ISO 3166-1 alpha-2 country observed from the peer IP at admission, or `null`. */
+  country: string | null;
 }
 
 /** A device a node invited; `nodeId` is its own name, and it is on no roster. */
@@ -66,5 +70,9 @@ export const healthContract = defineContract(
 
 export interface BrokerHandle {
   stop(options?: ApplicationShutdownOptions): Promise<ApplicationShutdownResult>;
+  update(
+    config: BrokerConfig,
+    options?: { readonly configSha256?: string },
+  ): InPlaceUpdateResult;
   port: number;
 }

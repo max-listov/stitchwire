@@ -62,19 +62,85 @@ the operator.
 - `serviceDescriptorFromContract(contract, policy)`: derives operation ids, exact static paths and stream transport
   facts and the required `read` or `write` effect from each owner endpoint. Set `responseBytes`
   to a map of operation names to byte limits for exceptions to the 262144-byte default.
+- `serviceBindingLimitsFromDescriptor(descriptor)` (also exported from `@stitchwire/client/contracts`): computes
+  `{ maxInflight, limits, streamLimits? }` for an owner's `ServiceDeclaration` directly from a validated
+  `ServiceDescriptor`, keeping unary `limits` within `ServiceLimitsSchema` (`<= 1 MiB`, `<= 30 s`) while
+  populating `streamLimits` (`responseBytes <= 2 GiB`, `lifetimeMs <= 900 s`) whenever the descriptor declares
+  streaming operations.
+- `createServiceCallQueue({ descriptors?, limitOf?, maxConcurrent?, maxWaiting?, maxWaitMs?, onObserve? })` and
+  `withServiceCallQueue(client, options)`: process-local cancellable FIFO queue sharing one admission core across
+  `queue.run({ to, service, operation?, traceId? }, work, { signal? })`, `queue.invoke(...)`, and `queue.wrap(client)`.
+  Bounds simultaneous work per `(to, service)` pair to each descriptor's `maxInflight` and/or an optional global
+  `maxConcurrent` ceiling so bursts wait locally instead of hitting `capacity` on the target node.
+  - **When to use `run` vs `wrap`:** with a StitchKit contract client (`createClient` + `createServiceFetch`), always
+    put `queue.run({ to, service }, () => contractClient.op(...), { signal })` **around** the call rather than
+    wrapping the underlying `WireClient` inside `fetch`. A StitchKit client starts its per-request timeout before
+    calling `fetch`, so waiting inside `wrap` consumes the request timeout while queued; `run` starts the client
+    timeout only after a slot is acquired. Use `queue.wrap(client)` / `queue.invoke(...)` for direct
+    `WireClient.invokeService` callers without an outer client timeout. Calling a `queue.wrap(client)` on the same
+    `(to, service)` lane while that slot is actively held inside `queue.run` counts the held slot once without
+    deadlocking; while holding an active slot, calling another lane that has a free slot proceeds immediately,
+    and if no slot is free it fails immediately with `capacity` (`not-sent` / `not-dispatched`) instead of
+    deadlocking. Background work spawned inside `queue.run` that runs after `run` settles is queued normally.
+  - **Refusals and cancellation:** in `queue.run`, wait cancellation (`signal`), full queue (`maxWaiting`) and wait
+    expiry (`maxWaitMs`) reject with `WireClientError` (`code: 'cancelled' | 'capacity'`, `delivery: 'not-sent'`,
+    recognized by `classifyWireFailure`) without calling `work`. In `queue.invoke` / `queue.wrap`, those same queue
+    refusals resolve as a failed `ServiceInvokeResult` (`delivery: 'not-dispatched'`). Errors thrown synchronously or
+    rejected by `work` always release the slot; errors thrown or rejected by `onObserve` are isolated so telemetry
+    never replaces a confirmed reply or transport error.
+- `createWireClientPool({ clientOptions?, createClient?, idleCloseMs? })`: shares one `WireClient` per Unix socket
+  path so callers share a single admission budget. `acquire(socketPath?)` returns `{ client, release }` and closes
+  idle unpinned clients after `idleCloseMs` (default `60_000`, `0` or `null` disables idle eviction); `get(socketPath?)`
+  returns a pinned shared client until `pool.close(socketPath?)`. If a holder calls `client.close()` directly, the pool
+  evicts the closed entry immediately so subsequent callers receive a fresh client.
+
+```ts
+import { createWireClient, createWireClientPool, serviceBindingLimitsFromDescriptor, withServiceCallQueue } from '@stitchwire/client';
+
+const pool = createWireClientPool({
+  createClient: (opts) =>
+    withServiceCallQueue(createWireClient(opts), {
+      descriptors: [catalogDescriptor],
+      maxWaitMs: 5_000,
+    }),
+});
+const lease = pool.acquire();
+try {
+  const reply = await lease.client.invokeService({
+    to: 'worker',
+    service: catalogDescriptor.service,
+    operation: 'lookup',
+    payload: JSON.stringify({ key: 'example' }),
+    timeoutMs: 2_000,
+  });
+  console.log(reply.outcome.status);
+} finally {
+  lease.release();
+}
+// Owner declaration limits from the same descriptor:
+const bindingLimits = serviceBindingLimitsFromDescriptor(catalogDescriptor);
+```
 - `createServiceFetch(wire, {to, descriptor, baseUrl, revision?})`: injected owner ClientFetch. Virtual
   paths select only declared operations; unary and contract-stream responses share this adapter,
   with no network fallback or automatic grants. Request bodies are consumed only up to the
   operation's byte ceiling. `WireServiceError.outcome` preserves delivery certainty, refusal,
   retry hint and diagnostic, while `WireServiceError.transportCause` exposes the validated route
   cause directly.
+  **Retries with StitchKit `createClient`:** a StitchKit contract client retries failed `read` operations up to
+  three times and never retries `write` operations (always one attempt). For unary operations, `createServiceFetch`
+  sets an own `retryable: false` property on `WireServiceError` only when `classifyWireFailure` classifies the
+  failure as both `permanence: 'permanent'` and `delivery: 'not-dispatched'` (`denied`, `unsupported`,
+  `invalid-request`), so StitchKit stops after one attempt instead of repeating refused reads. Transient failures
+  (`offline`, `capacity`, `timeout`, `unavailable`), unknown-delivery failures, and **all stream failures** omit
+  `retryable` so reads keep retrying transient outages and live streams keep continuing across byte limits or
+  temporary policy refusals.
   `revision: 'any'` lets machines updated at different times go on answering each other: the target
   serves the call by the revision it has. Read answers tolerantly then. An operation the target does not
   have is still `unsupported`. The default, `'exact'`, asks for the revision of `descriptor`. Update every
   broker and agent on the way before turning it on: a release that does not know a call without a
   revision leaves it unanswered until the timeout.
 
-- `createServiceIngress({descriptor, handler, bodyTimeoutMs?})`: the owner's side of the same door. It returns a fetch
+- `createServiceIngress({descriptor, handler, bodyTimeoutMs?})` (exported from `@stitchwire/client/server`): the owner's side of the same door. It returns a fetch
   handler for the node's envelope POST; the owner serves it on its Unix socket. Anything the descriptor
   does not declare (another service or revision, an unknown operation, `v` other than 1, a body that is
   not JSON or a payload past the operation's `requestBytes`) is answered HTTP 400 `{"error":"invalid-request","detail":"…"}`
@@ -86,10 +152,14 @@ the operator.
   stream operation counts its `lifetimeMs`), since the node refuses a call longer than its operation's
   budget. It ends when the envelope is read: `handler`, streamed responses and the node's cancellation
   on `request.signal` are not under it. Create the ingress once per descriptor, not per request.
-- `serviceCaller(context)`: `{caller, operation, id, traceId, device}` of the request `createServiceIngress` built,
+- `serviceCaller(context)` (exported from `@stitchwire/client/server`): `{caller, operation, id, traceId, device, process}` of the request `createServiceIngress` built,
   `undefined` for any other request, including a copy or clone of one and a request carrying the same
   headers. `context` is the StitchKit endpoint context (a handler, `authorize`, `beforeHandle` or `onError`);
-  the value travels in StitchKit's `defineRequestIngress` channel.
+  the value travels in StitchKit's `defineRequestIngress` channel. `process` (`CallerProcess | null`) carries
+  kernel-verified `{pid, uid, executable, name, pidVersion?}` read by the calling node's Unix door on wire
+  protocol version 2 (`null` for paired devices or protocol-1 peers) and cannot be forged via headers or JSON.
+  Under `root` or the agent's own OS user (which owns `node.json`), or for interpreter binaries (`bun`, `node`,
+  `python`), the hard cryptographic boundary remains the node (`nodeId`).
 
 The node agent dispatches only to an owner socket that is `0600` in a directory no other user can enter. Bind
 it with StitchKit's `bindUnixSocket` (`stitchkit/files`, 0.123.4 or later), which makes the socket `0600` from the
@@ -145,7 +215,10 @@ Wire owns protocol decoding and failure mapping; it never starts a daemon. Inter
 types do not leak into the public declarations. Packed NodeNext checks run without skipLibCheck.
 
 - `call({ to, argv, stdin?, timeoutMs? }, { signal? })`: complete typed result, including refusal and `transportCause`.
-- `status({ signal? })`: roster, declared profiles and local runtime health; no polling. A lane that
+- `status({ signal? })`: roster, declared profiles and local runtime health; no polling. Each node in
+  `nodes` carries an optional broker-observed `country` (ISO 3166-1 alpha-2 uppercase code or `null`,
+  resolved offline from the peer IP at broker admission without exposing raw IPs; merged across brokers
+  so differing values resolve to `null`). A lane that
   is not connected carries `lastFailure` — the transport message, its timestamp and whether it is
   terminal. `events.localDelivery` optionally reports cumulative `{ accepted, dropped }` counts for
   local event queues. The client requires the complete runtime observation of its own door revision,
@@ -161,11 +234,22 @@ types do not leak into the public declarations. Packed NodeNext checks run witho
 - `publish({ topic, bootId, seq, data, observedAt?, cursor? }, { signal? })`: acknowledgement; disconnected lanes receive bounded pre-dispatch grace, and offline door publishes include an additive `localDelivery?: { accepted, dropped }` summary distinguishing local queue acceptances from full-queue drops.
 - `stream({ to, profile, args?, stdin?, cursor?, timeoutMs? }, { signal? })`: lazy `WireFeed`.
 - `subscribe({ topic, resume?, lifecycle? }, { signal? })`: lazy `WireFeed`, no implicit SDK reconnect/resync.
-- `follow({ topic }, { producer?, minPauseMs?, maxPauseMs?, signal? })`: a subscription that outlives its
+- `follow({ topic }, { producer?, minPauseMs?, maxPauseMs?, silenceTimeoutMs?, onPermanentFailure?, signal? })`: a subscription that outlives its
   connection. Besides `event` and `gap` it yields `state` (`opening`, `ready`, or `waiting` with the
   `problem` and the pause before the next attempt) and `missed`, the range lost between two connections.
-  It restores nothing: read the owner's state again at each `ready`. It gives up on no refusal; close it,
-  or abort the signal, to end it.
+  It restores nothing: read the owner's state again at each `ready`. Pass `silenceTimeoutMs` to detect a
+  live subscription whose publisher stopped sending and reconnect automatically, and
+  `onPermanentFailure: 'stop'` (default `'wait'`) to terminate immediately on permanent refusals via
+  `classifyWireFailure`.
+- `followServiceStream(open, { minPauseMs?, maxPauseMs?, silenceTimeoutMs?, onPermanentFailure?, onComplete?, onError?, signal? })`:
+  continues a typed service stream returned by `open(signal)` (`AsyncIterable<T>`) across planned
+  `lifetimeMs` rotations (`plannedEnd: true`), post-progress `limit` byte ceilings (refused when 0 complete
+  items arrived), live silence (`silenceTimeoutMs`), and transient transport failures while leaving cursor
+  ownership with the caller. The next `open(signal)` runs strictly after the caller consumes the last
+  yielded item. Unrecognized non-Wire errors stop unless `onError` decides `'rotate' | 'retry' | 'stop'`.
+  Use browser-safe `isPlannedStreamEnd(error)` and `streamEndReasonOf(error)` (also exported from
+  `@stitchwire/client/contracts`) to inspect planned stream boundaries structurally across SDK copies
+  without matching English error text.
 - `close()` / `Symbol.dispose`: abort all active work and close idle connections.
 
 `WireFeed` is an async iterator with `close()`. Start reading with `next()` or `for await`.
@@ -218,17 +302,64 @@ to budget UTF-8 payloads. A topic can set a smaller `maxEventBytes`. Count the e
 of the serialized data, including any application framing.
 
 - **Broker `/health` reader:** `brokerHealthUrl(laneUrl)` converts `ws://`/`wss://`/`http://`/`https://` lane URLs to `/health` under the one lane rule the agent and enrollment apply: no credentials, query or fragment, and plain `http:`/`ws:` only to loopback (`127.0.0.0/8`, `::1`, `localhost`), so `readBrokerHealth` does not read a remote broker over plain text. `readBrokerHealth(laneUrl, options?)` performs a bounded GET (`8s` default timeout, `8 MiB` default cap, `redirect: 'error'`, strict UTF-8) validated by `BrokerHealthSchema`; a body that is not JSON is `invalid-response` with the parse error as its cause. A broker gives the whole snapshot only to a reader on its own machine that no proxy relayed; anyone else is answered `{ ok, withheld: true, brokerVersion, fleet: { latest }, bundle: { serial } }`, which `readBrokerHealth` refuses as `permission` — read the snapshot with `brokerHealth({ lane })` instead. `readBrokerLiveness(laneUrl, options?)` reads either answer under the same rules and returns only `{ ok, withheld, brokerVersion, fleet: { latest }, bundle? }`. A broker of an earlier release that writes no `transport`, `application`, `bundle` or `admission` block is read without it: those fields are optional in `BrokerHealth`.
-- **Browser-safe contracts (`@stitchwire/client/contracts`):** zero `node:*`, `stitchkit`, `process` or `Buffer` dependencies — exports forward-compatible Zod readers of `/status` and `/health` (`StatusResultSchema`, `BrokerHealthSchema`, `AuditStatusSchema`, `LaneStatusSchema`, `FleetNodeStatusSchema`, `FleetEditionStatusSchema`, `FleetConfigStateSchema`), `PeerResultSchema` (it drops fields it does not know, while its values stay closed), authoring schemas (`ServiceDeclarationSchema`, `TopicDescriptorSchema`, `TopicProfileSchema`, `ServiceBindingSchema`, `ServiceDescriptorSchema`), failure code enums (`ClientErrorCodeSchema`, `ServiceFailureCodeSchema`) and pure helpers (`brokerHealthUrl`, `parseServiceDeclaration`, `parseTopicDescriptor`, `isTopicInNamespace`, `isTopicAuthorized`).
-- **Error chain inspection:** `extractWireServiceError(error)` and `extractWireClientError(error)` walk `.cause` safely — cycle-guarded, 16 links deep by default (the outermost error included; the optional second argument changes it), ignoring `AggregateError.errors`, matched by `instanceof`, so an error from a second copy of the package is not recognised, and never throwing: a link whose property or prototype traps throw ends the walk with no match; `wireErrorCode(error)` returns `{ source: 'service' | 'client', code }` of the nearest one — the two code spaces overlap (`timeout`, `cancelled`, `unavailable`, …), and `source` tells a service's refusal from a local failure.
+- **Browser-safe contracts (`@stitchwire/client/contracts`):** zero `node:*`, `stitchkit`, `process` or `Buffer` dependencies — exports forward-compatible Zod readers of `/status` and `/health` (`StatusResultSchema`, `BrokerHealthSchema`, `CountryCodeSchema`, `AuditStatusSchema`, `LaneStatusSchema`, `FleetNodeStatusSchema`, `FleetEditionStatusSchema`, `FleetConfigStateSchema`), `PeerResultSchema` (it drops fields it does not know, while its values stay closed), authoring schemas (`ServiceDeclarationSchema`, `TopicDescriptorSchema`, `TopicProfileSchema`, `ServiceBindingSchema`, `ServiceDescriptorSchema`), failure code enums (`ClientErrorCodeSchema`, `ServiceFailureCodeSchema`), exhaustive failure classification (`classifyWireFailure`, `SERVICE_FAILURE_CLASSIFICATION`, `CLIENT_ERROR_CLASSIFICATION`, `WIRE_FAILURE_CLASSIFICATION`, `STREAM_TERMINAL_REASON_CLASSIFICATION`, `CANCELLATION_ORIGIN_CLASSIFICATION`) and pure helpers (`brokerHealthUrl`, `parseServiceDeclaration`, `parseTopicDescriptor`, `isTopicInNamespace`, `isTopicAuthorized`).
+- **Failure classification and error chain inspection:** `classifyWireFailure(input, maxDepth?)` answers delivery certainty (`not-dispatched | received | unknown`), permanence (`transient | permanent | cancelled`), retryability (`safe | idempotent-only | do-not-retry`), `backpressure`, `side` (`caller | local-agent | transport | target | policy`) and `retryAfterMs` across `WireServiceError`, `WireClientError`, `ServiceOutcome` (including owner HTTP `429`/`5xx` answers as `received`, never `safe`, and HTTP `501`/`505` as `permanent`), `call()` results, stream items/frames (reporting `not-dispatched` only when refused before opening or before execution, never on mid-stream revocation or post-chunk errors) and event/publish failures. `safe` is returned only when transient AND `delivery === 'not-dispatched'`; non-caller cancellations (`broker-shutdown`, `agent-shutdown`, `lane-disconnect`, `target-disconnect`, non-caller deadlines) classify as `transient` (`idempotent-only` on `unknown` delivery) while caller cancellations stay `cancelled`. `extractWireServiceError(error)`, `extractWireClientError(error)`, `wireErrorCode(error)` and `classifyWireFailure(error)` walk `.cause` safely — cycle-guarded, 16 links deep by default, ignoring `AggregateError.errors`, matching structurally across duplicate or newer minor copies of `@stitchwire/client` (additive fields and unknown future codes are recognized cautiously and never marked `safe`, while foreign lookalikes are rejected), and never throwing on hostile getters or `Proxy` traps.
 - **Local path discovery:** `defaultProgramFolders(options?)`, `defaultConfigDir(options?)`, `defaultStateDir(options?)`, `defaultWireSocketPath(options?)`, `defaultNodeConfigPath(options?)`, `defaultServiceDropInDir(options?)` and `defaultEventDropInDir(options?)` resolve StitchWire's `programFolders` layout: `<home>/.config/stitchwire/node.json` and `<home>/.local/state/stitchwire/agent.sock` for account installations (`kind: 'user'`), and `/etc/stitchwire/node.json` and `/var/lib/stitchwire/state/agent.sock` for Linux machine services (`kind: 'machine'`, the default for a root process on Linux with its own home). Pass `kind: 'machine'` or `homeDir` to select either explicitly. A unit that serves the door elsewhere names that path as `agentSocket` in its `node.json`, and its consumers pass the same path as `socketPath` (or `STITCHWIRE_AGENT_SOCKET`). `STITCHWIRE_AGENT_SOCKET`, `STITCHWIRE_STATE_DIR` and `STITCHWIRE_CONFIG_DIR` are read at call time, verbatim, and must be absolute paths without embedded NUL bytes (a relative path or embedded NUL is a `RangeError`: a relative path would resolve against each process's own working directory); an empty one counts as unset. An agent whose `node.json` names another `agentSocket` is reached only there. Only a file named `node.json` has default drop-in directories (`services.d/`, `events.d/` beside it). This package never reads `node.json` or broker tokens.
 - **Drop-in declarations without touching `node.json`:** `writeServiceDeclarationFile`, `removeServiceDeclarationFile`, `writeTopicDescriptorFile` and `removeTopicDescriptorFile` validate the owner's value against the agent's exact schemas and atomically write it as given (no defaults filled in) as a `0600` file in the `services.d/` or `events.d/` directory. A directory the SDK creates is `0700`; an existing one is used as it is and must be owned by the writer and not writable by group or others, or the write is refused; the agent reads it on its next poll, with no `node.json` edit and no restart. Requirements: an agent of runtime 0.57.0 or newer (an older one reads no drop-in directory); the writer runs as the agent's user (the agent reads only files owned by its own uid and writable by nobody else); a `node.json` that sets `services.dropInDir`/`events.dropInDir` must be matched by passing `dropInDir`; `dropInDir` and `configPath` must be absolute paths (a relative one is `invalid-request`). A written file is not yet a loaded declaration: confirm it in `status()` — `services.declarations.descriptors` / `events.declarations.descriptors` list each file by `path` with its `state`, and `refused` names one the node will not serve. Failures: `invalid-request` (bad name or value), `limit` (size), `permission` (access denied, or a directory/file the agent would refuse), `transport` (any other filesystem failure: no space, read-only filesystem, I/O).
 
+## State of the local agent without polling
+
+`client.followState()` yields a complete snapshot on connection and after every real change: brokers,
+nodes and the lanes that see them, declarations and their refusals, the edition of the fleet policy.
+An idle machine sends nothing. While the agent restarts the feed says `door-unavailable` and goes on by itself.
+
+`nodes[].online === false` says that no broker sees the machine now. It is a hint and no permission to
+take over its work: a machine that sleeps or lost its network may still be running.
+
+## Large file transfer
+
+Unary JSON service requests are bounded at 1 MiB. For larger files (tens or hundreds of MiB),
+`@stitchwire/client` provides typed helpers built on StitchWire service streams and StitchKit's
+chunked upload and managed-file primitives:
+
+- `fileTransferOperations(overrides?)`: declares the four standard service operations (`file.download`
+  stream plus `file.upload.init`, `file.upload.part`, `file.upload.finalize` unary calls) for a
+  service descriptor.
+- `createFileTransferClient(wire, { to, service, revision?, descriptor?, downloadTimeoutMs?, operations? })`:
+  - `downloadFile({ destinationPath, request?, operation?, maxBytes?, timeoutMs?, signal?, onProgress? })`:
+    streams `SWFT` v1 frames over a backpressured service stream, verifies SHA-256 and byte count in
+    one pass, and writes atomically through StitchKit's `createManagedFileBoundary().write()`.
+    When `timeoutMs` is omitted, defaults to `downloadTimeoutMs`, the download operation's
+    `lifetimeMs` from `descriptor` (when supplied), or the protocol stream lifetime ceiling
+    (`900_000` ms) instead of the client's 30 s unary default. Corrupted, truncated, aborted,
+    disconnected or mid-flight revoked transfers fail before the destination file is published.
+  - `uploadFile(sourcePath, request, options?)`: uploads via StitchKit's `uploadInChunks` (base64
+    chunks sized within the 1 MiB unary JSON ceiling, including 0-byte files), retrying transient
+    transport/timeout failures while never retrying `denied` or `cancelled`.
+- `createFileStreamResponse(source, options?)` (exported from `@stitchwire/client/server`): owner-side helper returning a `Response` that streams
+  a local file as `SWFT` v1 frames (`header`, `data`, `trailer`) with one-pass SHA-256 calculation.
+- `createFileUploadReceiver({ stagingDir, destinationDir?, maxBytes, chunkBytes?, staleAfterMs?, sweepIntervalMs?, onSweepError?, onCommit? })` (exported from `@stitchwire/client/server`):
+  owner-side upload handler backed by StitchKit's `createChunkSpool` scoped per caller identity
+  (`node:<caller>` or `device:<caller>`), with scheduled stale-spool sweeps (reporting background
+  errors via `onSweepError` without unhandled rejections), per-`uploadId` serialized `finalize`,
+  idempotent retries of lost `part` and `finalize` replies, explicit failure on corrupted/unreadable
+  completion receipts, rollback on `onCommit` failure, and `FileUploadRejection` for typed HTTP
+  refusals. Because the service can crash between `onCommit` succeeding and the durable completion
+  receipt being written, a caller retry with the same `uploadId` can invoke `onCommit` again;
+  `onCommit` must recognize `upload.uploadId` idempotently.
+- `WireFileTransferError`: typed error carrying `code` (`denied`, `cancelled`, `timeout`, `integrity`,
+  `truncated`, `limit`, `rejected`, `transport`, `invalid-response`, `unavailable`) and `cause`.
+
 ## Devices
 
-`client.devices.invite({ nodes, lane, url })`, `.list({ lane })` and `.revoke({ device, lane })` let a phone in with a
-key of its own and put it out again: the source checkout's `docs/architecture/devices.md`. `link` of an
-invitation is the text of the QR code, and a secret until it is used. A service opens to devices by
-`devices` in its declaration, and its handler reads `serviceCaller(...).device`.
+`client.devices.invite({ nodes, permissions, lane, url })`, `.list({ lane })` and `.revoke({ device, lane })`
+let a phone in with a key of its own and put it out again: the source checkout's `docs/architecture/devices.md`.
+`link` of an invitation is the text of the QR code, and a secret until it is used. `list()` reports
+`lastSeenAt` and `permissions` per device and per broker; `permissions` defaults to unrestricted on
+a new device (`null` names unrestricted explicitly, required with `forDevice` when no connected
+broker holds the device) and can narrow a device to specific permission names (for example
+`['read']`). A service opens to devices by `devices` in its declaration (with optional per-scope
+`permission`, defaulting to `operation.effect`), and its handler reads `serviceCaller(...).device`.
 
 ## Node identity
 
@@ -286,10 +417,10 @@ import { EnrollmentNodeRequestSchema, EnrollmentResultSchema } from '@stitchwire
 id, label, repository, command and the public keys its releases are signed with (SPKI PEM by key id). It
 is data without imports, so a browser can load it.
 
-`@stitchwire/client/fleet` is a separate contract-only entry (zero Node/Bun I/O, `zod` only) exporting the canonical schemas of the local-first operator fleet store (`fleet-access.json`, `fleet-replicas.json`, `fleet-trust.json`) — `FLEET_STORE_FILES`, `FleetManifestSchema`, `FleetInventorySchema`, `FleetReplicaSchema`, `FleetTrustFileSchema`, `AdmissionMarkerSchema`, `FleetBundleSchema` — plus pure consistency helpers (`hasEnrollingReplicas`, `fleetManifestMatchesBundle`, `sameAddresses`). External orchestrators and backup tools validate operator store files against these schemas without maintaining copies.
+`@stitchwire/client/fleet` is a separate contract-only entry (zero Node/Bun I/O, `zod` only) exporting the canonical schemas of the local-first operator fleet store (`fleet-access.json`, `fleet-replicas.json`, `fleet-trust.json`) — `FLEET_STORE_FILES`, `FleetSourceManifestSchema` (authored source files, including optional `roles`, `@<role>` subscribers and `topicRules`), `FleetManifestSchema` (signed bundle edition without `roles` or `topicRules`), `FleetRoleSchema`, `FleetRoleAccessSchema`, `FleetRoleNameSchema`, `FleetRoleRefSchema`, `FleetSubscriberSchema`, `FleetTopicRuleSchema`, `FleetTopicRuleTemplateSchema`, `expandFleetSourceManifest`, `FleetInventorySchema`, `FleetReplicaSchema`, `FleetTrustFileSchema`, `AdmissionMarkerSchema`, `FleetBundleSchema` — plus pure consistency helpers (`hasEnrollingReplicas`, `fleetManifestMatchesBundle`, `sameAddresses`). External orchestrators and backup tools validate operator store files against these schemas without maintaining copies.
 
 ```ts
-import { FleetInventorySchema, FleetManifestSchema, FleetTrustFileSchema } from '@stitchwire/client/fleet';
+import { FleetInventorySchema, FleetSourceManifestSchema, FleetTrustFileSchema } from '@stitchwire/client/fleet';
 ```
 
 ## Quiet subscription readiness
@@ -358,8 +489,9 @@ publications and peer observations still refuse a value they do not know.
   quiet intervals have no inactivity deadline. Cancel explicitly.
 - Default 32 active requests, configurable 1–256; excess requests fail without a hidden queue.
 - Maximum JSON response 52 MiB (covers escaped bounded stdout/stderr); publication ack 16 KiB.
-- Maximum NDJSON line 512 KiB, stream payload total 256 MiB. Limits can be reduced through
-  `maxResponseBytes` and `maxFrameBytes`. The parser is pull-driven.
+- Maximum NDJSON line 512 KiB, stream payload total up to 2 GiB (`1 GiB` broker default; `256 MiB`
+  for protocol-1 peers). Limits can be reduced through `maxResponseBytes` and `maxFrameBytes`. The
+  parser is pull-driven.
 
 Typed item-framed streams use StitchKit's strict newline and terminal completion policy.
 Packed stalled-reader gates verify bounded backpressure plateaus (`2/512` and `6/512` frames) and

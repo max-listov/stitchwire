@@ -7,6 +7,7 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
 
   stitchwire broker                     run the router (reads ${paths.brokerConfig})
   stitchwire agent                      hold this node's connection and serve inbound calls
+  stitchwire parcels --config <path>    hold uploaded file parts until their target node takes them
   stitchwire service install [agent|broker]
                                         run this half as a service of launchd or systemd, or move and
                                         update the one that stands; on failure the earlier one runs again
@@ -20,6 +21,8 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire call <node> -- <argv...>   run an allowed command on <node>
   stitchwire stream <node> <profile> [--cursor <opaque>] [--stdin] [-- <args...>]
                                         read a live bounded stream
+  stitchwire ssh-proxy <node> [--timeout <ms>] [--config <node.json>]
+                                        OpenSSH ProxyCommand byte stream to <node>'s loopback sshd
   stitchwire events subscribe <topic>   print event deliveries as they arrive
                         [--resume <bootId>:<seq>]  ask the broker what was missed since that point
   stitchwire events publish <topic>     publish one event, body on stdin
@@ -28,6 +31,7 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire status --brief --json      one line for installers: version, configured, daemonState, update
                                         ceiling set by the node's brokers; no credential, always exit 0
   stitchwire doctor [--json] [--config <path>]  diagnose local node (0 ok, 1 warn, 2 fail, 3 unknown)
+  stitchwire doctor --services [--config <path>] [--json]  probe local service sockets for callerProcess compatibility before upgrading the agent
   stitchwire doctor --broker <url> [--json]    inspect one broker from its own machine; no automatic repair
   stitchwire doctor --lane <id> [--config <path>] [--json]  inspect a broker through this node's lane
   stitchwire config validate node [path]    validate a node config without starting it
@@ -46,6 +50,9 @@ export const HELP = `stitchwire ${RELEASE_VERSION} — typed RPC, bounded stream
   stitchwire fleet show [<bundle>]      the kept (or named) bundle, verified
   stitchwire fleet apply [--broker]     rewrite this machine's fleet tables from the kept bundle
   stitchwire fleet check [--broker]     compare them (0 aligned, 1 drifted, 2 unknown)
+  stitchwire fleet namespace <add|remove|list> [<prefix>] [--node <id>]
+                                        add, remove or list a node's service-name prefixes in one
+                                        signed edition and wait for live convergence without restart
   stitchwire enroll <plan|prepare|apply|status|detach> --request <file|->
                                         local versioned enrollment for a trusted orchestrator (JSON;
                                         - reads the request from stdin)

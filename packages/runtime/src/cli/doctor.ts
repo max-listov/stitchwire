@@ -17,6 +17,7 @@ import {
   readLaneObservation,
 } from './doctor-read.ts';
 import { type DiagnosticCheck, doctorReport } from './doctor-report.ts';
+import { probeNodeServiceIngress } from './doctor-services.ts';
 import { agentSocketPath } from './door.ts';
 import { out } from './io.ts';
 import type { CliStepRecorder } from './step-outcome.ts';
@@ -84,11 +85,13 @@ export async function runDoctor(
   let lane: string | undefined;
   let brokerVersion: string | undefined;
   let config: string | undefined;
+  let servicesOnly = false;
   let json = false;
   try {
     for (let i = 0; i < argv.length; i++) {
       const arg = argv[i];
       if (arg === '--json' && !json) json = true;
+      else if (arg === '--services' && !servicesOnly) servicesOnly = true;
       else if (arg === '--broker' && broker === undefined)
         broker = z.string().min(1).parse(argv[++i]);
       else if (arg === '--lane' && lane === undefined)
@@ -97,8 +100,25 @@ export async function runDoctor(
         config = z.string().min(1).parse(argv[++i]);
       else throw new Error('Invalid option');
     }
-    if (broker && (config || lane)) throw new Error('Conflicting scope');
-    if (lane) {
+    if (broker && (config || lane || servicesOnly)) throw new Error('Conflicting scope');
+    if (servicesOnly && lane) throw new Error('Conflicting scope');
+    if (servicesOnly) {
+      const configPath = config ?? paths.nodeConfig;
+      try {
+        checks.push(...(await probeNodeServiceIngress(configPath)));
+      } catch (error) {
+        const schemaError = schemaInputError(
+          config ? 'Selected configuration' : 'Default configuration',
+          error,
+        );
+        if (schemaError !== null) throw schemaError;
+        throw new DiagnosticReadError(
+          'diagnostic.input',
+          `Cannot inspect local service bindings from ${configPath}: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+    } else if (lane) {
       const health = await readLaneObservation(diagnosticSocket(config), lane);
       brokerVersion = health.brokerVersion;
       checks.push(...brokerChecks(health));

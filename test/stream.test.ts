@@ -477,7 +477,11 @@ describe('end-to-end stream transport', () => {
     expect(first.done).toBe(false);
     if (first.done || !('data' in first.value))
       throw new Error('process tree did not emit its pid frame');
-    const [parentText, childText] = Buffer.from(first.value.data, 'base64')
+    const [parentText, childText] = (
+      first.value.encoding === 'raw'
+        ? Buffer.from(first.value.data)
+        : Buffer.from(first.value.data, 'base64')
+    )
       .toString()
       .trim()
       .split(':');

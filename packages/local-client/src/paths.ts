@@ -1,6 +1,10 @@
 import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { type ProgramFolders, type ProgramKind, programFolders } from 'stitchkit/program';
+import {
+  type ProgramFolders,
+  type ProgramKind,
+  programFolders,
+} from 'stitchkit/program/folders';
 import { processEnv } from './env.ts';
 
 /**

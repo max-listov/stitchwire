@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "about": {
+    "description": "Typed RPC, bounded streams and events between outbound-only nodes."
+  },
   "presentation": {
     "version": 1,
     "icon": "heroicons:bolt",
@@ -84,6 +87,10 @@
       },
       {
         "path": "packages",
+        "classification": "deliverable"
+      },
+      {
+        "path": "rust",
         "classification": "deliverable"
       },
       {

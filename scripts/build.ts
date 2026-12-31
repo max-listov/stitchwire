@@ -7,11 +7,12 @@
  * 3am on a machine with no source tree.
  */
 
-import { chmod } from 'node:fs/promises';
+import { chmod, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspectNativeArtifact } from 'stitchkit/files/packaging';
+import { serverCountryDatabasePath } from 'stitchkit/geo';
 import { assertArtifactPrivacy } from './artifact-privacy.ts';
-import { nativeSidecar, RUNTIME_ENTRY_PATH } from './runtime-assets.ts';
+import { geoDataSidecar, nativeSidecar, RUNTIME_ENTRY_PATH } from './runtime-assets.ts';
 import { RUNTIME_EXTERNALS } from './runtime-externals.ts';
 import { withRuntimeHeader } from './runtime-header.ts';
 import { createRuntimeNativePackaging } from './runtime-native-packaging.ts';
@@ -55,4 +56,11 @@ for (const asset of native.assets) {
   await Bun.write(target, asset.bytes);
   await assertArtifactPrivacy(target);
 }
+const geoDb = serverCountryDatabasePath();
+if (geoDb === undefined) {
+  throw new Error('stitchkit/geo server-country.mmdb.gz is missing from node_modules');
+}
+const geoTarget = geoDataSidecar(path);
+await copyFile(geoDb, geoTarget);
+await assertArtifactPrivacy(geoTarget);
 console.log(`✓ dist/stitchwire (${((await Bun.file(path).size) / 1024).toFixed(0)} KB)`);

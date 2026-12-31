@@ -19,6 +19,8 @@ public enum WireError: Error, Equatable, Sendable {
     case notAPairingLink
     /// The link was made by a newer StitchWire: update the application.
     case pairingLinkIsNewer
+    /// The link was made by an older StitchWire (v1): update the machine first.
+    case pairingLinkIsOlder
     case turnedAway(TurnedAway)
     /// The broker refused the connection without a reason, as one that knows no devices does.
     case rejected
@@ -40,6 +42,7 @@ extension WireError: LocalizedError {
         switch self {
         case .notAPairingLink: "This is not a StitchWire pairing code."
         case .pairingLinkIsNewer: "This pairing code needs a newer version of the application."
+        case .pairingLinkIsOlder: "This pairing code was made by an older StitchWire: update the machine first."
         case .turnedAway(.unknownDevice): "This device is no longer paired."
         case .turnedAway(.pairingRefused): "The pairing code expired or was already used."
         case .turnedAway(.tooOld): "The application is too old for this server."

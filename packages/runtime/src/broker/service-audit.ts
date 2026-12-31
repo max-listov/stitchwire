@@ -55,13 +55,20 @@ export class ServiceAuditBatcher {
       to,
       service,
       operation,
+      callerProgram,
       id,
       traceId,
       requestBytes,
       ...row
     } = record;
-    const common = { from, to, service, operation };
-    const key = JSON.stringify(common);
+    const common = {
+      from,
+      to,
+      service,
+      operation,
+      ...(callerProgram === undefined ? {} : { callerProgram }),
+    };
+    const key = JSON.stringify([from, to, service, operation, callerProgram ?? null]);
     const bytes = Buffer.byteLength(JSON.stringify(record));
     if (bytes > MAX_PENDING_BYTES) {
       this.flush();

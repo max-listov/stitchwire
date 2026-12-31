@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { defineContract } from 'stitchkit';
 import { createServer, createUnixClientTransport, implement } from 'stitchkit/server';
 import { z } from 'zod';
-import { createServiceIngress } from '../packages/client/src/index.ts';
+import { createServiceIngress } from '../packages/client/src/server.ts';
 import { MAX_STREAM_TIMEOUT_MS } from '../packages/contracts/src/protocol/bounds.ts';
 import { ServiceDescriptorSchema } from '../packages/contracts/src/service/policy-schema.ts';
 import { until } from './support.ts';

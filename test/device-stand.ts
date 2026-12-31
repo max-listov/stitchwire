@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,13 +8,15 @@ import {
   DEVICE_PAIRING_LINK_PREFIX,
   type DevicePairingLink,
   DevicePairingLinkSchema,
+  type DevicePermissions,
   type DeviceRefusalReason,
+  devicePairingSigningPayload,
 } from '../packages/contracts/src/device/contracts.ts';
 import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
 import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import {
+  type DeviceServiceScope,
   ServiceDescriptorSchema,
-  type ServiceScope,
 } from '../packages/contracts/src/service/policy-schema.ts';
 import { createWireClient } from '../packages/local-client/src/client.ts';
 import {
@@ -43,11 +46,21 @@ export const LONG_TEXT = Array.from({ length: 400 }, (_, line) => `line ${line}`
 );
 
 const limits = { requestBytes: 4_096, responseBytes: 262_144, timeoutMs: 5_000 };
-const operation = (id: string, effect: 'read' | 'write', stream = false) => ({
+const bindingLimits = {
+  requestBytes: 1_048_576,
+  responseBytes: 262_144,
+  timeoutMs: 5_000,
+};
+const operation = (
+  id: string,
+  effect: 'read' | 'write',
+  stream = false,
+  opLimits = limits,
+) => ({
   id,
   path: `/${id}`,
   effect,
-  limits,
+  limits: opLimits,
   response: stream
     ? { kind: 'stream' as const, lifetimeMs: 60_000, idleTimeoutMs: 0 }
     : { kind: 'unary' as const },
@@ -70,6 +83,7 @@ function ownerService(root: string, service: string, calls: OwnerCall[]) {
     operations: [
       operation('text', 'read'),
       operation('echo', 'read'),
+      operation('upload', 'read', false, bindingLimits),
       operation('rename', 'write'),
       operation('erase', 'write'),
       operation('refuse', 'read'),
@@ -98,6 +112,10 @@ function ownerService(root: string, service: string, calls: OwnerCall[]) {
       switch (caller.operation) {
         case 'text':
           return Response.json({ text: LONG_TEXT });
+        case 'upload': {
+          const body = await request.text();
+          return Response.json({ bytes: Buffer.byteLength(body), sha256: sha256(body) });
+        }
         case 'refuse':
         case 'closed':
           return Response.json(
@@ -127,14 +145,14 @@ function ownerService(root: string, service: string, calls: OwnerCall[]) {
   return {
     stop: () => server.stop(true),
     descriptor,
-    declaration: (devices?: readonly ServiceScope[]) => ({
+    declaration: (devices?: readonly DeviceServiceScope[]) => ({
       binding: {
         service,
         descriptorPath,
         socketPath,
         endpointPath: '/invoke',
         maxInflight: 8,
-        limits,
+        limits: bindingLimits,
         streamLimits: { responseBytes: 1_048_576, lifetimeMs: 60_000 },
       },
       callers: [{ caller: 'rack', scope: { kind: 'service-read' as const } }],
@@ -178,7 +196,7 @@ export async function deviceStand(
     host?: string;
     port?: number;
     /** What devices may do in `owner.board`; the other services admit none. */
-    devices?: readonly ServiceScope[];
+    devices?: readonly DeviceServiceScope[];
     /** The broker answers with a certificate it made for itself. */
     tls?: boolean;
   } = {},
@@ -210,7 +228,7 @@ export async function deviceStand(
   const board = ownerService(root, 'owner.board', calls);
   const secret = ownerService(root, 'owner.secret', calls);
   const remote = ownerService(root, 'owner.remote', calls);
-  const everything: readonly ServiceScope[] = [{ kind: 'service-read' }];
+  const everything: readonly DeviceServiceScope[] = [{ kind: 'service-read' }];
   const declare = (name: string, value: unknown): string => {
     const path = join(root, `${name}.json`);
     writeFileSync(path, JSON.stringify(value));
@@ -251,10 +269,14 @@ export async function deviceStand(
     desk,
     rack,
     /** An invitation as a phone reads it off the screen. */
-    async invite(nodes?: string[]): Promise<{ link: string; pairing: Pairing }> {
+    async invite(
+      nodes?: string[],
+      permissions?: DevicePermissions,
+    ): Promise<{ link: string; pairing: Pairing }> {
       const invited = await wire.devices.invite({
         url,
         ...(nodes === undefined ? {} : { nodes }),
+        ...(permissions === undefined ? {} : { permissions }),
       });
       if (invited.status !== 'invited') throw new Error(JSON.stringify(invited));
       return { link: invited.link, pairing: readPairing(invited.link) };
@@ -294,26 +316,72 @@ export function readPairing(link: string): Pairing {
 
 export type Phone = Awaited<ReturnType<typeof phone>>;
 
+/** One Ed25519 device identity (private key + base64url public key + derived `device-<20 hex>`). */
+export interface DeviceIdentityFixture {
+  readonly device: string;
+  readonly publicKey: string;
+  sign(code: string, deviceOverride?: string): string;
+}
+
+export function makeDeviceIdentity(): DeviceIdentityFixture {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const x = publicKey.export({ format: 'jwk' }).x;
+  if (x === undefined) throw new Error('ed25519 key had no public x coordinate');
+  const raw = Buffer.from(x, 'base64url');
+  const device = `device-${sha256(raw).slice(0, 20)}`;
+  return {
+    device,
+    publicKey: x,
+    sign(code: string, deviceOverride = device): string {
+      const payload = Buffer.from(
+        devicePairingSigningPayload(code, deviceOverride),
+        'utf8',
+      );
+      return sign(null, payload, privateKey).toString('base64url');
+    },
+  };
+}
+
 /** A device that speaks the wire directly; it waits until it is let in or told why not. */
 export async function phone(
   port: number,
-  pairing: Pick<Pairing, 'device' | 'code'>,
+  pairing: Pick<Pairing, 'code'>,
   key: string,
-  options: { pair?: boolean; protocolVersion?: number } = {},
+  options: {
+    pair?: boolean;
+    protocolVersion?: number;
+    identity?: DeviceIdentityFixture;
+    deviceOverride?: string;
+    publicKeyOverride?: string;
+    signatureOverride?: string;
+  } = {},
 ) {
+  const identity = options.identity ?? makeDeviceIdentity();
+  const deviceId = options.deviceOverride ?? identity.device;
+  const publicKey = options.publicKeyOverride ?? identity.publicKey;
+  const signature = options.signatureOverride ?? identity.sign(pairing.code, deviceId);
   let refused: DeviceRefusalReason | null = null;
   let welcomed = false;
   const client = createRealtimeClient(wireContract, {
     url: `http://127.0.0.1:${port}`,
     peers: { client: () => loadLanePeer() },
     auth: () => ({
-      nodeId: pairing.device,
+      nodeId: deviceId,
       token: key,
       serves: false,
       version: 'phone-1.0',
       protocolVersion: options.protocolVersion ?? WIRE_PROTOCOL_VERSION,
       device:
-        options.pair === false ? {} : { pairing: { code: pairing.code, name: 'Pocket' } },
+        options.pair === false
+          ? {}
+          : {
+              pairing: {
+                code: pairing.code,
+                name: 'Pocket',
+                publicKey,
+                signature,
+              },
+            },
     }),
     withCredentials: false,
     transports: ['websocket'],
@@ -329,7 +397,8 @@ export async function phone(
     throw new Error('the broker neither admitted nor refused the device');
   return {
     client,
-    device: pairing.device,
+    device: deviceId,
+    identity,
     get refused() {
       return refused;
     },

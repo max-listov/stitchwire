@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createServiceIngress, serviceCaller } from '@stitchwire/client';
+import { createServiceIngress, serviceCaller } from '@stitchwire/client/server';
 import { defineContract } from 'stitchkit';
 import { createHandler, implement } from 'stitchkit/server';
 import { z } from 'zod';

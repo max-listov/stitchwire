@@ -23,6 +23,16 @@ const RESERVED = new Set([
 ]);
 const BINARY_BODY_EVENTS = new Set(['event:publish', 'event:event', 'stream:chunk']);
 
+/** Encrypted SSH payloads are incompressible; never waste CPU attempting zstd on `ssh:*` frames. */
+function isUncompressedPacket(packet: LanePacket): boolean {
+  return (
+    packet.type === 2 &&
+    Array.isArray(packet.data) &&
+    typeof packet.data[0] === 'string' &&
+    packet.data[0].startsWith('ssh:')
+  );
+}
+
 /**
  * Encode uses Bun's native zstd compressor when running under Bun because it avoids node:zlib's
  * wrapper overhead, falling back to node:zlib on Node.js. Decode stays on node:zlib so
@@ -126,7 +136,9 @@ export function createLaneCodec(maxFrameBytes = MAX_FRAME_BYTES) {
       if (plain.byteLength > maxFrameBytes)
         throw new Error('lane frame exceeds decoded byte limit');
       const candidate =
-        plain.byteLength >= COMPRESSION_THRESHOLD ? compressZstd(plain) : plain;
+        !isUncompressedPacket(packet) && plain.byteLength >= COMPRESSION_THRESHOLD
+          ? compressZstd(plain)
+          : plain;
       const compressed = candidate.byteLength < plain.byteLength;
       const body = compressed ? candidate : plain;
       const frame = Buffer.allocUnsafe(LANE_FRAME_HEADER_BYTES + body.byteLength);

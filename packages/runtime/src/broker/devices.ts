@@ -1,30 +1,38 @@
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readJsonOnce } from 'stitchkit/files';
 import { defineOpaqueToken } from 'stitchkit/server';
-import { z } from 'zod';
 import {
   DEVICE_INVITATION_TTL_MS,
   type DeviceHandshake,
+  type DeviceInvitationId,
   type DeviceInviteAck,
   type DeviceListAck,
-  DeviceNameSchema,
-  DeviceNodesSchema,
+  type DevicePermission,
+  type DevicePermissions,
   type DeviceRefusalReason,
   type DeviceRevokeAck,
   MAX_DEVICES,
   MAX_DEVICES_PER_NODE,
   MAX_NODES_PER_DEVICE,
 } from '../../../contracts/src/device/contracts.ts';
-import { type NodeId, NodeIdSchema } from '../../../contracts/src/protocol/identity.ts';
+import type { NodeId } from '../../../contracts/src/protocol/identity.ts';
 import type { BrokerConfig } from '../config/broker.ts';
-import { ensureStateDir, MAX_CONFIG_FILE_BYTES } from '../config/io.ts';
-import { writePrivateText } from '../config/private-file.ts';
 import { wireLogger } from '../logger.ts';
 import type { Audit } from './audit.ts';
-import { isLoopbackHost } from './handshake.ts';
+import {
+  deviceIdFromPublicKey,
+  listenedAddresses,
+  verifyDevicePairingSignature,
+} from './device-network.ts';
+import {
+  DeviceMetadataStore,
+  deviceMetadataPath,
+  readDeviceFile,
+  type StoredDevice,
+  writeDeviceFile,
+} from './device-store.ts';
+
+export { deviceMetadataPath, listenedAddresses };
 
 /** What a device calls itself with from then on: it draws 32 bytes itself, and only they are let in. */
 const DEVICE_KEY = defineOpaqueToken();
@@ -39,30 +47,33 @@ const PAIRING_CODE = defineOpaqueToken({ use: 'once' });
  */
 const MAX_CONNECTIONS_PER_DEVICE = 4;
 
-const DeviceFileSchema = z.strictObject({
-  version: z.literal(1),
-  devices: z
-    .array(
-      z.strictObject({
-        id: NodeIdSchema,
-        name: DeviceNameSchema,
-        /** The node that invited it, for the journal; it has no more say than the others. */
-        invitedBy: NodeIdSchema,
-        /** The nodes it may call, and each of them may revoke it. */
-        nodes: DeviceNodesSchema,
-        tokenSha256: z.string().regex(/^[0-9a-f]{64}$/),
-        pairedAt: z.iso.datetime(),
-      }),
-    )
-    .max(MAX_DEVICES),
-});
-type Device = z.infer<typeof DeviceFileSchema>['devices'][number];
+/**
+ * Minimum interval between disk writes of a device's `lastSeenAt` timestamp in
+ * `device-metadata.json`. Keeps `lastSeenAt` fresh in memory on every connect/call/disconnect
+ * without rewriting disk on every request; clean broker shutdown also flushes any pending
+ * in-memory update once. Never touches `devices.json`.
+ */
+export const DEVICE_LAST_SEEN_PERSIST_INTERVAL_MS = 5 * 60_000;
 
 interface Invitation {
+  id: DeviceInvitationId;
   invitedBy: NodeId;
   nodes: NodeId[];
   codeSha256: string;
   expiresAt: number;
+  /** Optional lock to one existing device id when adding another broker without QR. */
+  forDevice?: NodeId;
+  /** Optional original `pairedAt` timestamp preserved when adding another broker. */
+  pairedAt?: string;
+  /** Optional permission set copied onto the device when paired. */
+  permissions?: DevicePermissions;
+}
+
+export interface DeviceInviteOptions {
+  invitation?: DeviceInvitationId;
+  forDevice?: NodeId;
+  pairedAt?: string;
+  permissions?: DevicePermissions;
 }
 
 export type DeviceAdmission =
@@ -74,72 +85,21 @@ export const devicesPath = (config: Pick<BrokerConfig, 'auditPath'>): string =>
   join(dirname(config.auditPath), 'devices.json');
 
 /**
- * The name a Mac answers to on its own network. It stays when the router gives the machine another
- * address, so a phone that was paired at home finds it again. Null elsewhere: Linux answers to such a
- * name only with a service of its own.
- */
-function bonjourName(): string | null {
-  if (process.platform !== 'darwin') return null;
-  try {
-    // `hostname()` is what the router called the machine; this is what the machine calls itself. The
-    // program reads one local setting, and a second only bounds a hang.
-    const name = execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], {
-      encoding: 'utf8',
-      timeout: 1_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return /^[A-Za-z0-9-]{1,63}$/.test(name) ? `${name}.local` : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Where another machine finds a broker that listens like this; empty when none can. Asked for each
- * invitation, because the addresses of a machine change while its broker runs.
- */
-export function listenedAddresses(
-  { host, port, tls }: Pick<BrokerConfig, 'host' | 'port' | 'tls'>,
-  localName: () => string | null = bonjourName,
-): string[] {
-  if (isLoopbackHost(host)) return [];
-  const everywhere = host === '0.0.0.0' || host === '::';
-  const addresses = everywhere
-    ? Object.values(networkInterfaces())
-        .flatMap((entries) => entries ?? [])
-        // A link-local address means nothing without the interface it belongs to.
-        .filter(
-          ({ internal, address, family }) =>
-            !internal &&
-            !/^(fe80:|169\.254\.)/i.test(address) &&
-            (family === 'IPv4' || host === '::'),
-        )
-        .sort((left, right) => left.family.localeCompare(right.family))
-        .map(({ address }) => address)
-    : [host];
-  const scheme = tls === undefined ? 'http' : 'https';
-  const name = everywhere && addresses.length > 0 ? localName() : null;
-  return [...new Set(name === null ? addresses : [name, ...addresses])]
-    .slice(0, 32)
-    .map((address) =>
-      address.includes(':')
-        ? `${scheme}://[${address}]:${port}`
-        : `${scheme}://${address}:${port}`,
-    );
-}
-
-/**
- * The devices of this broker: who may come in, whom each may call, and who is connected now.
+ * The devices of this broker: who may come in, whom each may call, what permissions each holds,
+ * when each was last seen, and who is connected now.
  *
  * Pairing and revoking take effect at once and touch neither the configuration nor the signed fleet
  * bundle: letting a phone in is a decision of the person at one machine. On another machine it gives
- * only what the services there open to devices. Invitations live in memory only; a restart of the broker voids them.
+ * only what the services there open to devices (further narrowed by `permissions` when chosen at
+ * invite time). Invitations live in memory only; a restart of the broker voids them.
  */
 export class DeviceRegistry {
-  private readonly devices = new Map<NodeId, Device>();
-  private readonly invitations = new Map<NodeId, Invitation>();
+  private readonly devices = new Map<NodeId, StoredDevice>();
+  /** Non-authoritative metadata (`lastSeenAt`, `invitation`) stored in `device-metadata.json`. */
+  private readonly metadata: DeviceMetadataStore | null;
+  private readonly invitations = new Map<DeviceInvitationId, Invitation>();
   private readonly connections = new Map<NodeId, Map<string, () => void>>();
-  /** Why the file could not be used; while it is set nothing is paired, so nothing overwrites it. */
+  /** Why `devices.json` could not be used; while it is set nothing is paired, so nothing overwrites it. */
   private readonly damage: string | null;
 
   constructor(
@@ -148,20 +108,27 @@ export class DeviceRegistry {
     /** Whether a node is on the roster and inside the trust boundary, so that it may have devices. */
     private readonly mayHave: (node: NodeId) => boolean,
     private readonly now: () => number = Date.now,
+    lastSeenPersistIntervalMs = DEVICE_LAST_SEEN_PERSIST_INTERVAL_MS,
   ) {
-    const reading = readJsonOnce(path, DeviceFileSchema, {
-      limit: MAX_CONFIG_FILE_BYTES,
-    });
-    if (reading.state === 'read')
-      for (const device of reading.value.devices) this.devices.set(device.id, device);
-    this.damage =
-      reading.state === 'read' || reading.state === 'missing' ? null : reading.detail;
-    // The fleet does not wait for its phones: the broker runs without them and says so.
-    if (this.damage !== null)
+    const loaded = readDeviceFile(path);
+    for (const device of loaded.devices) this.devices.set(device.id, device);
+    this.damage = loaded.damage;
+    if (this.damage !== null) {
+      // The fleet does not wait for its phones: the broker runs without them and says so.
+      this.metadata = null;
       wireLogger.error('[wire] the list of devices cannot be read; no device connects', {
         path,
         detail: this.damage,
       });
+      return;
+    }
+    this.metadata = new DeviceMetadataStore(
+      path,
+      loaded.devices,
+      loaded.legacyInvitations,
+      now,
+      lastSeenPersistIntervalMs,
+    );
   }
 
   /** Is this the device it claims to be, or one that redeems an invitation? */
@@ -174,7 +141,8 @@ export class DeviceRegistry {
       };
     const { pairing } = handshake;
     const known = this.devices.get(id);
-    // A repeated pairing with the same key is the device whose first answer was lost on the way.
+    // Repeated pairing with the same token (after a lost welcome), or normal reconnect of any
+    // paired device (including legacy v1 devices stored before key-derived ids).
     if (known !== undefined && DEVICE_KEY.verifyDigest(token, known.tokenSha256))
       // One machine that is left is enough: the one that invited it may be gone for good.
       return known.nodes.some((node) => this.mayHave(node))
@@ -190,12 +158,28 @@ export class DeviceRegistry {
         reason: 'unknown-device',
         detail: known === undefined ? 'unknown device' : 'bad device token',
       };
-    const invitation = this.openInvitation(id);
+    const derivedId = deviceIdFromPublicKey(pairing.publicKey);
+    if (derivedId === null || derivedId !== id)
+      return {
+        ok: false,
+        reason: 'pairing-refused',
+        detail: 'device id does not match its public key',
+      };
     if (
-      invitation === undefined ||
-      !PAIRING_CODE.verifyDigest(pairing.code, invitation.codeSha256) ||
-      !this.mayHave(invitation.invitedBy)
+      !verifyDevicePairingSignature(
+        pairing.publicKey,
+        pairing.code,
+        id,
+        pairing.signature,
+      )
     )
+      return {
+        ok: false,
+        reason: 'pairing-refused',
+        detail: 'invalid device pairing signature',
+      };
+    const invitation = this.findInvitationByCode(pairing.code);
+    if (invitation === undefined || !this.mayHave(invitation.invitedBy))
       return {
         ok: false,
         reason: 'pairing-refused',
@@ -204,6 +188,18 @@ export class DeviceRegistry {
             ? 'no open invitation for this code'
             : 'the invitation was used by another key',
       };
+    if (invitation.forDevice !== undefined && invitation.forDevice !== id)
+      return {
+        ok: false,
+        reason: 'pairing-refused',
+        detail: 'this invitation is restricted to another device',
+      };
+    if (known !== undefined)
+      return {
+        ok: false,
+        reason: 'pairing-refused',
+        detail: 'this device is already paired with another key on this broker',
+      };
     // Refused before the invitation is spent: a key of another form would not be let in again.
     if (!DEVICE_KEY.isWellFormed(token))
       return {
@@ -211,13 +207,17 @@ export class DeviceRegistry {
         reason: 'pairing-refused',
         detail: 'the key of a device is 32 random bytes in base64url',
       };
-    const device: Device = {
+    const nowIso = new Date(this.now()).toISOString();
+    const device: StoredDevice = {
       id,
       name: pairing.name,
       invitedBy: invitation.invitedBy,
       nodes: invitation.nodes,
       tokenSha256: DEVICE_KEY.hash(token),
-      pairedAt: new Date(this.now()).toISOString(),
+      pairedAt: invitation.pairedAt ?? nowIso,
+      ...(invitation.permissions === undefined
+        ? {}
+        : { permissions: [...invitation.permissions] }),
     };
     this.devices.set(id, device);
     try {
@@ -235,7 +235,8 @@ export class DeviceRegistry {
         detail: 'the list of devices could not be written',
       };
     }
-    this.invitations.delete(id);
+    this.metadata?.recordPaired(id, nowIso, invitation.id);
+    this.invitations.delete(invitation.id);
     this.audit.write({
       kind: 'device',
       action: 'paired',
@@ -250,6 +251,7 @@ export class DeviceRegistry {
     by: NodeId,
     others: readonly NodeId[],
     listens: readonly string[],
+    options: DeviceInviteOptions = {},
   ): DeviceInviteAck {
     if (this.damage !== null) return this.damaged();
     this.dropExpired();
@@ -266,6 +268,11 @@ export class DeviceRegistry {
         status: 'refused',
         detail: `${stranger} is not a node inside the trust boundary of this broker`,
       };
+    if (options.forDevice !== undefined && this.devices.has(options.forDevice))
+      return {
+        status: 'refused',
+        detail: `${options.forDevice} is already paired on this broker`,
+      };
     const taken = [...this.devices.values(), ...this.invitations.values()];
     const full = nodes.find(
       (node) =>
@@ -278,20 +285,34 @@ export class DeviceRegistry {
       };
     if (this.devices.size + this.invitations.size >= MAX_DEVICES)
       return { status: 'refused', detail: `this broker keeps ${MAX_DEVICES} devices` };
-    // Hex keeps the name a node-id slug; 80 bits, so it meets no other device and no node by chance.
-    const device = `device-${randomBytes(10).toString('hex')}`;
+    const invitation: DeviceInvitationId =
+      options.invitation ?? `invite-${randomBytes(10).toString('hex')}`;
+    if (this.invitations.has(invitation))
+      return { status: 'refused', detail: `invitation ${invitation} is already open` };
     const { raw: code, hash: codeSha256 } = PAIRING_CODE.generate();
     const expiresAt = this.now() + DEVICE_INVITATION_TTL_MS;
-    this.invitations.set(device, {
+    this.invitations.set(invitation, {
+      id: invitation,
       invitedBy: by,
       nodes,
       codeSha256,
       expiresAt,
+      ...(options.forDevice === undefined ? {} : { forDevice: options.forDevice }),
+      ...(options.pairedAt === undefined ? {} : { pairedAt: options.pairedAt }),
+      ...(options.permissions === undefined
+        ? {}
+        : { permissions: [...options.permissions] }),
     });
-    this.audit.write({ kind: 'device', action: 'invited', device, by, nodes });
+    this.audit.write({
+      kind: 'device',
+      action: 'invited',
+      device: options.forDevice ?? invitation,
+      by,
+      nodes,
+    });
     return {
       status: 'invited',
-      device,
+      invitation,
       code,
       expiresAt: new Date(expiresAt).toISOString(),
       listens: [...listens],
@@ -304,29 +325,48 @@ export class DeviceRegistry {
       status: 'read',
       devices: [...this.devices.values()]
         .filter((device) => device.nodes.includes(by))
-        .map(({ id, name, nodes, pairedAt }) => ({
-          device: id,
-          name,
-          nodes,
-          pairedAt,
-          connected: this.connections.has(id),
-        })),
+        .map(({ id, name, nodes, pairedAt, permissions }) => {
+          const meta = this.metadata?.get(id);
+          return {
+            device: id,
+            name,
+            nodes,
+            pairedAt,
+            connected: this.connections.has(id),
+            lastSeenAt: meta?.lastSeenAt ?? null,
+            permissions: permissions === undefined ? null : [...permissions],
+            ...(meta?.invitation === undefined ? {} : { invitation: meta.invitation }),
+          };
+        }),
     };
   }
 
   /**
    * Closes what the device holds now; its key is refused from the next handshake on. Any machine the
    * device may call may do it: a phone is lost on a day when the one that invited it is off.
+   * Also withdraws an open invitation when passed its `invitation` id.
    */
   revoke(by: NodeId, id: NodeId): DeviceRevokeAck {
     if (this.damage !== null) return this.damaged();
+    this.dropExpired();
     // An invitation not yet used is withdrawn by the same act: its code is on somebody's screen.
-    const invited = this.invitations.get(id)?.nodes.includes(by) === true;
-    if (invited) this.invitations.delete(id);
+    let invited = false;
+    const byInvitation = this.invitations.get(id);
+    if (byInvitation?.nodes.includes(by)) {
+      this.invitations.delete(id);
+      invited = true;
+    }
+    for (const [invId, inv] of this.invitations) {
+      if (inv.forDevice === id && inv.nodes.includes(by)) {
+        this.invitations.delete(invId);
+        invited = true;
+      }
+    }
     const device = this.devices.get(id);
     if (device === undefined || !device.nodes.includes(by))
       return { status: invited ? 'revoked' : 'unknown' };
     this.devices.delete(id);
+    this.metadata?.delete(id);
     this.audit.write({
       kind: 'device',
       action: 'revoked',
@@ -340,6 +380,7 @@ export class DeviceRegistry {
     } catch (error) {
       failure = error;
     }
+    if (failure === null) this.metadata?.save();
     for (const drop of [...(this.connections.get(id)?.values() ?? [])]) drop();
     if (failure === null) return { status: 'revoked' };
     wireLogger.error('[wire] a revoked device could not be written down', {
@@ -358,19 +399,41 @@ export class DeviceRegistry {
     const held = this.connections.get(id) ?? new Map<string, () => void>();
     held.set(socketId, drop);
     this.connections.set(id, held);
+    this.recordActivity(id);
     const oldest = [...held.entries()].slice(0, -MAX_CONNECTIONS_PER_DEVICE);
     for (const [, dropOldest] of oldest) dropOldest();
+  }
+
+  /** Records live device activity in memory and writes `devices.json` only past the persist interval. */
+  touch(id: NodeId): void {
+    this.recordActivity(id);
   }
 
   detach(id: NodeId, socketId: string): void {
     const held = this.connections.get(id);
     held?.delete(socketId);
     if (held?.size === 0) this.connections.delete(id);
+    this.recordActivity(id);
+  }
+
+  /** Persists any throttled in-memory `lastSeenAt` updates once during clean broker shutdown. */
+  flush(): void {
+    this.metadata?.flush();
   }
 
   /** The nodes this device may call; undefined for anything that is not a paired device. */
   nodesOf(id: NodeId): readonly NodeId[] | undefined {
     return this.devices.get(id)?.nodes;
+  }
+
+  /** The permission set chosen at invite time; undefined when unrestricted or not a paired device. */
+  permissionsOf(id: NodeId): readonly DevicePermission[] | undefined {
+    return this.devices.get(id)?.permissions;
+  }
+
+  private recordActivity(id: NodeId): void {
+    if (this.damage !== null || !this.devices.has(id)) return;
+    this.metadata?.recordActivity(id);
   }
 
   private damaged(): { status: 'refused'; detail: string } {
@@ -383,9 +446,12 @@ export class DeviceRegistry {
     };
   }
 
-  private openInvitation(id: NodeId): Invitation | undefined {
+  private findInvitationByCode(code: string): Invitation | undefined {
     this.dropExpired();
-    return this.invitations.get(id);
+    for (const invitation of this.invitations.values()) {
+      if (PAIRING_CODE.verifyDigest(code, invitation.codeSha256)) return invitation;
+    }
+    return undefined;
   }
 
   private dropExpired(): void {
@@ -394,10 +460,6 @@ export class DeviceRegistry {
   }
 
   private save(): void {
-    ensureStateDir(this.path);
-    writePrivateText(
-      this.path,
-      `${JSON.stringify({ version: 1, devices: [...this.devices.values()] }, null, 2)}\n`,
-    );
+    writeDeviceFile(this.path, this.devices.values());
   }
 }

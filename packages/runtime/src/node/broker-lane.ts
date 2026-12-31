@@ -4,6 +4,10 @@ import type {
   LocalEventSubscribe,
   LocalStreamRequest,
 } from '../../../contracts/src/door/requests.ts';
+import type {
+  DirectEndpoint,
+  DirectPeerHints,
+} from '../../../contracts/src/protocol/direct.ts';
 import {
   type EventAck,
   type EventPublish,
@@ -11,8 +15,16 @@ import {
 } from '../../../contracts/src/protocol/event.ts';
 import { transportFailure } from '../../../contracts/src/protocol/failure.ts';
 import { type NodeId, nowIso } from '../../../contracts/src/protocol/identity.ts';
-import { WIRE_PROTOCOL_VERSION } from '../../../contracts/src/protocol/protocol-version.ts';
+import {
+  WIRE_PROTOCOL_CALLER_PROCESS_VERSION,
+  WIRE_PROTOCOL_VERSION,
+} from '../../../contracts/src/protocol/protocol-version.ts';
+import {
+  type StreamChunk,
+  toBase64StreamChunk,
+} from '../../../contracts/src/protocol/stream.ts';
 import { wireContract } from '../../../contracts/src/realtime-contract.ts';
+import type { CallerProcess } from '../../../contracts/src/service/contracts.ts';
 import { wireLogger } from '../logger.ts';
 import { RELEASE_VERSION } from '../release-version.ts';
 import type { ServiceExecutor } from '../service/executor.ts';
@@ -21,6 +33,7 @@ import type { TraceService } from '../service/trace.ts';
 import { loadLanePeer } from '../transport/lane-peer.ts';
 import { type ExecutionAdmission, PublishAdmission } from './admission.ts';
 import type { AgentStatus, ConfigOrigin, LaneAgent } from './agent-contract.ts';
+import type { DetachedCommandDrainer } from './detached-commands.ts';
 import type { EventConsumer, EventDelivery } from './event-consumer.ts';
 import { eventTopicRefusal, topicAllowance } from './event-policy.ts';
 import { HandshakeRedial } from './handshake-redial.ts';
@@ -41,6 +54,13 @@ import {
   type TracePublication,
 } from './publication-trace.ts';
 import { ReleaseWelcomeTracker } from './release-welcome.ts';
+import {
+  type SshCallerCallbacks,
+  SshCallerManager,
+  type SshCallerOpenRequest,
+  type SshCallerOpenResult,
+} from './ssh-caller.ts';
+import type { SshTargetManager } from './ssh-target.ts';
 import type { StreamConsumer, StreamConsumerEvent } from './stream-consumer.ts';
 import { StreamProducerManager } from './stream-producer.ts';
 
@@ -64,16 +84,26 @@ export function createLaneAgent(
   trace?: TracePublication,
   traceService?: TraceService,
   rttObserver?: LaneRttObserver,
+  sshTargets?: SshTargetManager,
+  detachedCommands?: DetachedCommandDrainer,
 ): LaneAgent {
   const presence = new LanePresence();
   const consumers = new Map<string, StreamConsumer>();
   const eventConsumers = new Map<string, EventConsumer>();
+  let currentConfig: LaneConfig = config;
+  let currentOrigin = origin;
+  let publishAllowance = topicAllowance(config.events, 'publish');
+  let subscribeAllowance = topicAllowance(config.events, 'subscribe');
   const eventSlots = createBoundedAdmission({
     policy: { global: { maxConcurrent: config.admission.maxEventSubscriptions } },
   });
   const publishAdmission = new PublishAdmission(config.admission);
   /** Null until the first connection attempt settles or `broker:welcome` arrives. */
   const releaseWelcome = new ReleaseWelcomeTracker();
+  /** Negotiated protocol version of the active broker session; reset on disconnect. */
+  let brokerProtocolVersion: number | null = null;
+  let announcedDirectEndpoints: readonly DirectEndpoint[] = [];
+  const directHintListeners = new Set<(hints: DirectPeerHints) => void>();
   let lastFailure: { at: string; reason: string; refused: boolean } | null = null;
   // Refusal can be transient during a version cutover, so it uses the same configured
   // backoff bounds as transport recovery rather than permanently disabling the lane.
@@ -135,7 +165,16 @@ export function createLaneAgent(
     config.nodeId,
     serviceExecutor,
     {
-      call: (request) => client.emit('service:call', request),
+      call: (request) => {
+        if (
+          request.callerProcess !== undefined &&
+          (brokerProtocolVersion ?? 1) < WIRE_PROTOCOL_CALLER_PROCESS_VERSION
+        ) {
+          const { callerProcess: _omitted, ...compat } = request;
+          return client.emit('service:call', compat);
+        }
+        return client.emit('service:call', request);
+      },
       cancel: (id, to, origin) => {
         client.emit('service:cancel', { id, to, origin });
       },
@@ -151,16 +190,40 @@ export function createLaneAgent(
   client.on('service:cancel', (cancel) => {
     if (cancel.to === config.nodeId) services.cancel(cancel.id, cancel.origin);
   });
+  /** Aborted on every broker disconnect and shutdown so pending lane ACKs settle immediately. */
+  let connectionAbort = new AbortController();
   const producers = new StreamProducerManager(
     config,
     {
       head: (head) =>
-        laneStreamAck((resolve) => client.emit('stream:head', head, resolve)),
-      chunk: (chunk) =>
-        laneStreamAck((resolve) => client.emit('stream:chunk', chunk, resolve)),
-      end: (end) => laneStreamAck((resolve) => client.emit('stream:end', end, resolve)),
+        laneStreamAck(
+          (resolve) => client.emit('stream:head', head, resolve),
+          undefined,
+          connectionAbort.signal,
+        ),
+      chunk: (chunk: StreamChunk) => {
+        const outbound =
+          (brokerProtocolVersion ?? 1) < WIRE_PROTOCOL_VERSION && chunk.encoding === 'raw'
+            ? toBase64StreamChunk(chunk)
+            : chunk;
+        return laneStreamAck(
+          (resolve) => client.emit('stream:chunk', outbound, resolve),
+          undefined,
+          connectionAbort.signal,
+        );
+      },
+      end: (end) =>
+        laneStreamAck(
+          (resolve) => client.emit('stream:end', end, resolve),
+          undefined,
+          connectionAbort.signal,
+        ),
       error: (error) =>
-        laneStreamAck((resolve) => client.emit('stream:error', error, resolve)),
+        laneStreamAck(
+          (resolve) => client.emit('stream:error', error, resolve),
+          undefined,
+          connectionAbort.signal,
+        ),
     },
     streamAdmission,
     serviceExecutor,
@@ -170,18 +233,78 @@ export function createLaneAgent(
   const probes = new LanePeerProbes(client);
   const rpc = new LaneRpc(config, client, executionAdmission);
   const control = createLaneControl(client, config.id);
+  const sshCallers = new SshCallerManager(config.nodeId);
+  const sshTransport = {
+    open: (
+      message: Parameters<typeof client.emit<'ssh:open'>>[1],
+      acknowledge: Parameters<typeof client.emit<'ssh:open'>>[2],
+    ) => client.emit('ssh:open', message, acknowledge),
+    data: (frame: Parameters<typeof client.emit<'ssh:data'>>[1]) => {
+      client.emit('ssh:data', frame);
+    },
+    window: (frame: Parameters<typeof client.emit<'ssh:window'>>[1]) => {
+      client.emit('ssh:window', frame);
+    },
+    halfClose: (frame: Parameters<typeof client.emit<'ssh:half-close'>>[1]) => {
+      client.emit('ssh:half-close', frame);
+    },
+    close: (frame: Parameters<typeof client.emit<'ssh:close'>>[1]) => {
+      client.emit('ssh:close', frame);
+    },
+  };
+  client.on('ssh:accept', (request, acknowledge) => {
+    if (sshTargets === undefined) {
+      acknowledge({
+        accepted: false,
+        failure: 'denied',
+        refusal: 'policy',
+        retryAfterMs: null,
+        transportCause: null,
+        detail: `ssh is disabled on ${config.nodeId}`,
+        initialWindowBytes: null,
+      });
+      return;
+    }
+    sshTargets.accept(config.id, request, sshTransport, acknowledge);
+  });
+  client.on('ssh:data', (frame) => {
+    if (!sshCallers.data(frame)) sshTargets?.data(config.id, frame);
+  });
+  client.on('ssh:window', (frame) => {
+    if (!sshCallers.window(frame)) sshTargets?.window(config.id, frame);
+  });
+  client.on('ssh:half-close', (frame) => {
+    if (!sshCallers.halfClose(frame)) sshTargets?.halfClose(config.id, frame);
+  });
+  client.on('ssh:close', (frame) => {
+    if (!sshCallers.close(frame)) sshTargets?.close(config.id, frame);
+  });
   bindLaneStreams(client, consumers, producers);
   bindLaneEventDelivery(client, eventConsumers);
   // Incremented on every connection state transition so a late `nodes:list` acknowledgement from
   // a previous session cannot inject stale RTT samples after disconnect or reconnect.
   let presenceGeneration = 0;
-  client.on('broker:welcome', (welcome) =>
-    releaseWelcome.onWelcome(welcome, client.connected),
-  );
+  client.on('broker:welcome', (welcome) => {
+    brokerProtocolVersion = welcome.protocolVersion;
+    releaseWelcome.onWelcome(welcome, client.connected);
+    if (
+      client.connected &&
+      welcome.protocolVersion >= WIRE_PROTOCOL_VERSION &&
+      announcedDirectEndpoints.length > 0
+    ) {
+      client.emit('direct:announce', {
+        endpoints: [...announcedDirectEndpoints],
+      });
+    }
+  });
+  client.on('direct:peers', (hints) => {
+    for (const listener of directHintListeners) listener(hints);
+  });
   client.onConnectionChange((connected, reason) => {
     presenceGeneration += 1;
     const generation = presenceGeneration;
     if (connected) {
+      if (connectionAbort.signal.aborted) connectionAbort = new AbortController();
       presence.connect((accept) => {
         const started = performance.now();
         return client.emit('nodes:list', (nodes) => {
@@ -194,6 +317,8 @@ export function createLaneAgent(
         });
       });
     } else {
+      brokerProtocolVersion = null;
+      connectionAbort.abort();
       rttObserver?.onDisconnect?.();
       presence.disconnect();
     }
@@ -244,36 +369,53 @@ export function createLaneAgent(
     eventConsumers.clear();
     publishAdmission.disconnect();
     services.disconnect();
+    sshCallers.disconnect();
+    sshTargets?.disconnectLane(config.id);
     void producers.stop();
   });
 
   const openStream = (
     request: LocalStreamRequest,
+    callerProcess?: CallerProcess,
   ): AsyncIterableIterator<StreamConsumerEvent> =>
     openLaneStream(
       {
-        nodeId: config.nodeId,
-        defaultTimeoutMs: config.defaultTimeoutMs,
-        maxBufferedBytes: config.admission.maxStreamBufferedBytes,
+        nodeId: currentConfig.nodeId,
+        defaultTimeoutMs: currentConfig.defaultTimeoutMs,
+        maxBufferedBytes: currentConfig.admission.maxStreamBufferedBytes,
       },
       consumers,
       streamSlots,
       {
         window: (window) =>
-          laneStreamAck((resolve) => client.emit('stream:window', window, resolve)),
+          laneStreamAck(
+            (resolve) => client.emit('stream:window', window, resolve),
+            undefined,
+            connectionAbort.signal,
+          ),
         cancel: (cancel) =>
-          laneStreamAck((resolve) => client.emit('stream:cancel', cancel, resolve)),
-        open: (message, acknowledge) => client.emit('stream:open', message, acknowledge),
+          laneStreamAck(
+            (resolve) => client.emit('stream:cancel', cancel, resolve),
+            undefined,
+            connectionAbort.signal,
+          ),
+        open: (message, acknowledge) => {
+          if (
+            message.callerProcess !== undefined &&
+            (brokerProtocolVersion ?? 1) < WIRE_PROTOCOL_CALLER_PROCESS_VERSION
+          ) {
+            const { callerProcess: _omitted, ...compat } = message;
+            return client.emit('stream:open', compat, acknowledge);
+          }
+          return client.emit('stream:open', message, acknowledge);
+        },
       },
       request,
+      callerProcess,
     );
 
   const publishEvent = (req: EventPublish, signal?: AbortSignal): Promise<EventAck> => {
-    const denied = eventTopicRefusal(
-      topicAllowance(config.events, 'publish'),
-      req.topic,
-      'publish',
-    );
+    const denied = eventTopicRefusal(publishAllowance, req.topic, 'publish');
     if (denied !== null) return Promise.resolve(rejectedEventAck(denied));
     const start = performance.now();
     // Zero because this IS the start of the measurement, stated rather than defaulted — the same
@@ -304,9 +446,11 @@ export function createLaneAgent(
   ): AsyncIterableIterator<EventDelivery> =>
     openLaneEventSubscription(
       {
-        nodeId: config.nodeId,
-        allowance: topicAllowance(config.events, 'subscribe'),
-        maxBuffered: config.admission.maxEventBufferedPerSubscription,
+        nodeId: currentConfig.nodeId,
+        allowance: subscribeAllowance,
+        currentAllowance: () => subscribeAllowance,
+        maxBuffered: currentConfig.admission.maxEventBufferedPerSubscription,
+        disconnectSignal: () => connectionAbort.signal,
       },
       eventConsumers,
       eventSlots,
@@ -321,8 +465,8 @@ export function createLaneAgent(
 
   const status = async (): Promise<AgentStatus> =>
     laneStatus({
-      config,
-      origin,
+      config: currentConfig,
+      origin: currentOrigin,
       connected: client.connected,
       lastCheck: releaseWelcome.current,
       lastFailure,
@@ -336,16 +480,101 @@ export function createLaneAgent(
 
   client.connect();
 
+  const openSsh = (
+    request: SshCallerOpenRequest,
+    callbacks: SshCallerCallbacks,
+  ): Promise<SshCallerOpenResult> =>
+    sshCallers.open(
+      request,
+      sshTransport,
+      callbacks,
+      brokerProtocolVersion,
+      WIRE_PROTOCOL_CALLER_PROCESS_VERSION,
+    );
+
   const agent: LaneAgent = {
-    invokeService: (request, signal) => services.call(request, signal),
+    invokeService: (request, signal, callerProcess, invocationId) =>
+      services.call(request, signal, callerProcess, invocationId),
     presence,
     probePeer: (to) => probes.probe(to),
     call: (request, signal) => rpc.call(request, signal),
     openStream,
+    openSsh,
     publishEvent,
     subscribeEvents,
+    revokeDisallowedStreams: (policy) => producers.revokeDisallowed(policy),
+    revokeDeviceStreams: (device) => producers.revokeDevice(device),
+    updateConfig: (nextConfig, nextOrigin) => {
+      currentConfig = {
+        ...nextConfig,
+        id: config.id,
+        url: config.url,
+        token: config.token,
+        ...(config.certificate === undefined ? {} : { certificate: config.certificate }),
+        ...(config.reconnect === undefined ? {} : { reconnect: config.reconnect }),
+      };
+      if (nextOrigin !== undefined) currentOrigin = nextOrigin;
+      publishAllowance = topicAllowance(nextConfig.events, 'publish');
+      subscribeAllowance = topicAllowance(nextConfig.events, 'subscribe');
+    },
+    revokeDisallowedSubscriptions: () => {
+      for (const consumer of [...eventConsumers.values()]) {
+        const denied = eventTopicRefusal(subscribeAllowance, consumer.topic, 'subscribe');
+        if (denied === null) continue;
+        consumer.push({
+          subscriptionId: consumer.subscriptionId,
+          topic: consumer.topic,
+          from: 'broker',
+          ...denied,
+        });
+        client.emit(
+          'event:unsubscribe',
+          {
+            subscriptionId: consumer.subscriptionId,
+            topic: consumer.topic,
+            subscriber: currentConfig.nodeId,
+            reason: denied.detail,
+          },
+          () => {},
+        );
+      }
+    },
+    stopProducers: () => producers.stop(true),
+    announceDirectEndpoints: (endpoints) => {
+      announcedDirectEndpoints = endpoints.map((ep) => ({
+        host: ep.host,
+        port: ep.port,
+      }));
+      if (client.connected && (brokerProtocolVersion ?? 1) >= WIRE_PROTOCOL_VERSION) {
+        client.emit('direct:announce', { endpoints: [...announcedDirectEndpoints] });
+      }
+    },
+    onDirectPeerHints: (listener) => {
+      directHintListeners.add(listener);
+    },
     ...control,
     status,
+    laneState: () => {
+      const nodes = presence.list();
+      return {
+        lane: {
+          id: config.id,
+          url: config.url,
+          connected: client.connected,
+          serves: currentConfig.serves,
+          nodesVisible: nodes.length,
+          presence: !client.connected
+            ? 'disconnected'
+            : presence.ready
+              ? 'ready'
+              : presence.pending
+                ? 'pending'
+                : 'unavailable',
+          lastFailure: client.connected ? null : lastFailure,
+        },
+        nodes,
+      };
+    },
     get connected() {
       return client.connected;
     },
@@ -353,12 +582,18 @@ export function createLaneAgent(
       return lastFailure?.refused === true;
     },
     drainLocal: async () => {
+      // Stop active producers synchronously BEFORE `serviceExecutor.drain()` aborts owner HTTP
+      // bodies so quiet open streams cancel cleanly instead of emitting a late `stream:error`
+      // into a closing lane and pinning `streamAdmission.drain()` on `LANE_ACK_TIMEOUT_MS`.
+      const producerStop = producers.stop(true);
       streamSlots.stopAdmission();
       eventSlots.stopAdmission();
+      sshCallers.stop();
       services.disconnect('agent-shutdown');
+      await producerStop;
       await serviceExecutor.drain();
       probes.disconnect();
-      await rpc.drain();
+      await rpc.drain(detachedCommands);
       await Promise.all([...consumers.values()].map((consumer) => consumer.return()));
       consumers.clear();
       await Promise.all(
@@ -371,6 +606,7 @@ export function createLaneAgent(
       await agent.drainLocal();
       await producers.stop(true);
       publishAdmission.disconnect();
+      connectionAbort.abort();
       client.disconnect();
     },
   };

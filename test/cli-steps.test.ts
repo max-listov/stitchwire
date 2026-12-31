@@ -39,6 +39,7 @@ import { temporaryFile } from './temporary.ts';
  */
 
 const CLI = join(import.meta.dir, '..', 'packages', 'runtime', 'src', 'cli', 'main.ts');
+const STEPS_MODULE = join(CLI, '..', 'steps.ts');
 const CALLER_TOKEN = 'c'.repeat(40);
 const WORKER_TOKEN = 'w'.repeat(40);
 const GHOST_TOKEN = 'g'.repeat(40);
@@ -761,6 +762,34 @@ describe('refusal, failure and interruption', () => {
         { name: 'Truncated', value: 'No' },
       ],
     });
+  });
+
+  test('a step says running only after the command hears the signals that stop it', async () => {
+    const stepsFile = join(workDir, 'signals-first.jsonl');
+    // The order is read in a process of its own: under `bun test` no command writes a step.
+    const probe = `
+      const { existsSync } = await import('node:fs');
+      const { runWithCliStep } = await import(${JSON.stringify(STEPS_MODULE)});
+      const writtenBefore = {};
+      process.on('newListener', (event) => {
+        if (event === 'SIGINT' || event === 'SIGTERM')
+          writtenBefore[event] = existsSync(process.env.STITCHKIT_STEPS);
+      });
+      await runWithCliStep(['status'], async () => 0);
+      console.log(JSON.stringify(writtenBefore));`;
+    const child = Bun.spawn(['bun', '-e', probe], {
+      env: { ...commandEnv(), STITCHKIT_STEPS: stepsFile },
+      stdout: 'pipe',
+      stderr: 'inherit',
+    });
+    expect(JSON.parse(await new Response(child.stdout).text())).toEqual({
+      SIGINT: false,
+      SIGTERM: false,
+    });
+    expect(readSteps(stepsFile).map((line) => line.state)).toEqual([
+      'running',
+      'succeeded',
+    ]);
   });
 
   test('an interrupted command closes its step instead of staying running', async () => {

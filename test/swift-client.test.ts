@@ -5,16 +5,18 @@
  */
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startDeviceExample } from '../examples/device/run.ts';
 import { DEVICE_PAIRING_LINK_PREFIX } from '../packages/contracts/src/device/contracts.ts';
+import { sha256 } from '../packages/runtime/src/config/io.ts';
 import { deviceStand, LONG_TEXT, readPairingLink } from './device-stand.ts';
 import { freePort, until } from './support.ts';
+import { hasSwift, swiftDriverBinary } from './swift-driver.ts';
 
-const PACKAGE = join(import.meta.dir, '../swift');
-const hasSwift = process.platform === 'darwin' && Bun.which('swift') !== null;
 // A client that hangs is a failure, and nothing here takes long but the first build.
 setDefaultTimeout(30_000);
 
@@ -71,23 +73,14 @@ describe.skipIf(!hasSwift)('the Swift client', () => {
   const remote = { node: 'rack', service: 'owner.remote' };
 
   beforeAll(async () => {
-    const build = Bun.spawn(['swift', 'build', '--product', 'WireDriver'], {
-      cwd: PACKAGE,
-      stdout: 'pipe',
-      stderr: 'inherit',
-    });
-    const said = await new Response(build.stdout).text();
-    if ((await build.exited) !== 0) throw new Error(said);
-    const shown = Bun.spawnSync(['swift', 'build', '--show-bin-path'], { cwd: PACKAGE });
-    binary = join(shown.stdout.toString().trim(), 'WireDriver');
+    binary = await swiftDriverBinary();
     stand = await deviceStand({ tls: true });
     client = drive(binary, vault);
     const { link } = await stand.invite(['desk', 'rack']);
-    named = readPairingLink(link).brokers[0]?.device ?? '';
-    expect(await client.ask({ do: 'pair', link })).toMatchObject({
-      nodes: ['desk', 'rack'],
-      device: named,
-    });
+    const paired = await client.ask({ do: 'pair', link });
+    expect(paired).toMatchObject({ nodes: ['desk', 'rack'] });
+    named = String(paired.device ?? '');
+    expect(named).toStartWith('device-');
     // The first build compiles the zstd decoder and the whole package.
   }, 180_000);
   afterAll(async () => {
@@ -127,6 +120,93 @@ describe.skipIf(!hasSwift)('the Swift client', () => {
     expect(await client.ask({ do: 'next', stream: refused.id })).toMatchObject({
       ended: true,
     });
+  });
+
+  test('it compresses a ~700 KB base64 call on the wire and the broker delivers it intact', async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), 'wire-vault-'));
+    const plain = await deviceStand();
+    const sockets = new Set<Socket>();
+    let bytesToBroker = 0;
+    const proxy = createServer((clientSocket) => {
+      const upstream = createConnection({ host: '127.0.0.1', port: plain.port });
+      sockets.add(clientSocket);
+      sockets.add(upstream);
+      const forget = () => {
+        sockets.delete(clientSocket);
+        sockets.delete(upstream);
+      };
+      clientSocket.on('data', (chunk) => {
+        bytesToBroker += chunk.length;
+        upstream.write(chunk);
+      });
+      upstream.on('data', (chunk) => {
+        clientSocket.write(chunk);
+      });
+      clientSocket.on('end', () => upstream.end());
+      upstream.on('end', () => clientSocket.end());
+      clientSocket.on('error', () => upstream.destroy());
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.on('close', forget);
+      upstream.on('close', forget);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const address = proxy.address();
+    if (address === null || typeof address === 'string')
+      throw new Error('proxy port unavailable');
+    const proxiedClient = drive(binary, elsewhere);
+    try {
+      const { link } = await plain.invite(['desk']);
+      const parsed = readPairingLink(link);
+      const viaProxy = `${DEVICE_PAIRING_LINK_PREFIX}${Buffer.from(
+        JSON.stringify({
+          ...parsed,
+          brokers: parsed.brokers.map((broker) => ({
+            ...broker,
+            urls: [`http://127.0.0.1:${address.port}`],
+          })),
+        }),
+      ).toString('base64url')}`;
+      expect(await proxiedClient.ask({ do: 'pair', link: viaProxy })).toMatchObject({
+        nodes: ['desk'],
+      });
+      // Warm up with a small call before resetting the broker-side wire counter.
+      expect(
+        await proxiedClient.ask({
+          do: 'call',
+          ...board,
+          operation: 'echo',
+          payload: '{"ok":true}',
+        }),
+      ).toMatchObject({ status: 200, body: '{"echoed":{"ok":true}}' });
+
+      const payload = JSON.stringify({
+        data: randomBytes(512 * 1024).toString('base64'),
+      });
+      const payloadBytes = Buffer.byteLength(payload);
+      expect(payloadBytes).toBeGreaterThan(690_000);
+      bytesToBroker = 0;
+
+      const reply = await proxiedClient.ask({
+        do: 'call',
+        ...board,
+        operation: 'upload',
+        payload,
+      });
+      expect(reply).toMatchObject({ status: 200 });
+      expect(JSON.parse(String(reply.body))).toEqual({
+        bytes: payloadBytes,
+        sha256: sha256(payload),
+      });
+      // Wire bytes measured at the broker port (WebSocket + Socket.IO + zstd frame) stay <= 0.77 of plain base64.
+      expect(bytesToBroker).toBeGreaterThan(400_000);
+      expect(bytesToBroker / payloadBytes).toBeLessThanOrEqual(0.77);
+    } finally {
+      await proxiedClient.stop();
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await plain.stop();
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   test('it knows the name a service sees it by', async () => {

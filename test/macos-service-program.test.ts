@@ -10,15 +10,20 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createRealtimeClient } from 'stitchkit';
 import { inspectResponsibleProcess } from 'stitchkit/service-host/macos';
 import { createTestMac } from 'stitchkit/testing/macos';
+import { WIRE_PROTOCOL_VERSION } from '../packages/contracts/src/protocol/protocol-version.ts';
+import { wireContract } from '../packages/contracts/src/realtime-contract.ts';
 import { startBroker } from '../packages/runtime/src/broker/runtime.ts';
 import { NodeConfigSchema } from '../packages/runtime/src/config/node.ts';
 import { startAgent } from '../packages/runtime/src/node/agent-application.ts';
 import { RELEASE_VERSION } from '../packages/runtime/src/release-version.ts';
+import { loadLanePeer } from '../packages/runtime/src/transport/lane-peer.ts';
 import { buildProgram, thisSystem } from '../scripts/release/program.ts';
 import {
   brokerConfig,
+  brokerHealth,
   freePort,
   PROCESS_START_CEILING_MS,
   until,
@@ -217,6 +222,88 @@ describe.if(process.platform === 'darwin')('the program of the macOS service', (
       worker.kill();
       await caller.stop();
       await broker.stop();
+    }
+  }, 60_000);
+
+  test('broker started from the compiled single-file program resolves node country without node_modules beside it', async () => {
+    const geoDir = join(work, 'geo-broker');
+    mkdirSync(geoDir, { recursive: true, mode: 0o700 });
+    const port = freePort();
+    const geoTokens = {
+      pub: 'pub-program-token'.padEnd(40, 'p'),
+      nat: 'nat-program-token'.padEnd(40, 'n'),
+      never: 'never-program-token'.padEnd(40, 'v'),
+    };
+    const cfgPath = join(geoDir, 'broker.json');
+    writeFileSync(
+      cfgPath,
+      JSON.stringify(
+        brokerConfig(geoTokens, { port, auditPath: join(geoDir, 'audit.jsonl') }),
+      ),
+      { mode: 0o600 },
+    );
+    const brokerProc = Bun.spawn([program, 'broker', '--config', cfgPath], {
+      cwd: geoDir,
+      env: { HOME: geoDir, PATH: '/usr/bin:/bin' },
+      stdout: 'ignore',
+      stderr: 'inherit',
+    });
+    const peers: Array<{ disconnect(): void }> = [];
+    const dial = async (nodeId: keyof typeof geoTokens, forwardedFor: string) => {
+      const client = createRealtimeClient(wireContract, {
+        url: `http://127.0.0.1:${port}`,
+        peers: { client: loadLanePeer },
+        auth: () => ({
+          nodeId,
+          token: geoTokens[nodeId],
+          serves: true,
+          version: RELEASE_VERSION,
+          protocolVersion: WIRE_PROTOCOL_VERSION,
+        }),
+        extraHeaders: { 'x-forwarded-for': forwardedFor },
+        withCredentials: false,
+        transports: ['websocket'],
+      });
+      peers.push(client);
+      client.connect();
+      expect(await until(() => client.connected, PROCESS_START_CEILING_MS)).toBe(true);
+    };
+    try {
+      expect(
+        await until(async () => {
+          try {
+            return (await brokerHealth(port)).ok;
+          } catch {
+            return false;
+          }
+        }, PROCESS_START_CEILING_MS),
+      ).toBe(true);
+
+      await dial('pub', '193.99.144.80');
+      await dial('nat', '192.168.1.42');
+
+      expect(
+        await until(async () => {
+          const h = await brokerHealth(port);
+          return (
+            h.nodes.some((n) => n.nodeId === 'pub' && n.online) &&
+            h.nodes.some((n) => n.nodeId === 'nat' && n.online)
+          );
+        }, PROCESS_START_CEILING_MS),
+      ).toBe(true);
+
+      const health = await brokerHealth(port);
+      const byId = new Map(health.nodes.map((n) => [n.nodeId, n]));
+      expect(byId.get('pub')?.country).toBe('DE');
+      expect(byId.get('nat')?.country).toBeNull();
+      expect(byId.get('never')?.country).toBeNull();
+      const rawHealth = JSON.stringify(health);
+      expect(rawHealth).not.toContain('193.99.144.80');
+      expect(rawHealth).not.toContain('192.168.1.42');
+    } finally {
+      for (const p of peers) p.disconnect();
+      brokerProc.kill('SIGTERM');
+      await brokerProc.exited;
     }
   }, 60_000);
 });

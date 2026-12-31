@@ -21,9 +21,6 @@ import {
 } from '../packages/runtime/src/service/half.ts';
 import { freePort } from './support.ts';
 
-/** The configuration file is looked at this often here; a machine takes five seconds. */
-const WATCH_MS = 50;
-
 type Options = { platform?: ConnectPlace['platform']; version?: string };
 
 /** One machine of a person: its own files, and its halves running in this process instead of a service. */
@@ -60,7 +57,7 @@ export function connectStand() {
           path: files.nodeConfig,
           load: parseNodeConfigBytes,
           start: (config, reload, origin) => startAgent(config, origin, reload),
-          watchMs: WATCH_MS,
+          update: (handle, config, origin) => handle.update(config, origin),
         }),
       broker: () =>
         startReloaded({
@@ -69,7 +66,8 @@ export function connectStand() {
           load: parseBrokerConfigBytes,
           start: (config, reload, { path, sha256 }) =>
             startBroker(config, { configPath: path, reload, configSha256: sha256 }),
-          watchMs: WATCH_MS,
+          update: (handle, config, { sha256 }) =>
+            handle.update(config, { configSha256: sha256 }),
         }),
     };
     const place: ConnectPlace = {

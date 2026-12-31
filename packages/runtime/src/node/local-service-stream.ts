@@ -8,6 +8,7 @@ import {
 } from '../../../contracts/src/protocol/bounds.ts';
 import {
   capacityRefusal,
+  policyRefusal,
   transportFailure,
 } from '../../../contracts/src/protocol/failure.ts';
 import { nowIso } from '../../../contracts/src/protocol/identity.ts';
@@ -15,8 +16,11 @@ import type {
   StreamInvoke,
   StreamLimits,
 } from '../../../contracts/src/protocol/stream.ts';
+import type { CallerProcess } from '../../../contracts/src/service/contracts.ts';
+import type { ServicePolicy } from '../../../contracts/src/service/policy-schema.ts';
 import type { NodeConfig } from '../config/node.ts';
 import type { ServiceExecutor } from '../service/executor.ts';
+import { isServiceStreamStillAuthorized } from '../service/policy.ts';
 import type { ExecutionAdmission } from './admission.ts';
 import { LOCAL_STREAM_CONSUMER_LIMIT_DETAIL } from './lane-stream.ts';
 import { StreamConsumer, type StreamConsumerEvent } from './stream-consumer.ts';
@@ -40,16 +44,25 @@ export class LocalServiceStreamCoordinator {
   private readonly sessions = new Map<string, ActiveLocalStream>();
   private closed = false;
 
+  private defaultTimeoutMs: number;
+
   constructor(
     private readonly config: NodeConfig,
     private readonly serviceExecutor: Pick<ServiceExecutor, 'openStream'>,
     private readonly consumerSlots: BoundedAdmission,
     private readonly streamAdmission: ExecutionAdmission,
     private readonly slowConsumerTimeoutMs = DEFAULT_STREAM_SLOW_CONSUMER_TIMEOUT_MS,
-  ) {}
+  ) {
+    this.defaultTimeoutMs = config.defaultTimeoutMs;
+  }
+
+  updateDefaultTimeoutMs(timeoutMs: number): void {
+    this.defaultTimeoutMs = timeoutMs;
+  }
 
   open(
     request: Extract<LocalStreamRequest, { source: { kind: 'service' } }>,
+    callerProcess?: CallerProcess,
   ): AsyncIterableIterator<StreamConsumerEvent> {
     const streamId = crypto.randomUUID();
     if (this.closed) {
@@ -63,13 +76,16 @@ export class LocalServiceStreamCoordinator {
         },
         () => {},
       );
-      closedConsumer.pushFailure({
-        streamId,
-        from: this.config.nodeId,
-        // Pre-dispatch refusal: nothing reached the owner, so delivery must stay `not-dispatched`.
-        ...transportFailure('no-connected-lane', 'agent is shutting down'),
-        reason: 'disconnect',
-      });
+      closedConsumer.pushFailure(
+        {
+          streamId,
+          from: this.config.nodeId,
+          // Pre-dispatch refusal: nothing reached the owner, so delivery must stay `not-dispatched`.
+          ...transportFailure('no-connected-lane', 'agent is shutting down'),
+          reason: 'disconnect',
+        },
+        'not-dispatched',
+      );
       return closedConsumer;
     }
 
@@ -105,12 +121,15 @@ export class LocalServiceStreamCoordinator {
     );
 
     if (consumerSlot.outcome === 'refused') {
-      consumer.pushFailure({
-        streamId,
-        from: this.config.nodeId,
-        ...capacityRefusal(LOCAL_STREAM_CONSUMER_LIMIT_DETAIL),
-        reason: 'limit',
-      });
+      consumer.pushFailure(
+        {
+          streamId,
+          from: this.config.nodeId,
+          ...capacityRefusal(LOCAL_STREAM_CONSUMER_LIMIT_DETAIL),
+          reason: 'limit',
+        },
+        'not-dispatched',
+      );
       return consumer;
     }
 
@@ -119,12 +138,15 @@ export class LocalServiceStreamCoordinator {
     );
     if (!producerLease.accepted) {
       // Pushing failure triggers `releaseConsumerSlot` through `StreamConsumer`'s `onDone`.
-      consumer.pushFailure({
-        streamId,
-        from: this.config.nodeId,
-        ...producerLease.refused,
-        reason: 'limit',
-      });
+      consumer.pushFailure(
+        {
+          streamId,
+          from: this.config.nodeId,
+          ...producerLease.refused,
+          reason: 'limit',
+        },
+        'not-dispatched',
+      );
       return consumer;
     }
 
@@ -145,7 +167,8 @@ export class LocalServiceStreamCoordinator {
         from: this.config.nodeId,
         to: request.to,
         source: request.source,
-        timeoutMs: request.timeoutMs ?? this.config.defaultTimeoutMs,
+        ...(callerProcess === undefined ? {} : { callerProcess }),
+        timeoutMs: request.timeoutMs ?? this.defaultTimeoutMs,
         requestedWindowBytes: maxWindowBytes,
       },
       limits,
@@ -190,6 +213,30 @@ export class LocalServiceStreamCoordinator {
     entry.done = producer.run();
     if (!producerDone) this.sessions.set(streamId, entry);
     return consumer;
+  }
+
+  /** Aborts active loopback service streams whose binding or grant disappeared from `policy`. */
+  revokeDisallowed(policy: ServicePolicy): void {
+    for (const entry of [...this.sessions.values()]) {
+      const open = entry.producer.open;
+      if (open.source.kind !== 'service') continue;
+      if (
+        isServiceStreamStillAuthorized(policy, this.config.nodeId, {
+          from: open.from,
+          to: open.to,
+          device: open.device,
+          source: open.source,
+        })
+      )
+        continue;
+      entry.consumer.abort({
+        streamId: entry.consumer.streamId,
+        from: this.config.nodeId,
+        ...policyRefusal('service grant was revoked while stream was open'),
+        reason: 'error',
+      });
+      void entry.producer.cancel('cancelled', false);
+    }
   }
 
   /**

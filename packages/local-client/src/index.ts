@@ -40,13 +40,34 @@ export {
 } from './error-chain.ts';
 export { WireClientError } from './errors.ts';
 export type { WireFeed } from './feed.ts';
+export {
+  createFileTransferClient,
+  type FileDownloadResult,
+  type FileTransferClientOptions,
+  type FileTransferErrorCode,
+  type FileTransferProgress,
+  type FileUploadResult,
+  WireFileTransferError,
+} from './file-transfer.ts';
 export type {
   FollowItem,
   FollowOptions,
   FollowPosition,
   FollowProblem,
 } from './follow.ts';
-export { createServiceIngress, type ServiceCaller, serviceCaller } from './ingress.ts';
+export type { FollowPermanentFailurePolicy } from './follow-loop.ts';
+export {
+  type FollowServiceErrorDecision,
+  type FollowServiceItem,
+  type FollowServiceOptions,
+  type FollowServiceProblem,
+  followServiceStream,
+} from './follow-service.ts';
+export type {
+  FollowStateItem,
+  FollowStateOptions,
+  FollowStateProblem,
+} from './follow-state.ts';
 export type { RequestOptions, WireClientOptions } from './options.ts';
 export {
   defaultConfigDir,
@@ -61,9 +82,31 @@ export {
   type WirePathOptions,
 } from './paths.ts';
 export {
+  createWireClientPool,
+  DEFAULT_WIRE_CLIENT_POOL_IDLE_MS,
+  type WireClientPool,
+  type WireClientPoolLease,
+  type WireClientPoolOptions,
+  type WireClientPoolStats,
+} from './pool.ts';
+export {
   decodeWireData,
   type EventFlowItem,
   type EventItem,
   type StreamItem,
 } from './readers.ts';
 export { createServiceFetch, WireServiceError } from './service.ts';
+export {
+  createServiceCallQueue,
+  withServiceCallQueue,
+} from './service-call-queue.ts';
+export {
+  DEFAULT_SERVICE_CALL_QUEUE_MAX_WAITING,
+  type ServiceCallQueue,
+  type ServiceCallQueueLaneSnapshot,
+  type ServiceCallQueueObservation,
+  type ServiceCallQueueOptions,
+  type ServiceCallQueueRunOptions,
+  type ServiceCallQueueSnapshot,
+  type ServiceCallQueueTarget,
+} from './service-call-queue-support.ts';

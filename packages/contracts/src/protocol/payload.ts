@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_ARG_BYTES, MAX_STDIN_BYTES } from './bounds.ts';
+import { lazySchema } from './lazy-schema.ts';
 
 const utf8Encoder = new TextEncoder();
 /** One reused scratch buffer: the count encodes into it slice by slice and keeps nothing. */
@@ -74,8 +75,27 @@ export function canonicalBase64ByteLength(data: string): number {
   return (len >>> 2) * 3 - pad;
 }
 
+/**
+ * Encodes raw bytes to canonical RFC 4648 base64. Uses native `Buffer` in Bun/Node and falls back
+ * to `btoa` in browser runtimes where `Buffer` is absent.
+ */
+export function encodeBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
+      'base64',
+    );
+  }
+  let binary = '';
+  const step = 0x8000;
+  for (let offset = 0; offset < bytes.byteLength; offset += step) {
+    const slice = bytes.subarray(offset, Math.min(offset + step, bytes.byteLength));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
 /** One argument of a command or stream profile: non-empty, within the argument byte bound. */
-export const BoundedArgSchema = z.string().min(1).max(MAX_ARG_BYTES);
+export const BoundedArgSchema = lazySchema(() => z.string().min(1).max(MAX_ARG_BYTES));
 
 /** `data` must be canonical base64 of exactly `bytes` bytes: what is declared is what was sent. */
 export function base64PayloadRefinement(

@@ -17,8 +17,9 @@ The example's socket sits in a fresh `mkdtemp` directory (`0700`); a persistent 
 user can enter.
 
 For a standalone client, install the locally built tarball from `dist/client/` using `bun add
-<absolute-archive-path>`. Import `createWireClient`, `createServiceFetch`, `createServiceIngress`,
-`serviceCaller` and `serviceDescriptorFromContract` from `@stitchwire/client`, not repository source.
+<absolute-archive-path>`. Import `createWireClient`, `createServiceFetch` and
+`serviceDescriptorFromContract` from `@stitchwire/client`, and import `createServiceIngress` and
+`serviceCaller` from `@stitchwire/client/server`, not repository source.
 `bun run check:client-package` proves that isolated installation on Bun/Node. Runtime installation requires Bun and the executable `dist/stitchwire`.
 
 Operator sequence for persistent deployment:

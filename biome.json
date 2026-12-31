@@ -2,7 +2,7 @@
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "extends": ["stitchdevkit/quality/biome", "./.devkit/plugins/restricted-imports.json"],
   "files": {
-    "includes": ["**", "!!**/node_modules", "!!**/dist", "!!**/.build"]
+    "includes": ["**", "!!**/node_modules", "!!**/dist", "!!**/.build", "!!rust/target"]
   },
   "overrides": [
     {
@@ -18,11 +18,13 @@
     {
       "includes": [
         "packages/client/src/index.ts",
+        "packages/client/src/server.ts",
         "packages/client/src/connect.ts",
         "packages/client/src/contracts.ts",
         "packages/client/src/enrollment.ts",
         "packages/client/src/fleet.ts",
         "packages/local-client/src/index.ts",
+        "packages/local-client/src/server.ts",
         "packages/local-client/src/contracts.ts"
       ],
       "linter": {

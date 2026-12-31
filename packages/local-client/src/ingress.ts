@@ -1,9 +1,10 @@
-import { readBoundedBody } from 'stitchkit/http';
 import { defineRequestIngress, inheritRequestLifecycle } from 'stitchkit/server';
+import { readBoundedBody } from 'stitchkit/streams';
 import { z } from 'zod';
 import { jsonEnvelopeBytes } from '../../contracts/src/protocol/json-bounds.ts';
 import { serviceOperationTimeout } from '../../contracts/src/service/budgets.ts';
 import {
+  type CallerProcess,
   SERVICE_MAX_TIMEOUT_MS,
   ServiceIngressSchema,
 } from '../../contracts/src/service/contracts.ts';
@@ -20,6 +21,12 @@ export interface ServiceCaller {
   readonly caller: string;
   /** The caller is a phone or tablet paired with this machine, admitted by `devices` of the declaration. */
   readonly device: boolean;
+  /**
+   * Kernel-observed local process on the calling node (`SO_PEERCRED` on Linux,
+   * `LOCAL_PEERTOKEN`/`proc_pidpath` on macOS). `null` for devices, pre-protocol-2 callers, or
+   * runtimes where the kernel cannot identify the local peer.
+   */
+  readonly process: CallerProcess | null;
   readonly operation: string;
   readonly id: string;
   readonly traceId: string;
@@ -152,6 +159,7 @@ export function createServiceIngress<TServer = unknown>(options: {
     delivered.attach(forwarded, {
       caller: call.caller,
       device: call.device === true,
+      process: call.callerProcess ?? null,
       operation: call.operation,
       id: call.id,
       traceId: trace.success ? trace.data : call.id,

@@ -6,6 +6,7 @@ import {
 } from './bounds.ts';
 import { TopicNameSchema } from './event.ts';
 import { NodeIdSchema } from './identity.ts';
+import { lazySchema } from './lazy-schema.ts';
 import { schemaParse } from './schema-parse.ts';
 
 /**
@@ -29,42 +30,46 @@ import { schemaParse } from './schema-parse.ts';
  * knob defending nothing, while age and bytes each answer a different failure: value decaying, and
  * one loud topic evicting every other.
  */
-export const TopicRetentionSchema = z
-  .object({
-    maxAgeMs: z.number().int().min(0).max(MAX_TOPIC_RETAIN_AGE_MS).default(0),
-    maxBytes: z.number().int().min(0).max(MAX_TOPIC_RETAINED_BYTES).default(0),
-  })
-  .strict()
-  .superRefine((retain, ctx) => {
-    // Half a pair is a trap: one bound set and the other zero reads as "retention is on" and
-    // behaves as "retention is off", and the operator finds out from a gap months later.
-    if ((retain.maxAgeMs === 0) !== (retain.maxBytes === 0)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'retention needs both maxAgeMs and maxBytes, or neither',
-      });
-    }
-  });
+export const TopicRetentionSchema = lazySchema(() =>
+  z
+    .object({
+      maxAgeMs: z.number().int().min(0).max(MAX_TOPIC_RETAIN_AGE_MS).default(0),
+      maxBytes: z.number().int().min(0).max(MAX_TOPIC_RETAINED_BYTES).default(0),
+    })
+    .strict()
+    .superRefine((retain, ctx) => {
+      // Half a pair is a trap: one bound set and the other zero reads as "retention is on" and
+      // behaves as "retention is off", and the operator finds out from a gap months later.
+      if ((retain.maxAgeMs === 0) !== (retain.maxBytes === 0)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'retention needs both maxAgeMs and maxBytes, or neither',
+        });
+      }
+    }),
+);
 
 /** What a topic is, apart from who produces it and who may read it. */
-const TopicProfileFields = {
-  delivery: z.enum(['latest-wins', 'ordered']),
-  /** Publication frequency is observed, but the obligation to publish is declared. */
-  publicationMode: z.enum(['periodic', 'on-change']).optional(),
-  maxEventBytes: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_EVENT_BYTES)
-    .default(64 * 1024),
-  maxEventsPerSecond: z.number().int().min(1).max(60_000).default(100),
-  maxSubscribers: z.number().int().min(1).max(256).default(32),
-  queueDepth: z.number().int().min(1).max(1_024).default(64),
-  subscriberIdleMs: z.number().int().min(1_000).max(300_000).default(30_000),
-  retain: TopicRetentionSchema.default({ maxAgeMs: 0, maxBytes: 0 }),
-};
+function buildTopicProfileFields() {
+  return {
+    delivery: z.enum(['latest-wins', 'ordered']),
+    /** Publication frequency is observed, but the obligation to publish is declared. */
+    publicationMode: z.enum(['periodic', 'on-change']).optional(),
+    maxEventBytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_EVENT_BYTES)
+      .default(64 * 1024),
+    maxEventsPerSecond: z.number().int().min(1).max(60_000).default(100),
+    maxSubscribers: z.number().int().min(1).max(256).default(32),
+    queueDepth: z.number().int().min(1).max(1_024).default(64),
+    subscriberIdleMs: z.number().int().min(1_000).max(300_000).default(30_000),
+    retain: TopicRetentionSchema.default({ maxAgeMs: 0, maxBytes: 0 }),
+  };
+}
 
-const SubscribersSchema = z.array(NodeIdSchema).min(1).max(256);
+const SubscribersSchema = lazySchema(() => z.array(NodeIdSchema).min(1).max(256));
 
 function topicRefinement(
   topic: {
@@ -97,14 +102,16 @@ function topicRefinement(
 }
 
 /** A topic the broker routes: its producer, its readers and its profile. */
-export const TopicDeclarationSchema = z
-  .object({
-    producer: NodeIdSchema,
-    subscribers: SubscribersSchema,
-    ...TopicProfileFields,
-  })
-  .strict()
-  .superRefine(topicRefinement);
+export const TopicDeclarationSchema = lazySchema(() =>
+  z
+    .object({
+      producer: NodeIdSchema,
+      subscribers: SubscribersSchema,
+      ...buildTopicProfileFields(),
+    })
+    .strict()
+    .superRefine(topicRefinement),
+);
 export type TopicDeclaration = z.infer<typeof TopicDeclarationSchema>;
 
 /**
@@ -113,12 +120,14 @@ export type TopicDeclaration = z.infer<typeof TopicDeclarationSchema>;
  */
 const TOPIC_NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,126}[.:]$/;
 
-export const TopicNamespaceSchema = z
-  .string()
-  .regex(
-    TOPIC_NAMESPACE_PATTERN,
-    'a namespace is a topic-name prefix ending in "." or ":"',
-  );
+export const TopicNamespaceSchema = lazySchema(() =>
+  z
+    .string()
+    .regex(
+      TOPIC_NAMESPACE_PATTERN,
+      'a namespace is a topic-name prefix ending in "." or ":"',
+    ),
+);
 
 /**
  * Whether `topic` lies inside `namespace`: the namespace is one `TopicNamespaceSchema` accepts — the
@@ -181,21 +190,27 @@ export const TOPIC_MAX_DESCRIPTOR_BYTES = 64 * 1024;
  * A topic profile as its owner declares it. The producer is whoever sends the declaration, so it is
  * not written here; the readers default to everyone the namespace admits, and may be narrowed.
  */
-export const TopicProfileSchema = z
-  .object({ subscribers: SubscribersSchema.optional(), ...TopicProfileFields })
-  .strict()
-  .superRefine(topicRefinement);
+export const TopicProfileSchema = lazySchema(() =>
+  z
+    .object({ subscribers: SubscribersSchema.optional(), ...buildTopicProfileFields() })
+    .strict()
+    .superRefine(topicRefinement),
+);
 export type TopicProfile = z.infer<typeof TopicProfileSchema>;
 export type TopicProfileInput = z.input<typeof TopicProfileSchema>;
 
-const DeclaredTopicsSchema = z
-  .record(TopicNameSchema, TopicProfileSchema)
-  .refine((topics) => Object.keys(topics).length <= MAX_DECLARED_TOPICS, {
-    message: `at most ${MAX_DECLARED_TOPICS} topics may be declared at once`,
-  });
+const DeclaredTopicsSchema = lazySchema(() =>
+  z
+    .record(TopicNameSchema, TopicProfileSchema)
+    .refine((topics) => Object.keys(topics).length <= MAX_DECLARED_TOPICS, {
+      message: `at most ${MAX_DECLARED_TOPICS} topics may be declared at once`,
+    }),
+);
 
 /** The file an owner installs beside its application, and binds a node to. */
-export const TopicDescriptorSchema = z.object({ topics: DeclaredTopicsSchema }).strict();
+export const TopicDescriptorSchema = lazySchema(() =>
+  z.object({ topics: DeclaredTopicsSchema }).strict(),
+);
 export type TopicDescriptor = z.infer<typeof TopicDescriptorSchema>;
 export type TopicDescriptorInput = z.input<typeof TopicDescriptorSchema>;
 
@@ -207,21 +222,23 @@ export const parseTopicDescriptor = schemaParse(TopicDescriptorSchema);
  * topic missing from a later declaration is withdrawn, so the broker never holds a name its owner
  * has already removed.
  */
-export const EventDeclareSchema = z
-  .object({ producer: NodeIdSchema, topics: DeclaredTopicsSchema })
-  .strict();
+export const EventDeclareSchema = lazySchema(() =>
+  z.object({ producer: NodeIdSchema, topics: DeclaredTopicsSchema }).strict(),
+);
 export type EventDeclare = z.infer<typeof EventDeclareSchema>;
 
-export const EventDeclareRefusalSchema = z
-  .object({ topic: TopicNameSchema, detail: z.string().min(1).max(512) })
-  .strict();
+export const EventDeclareRefusalSchema = lazySchema(() =>
+  z.object({ topic: TopicNameSchema, detail: z.string().min(1).max(512) }).strict(),
+);
 export type EventDeclareRefusal = z.infer<typeof EventDeclareRefusalSchema>;
 
 /** Per name: accepted, or refused with the reason the owner needs to repair it. */
-export const EventDeclareAckSchema = z
-  .object({
-    accepted: z.array(TopicNameSchema).max(MAX_DECLARED_TOPICS),
-    refused: z.array(EventDeclareRefusalSchema).max(MAX_DECLARED_TOPICS),
-  })
-  .strict();
+export const EventDeclareAckSchema = lazySchema(() =>
+  z
+    .object({
+      accepted: z.array(TopicNameSchema).max(MAX_DECLARED_TOPICS),
+      refused: z.array(EventDeclareRefusalSchema).max(MAX_DECLARED_TOPICS),
+    })
+    .strict(),
+);
 export type EventDeclareAck = z.infer<typeof EventDeclareAckSchema>;

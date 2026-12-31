@@ -280,6 +280,14 @@ const SKIPPED = new Map<string, string>([
   ],
 ]);
 
+/** Root-relative build directories skipped strictly at their exact path, never by bare basename. */
+const SKIPPED_PATHS = new Map<string, string>([
+  [
+    'rust/target',
+    'what Cargo builds from the Rust sources this same walk covers; it holds absolute paths of the machine, is ignored by git and never leaves it',
+  ],
+]);
+
 /**
  * One walk over the working tree, so a second reader cannot quietly cover a different set.
  *
@@ -295,8 +303,9 @@ async function walkFiles(
     for (const name of (await readdir(path)).sort()) {
       if (SKIPPED.has(name) && !(includeDist && name === 'dist')) continue;
       const absolute = join(path, name);
-      const info = await lstat(absolute);
       const local = relative(root, absolute);
+      if (SKIPPED_PATHS.has(local)) continue;
+      const info = await lstat(absolute);
       if (info.isSymbolicLink())
         throw new Error(`Source symlink requires explicit review: ${local}`);
       if (info.isDirectory()) await descend(absolute);

@@ -77,6 +77,12 @@ export function nodeChecks(
   checks.push(...declarationChecks(status));
   checks.push(...serviceDeclarationChecks(status));
   checks.push(...bundleChecks(status));
+  if (status.devices?.damage != null)
+    checks.push({
+      code: 'devices.revocations',
+      level: 'fail',
+      detail: `Pending device revocations file is damaged (all devices refused): ${status.devices.damage}`,
+    });
   const app = status.application;
   checks.push({
     code: 'application',
